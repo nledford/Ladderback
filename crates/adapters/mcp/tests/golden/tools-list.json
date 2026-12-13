@@ -1444,6 +1444,9 @@
             },
             {
               "properties": {
+                "left-out": {
+                  "type": "boolean"
+                },
                 "state": {
                   "const": "not-ours",
                   "type": "string"

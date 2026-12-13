@@ -226,8 +226,8 @@ impl SyncWithHub {
 
     /// Warns, once while the daemon runs, of each repository `config` uses
     /// without asking to maintain it that `plan` leaves out of the report:
-    /// the hub doesn't know this machine uses it, and nothing on the page
-    /// says so, where a claim left out shows its pause (#2046).
+    /// the hub doesn't know this machine uses it, as the note on its row on
+    /// the Repositories page says too (#2046, #2211).
     pub(super) fn warn_of_left_out_uses(&self, config: &AgentConfig, plan: &ReportPlan) {
         let mut told = self.told();
         for (alias, entry) in config.repositories() {

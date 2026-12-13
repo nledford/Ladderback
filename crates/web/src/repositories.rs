@@ -570,7 +570,9 @@ pub(crate) fn maintainer_note(
         Some(MaintenanceStandingDto::Paused { reason, until, .. }) => {
             (Some(*reason), until.as_deref())
         }
-        Some(MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs { .. })
+        Some(
+            MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs { .. },
+        )
         | None => (None, None),
     };
     match maintenance {
@@ -627,8 +629,11 @@ pub(crate) fn maintainer_note(
 /// the hub doesn't know this machine uses it (#2211, decision 156). A
 /// claim left out says so in its pause instead.
 pub(crate) fn left_out_note(standing: Option<&MaintenanceStandingDto>) -> Option<MessageId> {
-    let _ = standing;
-    todo!()
+    matches!(
+        standing,
+        Some(MaintenanceStandingDto::NotOurs { left_out: true })
+    )
+    .then_some(msg::UI_REPOSITORY_LEFT_OUT_OF_REPORT)
 }
 
 /// What a repository's page says to keep restic and the rustic command line
@@ -1529,7 +1534,10 @@ mod tests {
                 Some(MaintenanceStandingDto::NotOurs { left_out: true }),
                 Some(msg::UI_REPOSITORY_LEFT_OUT_OF_REPORT),
             ),
-            (Some(MaintenanceStandingDto::NotOurs { left_out: false }), None),
+            (
+                Some(MaintenanceStandingDto::NotOurs { left_out: false }),
+                None,
+            ),
             (
                 Some(MaintenanceStandingDto::Paused {
                     reason: PauseReasonDto::LeftOutOfReport,

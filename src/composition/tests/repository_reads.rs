@@ -300,7 +300,10 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
         shown,
         vec![
             ("docs", Some(&awaiting(None))),
-            ("music", Some(&api::MaintenanceStandingDto::NotOurs { left_out: false })),
+            (
+                "music",
+                Some(&api::MaintenanceStandingDto::NotOurs { left_out: false })
+            ),
             ("photos", Some(&awaiting(Some("2027-01-15T08:00:00Z")))),
         ]
     );

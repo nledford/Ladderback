@@ -1028,7 +1028,7 @@ async fn a_paired_machine_says_where_it_stands_on_each_repository() {
     assert_eq!(standings.len(), 12);
     assert_eq!(
         standings.get(&alias("kept")),
-        Some(&MaintenanceStanding::NotOurs { left_out: false })
+        Some(&MaintenanceStanding::NotOurs { left_out: true })
     );
     assert_eq!(
         standings.get(&alias("unopened")),
@@ -1352,6 +1352,51 @@ async fn a_machine_that_left_its_hub_says_its_repositories_are_held() {
             .await
             .is_empty()
     );
+}
+
+/// A machine that left its hub sends no report to any hub, so while the
+/// hold after leaving runs, a repository past what a report names isn't
+/// left out of one (#2211).
+#[tokio::test]
+async fn an_unpaired_machine_holding_after_leaving_leaves_nothing_out_of_a_report() {
+    use domain::maintenance::MaintenanceStanding;
+
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    machine.cache.leave(&left()).await.unwrap();
+    let standings = machine
+        .leases
+        .standings(&hub_first(9), Some(true), &Default::default())
+        .await;
+    for name in ["hub-0", "hub-1", "hub-2"] {
+        assert_eq!(
+            standings.get(&alias(name)),
+            Some(&MaintenanceStanding::NotOurs { left_out: false }),
+            "{name}"
+        );
+    }
+}
+
+/// A machine never paired whose lease store can't be read sends no report,
+/// so it leaves nothing out of one (#2211).
+#[tokio::test]
+async fn a_never_paired_machine_whose_store_cant_be_read_leaves_nothing_out_of_a_report() {
+    use domain::maintenance::MaintenanceStanding;
+
+    let leases = MaintenanceLeases::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(Unreadable),
+        Arc::new(FakeClock::new(start())),
+    );
+    let standings = leases
+        .standings(&hub_first(9), None, &Default::default())
+        .await;
+    for name in ["hub-0", "hub-1", "hub-2"] {
+        assert_eq!(
+            standings.get(&alias(name)),
+            Some(&MaintenanceStanding::NotOurs { left_out: false }),
+            "{name}"
+        );
+    }
 }
 
 /// An identity whose pin, read once, is forgotten as the machine leaves its
@@ -1975,7 +2020,7 @@ async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintain
     assert_eq!(reason("local-12"), PauseReason::LeftOutOfReport);
     assert_eq!(
         standings.get(&alias("hub-0")),
-        Some(&MaintenanceStanding::NotOurs { left_out: false })
+        Some(&MaintenanceStanding::NotOurs { left_out: true })
     );
 }
 

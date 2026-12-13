@@ -142,7 +142,9 @@ impl MaintenanceStanding {
         now: Timestamp,
     ) -> Self {
         if facts.request != Maintenance::Local {
-            return Self::NotOurs { left_out: false };
+            return Self::NotOurs {
+                left_out: facts.left_out,
+            };
         }
         if facts.hold_unreadable {
             return Self::Paused {

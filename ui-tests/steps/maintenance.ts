@@ -867,7 +867,14 @@ Given(
   "the daemon says this machine's report to its hub leaves out {string} and {string}",
   function (this: BrowserWorld, first: string, second: string) {
     const leftOut = { state: "not-ours", "left-out": true };
-    saysStanding(this, new Map([[first, leftOut], [second, leftOut]]), false);
+    saysStanding(
+      this,
+      new Map([
+        [first, leftOut],
+        [second, leftOut],
+      ]),
+      false,
+    );
   },
 );
 

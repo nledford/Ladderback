@@ -225,3 +225,30 @@ fn a_name_that_is_not_an_alias_is_a_code_with_no_arguments() {
     );
     assert!(ErrorCode::RepositoryAliasInvalid.args().is_empty());
 }
+
+/// A `not-ours` standing without `left-out` reads as not left out, so an
+/// older writer is understood, and one not left out is written without it,
+/// so an older reader is unaffected (#2211).
+#[test]
+fn a_standing_not_left_out_of_the_report_carries_no_left_out() {
+    use crate::MaintenanceStandingDto;
+
+    assert_eq!(
+        from_str::<MaintenanceStandingDto>(r#"{"state":"not-ours"}"#).unwrap(),
+        MaintenanceStandingDto::NotOurs { left_out: false }
+    );
+    assert_eq!(
+        from_str::<serde_json::Value>(
+            &to_string(&MaintenanceStandingDto::NotOurs { left_out: false }).unwrap()
+        )
+        .unwrap(),
+        json!({"state": "not-ours"})
+    );
+    assert_eq!(
+        from_str::<serde_json::Value>(
+            &to_string(&MaintenanceStandingDto::NotOurs { left_out: true }).unwrap()
+        )
+        .unwrap(),
+        json!({"state": "not-ours", "left-out": true})
+    );
+}
