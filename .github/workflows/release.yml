@@ -121,6 +121,21 @@ jobs:
           tag=$(jq -r '.[] | select(.package_name == "ladderback") | .tag' <<<"$RELEASES")
           if [ -z "$tag" ]; then echo "::error::release-plz released no ladderback tag: $RELEASES"; exit 1; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # The install script the docs fetch from releases/latest (#2272), the
+      # tag's own copy, so it always matches the release it installs. Here,
+      # not in `publish`: the release is GitHub's latest from now on, and
+      # `curl …/latest/download/install.sh` must work in the hour before the
+      # archives follow, when the script builds from source.
+      - name: Attach the install script to the release
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          git fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
+          mkdir -p "$RUNNER_TEMP/script"
+          git show "$TAG:scripts/install.sh" > "$RUNNER_TEMP/script/install.sh"
+          gh release upload "$TAG" --clobber "$RUNNER_TEMP/script/install.sh"
 
   # The release's Linux archives: the same builds and smoke test as the
   # nightly run, of the tag just made, whose version the binary must say. macOS is built too, but its
@@ -140,8 +155,9 @@ jobs:
       tag: ${{ needs.release.outputs.tag }}
 
   # A job of its own, so only it, which runs none of the build's code, can
-  # write to the release. Any of the six files missing fails it: the two
-  # archives, and the .deb and .rpm of each (§16 decision 123).
+  # write to the release. Any of the seven files missing fails it: the two
+  # archives, the .deb and .rpm of each (§16 decision 123), and the install
+  # script `release` attached (#2272), which SHA256SUMS lists too.
   publish:
     name: Attach the Linux archives to the release
     needs: [release, builds]
@@ -157,15 +173,17 @@ jobs:
     steps:
       # Two names, so each artifact gets a folder of its own: both hold a
       # release-build-manifest.json, and gh won't overwrite a file.
-      - name: Download the archives and packages
-        run: gh run download "$GITHUB_RUN_ID" --name ladderback-x86_64-unknown-linux-gnu --name ladderback-aarch64-unknown-linux-gnu --dir artifacts
+      - name: Download the archives, the packages and the install script
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name ladderback-x86_64-unknown-linux-gnu --name ladderback-aarch64-unknown-linux-gnu --dir artifacts
+          gh release download "$TAG" --pattern install.sh --dir artifacts/script
       # Each archive and package against the checksum its build wrote, then
-      # one SHA256SUMS for all six, which `sha256sum -c` checks after a
-      # download. A package's checksum file must be the build's `sha256sum` line
+      # one SHA256SUMS for those six and the install script, which
+      # `sha256sum -c` checks after a download. A package's checksum file must be the build's `sha256sum` line
       # for that package and no other file's. A missing file fails here: gh
       # downloads the names it finds without a word about the others, and the
       # names are the ones the tag's version gives (`just package`). The last
-      # check is that the folder holds these six and SHA256SUMS, nothing else.
+      # check is that the folder holds these seven and SHA256SUMS, nothing else.
       - name: Write SHA256SUMS
         run: |
           version=${TAG#v}
@@ -191,12 +209,14 @@ jobs:
               files+=("$file")
             done
           done
+          mv artifacts/script/install.sh assets/
+          files+=(install.sh)
           cd assets
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
-          [ "${#files[@]}" -eq 6 ] || { echo "::error::${#files[@]} files to attach, not 6"; exit 1; }
-          [ "$(wc -l < SHA256SUMS)" -eq 6 ] || { echo "::error::SHA256SUMS doesn't list 6 files"; exit 1; }
-          [ "$(printf '%s\n' "${files[@]}" SHA256SUMS | sort)" = "$(printf '%s\n' * | sort)" ] || { echo "::error::the folder holds files other than the six and SHA256SUMS"; exit 1; }
+          [ "${#files[@]}" -eq 7 ] || { echo "::error::${#files[@]} files to attach, not 7"; exit 1; }
+          [ "$(wc -l < SHA256SUMS)" -eq 7 ] || { echo "::error::SHA256SUMS doesn't list 7 files"; exit 1; }
+          [ "$(printf '%s\n' "${files[@]}" SHA256SUMS | sort)" = "$(printf '%s\n' * | sort)" ] || { echo "::error::the folder holds files other than the seven and SHA256SUMS"; exit 1; }
       # --clobber, so rerunning a failed run attaches them again. Everything in
       # the folder, which the step above checked holds these files only.
       - name: Attach them to the release
