@@ -176,7 +176,9 @@ pub(super) async fn runner_at_a_gate() -> (
         .expect("the config saves");
     let runner = PlanRunner {
         config: config_store,
-        resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+        resolve: Arc::new(ResolveRepository::new(Arc::new(
+            crate::composition::system_secrets(),
+        ))),
         agent_id: agent_id::load_or_create(&data_dir).expect("an agent ID"),
         engine: Arc::new(ParkedEngine),
         locations: None,

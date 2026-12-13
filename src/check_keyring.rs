@@ -71,7 +71,7 @@ fn run(localizer: &Localizer) -> io::Result<ExitCode> {
         runtime,
         check_keyring_entries(
             &config,
-            &secrets::SystemSecrets::new().with_command_timeout(wait),
+            &crate::composition::system_secrets().with_command_timeout(wait),
             |entry| {
                 if told.is_ok() {
                     told = notice(

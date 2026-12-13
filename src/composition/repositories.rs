@@ -21,7 +21,6 @@ use domain::execution::FailureReason;
 use domain::planning::{Maintenance, RepositoryField, RepositorySettings};
 use domain::secrets::{FileRead, KeyringEntry, SecretRef, SecretValue};
 use http_adapter::{Repositories, RepositoriesError, SecretRefusal};
-use secrets::SystemSecrets;
 
 use super::startup::log_location;
 use super::{
@@ -75,7 +74,7 @@ impl RepositoryService {
             config,
             operations,
             writes,
-            keyring: Arc::new(SystemSecrets::default()),
+            keyring: Arc::new(super::system_secrets()),
             leases: None,
         }
     }
@@ -411,7 +410,7 @@ async fn refusal_of(error: RepositoryError, settings: &RepositorySettings) -> Re
             alias: alias.as_str().to_owned(),
         },
         RepositoryError::Resolve(error) => RepositoriesError::SecretRefused(
-            secret_refusal(&error, settings, &SystemSecrets::default()).await,
+            secret_refusal(&error, settings, &super::system_secrets()).await,
         ),
         RepositoryError::Engine(EngineError::Unavailable { detail }) => {
             unavailable(ErrorCode::EngineUnavailable, Vec::new(), Some(detail))
@@ -470,7 +469,7 @@ async fn keyring_refusal(
     };
     let detail = match said.filter(|said| !said.is_empty()) {
         Some(said) => Some(
-            failure_redactor(settings, &SystemSecrets::default())
+            failure_redactor(settings, &super::system_secrets())
                 .await
                 .redact(&said),
         ),

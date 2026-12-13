@@ -56,7 +56,9 @@ async fn a_backup_started_by_hand_and_refused_for_its_secret_says_why_in_the_log
     let scripted = engine();
     let runner = PlanRunner {
         config: config_store,
-        resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+        resolve: Arc::new(ResolveRepository::new(Arc::new(
+            crate::composition::system_secrets(),
+        ))),
         agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
         engine: scripted.clone(),
         locations: None,
@@ -2292,7 +2294,9 @@ async fn refused_runner(
     let (ends, heard) = app::retry::run_ends();
     let runner = PlanRunner {
         config: config_store,
-        resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+        resolve: Arc::new(ResolveRepository::new(Arc::new(
+            crate::composition::system_secrets(),
+        ))),
         agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
         engine: scripted.clone(),
         locations: None,

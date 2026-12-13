@@ -697,7 +697,7 @@ sources = ["/home/demo"]
             Arc::new(app::fakes::SimulatedEngine::new(Arc::clone(&clock))),
             clock,
             Arc::new(app::fakes::InMemoryOperationStore::new()),
-            app::secrets::ResolveRepository::new(Arc::new(secrets::SystemSecrets::default())),
+            app::secrets::ResolveRepository::new(Arc::new(crate::composition::system_secrets())),
             Arc::new(engine::RusticRetention::new(crate::tests::lifeline_guard())),
             Arc::clone(&parts.config),
             Arc::default(),

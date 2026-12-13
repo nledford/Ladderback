@@ -64,15 +64,18 @@ impl Stop<'static> {
 pub(crate) async fn run(
     command: &CommandLine,
     limit: Duration,
+    guard: &std::sync::Arc<lifeline::Guard>,
 ) -> Result<SecretValue, SecretError> {
-    run_with(command, limit, &Stop::REAL).await
+    run_with(command, limit, guard, &Stop::REAL).await
 }
 
 pub(crate) async fn run_with(
     command: &CommandLine,
     limit: Duration,
+    guard: &std::sync::Arc<lifeline::Guard>,
     stop: &Stop<'_>,
 ) -> Result<SecretValue, SecretError> {
+    let _ = guard;
     // The program only: the arguments may hold the secret itself.
     let source = SourceName::Command {
         program: command.program().to_owned(),
@@ -158,6 +161,37 @@ pub(crate) async fn run_with(
     } else {
         Err(command_failure(&source, status.code(), stdout, &err))
     }
+}
+
+/// Starts a guard with `spawn` and waits for it to be ready, within `limit`.
+#[allow(dead_code, clippy::todo, clippy::unused_async)]
+pub(crate) async fn start_guard(
+    spawn: impl FnOnce(&spawn_gate::Held<'_>) -> io::Result<lifeline::Starting> + Send + 'static,
+    limit: Duration,
+) -> io::Result<Option<(lifeline::Guarded, Pid)>> {
+    let _ = (spawn, limit);
+    todo!("#2253")
+}
+
+/// Hands a guard that started to the call that waits for it.
+#[allow(dead_code, clippy::todo)]
+pub(crate) fn hand_over_guard(
+    started: io::Result<lifeline::Starting>,
+    to: tokio::sync::oneshot::Sender<io::Result<lifeline::Starting>>,
+) {
+    let _ = (started, to);
+    todo!("#2253")
+}
+
+/// Starts `command` in the group `guarded` leads, within `limit`.
+#[allow(dead_code, clippy::todo, clippy::unused_async)]
+pub(crate) async fn start_in(
+    command: Command,
+    limit: Duration,
+    guarded: lifeline::Guarded,
+) -> io::Result<Option<(Child, lifeline::Guarded)>> {
+    let _ = (command, limit, guarded);
+    todo!("#2253")
 }
 
 /// The limit in whole seconds, rounded up, and at least one.

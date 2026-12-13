@@ -93,7 +93,9 @@ async fn a_listing_and_a_backup_refuse_a_configuration_that_cannot_be_used_as_a_
         };
         let runner = PlanRunner {
             config,
-            resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+            resolve: Arc::new(ResolveRepository::new(Arc::new(
+                crate::composition::system_secrets(),
+            ))),
             agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
             engine: scripted.clone(),
             locations: None,
@@ -153,7 +155,9 @@ async fn a_scheduled_run_over_a_configuration_that_cannot_be_used_queues_nothing
         let store = Arc::new(app::fakes::InMemoryOperationStore::new());
         let runner = PlanRunner {
             config: Arc::new(Broken(error.clone())),
-            resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+            resolve: Arc::new(ResolveRepository::new(Arc::new(
+                crate::composition::system_secrets(),
+            ))),
             agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
             engine: scripted.clone(),
             locations: None,

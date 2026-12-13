@@ -99,6 +99,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     SecretCommandFailed => msg::ERROR_SECRET_COMMAND_FAILED,
     SecretCommandOutputOpen => msg::ERROR_SECRET_COMMAND_OUTPUT_OPEN,
     SecretCommandTimedOut => msg::ERROR_SECRET_COMMAND_TIMED_OUT,
+    SecretCommandGuardNotReady => msg::ERROR_SECRET_COMMAND_GUARD_NOT_READY,
     SecretKeyringTimedOut => msg::ERROR_SECRET_KEYRING_TIMED_OUT,
     SecretFileTimedOut => msg::ERROR_SECRET_FILE_TIMED_OUT,
     SecretInProcessArguments => msg::ERROR_SECRET_IN_PROCESS_ARGUMENTS,

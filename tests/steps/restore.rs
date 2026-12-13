@@ -75,7 +75,10 @@ impl Agent {
             self.engine.clone(),
             clock.clone(),
             Arc::new(config),
-            ResolveRepository::new(Arc::new(SystemSecrets::new())),
+            ResolveRepository::new(Arc::new(SystemSecrets::new(lifeline::Guard::new(
+                super::LADDERBACK,
+                ["guard"],
+            )))),
             RunOperation::new(self.engine.clone(), clock, store),
             RestoreSetup {
                 default_folder: Some(

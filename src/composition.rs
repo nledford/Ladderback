@@ -81,6 +81,26 @@ fn new_operation_from(context: &Mutex<ContextV7>) -> OperationId {
 }
 
 /// A fresh operation ID whose UUIDv7 counter preserves same-millisecond order.
+/// What reads secrets: a password command starts behind `ladderback
+/// guard`, which stops it if this process dies (§16, decision 221).
+pub(crate) fn system_secrets() -> secrets::SystemSecrets {
+    secrets::SystemSecrets::new(own_guard())
+}
+
+/// `ladderback guard`, this program run again. One that can't find its own
+/// path starts no guard, and so no password command: a secret never comes
+/// from a command started unguarded.
+#[cfg(not(test))]
+fn own_guard() -> lifeline::Guard {
+    lifeline::Guard::new(std::env::current_exe().unwrap_or_default(), ["guard"])
+}
+
+/// This test binary, run again as a guard: `guard` would name its tests.
+#[cfg(test)]
+fn own_guard() -> lifeline::Guard {
+    crate::tests::lifeline_guard()
+}
+
 pub(super) fn new_operation() -> OperationId {
     new_operation_from(&OPERATION_CONTEXT)
 }

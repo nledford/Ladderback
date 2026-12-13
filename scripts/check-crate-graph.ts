@@ -82,7 +82,7 @@ export const GRAPH: Readonly<Record<string, Row | typeof ANY>> = {
   "notify-adapter": adapter("l10n"),
   platform: adapter(),
   "releases-adapter": adapter(),
-  secrets: adapter(),
+  secrets: adapter("lifeline"),
   "signing-adapter": adapter(),
   store: adapter(),
   "tls-adapter": adapter(),

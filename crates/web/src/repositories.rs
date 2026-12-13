@@ -229,6 +229,7 @@ pub(crate) fn field_of(code: ErrorCode, args: &[(String, MsgArg)]) -> Option<Fie
         | ErrorCode::SecretCommandFailed
         | ErrorCode::SecretCommandOutputOpen
         | ErrorCode::SecretCommandTimedOut
+        | ErrorCode::SecretCommandGuardNotReady
         | ErrorCode::SecretKeyringTimedOut
         | ErrorCode::SecretFileTimedOut
         | ErrorCode::SecretInProcessArguments
@@ -1182,6 +1183,7 @@ mod tests {
             ErrorCode::SecretCommandFailed,
             ErrorCode::SecretCommandOutputOpen,
             ErrorCode::SecretCommandTimedOut,
+            ErrorCode::SecretCommandGuardNotReady,
             ErrorCode::SecretKeyringTimedOut,
             ErrorCode::SecretFileTimedOut,
             ErrorCode::SecretInProcessArguments,

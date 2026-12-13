@@ -276,7 +276,9 @@ async fn forget(agent: &mut Agent) {
         agent.scratch().join("config").join("config.toml"),
         Arc::new(platform::SystemClock),
     );
-    let resolve = app::secrets::ResolveRepository::new(Arc::new(SystemSecrets::new()));
+    let resolve = app::secrets::ResolveRepository::new(Arc::new(SystemSecrets::new(
+        lifeline::Guard::new(super::LADDERBACK, ["guard"]),
+    )));
     let use_case = RunMaintenance::new(
         agent.engine.clone(),
         Arc::new(platform::SystemClock),

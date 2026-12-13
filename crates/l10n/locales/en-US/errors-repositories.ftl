@@ -110,6 +110,18 @@ error-secret-command-timed-out = { $seconds ->
    *[other] The command { $source }, which gives the repository's { $field }, did not finish in { $seconds } seconds, so { -brand-name } stopped it.
   }
 
+# The command that gives a repository's secret was not started, because the
+# guard that stops it if Ladderback quits unexpectedly was not ready in time.
+# Nothing is wrong with the command: trying again usually works, and a guard
+# that is often late points to a computer under heavy load.
+# $field (text): where in the settings the secret is.
+# $source (text): the program that was not started.
+# $seconds (count): the seconds the guard was given.
+error-secret-command-guard-not-ready = { $seconds ->
+    [one] { -brand-name } did not start the command { $source }, which gives the repository's { $field }, because the guard that stops the command if { -brand-name } quits unexpectedly was not ready within { $seconds } second. Try again. If this keeps happening, the computer may be too busy.
+   *[other] { -brand-name } did not start the command { $source }, which gives the repository's { $field }, because the guard that stops the command if { -brand-name } quits unexpectedly was not ready within { $seconds } seconds. Try again. If this keeps happening, the computer may be too busy.
+  }
+
 # The keyring did not give a repository's secret within the time limit. On
 # macOS the usual cause is a keychain prompt asking to allow access that nobody
 # answered.

@@ -167,7 +167,9 @@ async fn what_hooks_printing_secrets_left(
     let (ends, heard) = app::retry::run_ends();
     let runner = PlanRunner {
         config: config_store,
-        resolve: Arc::new(ResolveRepository::new(Arc::new(SystemSecrets::default()))),
+        resolve: Arc::new(ResolveRepository::new(Arc::new(
+            crate::composition::system_secrets(),
+        ))),
         agent_id: AgentId::from_uuid(Uuid::from_u128(1)),
         engine: scripted,
         locations: None,

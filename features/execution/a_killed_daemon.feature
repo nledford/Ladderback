@@ -1,7 +1,7 @@
 Feature: A daemon that dies leaves nothing it started running
   A retention read's rclone runs in a process group of its own, which the
-  daemon's orderly stop ends (decision 206), and a hook in one its timeout
-  ends (decision 34). A daemon that dies without that stop (killed, out of
+  daemon's orderly stop ends (decision 206), and a hook or a password command
+  in one its timeout ends (decision 34). A daemon that dies without that stop (killed, out of
   memory, crashed, its terminal closed) leaves each to a guard of its own,
   which stops its group once the daemon is gone (§16, decision 221).
 
@@ -45,6 +45,22 @@ Feature: A daemon that dies leaves nothing it started running
     And the plan's after hook and its program are running
     And the daemon is sent <signal>, and has ended
     Then within 10 s neither the hook nor its program is running
+    And nothing the daemon started is left running
+
+    Examples:
+      | signal  |
+      | SIGKILL |
+      | SIGHUP  |
+
+  # A password command gets the grace a timed-out one does.
+  @e2e
+  Scenario Outline: A daemon that dies by <signal> while a password command runs stops the command and the program it started
+    Given Ladderback is serving on loopback with the plan "home"
+    And the plan's repository reads its password from a command that starts a program of its own and waits until it is let go
+    When the owner has begun a backup of the plan "home"
+    And the password command and its program are running
+    And the daemon is sent <signal>, and has ended
+    Then within 10 s neither the password command nor its program is running
     And nothing the daemon started is left running
 
     Examples:

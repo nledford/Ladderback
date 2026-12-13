@@ -198,7 +198,8 @@ async fn run(agent: &mut Agent, job: fn(app::ports::RepositoryAccess) -> Job) {
         ];
         agent.engine = Arc::new(WorkerEngine::new("sh", arguments).with_environment(environment));
     }
-    let resolver = SystemSecrets::new().with_environment(agent.secrets.environment.iter().cloned());
+    let resolver = SystemSecrets::new(lifeline::Guard::new(super::LADDERBACK, ["guard"]))
+        .with_environment(agent.secrets.environment.iter().cloned());
     let settings = RepositorySettings {
         repository: agent.secrets.repository.clone(),
         repo_hot: agent.secrets.repo_hot.clone(),

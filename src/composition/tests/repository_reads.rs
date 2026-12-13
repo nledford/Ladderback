@@ -882,7 +882,7 @@ async fn the_words_of_a_failed_command_cut_at_the_cap_show_no_start_of_a_secret(
         },
         Problem::command_failed(Some(1), stderr.as_bytes()),
     );
-    let detail = secret_refusal(&error, &settings, &SystemSecrets::default())
+    let detail = secret_refusal(&error, &settings, &crate::composition::system_secrets())
         .await
         .detail
         .expect("the words are kept");
@@ -906,7 +906,7 @@ async fn the_words_of_a_failed_command_show_no_start_of_a_secret_just_before_the
         },
         Problem::command_failed(Some(1), stderr.as_bytes()),
     );
-    let detail = secret_refusal(&error, &settings, &SystemSecrets::default())
+    let detail = secret_refusal(&error, &settings, &crate::composition::system_secrets())
         .await
         .detail
         .expect("the words are kept");
@@ -932,7 +932,7 @@ async fn a_keyring_with_no_service_is_refused_with_what_to_use_instead() {
             cause: domain::secrets::KeyringCause::NoService,
         },
     );
-    let refusal = secret_refusal(&error, &settings, &SystemSecrets::default()).await;
+    let refusal = secret_refusal(&error, &settings, &crate::composition::system_secrets()).await;
     assert_eq!(
         refusal,
         SecretRefusal {

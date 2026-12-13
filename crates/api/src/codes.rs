@@ -181,6 +181,10 @@ pub enum ErrorCode {
     /// A command that gives a repository's secret ran for longer than it
     /// may. As `SecretMissing`, and `seconds`.
     SecretCommandTimedOut,
+    /// A command that gives a repository's secret wasn't started: the guard
+    /// that stops it if the daemon dies wasn't ready within the time limit.
+    /// As `SecretMissing`, and `seconds`.
+    SecretCommandGuardNotReady,
     /// A keyring that holds a repository's secret didn't give it within the
     /// time limit: on macOS, the keychain may be waiting for its prompt to
     /// be answered. As `SecretMissing`, and `seconds`.
@@ -1718,6 +1722,7 @@ impl ErrorCode {
                 },
             ],
             Self::SecretCommandTimedOut
+            | Self::SecretCommandGuardNotReady
             | Self::SecretKeyringTimedOut
             | Self::SecretFileTimedOut => &[
                 ArgSpec {

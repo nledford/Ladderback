@@ -29,7 +29,6 @@ use domain::secrets::SecretWarning;
 use domain::{AgentId, OperationId, PlanId};
 use http_adapter::{MaintenanceRefusal, Operations, SecretRefusal, StartError};
 use platform::SystemClock;
-use secrets::SystemSecrets;
 use uuid::Uuid;
 
 use super::key_files::{KeyFilesLeftOut, left_out_of};
@@ -176,7 +175,7 @@ impl PlanRunner {
             Ok(resolved) => resolved,
             Err(error) => {
                 let redactor =
-                    refusal_redactor(&error, &repository.settings, &SystemSecrets::default()).await;
+                    refusal_redactor(&error, &repository.settings, &super::system_secrets()).await;
                 return Err(Unbuilt::Secret(Box::new(SecretUnbuilt {
                     refusal: refusal_with(&error, &redactor),
                     failure: error.failure(&redactor),

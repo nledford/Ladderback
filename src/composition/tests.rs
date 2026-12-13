@@ -32,7 +32,6 @@ use http_adapter::{
 };
 use platform::agent_id;
 use platform::data_dir_lock::LockError;
-use secrets::SystemSecrets;
 use uuid::{ContextV7, Timestamp, Uuid};
 
 use super::catalog::ConfigCatalog;
@@ -40,8 +39,8 @@ use super::key_files::KeyFilesLeftOut;
 use super::plan_runner::{BuiltBackup, PlanRunner, Unbuilt, log_ended, operation_of, run_named};
 use super::repositories::RepositoryService;
 use super::startup::{
-    DATA_DIR_IN_USE, WithinLimit, daemon_at, daemon_resolve, lock_refused, log_location,
-    log_recording, recovery_refused, report_line, resume_queued, workers_cache,
+    DATA_DIR_IN_USE, WithinLimit, daemon_at, daemon_guarded_by, daemon_resolve, lock_refused,
+    log_location, log_recording, recovery_refused, report_line, resume_queued, workers_cache,
 };
 use super::*;
 

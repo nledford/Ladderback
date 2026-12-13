@@ -672,6 +672,17 @@ pub(super) async fn daemon_at(
     data_dir: Option<std::path::PathBuf>,
     cache_dir: Option<std::path::PathBuf>,
 ) -> Result<Daemon, Refused> {
+    daemon_guarded_by(config_dir, data_dir, cache_dir, None).await
+}
+
+/// [`daemon_at`], whose guards are `guard`'s, which a test watches; none,
+/// they are this program's, `ladderback guard`.
+pub(super) async fn daemon_guarded_by(
+    config_dir: Option<std::path::PathBuf>,
+    data_dir: Option<std::path::PathBuf>,
+    cache_dir: Option<std::path::PathBuf>,
+    _guard: Option<lifeline::Guard>,
+) -> Result<Daemon, Refused> {
     let config_dir = config_dir.ok_or_else(|| plain(msg::CLI_NO_CONFIG_DIR))?;
     let data_dir = data_dir.ok_or_else(|| plain(msg::CLI_NO_DATA_DIR))?;
     // The data dir must be there before it is locked and the store opens in it.
@@ -900,7 +911,7 @@ async fn state_over(
         Arc::clone(&writes),
     ));
     let resolve = Arc::new(daemon_resolve(
-        Arc::new(SystemSecrets::default()),
+        Arc::new(SystemSecrets::new(guard.clone())),
         Arc::new(SystemClock),
         started,
     ));
@@ -1344,7 +1355,7 @@ async fn notify_over(
         Notify::new(
             Arc::clone(&config),
             store,
-            Arc::new(SystemSecrets::default()),
+            Arc::new(super::system_secrets()),
             Arc::new(notifier),
         )
         .telling(Arc::new(log_secret_warning)),

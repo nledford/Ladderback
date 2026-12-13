@@ -48,6 +48,9 @@ pub enum SettingRefusal {
     },
     /// The command `source` ran for longer than `seconds`.
     SecretCommandTimedOut { source: String, seconds: u64 },
+    /// The command `source` wasn't started, as the guard that stops it if
+    /// the daemon dies wasn't ready within `seconds`.
+    SecretCommandGuardNotReady { source: String, seconds: u64 },
     /// The keyring didn't give the entry `source` within `seconds`: on
     /// macOS, the keychain may be waiting for its prompt to be answered.
     SecretKeyringTimedOut { source: String, seconds: u64 },
@@ -85,6 +88,7 @@ impl SettingRefusal {
             Self::SecretTooLarge { .. } => "secret-too-large",
             Self::SecretCommandFailed { .. } => "secret-command-failed",
             Self::SecretCommandTimedOut { .. } => "secret-command-timed-out",
+            Self::SecretCommandGuardNotReady { .. } => "secret-command-guard-not-ready",
             Self::SecretKeyringTimedOut { .. } => "secret-keyring-timed-out",
             Self::SecretFileTimedOut { .. } => "secret-file-timed-out",
             Self::SecretCommandOutputOpen { .. } => "secret-command-output-open",

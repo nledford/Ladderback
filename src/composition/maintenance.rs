@@ -23,7 +23,6 @@ use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias};
 use http_adapter::{MaintenanceRefusal, MaintenanceRequest};
 use platform::SystemClock;
-use secrets::SystemSecrets;
 
 use super::plan_runner::PlanRunner;
 use super::{FailureRefusal, failure_refusal, new_operation, secret_refusal};
@@ -764,7 +763,7 @@ async fn secret_refused(
     };
     match loaded.repository(repository) {
         Some(found) => MaintenanceRefusal::SecretRefused(
-            secret_refusal(error, &found.settings, &SystemSecrets::default()).await,
+            secret_refusal(error, &found.settings, &super::system_secrets()).await,
         ),
         None => MaintenanceRefusal::UnknownRepository,
     }

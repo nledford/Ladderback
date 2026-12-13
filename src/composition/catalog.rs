@@ -31,7 +31,6 @@ use domain::secrets::SecretRef;
 use domain::{PlanId, SnapshotId};
 use http_adapter::{Catalog, CatalogError, FolderError, SecretRefusal, SnapshotsError};
 use platform::SystemClock;
-use secrets::SystemSecrets;
 
 use super::{
     exposed_args, failure_redactor, inline_secret_warning, inline_secret_warnings,
@@ -266,7 +265,7 @@ impl Catalog for ConfigCatalog {
         let listing = ListSnapshots::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(SystemSecrets::default()))
+            ResolveRepository::new(Arc::new(super::system_secrets()))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.listings),
         )
@@ -313,7 +312,7 @@ impl Catalog for ConfigCatalog {
         let read = BrowseSnapshot::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(SystemSecrets::default()))
+            ResolveRepository::new(Arc::new(super::system_secrets()))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.reads),
         )
@@ -367,7 +366,7 @@ impl Catalog for ConfigCatalog {
         let found = BrowseSnapshot::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(SystemSecrets::default()))
+            ResolveRepository::new(Arc::new(super::system_secrets()))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.reads),
         )
@@ -556,7 +555,7 @@ pub(super) async fn folder_refusal(
         BrowseError::SnapshotUnknown => FolderError::SnapshotUnknown,
         BrowseError::FolderUnknown => FolderError::FolderUnknown,
         BrowseError::Resolve(error) => {
-            refused(secret_refusal(&error, settings, &SystemSecrets::default()).await)
+            refused(secret_refusal(&error, settings, &super::system_secrets()).await)
         }
         BrowseError::Read(MaintenanceError::Failed(FailureReason::SecretsTooLargeToMask {
             field,
@@ -573,7 +572,7 @@ pub(super) async fn folder_refusal(
                 log::warn!("{what} of {} could not be read: {told:?}", alias.as_str());
                 return FolderError::Repository(told);
             }
-            let said = failure_redactor(settings, &SystemSecrets::default())
+            let said = failure_redactor(settings, &super::system_secrets())
                 .await
                 .redact(&format!("{error:?}"));
             log::warn!("{what} of {} could not be read: {said}", alias.as_str());
@@ -611,7 +610,7 @@ pub(super) async fn listing_refusal(
     };
     match error {
         SnapshotError::Resolve(error) => {
-            refused(secret_refusal(&error, settings, &SystemSecrets::default()).await)
+            refused(secret_refusal(&error, settings, &super::system_secrets()).await)
         }
         SnapshotError::Engine(EngineError::SecretsTooLargeToMask { field, limit }) => {
             refused(too_much_to_mask(field, limit))
@@ -633,7 +632,7 @@ pub(super) async fn listing_refusal(
                 );
                 return told;
             }
-            let said = failure_redactor(settings, &SystemSecrets::default())
+            let said = failure_redactor(settings, &super::system_secrets())
                 .await
                 .redact(&format!("{error:?}"));
             log::warn!(
