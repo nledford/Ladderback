@@ -6,7 +6,7 @@ A check reads the repository and says what it found on the **Snapshots** page, u
 
 - **Things to tidy.** Something the next prune removes, such as packs no index lists, which a backup that stopped before it saved its index leaves. No snapshot's data depends on them unless the check also found an error. A pack no index lists can also belong to a backup still running during the check; the backup lists it when it ends. Nothing to do: let the next prune run.
 - **Data waiting for a prune to bring it back.** Snapshots use data that only packs a prune marked for deletion hold, because a backup ran while that prune did. Nothing is lost, but until then the snapshots that use it can't be restored whole. Let the next prune run after the wait before deleting has passed; it brings the data back.
-- **Data no index lists.** Snapshots use data that no index of the repository lists, so they may not restore whole. This is damage, and restoring that data needs the index repaired.
+- **Data no index lists.** Snapshots use data that no index of the repository lists, so they may not restore whole. This is damage, and restoring that data needs the index repaired. Until then a prune on the repository, and its preview, are refused with nothing changed, since a prune could lose more.
 - **Another error.** A part of the repository, or of this machine's copy of it, that couldn't be read or didn't match. Check the disk or the service the repository is on, then check the repository again: a network that dropped during the check gives an error that the next check doesn't find.
 
 ## What to do about damage
@@ -20,4 +20,3 @@ Instead, [open an issue](https://github.com/nledford/Ladderback/issues/new/choos
 ## Known limits
 
 - **Ladderback can't repair a repository yet.** A guarded repair run by the repository's maintenance owner, with its backups and maintenance held, is planned ([#2172](https://github.com/nledford/Ladderback/issues/2172)), and this page will then say how to run it ([#2166](https://github.com/nledford/Ladderback/issues/2166)).
-- **A prune still runs on a damaged repository.** Refusing it until the damage is repaired is planned ([#2167](https://github.com/nledford/Ladderback/issues/2167)).
