@@ -18,12 +18,14 @@ M10 is split three ways, and M11 moves before `1.0.0` at users' request. `0.13.0
 
 The same day, milestones were made one theme each: M13's hub membership work (#2045, #2104, #2129, #1770, #1847, #1475) moved to M12, now "Hub: membership, managed maintenance and restore"; M15 kept the API ("API stability") and a new M18, "CI and code health", took its CI, mutation-testing and refactoring issues, both still in `0.14.0`; and each milestone's GitHub title names its release.
 
+**Amended 2026-12-13 by [decision 224](224-releases-follow-a-weekly-cadence.md) (the maintainer):** releases go out every Tuesday from `main`, and the commits decide each version. No milestone is tied to a release any more: the release each one takes in the amendments above, `1.0.0` following M10, and the GitHub titles naming a release are replaced; each milestone's title names its theme, in release order. `1.0.0` ships when the 1.0 must-haves are done, and M18 is an ongoing track with no place in the order. The order of the milestones, and the rule for components, stand.
+
 ## The rule
 
 - **M3b keeps the moves.** It finishes the components the pages already use, moves the pages onto them (#929, #930, #886, #840, #942, #989), the narrow or full-width page (#933), Settings as tabs (#935), the gallery and docs split (#975, #977) and the move to Tailwind (#931). Then it is released, as `0.5.0` (operations.md §12.1).
 - **A new component waits for its page.** The eleven components no page used on 2026-11-18 move to the milestone of the first page planned to need them (the table below). Each issue's milestone says where it went.
 - **The component comes first, to the same bar.** When a page needs a component that doesn't exist, the component gets its own pull request first, to the full checklist of development.md §13.7.5 (gallery entry, axe-core and ARIA snapshot rows, keyboard-only contract scenarios, a contract in §4.5), and the page's pull request stacks on it or follows it. A page never builds a widget of its own (AGENTS.md, Conventions); that rule doesn't change.
-- **Three tracks at once.** The hub (M8, then M9), AI agents (M4) and the rest of M3b run in parallel, one agent editing code on each. Scheduled maintenance, notification channels and Japanese (M5 to M7) follow when a track frees up. Releases still follow whichever milestone finishes, in the order it finishes (operations.md §12.1).
+- **Three tracks at once.** The hub (M8, then M9), AI agents (M4) and the rest of M3b run in parallel, one agent editing code on each. Scheduled maintenance, notification channels and Japanese (M5 to M7) follow when a track frees up. Releases still follow whichever milestone finishes, in the order it finishes (operations.md §12.1; replaced by decision 224's weekly releases).
 
 | Component | First page planned to need it | Milestone |
 |---|---|---|
