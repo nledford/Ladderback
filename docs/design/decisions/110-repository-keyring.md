@@ -16,3 +16,5 @@ Six choices carry the weight.
 6. **Removing a repository by hand never deletes its entry.** Taking a repository out of `config.toml` leaves its keyring entry, which may be the only copy of a password that still opens the repository's data.
 
 No test writes to a real OS keyring: the acceptance scenarios and the composition root's tests keep passwords in the in-memory fake, and the adapter's own tests use doubles of its keyring store (in memory, one that never answers, one that refuses, one that can't say whether an entry is there) and, on Linux, a stand-in Secret Service on a private D-Bus.
+
+**Amended 2026-12-13 by [decision 225](225-notifications-set-up-in-settings.md), for channel secrets only:** a channel secret typed in Settings has the keyring preselected on macOS alone, and elsewhere a file only the person can read, since a lingering service can't read the keyring before login. Repository passwords keep point 1.
