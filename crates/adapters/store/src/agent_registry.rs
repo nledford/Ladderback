@@ -5,13 +5,14 @@
 use app::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey,
-    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
-    KEY_BYTES, Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone,
-    PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest,
-    ProofView, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse,
-    Tombstone, admits_unused_token, decide_approval, decide_intake, decide_intake_approval,
-    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
+    HostnameKey, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView,
+    IntakeEntry, IntakeRead, IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck,
+    MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest,
+    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
+    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
+    decide_intake, decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof,
+    decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -79,6 +80,21 @@ async fn agent(
         .await
         .map_err(unavailable)?;
     found.as_ref().map(row::agent).transpose()
+}
+
+/// Deletes the intake's entry under `agent_id` and `key`.
+async fn drop_intake_entry(
+    conn: &mut SqliteConnection,
+    agent_id: AgentId,
+    key: &PublicKey,
+) -> Result<(), StoreError> {
+    sqlx::query(sql::DROP_INTAKE_ENTRY)
+        .bind(row::agent_id_text(agent_id))
+        .bind(key.as_bytes().as_slice())
+        .execute(conn)
+        .await
+        .map_err(unavailable)?;
+    Ok(())
 }
 
 async fn tombstone(
@@ -850,12 +866,7 @@ impl AgentRegistry for SqliteStore {
                     .map(|entry| (entry.agent_id, entry.key)),
             );
         for (agent_id, key) in gone {
-            sqlx::query(sql::DROP_INTAKE_ENTRY)
-                .bind(row::agent_id_text(agent_id))
-                .bind(key.as_bytes().as_slice())
-                .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+            drop_intake_entry(&mut tx, agent_id, &key).await?;
         }
         if let Some(approved) = approved {
             write_agent(&mut tx, &approved.record, true).await?;
@@ -874,6 +885,94 @@ impl AgentRegistry for SqliteStore {
                     .execute(&mut *tx)
                     .await
                     .map_err(unavailable)?;
+            }
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(decided)
+    }
+
+    async fn approve_intake_list(
+        &self,
+        chosen: &ApprovalSelection,
+        now: Timestamp,
+    ) -> Result<IntakeApprovals, StoreError> {
+        let now = to_the_millisecond(now);
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let rows = sqlx::query(sql::INTAKE_SINCE)
+            .bind(intake_cutoff(now))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let read = intake_read(&rows);
+        // What the decision weighs of each machine chosen: the agent under
+        // its ID, the one holding its waiting entry's hostname, and the
+        // tombstones under its ID and of its key.
+        let mut agents = Vec::new();
+        let mut tombstoned_ids = Vec::new();
+        let mut tombstoned_keys = Vec::new();
+        for &(agent_id, key) in chosen.iter() {
+            agents.extend(agent(&mut tx, sql::AGENT, row::agent_id_text(agent_id)).await?);
+            let name = read
+                .entries
+                .iter()
+                .find(|entry| entry.agent_id == agent_id && entry.key == key)
+                .map(IntakeEntry::hostname_key);
+            if let Some(name) = name {
+                agents.extend(
+                    agent(&mut tx, sql::AGENT_BY_HOSTNAME, name.as_str().to_owned()).await?,
+                );
+            }
+            if tombstone(&mut tx, agent_id).await?.is_some() {
+                tombstoned_ids.push(agent_id);
+            }
+            if key_tombstone(&mut tx, &key).await?.is_some() {
+                tombstoned_keys.push(key);
+            }
+        }
+        let view = IntakeApprovalsView {
+            entries: &read.entries,
+            agents: &agents,
+            tombstoned_ids: &tombstoned_ids,
+            tombstoned_keys: &tombstoned_keys,
+        };
+        let decided = decide_intake_approvals(&view, chosen, now);
+        match &decided {
+            IntakeApprovals::Applied { approved, dropped } => {
+                for approved in approved {
+                    let record = &approved.record;
+                    drop_intake_entry(&mut tx, record.agent_id, &record.key).await?;
+                    write_agent(&mut tx, record, true).await?;
+                    let id = row::agent_id_text(record.agent_id);
+                    sqlx::query(sql::KEEP_MACHINE_BINDING)
+                        .bind(id.as_str())
+                        .bind(i64::from(approved.kind.byte()))
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(unavailable)?;
+                    // The computer the entry held, taken in the same step,
+                    // as a single approval takes it.
+                    if let Some(machine) = &approved.machine {
+                        sqlx::query(sql::CLAIM_MACHINE)
+                            .bind(machine.to_hex())
+                            .bind(id.as_str())
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(unavailable)?;
+                    }
+                }
+                for dropped in dropped {
+                    drop_intake_entry(&mut tx, dropped.entry.agent_id, &dropped.entry.key).await?;
+                }
+            }
+            IntakeApprovals::Refused { unapprovable, .. } => {
+                for entry in unapprovable {
+                    drop_intake_entry(&mut tx, entry.agent_id, &entry.key).await?;
+                }
             }
         }
         tx.commit().await.map_err(unavailable)?;

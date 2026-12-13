@@ -60,9 +60,11 @@ pub use high_impact::needs_sign_in;
 pub use hostname::{Hostname, InvalidHostname, MAX_HOSTNAME_BYTES};
 pub use hub_contact::{HUB_UNREACHABLE_ALERT_AFTER, HubContact};
 pub use intake::{
-    INTAKE_LIMIT, INTAKE_PER_ADDRESS, Intake, IntakeApproval, IntakeApprovalView, IntakeApproved,
+    ApprovalSelection, ApprovalsRefused, DroppedBy, INTAKE_LIMIT, INTAKE_PER_ADDRESS, Intake,
+    IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView, IntakeApproved,
     IntakeEntry, IntakeFlags, IntakeFrom, IntakeRead, IntakeRefusal, IntakeRequest, IntakeView,
-    InvalidIntakeFrom, decide_intake, decide_intake_approval, intake_flags,
+    InvalidIntakeFrom, SelectionInvalid, decide_intake, decide_intake_approval,
+    decide_intake_approvals, intake_flags,
 };
 pub use key_files::{
     COUNTER_LOCK_FILE, ConnectionCounter, CounterRefused, KeyFile, LEFT_OUT_OF_BACKUPS,

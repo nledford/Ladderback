@@ -7,8 +7,8 @@ mod support;
 
 use app::ports::{AgentRegistry, StoreError};
 use domain::fleet::{
-    AgentRecord, AgentStatus, BindingKind, Hostname, IntakeFrom, IntakeRefusal, IntakeRequest,
-    KEY_BYTES, PENDING_LIFE, PublicKey, SMALL_ORDER_KEYS, TokenRecord, TokenUse,
+    AgentRecord, AgentStatus, ApprovalSelection, BindingKind, Hostname, IntakeFrom, IntakeRefusal,
+    IntakeRequest, KEY_BYTES, PENDING_LIFE, PublicKey, SMALL_ORDER_KEYS, TokenRecord, TokenUse,
 };
 use domain::{AgentId, Uuid};
 use sqlx::SqliteConnection;
@@ -343,4 +343,68 @@ async fn a_take_drops_what_lapsed_even_when_it_refuses() {
         .await
         .expect("the intake is counted");
     assert_eq!(left, 0, "the lapsed entry is dropped");
+}
+
+/// A write that fails in the middle of a list's approval, as a full disk
+/// fails one, leaves nothing behind: the machine approved before it is no
+/// agent, and every entry still waits (§16, decision 185, item 4).
+#[tokio::test]
+async fn a_list_whose_write_fails_midway_approves_none() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    let waiting = |n: u8, hostname: &str| IntakeRequest {
+        agent_id: AgentId::from_uuid(Uuid::from_u128(u128::from(n))),
+        key: good_key(n),
+        hostname: Hostname::parse(hostname).expect("a hostname"),
+        kind: BindingKind::TlsExporter,
+        from: IntakeFrom::Proxied,
+        counter: 2,
+        machine: None,
+    };
+    let (laptop, nas) = (waiting(4, "laptop"), waiting(5, "nas"));
+    for machine in [&laptop, &nas] {
+        let taken = store.take_intake(machine, at(0)).await;
+        assert!(
+            matches!(&taken, Ok(taken) if taken.decided.is_ok()),
+            "{taken:?}"
+        );
+    }
+    // The binding of the second machine chosen fails, after the first's
+    // row, binding and entry were written.
+    let refuse = format!(
+        "CREATE TRIGGER refuse_second BEFORE INSERT ON machine_bindings
+         WHEN NEW.machine_id = '{}'
+         BEGIN SELECT RAISE(ABORT, 'boom'); END",
+        nas.agent_id.as_uuid()
+    );
+    sqlx::query(sqlx::AssertSqlSafe(refuse))
+        .execute(&mut raw)
+        .await
+        .expect("the fault is set up");
+    let chosen =
+        ApprovalSelection::new(vec![(laptop.agent_id, laptop.key), (nas.agent_id, nas.key)])
+            .expect("a selection");
+
+    let approved = store.approve_intake_list(&chosen, at(10)).await;
+
+    assert!(
+        matches!(approved, Err(StoreError::Unavailable { .. })),
+        "{approved:?}"
+    );
+    assert_eq!(store.agents().await, Ok(Vec::new()));
+    let waiting = store.intake(at(10)).await.expect("the intake is read");
+    assert_eq!(
+        waiting
+            .entries
+            .iter()
+            .map(|entry| entry.agent_id)
+            .collect::<Vec<_>>(),
+        [laptop.agent_id, nas.agent_id]
+    );
+    let bound: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM machine_bindings")
+        .fetch_one(&mut raw)
+        .await
+        .expect("the bindings are counted");
+    assert_eq!(bound, 0, "no binding is left");
 }

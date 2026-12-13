@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, HostnameKey, Intake,
-    IntakeApproval, IntakeApprovalView, IntakeEntry, IntakeRead, IntakeRequest, IntakeView,
-    Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
-    PairRefusal, PairRequest, Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved,
-    PublicKey, RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone,
-    admits_unused_token, decide_approval, decide_intake, decide_intake_approval, decide_pairing,
-    decide_proof, decide_removal, voids_tokens_for_new_key,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
+    HostnameKey, Intake, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView,
+    IntakeEntry, IntakeRead, IntakeRequest, IntakeView, Leaving, MachineCheck, MachineFingerprint,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
+    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
+    decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof, decide_removal,
+    voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
@@ -743,6 +744,49 @@ impl AgentRegistry for InMemoryAgentRegistry {
             kept.agents.push(kept_agent(approved.record.clone()));
             kept.bindings.insert(agent_id, approved.kind);
             kept.machines.insert(agent_id, (approved.machine, None));
+        }
+        Ok(decided)
+    }
+
+    async fn approve_intake_list(
+        &self,
+        chosen: &ApprovalSelection,
+        now: Timestamp,
+    ) -> Result<IntakeApprovals, StoreError> {
+        let now = to_the_millisecond(now);
+        let mut kept = self.kept();
+        let tombstoned_ids: Vec<AgentId> = kept.tombstones.iter().map(|t| t.agent_id).collect();
+        let tombstoned_keys: Vec<PublicKey> = kept.tombstones.iter().map(|t| t.key).collect();
+        let decided = decide_intake_approvals(
+            &IntakeApprovalsView {
+                entries: &kept.intake,
+                agents: &kept.agents,
+                tombstoned_ids: &tombstoned_ids,
+                tombstoned_keys: &tombstoned_keys,
+            },
+            chosen,
+            now,
+        );
+        let gone: Vec<(AgentId, PublicKey)> = match &decided {
+            IntakeApprovals::Applied { approved, dropped } => approved
+                .iter()
+                .map(|approved| (approved.record.agent_id, approved.record.key))
+                .chain(dropped.iter().map(|d| (d.entry.agent_id, d.entry.key)))
+                .collect(),
+            IntakeApprovals::Refused { unapprovable, .. } => unapprovable
+                .iter()
+                .map(|entry| (entry.agent_id, entry.key))
+                .collect(),
+        };
+        kept.intake
+            .retain(|entry| !gone.contains(&(entry.agent_id, entry.key)));
+        if let IntakeApprovals::Applied { approved, .. } = &decided {
+            for approved in approved {
+                let agent_id = approved.record.agent_id;
+                kept.agents.push(kept_agent(approved.record.clone()));
+                kept.bindings.insert(agent_id, approved.kind);
+                kept.machines.insert(agent_id, (approved.machine, None));
+            }
         }
         Ok(decided)
     }

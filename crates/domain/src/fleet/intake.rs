@@ -26,6 +26,13 @@ use super::signed::WireName;
 use crate::AgentId;
 use crate::access::Client;
 
+mod approvals;
+
+pub use approvals::{
+    ApprovalSelection, ApprovalsRefused, DroppedBy, IntakeApprovals, IntakeApprovalsView,
+    SelectionInvalid, decide_intake_approvals,
+};
+
 /// The most machines that may wait after a recovery at once, apart from
 /// the [`PENDING_LIMIT`](super::registry::PENDING_LIMIT) that pairing with
 /// tokens may hold.
@@ -439,20 +446,16 @@ pub fn decide_intake_approval(
         approved: Err(refusal),
         dropped,
     };
-    let waiting = || view.entries.iter().filter(|entry| !entry.lapsed_at(now));
-    let Some(entry) = waiting().find(|entry| entry.agent_id == agent_id && entry.key == *key)
-    else {
-        return refused(ApprovalRefused::Unknown, Vec::new());
-    };
-    // The registry and the tombstones first, as `decide_pairing` reads
-    // them: an entry under an ID the registry holds now, or that a person
-    // removed, can never be approved, so it is dropped.
-    if view.agents.iter().any(|agent| agent.agent_id == agent_id)
+    let barred = view.agents.iter().any(|agent| agent.agent_id == agent_id)
         || view.tombstone.is_some()
-        || view.key_tombstone.is_some()
-    {
-        return refused(ApprovalRefused::Unknown, vec![entry.clone()]);
-    }
+        || view.key_tombstone.is_some();
+    let entry = match standing(view.entries, agent_id, key, barred, now) {
+        Standing::Missing => return refused(ApprovalRefused::Unknown, Vec::new()),
+        Standing::Unapprovable(entry) => {
+            return refused(ApprovalRefused::Unknown, vec![entry.clone()]);
+        }
+        Standing::Waiting(entry) => entry,
+    };
     let name = entry.hostname_key();
     if let Some(holder) = view
         .agents
@@ -467,27 +470,70 @@ pub fn decide_intake_approval(
             Vec::new(),
         );
     }
-    let dropped = waiting()
+    let dropped = view
+        .entries
+        .iter()
+        .filter(|other| !other.lapsed_at(now))
         .filter(|other| other.agent_id != agent_id || other.key != *key)
         .filter(|other| other.agent_id == agent_id || other.hostname_key() == name)
         .cloned()
         .collect();
     IntakeApproval {
-        approved: Ok(IntakeApproved {
-            record: AgentRecord {
-                agent_id,
-                key: *key,
-                hostname: entry.hostname.clone(),
-                status: AgentStatus::Approved { at: now },
-                counter: entry.counter,
-                last_seen: entry.last_seen,
-                zone: None,
-                version: None,
-            },
-            kind: entry.kind,
-            machine: entry.machine,
-        }),
+        approved: Ok(approved(entry, now)),
         dropped,
+    }
+}
+
+/// How a machine a person chose to approve stands among the entries.
+enum Standing<'a> {
+    /// No entry that hasn't lapsed waits under its machine ID and key.
+    Missing,
+    /// Its entry waits, but can never be approved: the registry holds its
+    /// machine ID, or a person removed its ID or its key on this hub.
+    Unapprovable(&'a IntakeEntry),
+    /// Its entry waits, and may be approved.
+    Waiting(&'a IntakeEntry),
+}
+
+/// How the machine under `agent_id` and `key` stands at `now` among
+/// `entries`, `barred` when the registry holds its ID or a tombstone its ID
+/// or key: the registry and the tombstones weigh only an entry found, as
+/// `decide_pairing` reads them, and an entry under an ID or key barred can
+/// never be approved.
+fn standing<'a>(
+    entries: &'a [IntakeEntry],
+    agent_id: AgentId,
+    key: &PublicKey,
+    barred: bool,
+    now: Timestamp,
+) -> Standing<'a> {
+    match entries
+        .iter()
+        .find(|entry| entry.agent_id == agent_id && entry.key == *key && !entry.lapsed_at(now))
+    {
+        None => Standing::Missing,
+        Some(entry) if barred => Standing::Unapprovable(entry),
+        Some(entry) => Standing::Waiting(entry),
+    }
+}
+
+/// The agent the waiting `entry` becomes once approved at `now`, keeping
+/// its hostname, counter and when the hub last heard from it, with the
+/// binding kind and the computer it waited with.
+fn approved(entry: &IntakeEntry, now: Timestamp) -> IntakeApproved {
+    IntakeApproved {
+        record: AgentRecord {
+            agent_id: entry.agent_id,
+            key: entry.key,
+            hostname: entry.hostname.clone(),
+            status: AgentStatus::Approved { at: now },
+            counter: entry.counter,
+            last_seen: entry.last_seen,
+            zone: None,
+            version: None,
+        },
+        kind: entry.kind,
+        machine: entry.machine,
     }
 }
 
