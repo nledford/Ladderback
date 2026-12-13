@@ -53,6 +53,12 @@ pub(super) struct Holding {
     ///
     /// [`GRANTS_EVERY`]: super::GRANTS_EVERY
     pub(super) fork_looked: Option<Timestamp>,
+    /// The streak of sessions the pinned hub refused for the machine's
+    /// build, until a handshake passes.
+    pub(super) refused: Option<super::refused::Refused>,
+    /// What telling `hub.refused` last left to report, so a streak of the
+    /// same is reported once.
+    pub(super) refused_reports: Vec<Report>,
 }
 
 impl SyncWithHub {

@@ -113,6 +113,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "hub.unreachable",
             "hub.reachable",
             "hub.forked",
+            "hub.refused",
             "hub.recovery_kit_viewed",
             "hub.recovery_kit_confirmed",
         ]
@@ -1261,5 +1262,36 @@ fn a_hub_forked_tells_the_machine_both_hubs_and_when_it_saw_them_and_pings_fail(
     assert_eq!(
         template.render(&event),
         "hub.forked laptop 2026-11-12T09:30:00Z hub-forked"
+    );
+}
+
+/// `hub.refused` tells the machine, since when its pinned hub refuses its
+/// build and the code `hub-version-mismatch`; it pings fail (#2031).
+#[test]
+fn a_hub_refused_tells_the_machine_and_since_when_and_pings_fail() {
+    let machine = crate::fleet::Hostname::parse("laptop").unwrap();
+    let event = Event::hub_refused(machine.clone(), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::HubRefused,
+            operation: None,
+            plan: None,
+            repository: None,
+            at: at(),
+            codes: vec!["hub-version-mismatch"],
+            attempt: None,
+            machine: Some(machine),
+            holder: None,
+            kit_view: None,
+            fork: None,
+        }
+    );
+    assert_eq!(EventKind::parse("hub.refused"), Ok(EventKind::HubRefused));
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {machine} {time} {code}").unwrap();
+    assert_eq!(
+        template.render(&event),
+        "hub.refused laptop 2026-11-12T09:30:00Z hub-version-mismatch"
     );
 }

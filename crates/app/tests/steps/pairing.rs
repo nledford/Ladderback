@@ -51,6 +51,8 @@ mod hub_machines;
 mod hub_plans;
 #[path = "hub_recovery.rs"]
 mod hub_recovery;
+#[path = "hub_refused.rs"]
+mod hub_refused;
 #[path = "hub_unreachable.rs"]
 mod hub_unreachable;
 #[path = "leaving.rs"]

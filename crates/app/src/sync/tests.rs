@@ -1250,3 +1250,119 @@ mod hub_forked {
         assert!(kept.fork_to_tell().is_some(), "still to tell");
     }
 }
+
+fn hub_key(byte: u8) -> domain::fleet::PublicKey {
+    domain::fleet::PublicKey::from_bytes([byte; 32]).unwrap()
+}
+
+/// A streak of refusals by one hub is due once, since its first; told, it
+/// isn't due again until a handshake passes, after which the next refusal
+/// starts a streak of its own (#2031).
+#[test]
+fn a_streak_of_refusals_is_due_once_and_again_after_a_handshake_passes() {
+    let mut holding = Holding::default();
+    assert_eq!(holding.refusal_due(), None);
+    holding.refused_by(hub_key(1), Timestamp::from_second(100).unwrap());
+    holding.refused_by(hub_key(1), Timestamp::from_second(200).unwrap());
+    assert_eq!(
+        holding.refusal_due(),
+        Some(Timestamp::from_second(100).unwrap())
+    );
+    holding.refusal_told();
+    holding.refused_by(hub_key(1), Timestamp::from_second(300).unwrap());
+    assert_eq!(holding.refusal_due(), None);
+    holding.read_again();
+    assert_eq!(holding.refusal_due(), None);
+    holding.refused_by(hub_key(1), Timestamp::from_second(400).unwrap());
+    assert_eq!(
+        holding.refusal_due(),
+        Some(Timestamp::from_second(400).unwrap())
+    );
+}
+
+/// A refusal by another hub, as after the machine paired again, is a
+/// streak of its own, not the told one going on (#2031).
+#[test]
+fn a_refusal_by_another_hub_starts_a_streak_of_its_own() {
+    let mut holding = Holding::default();
+    holding.refused_by(hub_key(1), Timestamp::from_second(100).unwrap());
+    holding.refusal_told();
+    holding.refused_by(hub_key(2), Timestamp::from_second(200).unwrap());
+    assert_eq!(
+        holding.refusal_due(),
+        Some(Timestamp::from_second(200).unwrap())
+    );
+}
+
+/// After a streak was told, a signed refusal or a `Welcome` this build
+/// read ends it, as a passed handshake does: the next refusal is told
+/// again, while a failure before the handshake keeps the streak (#2031).
+#[test]
+fn a_signed_refusal_or_a_read_welcome_ends_a_streak_and_a_dropped_link_doesnt() {
+    use crate::pairing::ConnectFailure;
+    use domain::fleet::{MachineCheck, Refused, Signature, WelcomeRefused};
+
+    let mismatch = SyncFailure::Connect(ConnectFailure::VersionMismatch(
+        crate::pairing::BuildMismatch {
+            hub_key: hub_key(1),
+            hub: crate::pairing::HubBuild::Unnamed,
+            machine: domain::fleet::MachineVersion::parse("0.6.0").unwrap(),
+        },
+    ));
+    let at = |second| Timestamp::from_second(second).unwrap();
+    let signed = SyncFailure::Connect(ConnectFailure::Refused(Refused {
+        code: MachineCheck::refusal(),
+        holder: None,
+        signature: Signature::from_bytes([0; 64]).unwrap(),
+    }));
+    let welcome = SyncFailure::Connect(ConnectFailure::Welcome(WelcomeRefused::Expiry));
+    for ended in [Ok(()), Err(&signed), Err(&welcome)] {
+        let mut holding = Holding::default();
+        holding.opened(Err(&mismatch), at(100));
+        holding.refusal_told();
+        holding.opened(ended, at(200));
+        holding.opened(Err(&mismatch), at(300));
+        assert_eq!(holding.refusal_due(), Some(at(300)), "{ended:?}");
+    }
+    let mut holding = Holding::default();
+    holding.opened(Err(&mismatch), at(100));
+    holding.opened(Err(&SyncFailure::Stalled), at(200));
+    holding.opened(Err(&mismatch), at(300));
+    assert_eq!(holding.refusal_due(), Some(at(100)));
+}
+
+/// While `hub.refused` stays to tell because the configuration can't be
+/// read, each session tells it again, but the report of the configuration
+/// is made only when it changes (#2031).
+#[tokio::test]
+async fn an_unreadable_configuration_is_reported_once_while_a_refusal_stays_to_tell() {
+    use std::sync::Mutex;
+
+    use crate::fakes::{FakeSecrets, InMemoryOperationStore, RecordingNotifier};
+    use crate::notifications::{Notify, Report};
+
+    let clock = a_clock();
+    let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+    let heard = Arc::clone(&reports);
+    let sync = sync_reading(clock.clone(), None).with_hub_alerts(
+        Arc::new(Notify::new(
+            Arc::new(ConfigUnreadable),
+            Arc::new(InMemoryOperationStore::new()),
+            Arc::new(FakeSecrets::new()),
+            Arc::new(RecordingNotifier::new()),
+        )),
+        Arc::new(move |report| heard.lock().unwrap().push(report)),
+    );
+    let mut holding = Holding::default();
+    holding.refused_by(hub_key(1), Timestamp::from_second(100).unwrap());
+    sync.tell_refused(&mut holding).await;
+    sync.tell_refused(&mut holding).await;
+    assert_eq!(
+        *reports.lock().unwrap(),
+        [Report::ConfigUnavailable(config_error())]
+    );
+    assert_eq!(
+        holding.refusal_due(),
+        Some(Timestamp::from_second(100).unwrap())
+    );
+}

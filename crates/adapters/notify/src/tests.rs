@@ -350,6 +350,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Hub unreachable",
             "Hub reachable again",
             "Two hubs recovered from one Recovery Kit",
+            "Hub refuses this machine's build",
             "Recovery Kit viewed",
             "Recovery Kit confirmed",
         ]
@@ -701,4 +702,29 @@ fn a_hub_forked_names_both_hubs_and_when_the_machine_saw_them() {
         body.get("hub").is_none() && body.get("other").is_none(),
         "{body}"
     );
+}
+
+/// `hub.refused` names the machine and since when its hub refuses its
+/// build, and says its page names the side to upgrade (#2031).
+#[test]
+fn a_hub_refused_names_the_machine_and_since_when() {
+    let localizer = localizer();
+    let refused = Event::hub_refused(
+        Hostname::parse("laptop").expect("a hostname"),
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &refused),
+        "The hub of the machine laptop has refused this machine's build since Jan 15, 2027, \
+         8:00\u{202f}AM UTC: one of them needs upgrading, and the machine's page says which."
+    );
+    assert_eq!(
+        title(&localizer, EventKind::HubRefused),
+        "Hub refuses this machine's build"
+    );
+    let body = webhook_body(&refused, "");
+    assert_eq!(body["event"], "hub.refused");
+    assert_eq!(body["machine"], "laptop");
+    assert_eq!(body["time"], "2027-01-15T08:00:00Z");
+    assert_eq!(body["code"], "hub-version-mismatch");
 }
