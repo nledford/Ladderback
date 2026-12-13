@@ -27,8 +27,8 @@ pub(crate) use rows::{
     row_notes, ways_back,
 };
 pub(crate) use several::{
-    ChoiceProblem, Mark, RefusedChoice, approved_many, choice_problem, choosable, gone_choices,
-    gone_mark, marked_live, pressed, refused_choice, several_shown, ticked,
+    Mark, approved_many, choosable, gone_mark, marked_live, pressed, refused_choice, several_shown,
+    ticked,
 };
 
 /// The lists as they were when the reader paused them.

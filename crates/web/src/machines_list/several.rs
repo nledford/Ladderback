@@ -4,7 +4,7 @@
 //! them, and what it says once the hub approved them. Decided here, on the
 //! host; `settings/machines/several.rs` draws it.
 
-use api::{ErrorCode, HubAgentDto, MsgArg};
+use api::{AgentStatusDto, ErrorCode, HubAgentDto, MsgArg};
 use l10n::msg;
 
 use crate::wording::Words;
@@ -102,8 +102,25 @@ pub(crate) fn pressed<'a>(
     boxes: impl IntoIterator<Item = (&'a HubAgentDto, bool, bool)>,
     live: &[HubAgentDto],
 ) -> Pressed {
-    let _ = (boxes.into_iter(), live);
-    todo!()
+    let boxes: Vec<(&HubAgentDto, bool, bool)> = boxes.into_iter().collect();
+    let marks: Vec<Mark> = boxes
+        .iter()
+        .map(|(row, _, gone)| {
+            if *gone || !still_waits(row, live) {
+                Mark::Gone
+            } else {
+                Mark::Cleared
+            }
+        })
+        .collect();
+    let gone: Vec<usize> = marks
+        .iter()
+        .enumerate()
+        .filter(|(_, mark)| **mark == Mark::Gone)
+        .map(|(index, _)| index)
+        .collect();
+    let problem = choice_problem(boxes.iter().map(|(row, ticked, _)| (*row, *ticked)), &gone);
+    Pressed { marks, problem }
 }
 
 /// The places of the `snapshot` rows to mark gone, while the review is
@@ -116,8 +133,10 @@ pub(crate) fn marked_live(
     open: bool,
     busy: bool,
 ) -> Vec<usize> {
-    let _ = (snapshot, live, open, busy);
-    todo!()
+    if !open || busy {
+        return Vec::new();
+    }
+    gone_choices(snapshot, live)
 }
 
 /// What keeps the review from sending the boxes as they are ticked, before
@@ -175,7 +194,11 @@ impl ChoiceProblem {
     /// What the focused box says of it: nothing of an empty list, whose
     /// group says it.
     pub(crate) fn box_words(&self) -> Option<Words> {
-        todo!()
+        match self {
+            Self::Empty => None,
+            Self::Gone { .. } => Some(gone_mark()),
+            Self::SharedId { .. } | Self::SharedName { .. } => self.words(),
+        }
     }
 }
 
@@ -191,8 +214,22 @@ pub(crate) fn gone_mark() -> Words {
 /// ID and key, the `live` rows no longer list as waiting: it was approved,
 /// rejected or removed, or it lapsed.
 pub(crate) fn gone_choices(snapshot: &[HubAgentDto], live: &[HubAgentDto]) -> Vec<usize> {
-    let _ = (snapshot, live);
-    todo!()
+    snapshot
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| !still_waits(row, live))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// Whether the `live` rows list `row`'s machine, by machine ID and key, as
+/// waiting.
+fn still_waits(row: &HubAgentDto, live: &[HubAgentDto]) -> bool {
+    live.iter().any(|other| {
+        other.status == AgentStatusDto::Pending
+            && other.machine_id == row.machine_id
+            && other.key == row.key
+    })
 }
 
 /// What keeps the review's boxes, each beside whether it is ticked, from
@@ -203,21 +240,30 @@ pub(crate) fn choice_problem<'a>(
     choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
     gone: &[usize],
 ) -> Option<ChoiceProblem> {
-    let _ = gone;
-    let mut seen: Vec<&str> = Vec::new();
-    for (index, (row, ticked)) in choices.into_iter().enumerate() {
-        if !ticked {
-            continue;
-        }
-        if seen.contains(&row.machine_id.as_str()) {
-            return Some(ChoiceProblem::SharedId {
-                later: index,
-                hostname: row.hostname.clone(),
-            });
-        }
-        seen.push(&row.machine_id);
+    let ticked: Vec<(usize, &HubAgentDto)> = choices
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, ticked))| *ticked)
+        .map(|(index, (row, _))| (index, row))
+        .collect();
+    if ticked.is_empty() {
+        return Some(ChoiceProblem::Empty);
     }
-    seen.is_empty().then_some(ChoiceProblem::Empty)
+    if let Some((first, _)) = ticked.iter().find(|(index, _)| gone.contains(index)) {
+        return Some(ChoiceProblem::Gone { first: *first });
+    }
+    let mut seen: Vec<&HubAgentDto> = Vec::new();
+    for (index, row) in ticked {
+        let (later, hostname) = (index, row.hostname.clone());
+        if seen.iter().any(|other| other.machine_id == row.machine_id) {
+            return Some(ChoiceProblem::SharedId { later, hostname });
+        }
+        if seen.iter().any(|other| other.name_key == row.name_key) {
+            return Some(ChoiceProblem::SharedName { later, hostname });
+        }
+        seen.push(row);
+    }
+    None
 }
 
 /// The box a refusal of the hub concerns, by its place in the review.
@@ -233,18 +279,26 @@ pub(crate) enum RefusedChoice {
 impl RefusedChoice {
     /// The box focus goes to, by its place in the review.
     pub(crate) fn focused(&self) -> usize {
-        todo!()
+        match self {
+            Self::Gone { at } | Self::NameTaken { at, .. } => *at,
+        }
     }
 
     /// Whether the box stays marked for the rest of the review: its
     /// machine no longer waits, which no later press changes.
     pub(crate) fn sticks(&self) -> bool {
-        todo!()
+        matches!(self, Self::Gone { .. })
     }
 
     /// What the box says of it.
     pub(crate) fn words(&self) -> Words {
-        todo!()
+        match self {
+            Self::Gone { .. } => gone_mark(),
+            Self::NameTaken { holder, .. } => Words {
+                id: msg::UI_MACHINES_CHOOSE_NAME_TAKEN,
+                args: vec![("holder", MsgArg::Text(holder.clone()))],
+            },
+        }
     }
 }
 
@@ -259,6 +313,23 @@ pub(crate) fn refused_choice<'a>(
     args: &[(String, MsgArg)],
     choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
 ) -> Option<RefusedChoice> {
-    let _ = (code, args, choices.into_iter());
-    todo!()
+    let text = |name: &str| {
+        args.iter().find_map(|(arg, value)| match value {
+            MsgArg::Text(text) if arg == name => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    let holder = match code {
+        ErrorCode::ApprovalNotWaiting => None,
+        ErrorCode::ApprovalNameTaken => Some(text("holder")?.to_owned()),
+        _ => return None,
+    };
+    let machine_id = text("machine_id")?;
+    let at = choices
+        .into_iter()
+        .position(|(row, ticked)| ticked && row.machine_id == machine_id)?;
+    Some(match holder {
+        Some(holder) => RefusedChoice::NameTaken { at, holder },
+        None => RefusedChoice::Gone { at },
+    })
 }
