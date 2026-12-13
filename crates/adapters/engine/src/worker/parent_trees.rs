@@ -74,7 +74,83 @@ pub(crate) fn parent_trees_unlisted<R: ParentIndex>(
     repository: &R,
     log: &mut impl FnMut(Level, String),
 ) -> Option<WorkerEvent> {
-    todo!("{trees:?}{start:?}{}{}", repository.scan(start).unread().is_some(), { log(Level::Info, String::new()); "" })
+    if trees.is_empty() {
+        return None;
+    }
+    let scan = repository.scan(start);
+    let unjudged = |why: String| {
+        (
+            Level::Info,
+            format!(
+                "the backup's parent trees that the index it read doesn't list are left unjudged: {why}"
+            ),
+        )
+    };
+    match repository.index_files() {
+        Ok(now) if now.is_superset(start) => {}
+        Ok(_) => {
+            let (level, message) = unjudged(
+                "the index changed while the backup ran, as a prune that rewrote it leaves it"
+                    .to_owned(),
+            );
+            log(level, message);
+            return None;
+        }
+        Err(error) => {
+            let (level, message) = unjudged(format!("the index files couldn't be listed: {error}"));
+            log(level, message);
+            return None;
+        }
+    }
+    if let Some((count, first)) = scan.unread() {
+        log(
+            Level::Warn,
+            format!(
+                "the backup couldn't read {count} index file(s) again to tell a parent tree a \
+                 prune marked from one no index file lists, so the trees only they list count \
+                 as listed nowhere; the first: {first}"
+            ),
+        );
+    }
+    let holders = |tree: &ParentTree| -> Vec<Id> {
+        match tree.full {
+            Some(id) => scan.holders(id).copied().collect(),
+            None => scan.tree_holders(&tree.short).copied().collect(),
+        }
+    };
+    let held: Vec<(&ParentTree, Vec<Id>)> =
+        trees.iter().map(|tree| (tree, holders(tree))).collect();
+    // A marked pack the storage lost brings nothing back (as a check's
+    // `NoPack`): the packs are listed only when a tree has a holder.
+    let stored = if held.iter().any(|(_, packs)| !packs.is_empty()) {
+        match repository.packs() {
+            Ok(packs) => packs,
+            Err(error) => {
+                let (level, message) = unjudged(format!("the packs couldn't be listed: {error}"));
+                log(level, message);
+                return None;
+            }
+        }
+    } else {
+        BTreeSet::new()
+    };
+    let mut unlisted = held
+        .iter()
+        .filter(|(_, packs)| !packs.iter().any(|pack| stored.contains(pack)))
+        .map(|(tree, _)| tree);
+    let first = unlisted.next()?;
+    let count = unlisted.fold(1_u64, |count, _| count.saturating_add(1));
+    Some(WorkerEvent::Warning {
+        item: None,
+        during: "backup".to_owned(),
+        code: api::WarningCode::RepositoryIndexIncomplete,
+        detail: api::IndexFinding {
+            gap: api::IndexGap::Incomplete,
+            count,
+            first: format!("Tree ID `{}` not found in index", first.short),
+        }
+        .detail(),
+    })
 }
 
 #[cfg(test)]

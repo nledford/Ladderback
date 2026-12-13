@@ -588,10 +588,11 @@ pub enum WarningKind {
     /// which the next prune sets (#2180): an error of the check, worded by
     /// Ladderback. `during` is `check` and `detail` the pack's short ID.
     CheckPackTimeUnset,
-    /// A check found data that snapshots use and that no index file lists
-    /// (#2165): an error of the check, one per check. `during` is `check`
-    /// and `detail` `<count>: <the first, in rustic's words>`, as the wire's
-    /// `repository-index-incomplete` writes it.
+    /// Data that snapshots use and that no index file lists (#2165): one
+    /// per check, an error of the check, `during` `check`; or one per
+    /// backup whose parent snapshot's trees are listed nowhere, `during`
+    /// `backup`. `detail` is `<count>: <the first, in rustic's words>`, as
+    /// the wire's `repository-index-incomplete` writes it.
     RepositoryIndexIncomplete,
     /// A check found data that snapshots use and that the index lists only in
     /// packs a prune marked (#2165): it waits for a later prune to bring it

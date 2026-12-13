@@ -110,16 +110,16 @@ warning-check-index-mismatch = { $what ->
 # $pack (text): the pack's ID, 8 hex digits. Keep it as it is.
 warning-check-pack-time-unset = The { -index } marks { -pack } { $pack } without the time it was marked. Nothing is lost: the next prune of the repository sets the time, and the wait before the { -pack } can be deleted starts then.
 
-# A check found data (folders' listings and files' contents) that snapshots use and that no index file lists, so the snapshots that use it may not restore whole. Said once per check, with their number. The message must not name a command of another program to repair the index: the repository is maintained by this program.
+# Data (folders' listings and files' contents) that snapshots use and that no index file lists, so the snapshots that use it may not restore whole. A check says it once, counting every piece it found; a backup says it once, counting the folders' listings of its last snapshot that it couldn't read. Either way the warning belongs to the operation that met it, so it must not say which kind of operation that was. The message must not name a command of another program to repair the index: the repository is maintained by this program.
 # $count (count): how many pieces of data no index lists.
-# $detail (text): the first of them, in the words of the program that checked the repository. It is shown as it came.
+# $detail (text): the first of them, in the words of the program that read the repository. It is shown as it came.
 warning-repository-index-incomplete = { $count ->
-    [one] The check found { $count } piece of data that a { -snapshot } uses and that no { -index } lists, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are.
-   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that no { -index } lists, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are.
+    [one] { $count } piece of data that a { -snapshot } uses is listed by no { -index }, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are.
+   *[other] { $count } pieces of data that { -snapshot(form: "other") } use are listed by no { -index }, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are.
   }
     .with-detail = { $count ->
-    [one] The check found { $count } piece of data that a { -snapshot } uses and that no { -index } lists, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are. What it found: { $detail }
-   *[other] The check found { $count } pieces of data that { -snapshot(form: "other") } use and that no { -index } lists, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are. The first it found: { $detail }
+    [one] { $count } piece of data that a { -snapshot } uses is listed by no { -index }, so the { -snapshot(form: "other") } that use it may not restore whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are. The piece: { $detail }
+   *[other] { $count } pieces of data that { -snapshot(form: "other") } use are listed by no { -index }, so the { -snapshot(form: "other") } that use them may not restore whole. Restoring them needs the { -index } repaired; until then, keep the repository's files as they are. The first: { $detail }
   }
 
 # A check found data that snapshots use and that the index lists only in packs a prune marked for deletion, because a backup ran while that prune did. Nothing is lost: a later prune brings the data back, after the wait a prune keeps before it deletes anything. Said once per check, with their number.

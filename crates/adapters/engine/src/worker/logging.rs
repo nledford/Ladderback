@@ -128,7 +128,34 @@ const TREE_NOT_IN_INDEX: (&str, &str) = (
 /// line that a backup couldn't load a parent tree because the index
 /// doesn't list it, and nothing else.
 fn parent_tree_not_in_index(target: &str, message: &str) -> Option<ParentTree> {
-    todo!("{target}{message}{PARENT_TREE_ERROR}{TREE_NOT_IN_INDEX:?}")
+    if target != ARCHIVER_PARENT {
+        return None;
+    }
+    let (id, rest) = message
+        .strip_prefix(PARENT_TREE_ERROR)?
+        .split_once(TREE_NOT_IN_INDEX.0)?;
+    let short = rest.strip_suffix(TREE_NOT_IN_INDEX.1)?;
+    let is_short = short.len() == 8
+        && short
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !is_short {
+        return None;
+    }
+    // A root tree is written whole, `TreeId(<hex>)`; a folder's as `short`.
+    let full = match id
+        .strip_prefix("TreeId(")
+        .and_then(|id| id.strip_suffix(')'))
+    {
+        Some(hex) if hex.starts_with(short) => Some(hex.parse::<Id>().ok()?),
+        Some(_) => return None,
+        None if id == short => None,
+        None => return None,
+    };
+    Some(ParentTree {
+        short: short.to_owned(),
+        full,
+    })
 }
 
 /// The target of rustic's local backend, which runs a repository's

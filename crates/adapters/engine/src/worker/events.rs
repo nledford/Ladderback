@@ -146,13 +146,31 @@ impl Events {
     /// Keeps a tree of a backup's parent snapshot that rustic couldn't load
     /// because the index doesn't list it (#2165), each tree once.
     pub(crate) fn record_parent_tree(&self, tree: ParentTree) {
-        todo!("{tree:?}{MAX_PARENT_TREES}")
-}
+        let mut trees = self
+            .0
+            .parent_trees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A backup has one parent, and a root tree it can't load ends its
+        // walk, so a short ID comes with its whole ID or never does.
+        if trees.len() < MAX_PARENT_TREES {
+            trees.entry(tree.short).or_insert(tree.full);
+        }
+    }
 
     /// The trees [`Events::record_parent_tree`] kept, by short ID.
     pub(crate) fn parent_trees(&self) -> Vec<ParentTree> {
-        todo!()
-}
+        self.0
+            .parent_trees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(short, full)| ParentTree {
+                short: short.clone(),
+                full: *full,
+            })
+            .collect()
+    }
 
     /// Whether [`WorkerEvent::Started`] was written. Progress that begins
     /// before it never reports: the daemon accepts progress only from a
