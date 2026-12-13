@@ -55,6 +55,9 @@ impl PairingState {
         Ok(Some(MachinePairingDto {
             heard: pin.as_ref().and_then(|pin| page.heard().of(&pin.hub_key)),
             fork: pin.as_ref().and_then(HubPin::forked_hubs).map(fork_shown),
+            refused: pin
+                .as_ref()
+                .and_then(|pin| page.heard().refusal(&pin.hub_key)),
             hub: pin.map(|pin| hub_shown(&pin.address, pin.tls, &pin.hub_key)),
         }))
     }

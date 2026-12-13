@@ -25,6 +25,7 @@ fn a_machine_that_hasnt_paired_is_said_nothing_of() {
         hub: None,
         heard: None,
         fork: None,
+        refused: None,
     };
     assert_eq!(pairing_said(&pairing), None);
 }
@@ -49,6 +50,7 @@ fn a_pairing_says_what_the_hub_said_of_the_machine() {
             hub: Some(hub()),
             heard: heard(approved, held_as),
             fork: None,
+            refused: None,
         };
         assert_eq!(pairing_said(&pairing), Some(said), "{approved} {held_as:?}");
     }
@@ -62,6 +64,7 @@ fn a_pinned_hub_that_said_nothing_yet_is_said_paired() {
         hub: Some(hub()),
         heard: None,
         fork: None,
+        refused: None,
     };
     assert_eq!(pairing_said(&pairing), Some(msg::UI_PAIR_WITH_HUB_UNHEARD));
 }
@@ -80,6 +83,7 @@ fn the_tab_reads_again_only_while_the_machine_may_still_wait() {
             hub: hub_pinned.then(hub),
             heard: heard.clone(),
             fork: None,
+            refused: None,
         };
         assert_eq!(still_waiting(&pairing), waiting, "{hub_pinned} {heard:?}");
     }
@@ -92,11 +96,13 @@ fn polling_follows_the_latest_successful_read() {
         hub: Some(hub()),
         heard: heard(false, None),
         fork: None,
+        refused: None,
     };
     let approved = MachinePairingDto {
         hub: Some(hub()),
         heard: heard(true, None),
         fork: None,
+        refused: None,
     };
     assert!(!read_again(None, None));
     assert!(read_again(None, Some(&waiting)));
@@ -153,6 +159,7 @@ fn forked(follows_neither: bool, seen_at: &str) -> MachinePairingDto {
             seen_at: seen_at.to_owned(),
             follows_neither,
         }),
+        refused: None,
     }
 }
 
@@ -169,6 +176,7 @@ fn text(value: &str) -> MsgArg {
 fn two_hubs_from_one_kit_are_named_each_by_its_recovery_number() {
     let none = MachinePairingDto {
         fork: None,
+        refused: None,
         ..forked(false, "2027-01-15T08:00:00Z")
     };
     assert_eq!(fork_said(&none, None), None);
@@ -247,4 +255,59 @@ fn another_fork_in_the_same_words_is_told_anew() {
         second.fork.as_ref()
     );
     assert_eq!(news(first.fork.as_ref(), first.fork.as_ref()), None);
+}
+
+/// The hub refusing this machine's build is said by
+/// `hub-version-mismatch`'s words, naming the older side and both builds,
+/// the hub's left out when it named none (#2031).
+#[test]
+fn a_hub_refusing_the_machines_build_says_which_side_to_upgrade() {
+    let refused = |older, named: Option<&str>| MachinePairingDto {
+        hub: Some(hub()),
+        heard: None,
+        fork: None,
+        refused: Some(api::MachineRefusedDto {
+            older,
+            hub: named.map(str::to_owned),
+            machine: "0.6.0".to_owned(),
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        }),
+    };
+    assert_eq!(
+        refused_said(&refused(api::OlderBuildDto::Machine, Some("0.7.0"))),
+        Some((
+            msg::ERROR_HUB_VERSION_MISMATCH,
+            vec![
+                ("older", text("machine")),
+                ("hub", text("0.7.0")),
+                ("machine", text("0.6.0")),
+            ]
+        ))
+    );
+    assert_eq!(
+        refused_said(&refused(api::OlderBuildDto::UnnamedHub, None)),
+        Some((
+            msg::ERROR_HUB_VERSION_MISMATCH,
+            vec![("older", text("unnamed-hub")), ("machine", text("0.6.0"))]
+        ))
+    );
+    assert_eq!(refused_said(&forked(false, "2027-01-15T08:00:00Z")), None);
+}
+
+/// An approved machine whose hub refuses its build is read again, so the
+/// refusal goes from the tab once a connection passes (#2031).
+#[test]
+fn an_approved_machine_whose_hub_refuses_its_build_is_read_again() {
+    let refused = MachinePairingDto {
+        hub: Some(hub()),
+        heard: heard(true, None),
+        fork: None,
+        refused: Some(api::MachineRefusedDto {
+            older: api::OlderBuildDto::Hub,
+            hub: Some("0.5.0".to_owned()),
+            machine: "0.6.0".to_owned(),
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        }),
+    };
+    assert!(still_waiting(&refused));
 }

@@ -22,7 +22,7 @@ use api::{
     MachinePairingDto, MsgArg, PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto,
     PairingTokenTextDto,
 };
-use l10n::{Localizer, msg};
+use l10n::{Localizer, MessageId, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -37,7 +37,7 @@ use crate::components::{
 };
 use crate::live::say;
 use crate::pairing::from_page::{
-    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, read_again,
+    WAITING_READ_EVERY, certificate_said, fork_said, news, pairing_said, read_again, refused_said,
     step_up_failed_said,
 };
 use crate::repositories::Sentence;
@@ -74,6 +74,9 @@ fn unanswered(localizer: &Localizer) -> Sentence {
     Sentence::new(&text(localizer, msg::UI_PAIR_WITH_HUB_UNANSWERED), None)
 }
 
+/// The hub refusing this machine's build, as the tab says it.
+type Refused = Option<(MessageId, Vec<(&'static str, MsgArg)>)>;
+
 /// How the machine's pairing stands after a pairing that came to `done`.
 fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
     MachinePairingDto {
@@ -85,6 +88,8 @@ fn standing_after(done: MachinePairedDto) -> MachinePairingDto {
         }),
         // A token ends a fork the machine kept (decision 212).
         fork: None,
+        // A pairing that passed reads the hub's frames.
+        refused: None,
     }
 }
 
@@ -179,15 +184,21 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     // the hub approves the machine, and the warning of two hubs recovered
     // from one Recovery Kit, first, when it appears or the fork changes. The
     // warning leaves the fingerprints to the list below it, so the fork is
-    // known by itself, its keys included, never by its words. A reread that
-    // shows the same says nothing again.
+    // known by itself, its keys included, never by its words. The hub
+    // refusing this machine's build goes before all, known by the older
+    // side and both builds, never by when it began. A reread that shows the
+    // same says nothing again.
     let said_localizer = Arc::clone(&localizer);
     let said_viewer = l10n::viewer_zone();
     Effect::new(
-        move |before: Option<(Option<MachineForkDto>, Option<String>)>| {
-            let (fork_before, words_before) = before.unwrap_or_default();
+        move |before: Option<(Refused, Option<MachineForkDto>, Option<String>)>| {
+            let (refused_before, fork_before, words_before) = before.unwrap_or_default();
             standing.with(|standing| {
                 let pairing = standing.as_ref();
+                let refused = pairing.and_then(refused_said);
+                if let Some((id, args)) = news(refused_before.as_ref(), refused.as_ref()) {
+                    say(Politeness::Polite, &text_with(&said_localizer, *id, args));
+                }
                 let fork = pairing.and_then(|pairing| pairing.fork.clone());
                 let words = pairing.and_then(|pairing| standing_words(&said_localizer, pairing));
                 if news(fork_before.as_ref(), fork.as_ref()).is_some()
@@ -199,7 +210,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 if let Some(said) = news(words_before.as_deref(), words.as_deref()) {
                     say(Politeness::Polite, said);
                 }
-                (fork, words)
+                (refused, fork, words)
             })
         },
     );
@@ -375,7 +386,19 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                             let localizer = Arc::clone(&standing_localizer);
                             let words = standing_words(&localizer, &pairing)?;
                             let forked = fork_said(&pairing, viewer.as_ref());
-                            let MachinePairingDto { hub, heard, fork } = pairing;
+                            let refused = refused_said(&pairing)
+                                .map(|(id, args)| {
+                                    let said = text_with(&localizer, id, &args);
+                                    let localizer = Arc::clone(&localizer);
+                                    // Above all else: the hub refuses this machine's
+                                    // build, and the words say which side to upgrade.
+                                    view! {
+                                        <Alert localizer=localizer tone=AlertTone::Warning>
+                                            {said}
+                                        </Alert>
+                                    }
+                                });
+                            let MachinePairingDto { hub, heard, fork, .. } = pairing;
                             let forked = forked
                                 .zip(fork)
                                 .map(|((id, args), fork)| {
@@ -425,6 +448,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                 });
                             Some(
                                 view! {
+                                    {refused}
                                     {forked}
                                     <p>{words}</p>
                                     <dl>

@@ -5,11 +5,15 @@
 
 use std::sync::Arc;
 
-use api::MsgArg;
-use app::fakes::{Garbled, LoopbackHubConnector};
-use app::pairing::{PairFailure, PairWithHub, Refusal, Unconnected, Unpaired};
+use api::{MachinePairingDto, MachineRefusedDto, MsgArg, OlderBuildDto};
+use app::fakes::{FakeClock, Garbled, InMemoryOutbox, LoopbackHubConnector};
+use app::pairing::{
+    HeardFromHub, PairFailure, PairWithHub, PairingState, Refusal, Unconnected, Unpaired,
+};
+use app::sync::SyncWithHub;
 use cucumber::{given, then, when};
-use domain::fleet::MachineVersion;
+use domain::fleet::{MachineVersion, OutboxEpoch};
+use domain::{Timestamp, Uuid};
 
 use super::{Agent, Hub, Machine};
 
@@ -159,4 +163,100 @@ fn pair_said(failure: &PairFailure) -> Refusal {
 fn pairing_says_upgrade_machine(agent: &mut Agent, hub: String, machine: String) {
     let failure = agent.pairing.failure.as_ref().expect("a failed pairing");
     assert_upgrade(&pair_said(failure), "machine", Some(&hub), &machine);
+}
+
+/// The first agent's reports, refused for its build, and what they told
+/// its page.
+pub struct RefusedReports {
+    sync: SyncWithHub,
+    connector: Arc<LoopbackHubConnector>,
+    heard: Arc<HeardFromHub>,
+}
+
+#[when(
+    expr = "the agent's reports, running Ladderback {string}, connect to a hub that can't read its proof"
+)]
+async fn reports_refused(agent: &mut Agent, version: String) {
+    let world = &mut agent.pairing;
+    let machine = Machine {
+        version,
+        ..world.first().clone()
+    };
+    let connector = world.connector_to(world.hub());
+    // The agent's second frame is its proof.
+    connector.misread_from(2);
+    let heard = Arc::new(HeardFromHub::default());
+    let sync = SyncWithHub::new(
+        machine.connecting(connector.clone()),
+        Arc::new(InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe1),
+        ))),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
+        machine.agent_id,
+        machine.hostname.clone(),
+        machine.zone.clone(),
+    )
+    .with_heard(heard.clone());
+    assert!(sync.sync_once().await.is_err(), "the hub took the reports");
+    world.refused_build = Some(RefusedReports {
+        sync,
+        connector,
+        heard,
+    });
+    world.first = Some(machine);
+}
+
+#[when("the hub reads the agent's frames again and the agent's reports connect")]
+async fn reports_connect(agent: &mut Agent) {
+    let reports = agent.pairing.refused_build.as_ref().expect("the reports");
+    reports.connector.misread_from(0);
+    reports
+        .sync
+        .sync_once()
+        .await
+        .expect("the hub takes the reports");
+}
+
+/// What the first agent's page says of its pairing.
+async fn page_read(agent: &mut Agent) -> MachinePairingDto {
+    let world = &mut agent.pairing;
+    let heard = world
+        .refused_build
+        .as_ref()
+        .expect("the reports")
+        .heard
+        .clone();
+    // The page of the refused machine itself: its pin and its key files.
+    let refused = world.first().clone();
+    let identity = Arc::clone(&refused.identity);
+    world.page.machine = Some(refused);
+    let page = Arc::new(world.page().hearing(heard));
+    PairingState::new(identity)
+        .with_page(page)
+        .machine()
+        .await
+        .unwrap()
+        .expect("a page")
+}
+
+#[then(
+    expr = "the machine's page says to upgrade this machine to the hub's {string}, naming its own {string}"
+)]
+async fn page_says_upgrade_machine(agent: &mut Agent, hub: String, machine: String) {
+    assert_eq!(
+        page_read(agent).await.refused,
+        Some(MachineRefusedDto {
+            older: OlderBuildDto::Machine,
+            hub: Some(hub),
+            machine,
+            since: "2027-01-15T08:00:00Z".to_owned(),
+        })
+    );
+}
+
+#[then("the machine's page says nothing of a refused build")]
+async fn page_says_no_refusal(agent: &mut Agent) {
+    assert_eq!(page_read(agent).await.refused, None);
 }

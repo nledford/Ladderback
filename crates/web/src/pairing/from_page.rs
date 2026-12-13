@@ -15,9 +15,11 @@ pub(crate) const WAITING_READ_EVERY: Duration = Duration::from_secs(5);
 
 /// Whether the machine is paired and not yet known to be approved, so the
 /// tab reads again: waiting, or with nothing heard from its hub since the
-/// daemon started.
+/// daemon started. It reads again while the hub refuses the machine's
+/// build too, so the refusal goes once a connection passes.
 pub(crate) fn still_waiting(pairing: &MachinePairingDto) -> bool {
-    pairing.hub.is_some() && pairing.heard.as_ref().is_none_or(|heard| !heard.approved)
+    pairing.hub.is_some()
+        && (pairing.refused.is_some() || pairing.heard.as_ref().is_none_or(|heard| !heard.approved))
 }
 
 /// Whether to read again after a read: a successful read replaces the
@@ -77,6 +79,23 @@ pub(crate) fn fork_said(
         ));
     }
     Some((id, args))
+}
+
+/// What the tab says of the pinned hub refusing this machine's build:
+/// `hub-version-mismatch`'s words, which name the older side and both
+/// builds, the hub's when it named one (#2031). None while it isn't
+/// refused.
+pub(crate) fn refused_said(
+    pairing: &MachinePairingDto,
+) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    let refused = pairing.refused.as_ref()?;
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let mut args = vec![("older", text(refused.older.as_str()))];
+    if let Some(hub) = &refused.hub {
+        args.push(("hub", text(hub)));
+    }
+    args.push(("machine", text(&refused.machine)));
+    Some((msg::ERROR_HUB_VERSION_MISMATCH, args))
 }
 
 /// Whether the tab tells the screen reader of one part of what it shows,

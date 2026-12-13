@@ -264,10 +264,31 @@ Given(
   },
 );
 
+Given(
+  "the daemon says its hub, running Ladderback {string}, refuses its machine's {string}",
+  function (this: BrowserWorld, hub: string, machine: string) {
+    this.contextRoutes.push(async (context) => {
+      await context.route("**/api/v1/pairing/machine", async (route) => {
+        if (route.request().method() !== "GET") {
+          await route.fallback();
+          return;
+        }
+        await route.fulfill({
+          json: {
+            hub: { address: "https://hub.example:9443", fingerprint: FORKED_HUB, certificate: "pinned" },
+            heard: { approved: true, fingerprint: "9Z8Y-7X6W-5V4T-3S2R-1Q0P" },
+            refused: { older: "machine", hub, machine, since: "2027-01-15T08:00:00Z" },
+          },
+        });
+      });
+    });
+  },
+);
+
 /** The section's Warning alert, as its words read with the isolation marks
  *  around each argument taken out. An alert is no live region and has no
  *  role, so its class finds it, as `alert.ts`'s steps do. */
-async function forkWarning(world: BrowserWorld): Promise<string> {
+async function sectionWarning(world: BrowserWorld): Promise<string> {
   const section = world.page.getByRole("region", { name: namePattern("Pair with a hub") });
   const alert = section.locator(".alert").filter({ has: world.page.getByRole("img", { name: "Warning" }) });
   await expect(alert).toHaveCount(1);
@@ -295,7 +316,7 @@ async function spokenFingerprint(world: BrowserWorld, name: string): Promise<str
 Then(
   "the page's warning names the key fingerprints of both hubs, {string}, {string} and {string}",
   async function (this: BrowserWorld, first: string, second: string, way: string) {
-    const said = await forkWarning(this);
+    const said = await sectionWarning(this);
     for (const words of [first, second, way, "listed below"]) {
       assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
     }
@@ -308,7 +329,7 @@ Then(
 Then(
   "the page's warning says this machine follows neither hub, naming {string} and {string}",
   async function (this: BrowserWorld, first: string, second: string) {
-    const said = await forkWarning(this);
+    const said = await sectionWarning(this);
     for (const words of ["this machine follows neither hub", first, second, "listed below"]) {
       assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
     }
@@ -316,3 +337,10 @@ Then(
     assert.equal(await spokenFingerprint(this, "Key fingerprint of one hub"), FORKED_HUB.replaceAll("-", ""));
   },
 );
+
+Then("the page's warning says {string} and {string}", async function (this: BrowserWorld, first: string, second: string) {
+  const said = await sectionWarning(this);
+  for (const words of [first, second]) {
+    assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
+  }
+});

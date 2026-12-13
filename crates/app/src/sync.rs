@@ -379,6 +379,20 @@ impl SyncWithHub {
                 Err(_) => {}
             }
         }
+        if let Some(heard) = &self.heard {
+            match &connected {
+                // Shown on the machine's page only, never acted on (#2031).
+                Err(ConnectFailure::VersionMismatch(mismatch)) => {
+                    heard.refused(mismatch, self.clock.now());
+                }
+                // The hub's answer to the proof read with this build, a
+                // signed refusal or a `Welcome` that doesn't hold: the
+                // builds read each other's frames again. A fork is found in
+                // the `Challenge`, which every build reads, so says nothing.
+                Err(ConnectFailure::Refused(_) | ConnectFailure::Welcome(_)) => heard.read_again(),
+                _ => {}
+            }
+        }
         let (connected, channel) = connected.map_err(SyncFailure::Connect)?;
         if let Some(heard) = &self.heard {
             heard.connected(&connected);

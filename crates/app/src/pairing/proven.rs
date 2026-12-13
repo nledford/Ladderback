@@ -13,7 +13,7 @@
 //! 99), and the hub's build, which no proof signs, is only shown to the
 //! person, never acted on.
 
-use domain::fleet::MachineVersion;
+use domain::fleet::{MachineVersion, PublicKey};
 
 use super::session::VERSION_MISMATCH;
 use crate::ports::LinkError;
@@ -47,17 +47,20 @@ impl HubBuild {
 }
 
 /// Builds that don't read each other's frames: the hub's, as it told it,
-/// and this machine's own.
+/// and this machine's own, on a connection whose `Challenge` proved the
+/// hub key `hub_key`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildMismatch {
+    pub hub_key: PublicKey,
     pub hub: HubBuild,
     pub machine: MachineVersion,
 }
 
-/// The builds of a connection whose hub's `Challenge` proved the hub: the
-/// one the `Challenge` named, and the machine's own, none when it doesn't
-/// read as a version, when nothing is told as a mismatch.
+/// The builds of a connection whose hub's `Challenge` proved the hub key
+/// `hub_key`: the one the `Challenge` named, and the machine's own, none
+/// when it doesn't read as a version, when nothing is told as a mismatch.
 pub(super) struct ProvenBuilds {
+    pub(super) hub_key: PublicKey,
     pub(super) hub: HubBuild,
     pub(super) machine: Option<MachineVersion>,
 }
@@ -85,6 +88,7 @@ impl ProvenBuilds {
                     _ => HubBuild::Unknown,
                 };
                 Some(BuildMismatch {
+                    hub_key: self.hub_key,
                     hub,
                     machine: self.machine.clone()?,
                 })
@@ -103,6 +107,7 @@ impl ProvenBuilds {
             return None;
         }
         Some(BuildMismatch {
+            hub_key: self.hub_key,
             hub: self.hub.clone(),
             machine,
         })

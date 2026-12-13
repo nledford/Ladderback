@@ -86,6 +86,7 @@ impl PairWithHub {
         zone: Option<MachineZone>,
     ) -> Result<PairedHub, PairFailure> {
         let route = HubRoute::of(token.address(), token.tls()).map_err(PairFailure::Route)?;
+        let hub_key = *token.hub_key();
         let (connect, handshake) = self
             .pairing
             .connect(token, agent_id, hostname, zone)
@@ -95,6 +96,7 @@ impl PairWithHub {
             .await?;
         let frame = link.receive().await?;
         let builds = ProvenBuilds {
+            hub_key,
             hub: hub_version(&frame),
             machine: self.version.clone(),
         };

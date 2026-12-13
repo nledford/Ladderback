@@ -424,6 +424,9 @@ pub struct PairingWorld {
     /// How the hub closed the last connection whose frame it couldn't read
     /// (`fleet/refused_connections.feature`).
     refused_close: Option<String>,
+    /// The first agent's reports while its hub refuses its build, and what
+    /// its page says (`fleet/refused_for_its_build.feature`).
+    refused_build: Option<refused_for_its_build::RefusedReports>,
     /// The first agent's scheduler pulse (`fleet/scheduler_pulse.feature`).
     pulse: scheduler_pulse::PulseWorld,
     /// The hub the first agent paired with after its own

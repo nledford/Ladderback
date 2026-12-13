@@ -220,3 +220,50 @@ async fn each_connection_tells_the_page_what_the_hub_said_of_the_machine() {
         })
     );
 }
+
+/// The sync tells the page of a hub refusing the machine's build, and a
+/// signed refusal the machine read afterwards ends it: the two builds read
+/// each other's frames again (#2031).
+#[tokio::test]
+async fn a_signed_refusal_after_a_refused_build_ends_the_refusal() {
+    use crate::pairing::HeardFromHub;
+    use crate::sync::SyncWithHub;
+    use domain::fleet::OutboxEpoch;
+
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let hub_key = identity.pin().await.unwrap().unwrap().hub_key;
+    let heard = Arc::new(HeardFromHub::default());
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let sync = SyncWithHub::new(
+        connecting(identity.clone(), connector.clone()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe1),
+        ))),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_030).unwrap(),
+        )),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_heard(heard.clone());
+    // The agent's second frame is its proof.
+    connector.misread_from(2);
+    sync.sync_once().await.unwrap_err();
+    assert!(heard.refusal(&hub_key).is_some(), "the build was refused");
+    connector.misread_from(0);
+    let record = hub.registry.agent(agent_id(1)).await.unwrap().unwrap();
+    hub.registry
+        .remove(
+            agent_id(1),
+            record.key,
+            domain::fleet::Leaving::Removed,
+            hub.clock.now(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    sync.sync_once().await.unwrap_err();
+    assert_eq!(heard.refusal(&hub_key), None, "the refusal read");
+}

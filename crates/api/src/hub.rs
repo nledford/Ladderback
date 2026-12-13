@@ -173,7 +173,8 @@ pub struct MachinePairedDto {
 /// How this machine's pairing stands, as its page shows it: the hub it
 /// pins, none when it hasn't paired; what that hub last said of it, since
 /// the daemon started, none before the hub has said anything; and the two
-/// hubs recovered from one Recovery Kit it saw, while it keeps them.
+/// hubs recovered from one Recovery Kit it saw, while it keeps them; and
+/// the hub refusing this machine's build, until a connection passes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachinePairingDto {
@@ -183,6 +184,56 @@ pub struct MachinePairingDto {
     pub heard: Option<MachineHeardDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork: Option<MachineForkDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<MachineRefusedDto>,
+}
+
+/// The pinned hub's connections refused because the two builds don't
+/// read each other's messages, as this machine's page says it (#2031):
+/// which side runs the older build, the hub's build when it named one that
+/// reads, this machine's, and since when (RFC 3339) the refusals have run,
+/// as the machine's sync last saw it since the daemon started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct MachineRefusedDto {
+    pub older: OlderBuildDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
+    pub machine: String,
+    pub since: String,
+}
+
+/// Which side of two builds that don't read each other's messages runs
+/// the older one, as far as the hub's build tells, so which a person
+/// upgrades: `hub-version-mismatch`'s `older` (#2031).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OlderBuildDto {
+    /// This machine runs an older release than the hub.
+    Machine,
+    /// The hub runs an older release than this machine.
+    Hub,
+    /// The same release in another build, or a version that doesn't read
+    /// as SemVer: neither is older by release.
+    AnotherBuild,
+    /// The hub named no build: it runs a release from before builds were
+    /// named, older than this machine's.
+    UnnamedHub,
+    /// The hub named a build that doesn't read.
+    Unknown,
+}
+
+impl OlderBuildDto {
+    /// The side as `hub-version-mismatch`'s `older` names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Machine => "machine",
+            Self::Hub => "hub",
+            Self::AnotherBuild => "another-build",
+            Self::UnnamedHub => "unnamed-hub",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 /// Two hubs recovered from one Recovery Kit, as this machine's page names

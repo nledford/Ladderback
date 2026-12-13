@@ -8,10 +8,16 @@ fn named(text: &str) -> HubBuild {
     HubBuild::Named(version(text))
 }
 
+/// The hub key the `Challenge` proved.
+fn hub_key() -> domain::fleet::PublicKey {
+    domain::fleet::PublicKey::from_bytes([7; 32]).unwrap()
+}
+
 /// The builds of a connection whose hub's `Challenge` named `hub` and
 /// whose machine runs `machine`.
 fn builds(hub: HubBuild, machine: Option<&str>) -> ProvenBuilds {
     ProvenBuilds {
+        hub_key: hub_key(),
         hub,
         machine: machine.map(version),
     }
@@ -25,6 +31,7 @@ fn closed(reason: &str) -> LinkError {
 
 fn mismatch(hub: HubBuild, machine: &str) -> Option<BuildMismatch> {
     Some(BuildMismatch {
+        hub_key: hub_key(),
         hub,
         machine: version(machine),
     })
