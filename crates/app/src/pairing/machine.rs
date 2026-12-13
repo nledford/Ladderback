@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use api::{ErrorCode, MsgArg};
+use api::{ErrorCode, MsgArg, OlderBuildDto};
 use domain::fleet::{
     Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, PublicKey, RouteRefused,
     WelcomeRefused,
@@ -155,18 +155,7 @@ fn forked_refusal(hub: &PublicKey, number: u32, other: &PublicKey, other_number:
 /// machine's (#2031). `hub-status`, `pair` and the page all say it through
 /// this.
 fn mismatch_refusal(mismatch: &BuildMismatch) -> Refusal {
-    let older = match &mismatch.hub {
-        HubBuild::Named(hub) => match mismatch.machine.against(hub) {
-            Some(Ordering::Less) => "machine",
-            Some(Ordering::Greater) => "hub",
-            Some(Ordering::Equal) | None => "another-build",
-        },
-        // A hub that named no build runs a release from before builds were
-        // named, older than this machine's.
-        HubBuild::Unnamed => "unnamed-hub",
-        HubBuild::Unknown => "unknown",
-    };
-    let mut args = vec![("older", text(older))];
+    let mut args = vec![("older", text(older_build(mismatch).as_str()))];
     if let HubBuild::Named(hub) = &mismatch.hub {
         args.push(("hub", text(hub.as_str())));
     }
@@ -175,6 +164,22 @@ fn mismatch_refusal(mismatch: &BuildMismatch) -> Refusal {
         code: ErrorCode::HubVersionMismatch,
         args,
         detail: None,
+    }
+}
+
+/// Which side of `mismatch` runs the older build, as far as the hub's
+/// build tells: what `hub-version-mismatch` and the page say to upgrade.
+pub(super) fn older_build(mismatch: &BuildMismatch) -> OlderBuildDto {
+    match &mismatch.hub {
+        HubBuild::Named(hub) => match mismatch.machine.against(hub) {
+            Some(Ordering::Less) => OlderBuildDto::Machine,
+            Some(Ordering::Greater) => OlderBuildDto::Hub,
+            Some(Ordering::Equal) | None => OlderBuildDto::AnotherBuild,
+        },
+        // A hub that named no build runs a release from before builds were
+        // named, older than this machine's.
+        HubBuild::Unnamed => OlderBuildDto::UnnamedHub,
+        HubBuild::Unknown => OlderBuildDto::Unknown,
     }
 }
 

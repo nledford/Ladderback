@@ -62,6 +62,8 @@ struct Daemon {
     identity: Arc<InMemoryIdentity>,
     pairing: Arc<PairingState>,
     access: Option<Arc<Access>>,
+    /// What the machine's sync tells the page of its hub.
+    heard: Arc<app::pairing::HeardFromHub>,
 }
 
 /// The machine named "laptop", with a machine ID.
@@ -118,11 +120,13 @@ impl Daemon {
             clock(),
             Arc::new(app::fakes::InMemoryDriveFlush::default()),
         );
+        let heard = Arc::new(app::pairing::HeardFromHub::default());
         let page = PairFromPage::new(
             PairWithHub::new(agent, Arc::clone(&connector) as _),
             machine,
             Arc::new(|| {}),
-        );
+        )
+        .hearing(Arc::clone(&heard));
         let page = match &access {
             Some(access) => page.with_access(Arc::clone(access)),
             None => page,
@@ -136,6 +140,7 @@ impl Daemon {
             ),
             identity,
             access,
+            heard,
         }
     }
 
@@ -779,4 +784,58 @@ async fn the_machines_pairing_is_read_only_where_and_by_whom_the_page_pairs() {
         daemon.send(standing(LOOPBACK, &session)).await.status(),
         StatusCode::OK
     );
+}
+
+/// The page reads the pinned hub refusing this machine's build: the older
+/// side as `hub-version-mismatch` names it, the hub's build only when it
+/// named one, this machine's, and since when (#2031).
+#[tokio::test]
+async fn the_page_reads_the_pinned_hub_refusing_the_machines_build() {
+    use app::pairing::{BuildMismatch, HubBuild};
+    use domain::fleet::MachineVersion;
+
+    let daemon = Daemon::machine(false);
+    let key = domain::fleet::PublicKey::from_bytes([7; 32]).unwrap();
+    daemon
+        .identity
+        .write_pin(&domain::fleet::HubPin::new(
+            key,
+            TokenTls::Ca,
+            domain::fleet::PublicKey::from_bytes([9; 32]).unwrap(),
+            HubAddress::parse(HUB_ADDRESS).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let version = |text| MachineVersion::parse(text).unwrap();
+    for (hub, refused) in [
+        (
+            HubBuild::Unnamed,
+            serde_json::json!({
+                "older": "unnamed-hub",
+                "machine": "0.6.0",
+                "since": "2027-01-15T08:00:00Z",
+            }),
+        ),
+        (
+            HubBuild::Named(version("0.6.0+other")),
+            serde_json::json!({
+                "older": "another-build",
+                "hub": "0.6.0+other",
+                "machine": "0.6.0",
+                "since": "2027-01-15T08:00:00Z",
+            }),
+        ),
+    ] {
+        daemon.heard.refused(
+            &BuildMismatch {
+                hub_key: key,
+                hub,
+                machine: version("0.6.0"),
+            },
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        );
+        let read = daemon.send(standing(LOOPBACK, &[])).await;
+        assert_eq!(read.status(), StatusCode::OK);
+        assert_eq!(json(read).await["refused"], refused);
+    }
 }

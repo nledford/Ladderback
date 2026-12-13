@@ -1299,3 +1299,20 @@ fn the_recovery_kit_and_its_step_up_never_show_their_secrets_in_debug() {
     );
     assert!(!kit.contains(canary), "{kit}");
 }
+
+#[test]
+fn each_older_side_names_itself_as_it_travels() {
+    for older in [
+        OlderBuildDto::Machine,
+        OlderBuildDto::Hub,
+        OlderBuildDto::AnotherBuild,
+        OlderBuildDto::UnnamedHub,
+        OlderBuildDto::Unknown,
+    ] {
+        assert_eq!(
+            serde_json::to_value(older).unwrap(),
+            serde_json::Value::from(older.as_str()),
+            "{older:?} names itself as `hub-version-mismatch`'s `older` and its JSON do"
+        );
+    }
+}

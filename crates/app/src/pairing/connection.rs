@@ -551,13 +551,6 @@ impl ConnectToHub {
             presented,
             hub_version,
         } = opened;
-        // The `Challenge` proved the hub: on a bound connection what follows
-        // is the hub's; on an unbound one it rests on TLS or loopback, and
-        // the builds are only shown (`proven`).
-        let builds = ProvenBuilds {
-            hub: hub_version,
-            machine: MachineVersion::parse(&self.version).ok(),
-        };
         let agent_key = self.signing.public_key(seed)?;
         // The counter is held until the hub has answered the proof, and the
         // pin written after it: one attempt at a time, in every process on
@@ -566,6 +559,14 @@ impl ConnectToHub {
         let (pin, changed) = self
             .moved_on(checked, followed, given, presented, &challenge.recoveries)
             .await?;
+        // The `Challenge` proved the hub `pin` names: on a bound connection
+        // what follows is the hub's; on an unbound one it rests on TLS or
+        // loopback, and the builds are only shown (`proven`).
+        let builds = ProvenBuilds {
+            hub_key: pin.hub_key,
+            hub: hub_version,
+            machine: MachineVersion::parse(&self.version).ok(),
+        };
         let counter = attempt.counter().get();
         let proved = SignedMessage::AgentProof {
             hub_key: pin.hub_key,

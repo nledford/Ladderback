@@ -242,10 +242,16 @@ async fn a_forged_refusal_still_reading_when_the_machine_is_removed_is_not_kept(
     assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
 }
 
+/// The key of `hub`.
+async fn hub_key(hub: &Hub) -> PublicKey {
+    *hub.pairing.keys().await.unwrap().key()
+}
+
 /// The builds the hub of these tests and its machine run: `0.5.0-hub` is
 /// the newer, by its pre-release.
-fn hub_newer() -> crate::pairing::BuildMismatch {
+fn hub_newer(hub_key: PublicKey) -> crate::pairing::BuildMismatch {
     crate::pairing::BuildMismatch {
+        hub_key,
         hub: crate::pairing::HubBuild::Named(
             domain::fleet::MachineVersion::parse("0.5.0-hub").unwrap(),
         ),
@@ -277,7 +283,9 @@ async fn a_proven_hubs_close_of_a_proof_it_cant_read_is_a_mismatch() {
     connector.misread_from(2);
     assert_eq!(
         connect_through(&hub, connector).await,
-        Err(ConnectFailure::VersionMismatch(hub_newer()))
+        Err(ConnectFailure::VersionMismatch(hub_newer(
+            hub_key(&hub).await
+        )))
     );
 }
 
@@ -319,7 +327,9 @@ async fn an_answer_that_doesnt_read_from_a_proven_hub_is_a_mismatch() {
         connector.garble_answers_from(2, how);
         assert_eq!(
             connect_through(&hub, connector).await,
-            Err(ConnectFailure::VersionMismatch(hub_newer())),
+            Err(ConnectFailure::VersionMismatch(hub_newer(
+                hub_key(&hub).await
+            ))),
             "{how:?}"
         );
     }
@@ -415,6 +425,7 @@ async fn an_answer_that_doesnt_read_from_another_build_of_this_release_is_a_mism
     assert_eq!(
         mismatch,
         crate::pairing::BuildMismatch {
+            hub_key: hub_key(&hub).await,
             hub: crate::pairing::HubBuild::Named(
                 domain::fleet::MachineVersion::parse("0.5.0-hub").unwrap()
             ),
@@ -461,6 +472,7 @@ async fn a_signed_welcome_whose_payload_doesnt_read_is_a_mismatch() {
         (
             "0.7.0",
             ConnectFailure::VersionMismatch(crate::pairing::BuildMismatch {
+                hub_key: pin.hub_key,
                 hub: HubBuild::Named(version("0.7.0")),
                 machine: version("0.6.0"),
             }),
@@ -468,6 +480,7 @@ async fn a_signed_welcome_whose_payload_doesnt_read_is_a_mismatch() {
         ("0.6.0", ConnectFailure::Unsigned),
     ] {
         let builds = ProvenBuilds {
+            hub_key: pin.hub_key,
             hub: HubBuild::Named(version(hub_build)),
             machine: Some(version("0.6.0")),
         };
@@ -531,8 +544,10 @@ async fn a_pairing_answer_that_doesnt_read_from_a_proven_hub_is_a_mismatch() {
     use crate::pairing::{BuildMismatch, HubBuild, PairFailure};
 
     let version = |text: &str| domain::fleet::MachineVersion::parse(text).unwrap();
+    let key = hub_key(&hub(1)).await;
     let mismatch = |machine: &str| {
         PairFailure::VersionMismatch(BuildMismatch {
+            hub_key: key,
             hub: HubBuild::Named(version("0.5.0-hub")),
             machine: version(machine),
         })

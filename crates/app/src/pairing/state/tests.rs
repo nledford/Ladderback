@@ -287,16 +287,17 @@ async fn the_page_names_the_two_hubs_of_a_forked_recovery() {
     assert_eq!(read.fork, fork(6, 4, 5, 9, true));
 }
 
-/// The page says the hub refuses this machine's build while the machine
-/// pins a hub; once unpaired, it says nothing of it (#2031).
+/// The page says the hub refuses this machine's build while it pins that
+/// hub: not before it pins one, and not under another hub's pin (#2031).
 #[tokio::test]
-async fn the_page_says_the_hub_refuses_the_machines_build_while_it_pins_one() {
+async fn the_page_says_the_pinned_hub_refuses_the_machines_build() {
     let identity = Arc::new(InMemoryIdentity::default());
     let heard = Arc::new(crate::pairing::HeardFromHub::default());
     let state =
         PairingState::new(identity.clone()).with_page(page_on(identity.clone(), heard.clone()));
     heard.refused(
         &crate::pairing::BuildMismatch {
+            hub_key: key(7),
             hub: crate::pairing::HubBuild::Named(
                 domain::fleet::MachineVersion::parse("0.7.0").expect("a version"),
             ),
@@ -320,4 +321,15 @@ async fn the_page_says_the_hub_refuses_the_machines_build_while_it_pins_one() {
             since: "2027-01-15T08:00:00Z".to_owned(),
         })
     );
+    identity
+        .write_pin(&HubPin::new(
+            key(8),
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://other.example:9898").expect("an address"),
+        ))
+        .await
+        .expect("the pin is kept");
+    let read = state.machine().await.expect("an answer").expect("a page");
+    assert_eq!(read.refused, None, "another hub is pinned");
 }

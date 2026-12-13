@@ -127,6 +127,7 @@ fn version(text: &str) -> domain::fleet::MachineVersion {
 
 fn mismatch(hub: super::super::proven::HubBuild) -> BuildMismatch {
     BuildMismatch {
+        hub_key: key(1),
         hub,
         machine: version("0.6.0"),
     }
@@ -145,11 +146,17 @@ fn a_refusal_names_the_older_side_and_dates_the_streak_from_its_first() {
     use api::{MachineRefusedDto, OlderBuildDto};
 
     let from_hub = HeardFromHub::default();
-    assert_eq!(from_hub.refusal(), None, "nothing refused yet");
-    from_hub.refused(&mismatch(HubBuild::Named(version("0.7.0"))), moment(1_800_000_000));
-    from_hub.refused(&mismatch(HubBuild::Named(version("0.5.0"))), moment(1_800_000_600));
+    assert_eq!(from_hub.refusal(&key(1)), None, "nothing refused yet");
+    from_hub.refused(
+        &mismatch(HubBuild::Named(version("0.7.0"))),
+        moment(1_800_000_000),
+    );
+    from_hub.refused(
+        &mismatch(HubBuild::Named(version("0.5.0"))),
+        moment(1_800_000_600),
+    );
     assert_eq!(
-        from_hub.refusal(),
+        from_hub.refusal(&key(1)),
         Some(MachineRefusedDto {
             older: OlderBuildDto::Hub,
             hub: Some("0.5.0".to_owned()),
@@ -159,7 +166,9 @@ fn a_refusal_names_the_older_side_and_dates_the_streak_from_its_first() {
     );
     from_hub.refused(&mismatch(HubBuild::Unnamed), moment(1_800_000_900));
     assert_eq!(
-        from_hub.refusal().map(|refused| (refused.older, refused.hub)),
+        from_hub
+            .refusal(&key(1))
+            .map(|refused| (refused.older, refused.hub)),
         Some((OlderBuildDto::UnnamedHub, None))
     );
 }
@@ -173,8 +182,38 @@ fn a_connection_or_a_pairing_ends_the_refusal() {
     let from_hub = HeardFromHub::default();
     from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_000));
     from_hub.connected(&connected(1, 2, Approval::Approved));
-    assert_eq!(from_hub.refusal(), None, "a connection passed");
+    assert_eq!(from_hub.refusal(&key(1)), None, "a connection passed");
     from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_000));
     from_hub.paired(&paired(1, 2, true, None));
-    assert_eq!(from_hub.refusal(), None, "the machine paired again");
+    assert_eq!(from_hub.refusal(&key(1)), None, "the machine paired again");
+}
+
+/// A refusal is shown only for the hub that refused: not under another
+/// hub's pin, and a refusal recorded after the machine paired with another
+/// hub, from a connection opened before, never shows under the new one.
+/// Another hub's refusal starts a streak of its own.
+#[test]
+fn a_refusal_is_shown_only_for_the_hub_that_refused() {
+    use super::super::proven::HubBuild;
+
+    let from_hub = HeardFromHub::default();
+    from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_000));
+    assert_eq!(from_hub.refusal(&key(2)), None, "hub 2 refused nothing");
+    // The page pairs with hub 2; hub 1's connection, opened before, then
+    // fails.
+    from_hub.paired(&paired(2, 3, true, None));
+    from_hub.refused(&mismatch(HubBuild::Unknown), moment(1_800_000_600));
+    assert_eq!(from_hub.refusal(&key(2)), None, "hub 1's late refusal");
+    from_hub.refused(
+        &BuildMismatch {
+            hub_key: key(2),
+            ..mismatch(HubBuild::Unknown)
+        },
+        moment(1_800_000_900),
+    );
+    assert_eq!(
+        from_hub.refusal(&key(2)).map(|refused| refused.since),
+        Some("2027-01-15T08:15:00Z".to_owned()),
+        "hub 2's streak starts at its own first refusal"
+    );
 }

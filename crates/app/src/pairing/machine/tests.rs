@@ -764,6 +764,7 @@ fn other_recovery() -> domain::fleet::Recovery {
 /// The builds `hub` and `machine`.
 fn mismatch(hub: HubBuild, machine: &str) -> BuildMismatch {
     BuildMismatch {
+        hub_key: domain::fleet::PublicKey::from_bytes([7; 32]).unwrap(),
         hub,
         machine: domain::fleet::MachineVersion::parse(machine).unwrap(),
     }

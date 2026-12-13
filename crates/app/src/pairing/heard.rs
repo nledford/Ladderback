@@ -19,7 +19,8 @@ use domain::fleet::{Approval, Fingerprint, Hostname, PublicKey};
 
 use super::agent::PairedHub;
 use super::connection::Connected;
-use super::proven::BuildMismatch;
+use super::machine::older_build;
+use super::proven::{BuildMismatch, HubBuild};
 
 /// What the hub whose key is `hub_key` last said of this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,18 +53,47 @@ impl HeardFromHub {
     /// read each other's frames: kept until a connection passes, the streak
     /// dated from its first.
     pub fn refused(&self, mismatch: &BuildMismatch, at: Timestamp) {
-        let _ = (mismatch, at, &self.refused);
-        todo!()
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = refused
+            .as_ref()
+            .filter(|refusal| refusal.mismatch.hub_key == mismatch.hub_key)
+            .map_or(at, |refusal| refusal.since);
+        *refused = Some(HubRefusal {
+            mismatch: mismatch.clone(),
+            since,
+        });
     }
 
-    /// The hub's refusal of the machine's build, as its page shows it;
-    /// none while the hub takes the machine's connections.
-    pub fn refusal(&self) -> Option<api::MachineRefusedDto> {
-        todo!()
+    /// The refusal of the machine's build by the hub whose key is
+    /// `hub_key`, as its page shows it; none while that hub takes the
+    /// machine's connections, and none from a hub the machine no longer
+    /// pins, even one refused after the machine paired with another.
+    pub fn refusal(&self, hub_key: &PublicKey) -> Option<api::MachineRefusedDto> {
+        self.refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|refusal| refusal.mismatch.hub_key == *hub_key)
+            .map(|refusal| api::MachineRefusedDto {
+                older: older_build(&refusal.mismatch),
+                hub: match &refusal.mismatch.hub {
+                    HubBuild::Named(hub) => Some(hub.as_str().to_owned()),
+                    HubBuild::Unnamed | HubBuild::Unknown => None,
+                },
+                machine: refusal.mismatch.machine.as_str().to_owned(),
+                since: refusal.since.to_string(),
+            })
+    }
+
+    /// The builds read each other's frames again: a connection passed, or
+    /// the hub answered with a refusal or a `Welcome` this build read.
+    pub(crate) fn read_again(&self) {
+        *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// A pairing that `paired` this machine: all the hub said of it.
     pub fn paired(&self, paired: &PairedHub) {
+        self.read_again();
         *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Heard {
             hub_key: paired.pin.hub_key,
             agent_key: paired.agent_key,
@@ -86,6 +116,7 @@ impl HeardFromHub {
     /// The hostname it holds the machine under is said only at a pairing,
     /// so it is kept while the hub and the machine's key are the same.
     pub fn connected(&self, connected: &Connected) {
+        self.read_again();
         let mut held = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
         let held_as = held
             .take()
