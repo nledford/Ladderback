@@ -248,6 +248,15 @@ fn fails_unwritable(agent: &mut Agent) {
     );
 }
 
+#[then(expr = "the restore fails with the code {string}")]
+fn fails_with_code(agent: &mut Agent, code: String) {
+    let status = agent.restore_status();
+    let OperationStatus::Failed { reason } = status else {
+        panic!("the restore didn't fail: {status:?}");
+    };
+    assert_eq!(reason.code(), code, "{reason:?}");
+}
+
 #[then(expr = "the new folder holds {string} with {string} and {string} with {string}")]
 fn the_new_folder_holds(
     agent: &mut Agent,

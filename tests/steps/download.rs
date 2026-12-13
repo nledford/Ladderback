@@ -17,6 +17,7 @@ use app::ports::ConfigStore;
 use app::secrets::ResolveRepository;
 use cucumber::{given, then, when};
 use domain::RepositoryAlias;
+use domain::execution::FailureReason;
 use domain::access::step_up::{StepUpConfirmation, short_id};
 use domain::planning::{AgentConfig, AgentSettings, Hooks};
 use domain::restore::download::ArchiveFormat;
@@ -36,6 +37,8 @@ pub struct DownloadE2e {
     largest_piece: usize,
     /// The archive format the download asked for.
     format: Option<ArchiveFormat>,
+    /// Why the download stopped before its end, if it did.
+    failure: Option<FailureReason>,
 }
 
 /// The large file's size: far more than any piece, so it can only arrive
@@ -112,16 +115,26 @@ impl Agent {
         let mut pieces = download.pieces;
         let mut bytes = Vec::new();
         let mut largest = 0;
+        let mut failure = None;
         while let Some(piece) = pieces.next().await {
-            let piece = piece.expect("every piece is handed over");
-            largest = largest.max(piece.len());
-            bytes.extend(piece);
+            match piece {
+                Ok(piece) => {
+                    largest = largest.max(piece.len());
+                    bytes.extend(piece);
+                }
+                Err(reason) => {
+                    failure = Some(reason);
+                    break;
+                }
+            }
         }
         drop(pieces);
         recorded.await.expect("the download's end is written");
         self.download.bytes = bytes;
         self.download.largest_piece = largest;
         self.download.format = Some(format);
+        // This download's own end: none left over from one before.
+        self.download.failure = failure;
     }
 }
 
@@ -213,6 +226,7 @@ async fn downloads_as(agent: &mut Agent, entry: String, as_format: String) {
 
 #[then(expr = "the download is the original {string} byte for byte")]
 async fn is_the_original(agent: &mut Agent, original: String) {
+    assert_eq!(agent.download.failure, None, "the download stopped");
     let original = agent.original(&original);
     let expected = blocking(move || fs::read(original).expect("the original file")).await;
     assert!(
@@ -221,6 +235,16 @@ async fn is_the_original(agent: &mut Agent, original: String) {
         agent.download.bytes.len(),
         expected.len()
     );
+}
+
+#[then(expr = "the download fails with the code {string}")]
+fn download_fails_with_code(agent: &mut Agent, code: String) {
+    let reason = agent
+        .download
+        .failure
+        .as_ref()
+        .expect("the download failed");
+    assert_eq!(reason.code(), code, "{reason:?}");
 }
 
 #[then("no piece the agent handed over was larger than 64 KiB")]
@@ -236,6 +260,7 @@ fn no_piece_larger(agent: &mut Agent) {
     regex = r#"^the archive unpacks to "([^"]+)" holding the original "([^"]+)" byte for byte$"#
 )]
 async fn archive_unpacks(agent: &mut Agent, top: String, original: String) {
+    assert_eq!(agent.download.failure, None, "the download stopped");
     let original = agent.original(&original);
     let scratch = agent.scratch().to_path_buf();
     let bytes = std::mem::take(&mut agent.download.bytes);

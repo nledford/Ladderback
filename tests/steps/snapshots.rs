@@ -20,8 +20,8 @@ use domain::{OperationId, SnapshotId, Uuid};
 use rustic_backend::BackendOptions;
 use rustic_core::repofile::SnapshotFile;
 use rustic_core::{
-    BackupOptions, ConfigOptions, Credentials, KeyOptions, PathList, Repository, RepositoryOptions,
-    SnapshotOptions,
+    BackupOptions, ConfigOptions, Credentials, KeyOptions, PathList, PruneOptions, Repository,
+    RepositoryOptions, SnapshotOptions,
 };
 
 use app::browse::{BrowseError, BrowseSnapshot};
@@ -458,26 +458,7 @@ pub(super) async fn snapshot_of_source(agent: &mut Agent, at_own_path: bool) {
     let at = cold.clone();
     let snapshot = blocking(move || {
         source_tree(&source);
-        let source = fs::canonicalize(&source).expect("the source's real path");
-        let repo = repository(&at)
-            .open(&credentials())
-            .expect("the scratch repository opens")
-            .to_indexed_ids()
-            .expect("the scratch repository indexes");
-        let paths = PathList::from_iter([&source])
-            .sanitize()
-            .expect("the paths");
-        let options = SnapshotOptions::default().host("demo-host".to_owned());
-        let mut backup = BackupOptions::default();
-        if !at_own_path {
-            backup = backup.as_path(PathBuf::from("/source"));
-        }
-        repo.backup(
-            &backup,
-            &paths,
-            options.to_snapshot().expect("the snapshot options"),
-        )
-        .expect("a plain rustic backup")
+        back_up_source(&at, &source, at_own_path)
     })
     .await;
     agent.snapshots.snapshot =
@@ -486,6 +467,116 @@ pub(super) async fn snapshot_of_source(agent: &mut Agent, at_own_path: bool) {
         .then(|| fs::canonicalize(agent.scratch()).expect("the scratch folder's real path"));
     agent.snapshots.cold = Some(cold.clone());
     agent.snapshot_settings().repository = text(&cold);
+}
+
+/// A plain rustic backup of `source` into the scratch repository at
+/// `cold`: as `/source`, or `at_own_path` at its real path.
+fn back_up_source(cold: &Path, source: &Path, at_own_path: bool) -> SnapshotFile {
+    let source = fs::canonicalize(source).expect("the source's real path");
+    let repo = repository(cold)
+        .open(&credentials())
+        .expect("the scratch repository opens")
+        .to_indexed_ids()
+        .expect("the scratch repository indexes");
+    let paths = PathList::from_iter([&source])
+        .sanitize()
+        .expect("the paths");
+    let options = SnapshotOptions::default().host("demo-host".to_owned());
+    let mut backup = BackupOptions::default();
+    if !at_own_path {
+        backup = backup.as_path(PathBuf::from("/source"));
+    }
+    repo.backup(
+        &backup,
+        &paths,
+        options.to_snapshot().expect("the snapshot options"),
+    )
+    .expect("a plain rustic backup")
+}
+
+/// The index files of the scratch repository at `cold`.
+fn index_files(cold: &Path) -> Vec<PathBuf> {
+    fs::read_dir(cold.join("index"))
+        .expect("the index folder")
+        .map(|file| file.expect("an index file").path())
+        .collect()
+}
+
+/// The scenario's snapshot is made again with a new file beside `file`, so
+/// its folders' trees are new, and the index files there were before are
+/// gone: the new snapshot's trees are listed, but `file`'s data isn't.
+#[given(expr = "the snapshot's file {string} holds data the repository's index no longer lists")]
+async fn snapshot_file_data_unlisted(agent: &mut Agent, file: String) {
+    let cold = agent.snapshots.cold.clone().expect("the location");
+    let source = agent.scratch().join("source");
+    let beside = agent
+        .original(&file)
+        .parent()
+        .expect("a file in a folder")
+        .join("added.txt");
+    let at_own_path = agent.snapshot_backed_up_from().is_some();
+    let snapshot = blocking(move || {
+        let before = index_files(&cold);
+        fs::write(beside, b"added").expect("a new file to back up");
+        let snapshot = back_up_source(&cold, &source, at_own_path);
+        for file in before {
+            fs::remove_file(file).expect("the old index file goes");
+        }
+        snapshot
+    })
+    .await;
+    agent.snapshots.snapshot =
+        Some(SnapshotId::parse(&snapshot.id.to_hex()).expect("a snapshot ID"));
+}
+
+/// Every index file is gone, so none lists the snapshot's root tree.
+#[given("the snapshot's root tree is one the repository's index no longer lists")]
+async fn snapshot_root_unlisted(agent: &mut Agent) {
+    let cold = agent.snapshots.cold.clone().expect("the location");
+    blocking(move || {
+        for file in index_files(&cold) {
+            fs::remove_file(file).expect("the index file goes");
+        }
+    })
+    .await;
+}
+
+/// The I3 race: the snapshot is set aside while a prune runs, which marks
+/// for deletion the packs only it uses, then saved again, as a backup that
+/// read the index before the prune and saved its snapshot after leaves it.
+#[given("the snapshot's packs are ones a prune marked for deletion while the snapshot was saved")]
+async fn snapshot_packs_marked(agent: &mut Agent) {
+    let cold = agent.snapshots.cold.clone().expect("the location");
+    let id = agent.snapshot_made();
+    let saved = blocking(move || {
+        let repo = repository(&cold)
+            .open(&credentials())
+            .expect("the scratch repository opens");
+        let snapshot = repo
+            .get_snapshots(&[id.as_str()])
+            .expect("the snapshot reads")
+            .into_iter()
+            .next()
+            .expect("the snapshot is there");
+        repo.delete_snapshots(&[snapshot.id])
+            .expect("rustic sets the snapshot aside");
+        let options = PruneOptions::default()
+            .instant_delete(false)
+            .early_delete_index(false);
+        let plan = repo.prune_plan(&options).expect("the prune plans");
+        repo.prune(&options, plan).expect("the prune marks the packs");
+        repo.save_snapshots(vec![snapshot])
+            .expect("the snapshot is saved again");
+        // Saved again, the snapshot's file, and so its ID, is new.
+        let [saved] = repo
+            .get_all_snapshots()
+            .expect("the snapshots read")
+            .try_into()
+            .expect("one snapshot");
+        saved.id
+    })
+    .await;
+    agent.snapshots.snapshot = Some(SnapshotId::parse(&saved.to_hex()).expect("a snapshot ID"));
 }
 
 #[given("a repository with a snapshot of a source folder")]

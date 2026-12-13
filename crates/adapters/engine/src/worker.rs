@@ -19,6 +19,7 @@ mod events;
 mod fake;
 mod find;
 mod findings;
+mod index_missing;
 mod index_scan;
 mod jobs;
 mod listing;

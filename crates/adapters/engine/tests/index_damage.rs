@@ -3,8 +3,10 @@
 //! rustic reports both as missing from the index, in the same words; the
 //! worker scans the index files to tell them apart, and counts each piece
 //! of data once. A backup that reads unchanged files again because the
-//! index lost their data says so too (#2227). The repositories are made by
-//! the worker and `rustic_core` in scratch folders.
+//! index lost their data says so too (#2227), and a restore or download
+//! that meets data no index file lists fails with its own code, apart from
+//! one that meets data a marked pack holds (#2229). The repositories are
+//! made by the worker and `rustic_core` in scratch folders.
 
 mod support;
 
@@ -13,11 +15,17 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use app::ports::{CheckSummary, EngineEvent, EngineResult, IndexFindings};
-use domain::SignedDuration;
-use domain::execution::{Warning, WarningKind};
+use app::ports::{
+    CheckSummary, DumpJob, EngineEvent, EngineResult, IndexFindings, Job, RestoreJob,
+    RestoreTarget,
+};
+use domain::browse::FolderPath;
+use domain::execution::{FailureReason, Warning, WarningKind};
 use domain::planning::DataRead;
-use rustic_core::repofile::IndexFile;
+use domain::restore::download::ArchiveFormat;
+use domain::{SignedDuration, SnapshotId};
+use rustic_core::RepairIndexOptions;
+use rustic_core::repofile::{BlobType, IndexFile};
 use support::*;
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
@@ -523,4 +531,285 @@ async fn a_whole_repositorys_check_walks_every_tree_and_finds_nothing_missing() 
             trees_walked: true,
         }
     );
+}
+
+/// The newest snapshot of `location`, by Ladderback's ID.
+fn newest(location: &Location) -> SnapshotId {
+    let snapshot = location
+        .snapshots()
+        .into_iter()
+        .max_by_key(|snapshot| snapshot.time.clone())
+        .unwrap();
+    SnapshotId::parse(&snapshot.id.to_hex()).unwrap()
+}
+
+/// The snapshot's path of `relative`, a path in the scratch source, which
+/// rustic records by its real path.
+fn entry(scratch: &Scratch, relative: &str) -> FolderPath {
+    let path = fs::canonicalize(scratch.source()).unwrap().join(relative);
+    FolderPath::parse(path.strip_prefix("/").unwrap().to_str().unwrap()).unwrap()
+}
+
+/// How the worker's job of `job` ended: the failure it reported.
+async fn failure(job: Job) -> FailureReason {
+    let events = run_to_end(&engine(), job).await;
+    match events.last() {
+        Some(EngineEvent::Failed(reason)) => reason.clone(),
+        other => panic!("the job did not fail: {other:?}\nall events: {events:?}"),
+    }
+}
+
+/// A restore of `relative` of the newest snapshot into a new folder.
+fn restore_job(scratch: &Scratch, location: &Location, relative: &str) -> Job {
+    Job::Restore(RestoreJob {
+        repository: location.access(PASSWORD),
+        snapshot: newest(location),
+        entry: entry(scratch, relative),
+        target: RestoreTarget::NewFolder(
+            scratch.dir.path().join("restored").to_string_lossy().into_owned(),
+        ),
+        deadline_budget: HOUR,
+    })
+}
+
+/// A download of `relative` of the newest snapshot.
+fn dump_job(scratch: &Scratch, location: &Location, relative: &str) -> Job {
+    Job::Dump(DumpJob {
+        repository: location.access(PASSWORD),
+        snapshot: newest(location),
+        entry: entry(scratch, relative),
+        format: ArchiveFormat::Tar,
+        deadline_budget: HOUR,
+    })
+}
+
+/// A restore of a file whose data no index file lists fails
+/// `repository-index-incomplete`, through rustic's error for a restored
+/// file's data (I11).
+#[tokio::test]
+async fn a_restore_of_a_file_whose_data_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let reason = failure(restore_job(&scratch, &location, "c.bin")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// A dry run of that restore fails the same: it meets the data while
+/// working out what it would write.
+#[tokio::test]
+async fn a_restore_preview_of_a_file_whose_data_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+    let Job::Restore(job) = restore_job(&scratch, &location, "c.bin") else {
+        unreachable!()
+    };
+
+    let reason = failure(Job::RestorePlan(job)).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// A restore of a folder whose tree no index file lists fails the same,
+/// through rustic's error for a tree.
+#[tokio::test]
+async fn a_restore_of_a_folder_whose_tree_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let reason = failure(restore_job(&scratch, &location, "x")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// A download of a file whose data no index file lists fails the same,
+/// through rustic's error for a downloaded file's data.
+#[tokio::test]
+async fn a_download_of_a_file_whose_data_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let reason = failure(dump_job(&scratch, &location, "c.bin")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// A download of a folder whose tree no index file lists fails the same.
+#[tokio::test]
+async fn a_download_of_a_folder_whose_tree_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let reason = failure(dump_job(&scratch, &location, "x")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// A restore of a snapshot whose data a prune marked, after a backup
+/// overlapped it (I3), fails `repository-data-awaiting-recovery`: nothing
+/// is lost, and a later prune brings it back. It is never called damage.
+#[tokio::test]
+async fn a_restore_of_data_a_prune_marked_fails_awaiting_recovery() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+
+    let reason = failure(restore_job(&scratch, &location, "reused.bin")).await;
+
+    assert_eq!(
+        reason.code(),
+        "repository-data-awaiting-recovery",
+        "{reason:?}"
+    );
+}
+
+/// A download of that snapshot's data fails the same.
+#[tokio::test]
+async fn a_download_of_data_a_prune_marked_fails_awaiting_recovery() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+
+    let reason = failure(dump_job(&scratch, &location, "reused.bin")).await;
+
+    assert_eq!(
+        reason.code(),
+        "repository-data-awaiting-recovery",
+        "{reason:?}"
+    );
+}
+
+/// The marked packs gone from storage bring nothing back: a restore of the
+/// data only they held fails `repository-index-incomplete`.
+#[tokio::test]
+async fn a_restore_of_data_only_marked_packs_gone_from_storage_held_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+    for pack in &marked_packs(&location) {
+        fs::remove_file(
+            scratch
+                .repo_dir()
+                .join("data")
+                .join(pack.get(..2).unwrap())
+                .join(pack),
+        )
+        .unwrap();
+    }
+
+    let reason = failure(restore_job(&scratch, &location, "reused.bin")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+}
+
+/// Removes the pack `pack`, by its full ID, from `scratch`'s storage.
+fn remove_pack(scratch: &Scratch, pack: &str) {
+    fs::remove_file(
+        scratch
+            .repo_dir()
+            .join("data")
+            .join(pack.get(..2).unwrap())
+            .join(pack),
+    )
+    .unwrap();
+}
+
+/// The packs of file data the index files list unmarked, by their full IDs.
+fn live_data_packs(location: &Location) -> Vec<String> {
+    let mut live = Vec::new();
+    for file in location.open().stream_files::<IndexFile>().unwrap() {
+        live.extend(
+            file.unwrap()
+                .1
+                .packs
+                .iter()
+                .filter(|pack| pack.blobs.iter().any(|blob| blob.tpe == BlobType::Data))
+                .map(|pack| pack.id.to_hex().to_string()),
+        );
+    }
+    assert!(!live.is_empty(), "the index lists packs of file data");
+    live
+}
+
+/// Whether any index file marks a pack.
+fn any_marked(location: &Location) -> bool {
+    location
+        .open()
+        .stream_files::<IndexFile>()
+        .unwrap()
+        .any(|file| {
+            let file = file.unwrap().1;
+            !file.packs_to_delete.is_empty() || !file.packs_to_recover.is_empty()
+        })
+}
+
+/// A read stops at the first data the index doesn't list, so a verdict of
+/// awaiting recovery speaks only of the data it met: a snapshot that also
+/// uses data no index file lists fails again, `repository-index-incomplete`,
+/// once the marked packs are back (review M1). rustic's repair of the index,
+/// reading every pack again, stands in for the prune that brings them back,
+/// which would refuse over the lost data (#2167): it lists every pack the
+/// storage holds, unmarked.
+#[tokio::test]
+async fn a_restore_that_met_data_awaiting_recovery_fails_as_incomplete_once_it_is_back() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+    // The first backup's file data, `kept.bin`'s, is lost: gone from the
+    // storage, and from the index once the index is repaired.
+    for pack in live_data_packs(&location) {
+        remove_pack(&scratch, &pack);
+    }
+    location
+        .open()
+        .repair_index(&RepairIndexOptions::default(), false)
+        .unwrap();
+    assert!(any_marked(&location), "the repair kept the marks");
+
+    let first = failure(restore_job(&scratch, &location, "kept.bin")).await;
+
+    assert_eq!(
+        first.code(),
+        "repository-data-awaiting-recovery",
+        "{first:?}"
+    );
+    location
+        .open()
+        .repair_index(&RepairIndexOptions::default().read_all(true), false)
+        .unwrap();
+    assert!(!any_marked(&location), "the marked packs are back");
+
+    let second = failure(restore_job(&scratch, &location, "kept.bin")).await;
+
+    assert_eq!(second.code(), "repository-index-incomplete", "{second:?}");
+}
+
+/// A download of a file of several chunks looks each chunk up first, and
+/// rustic names the first one the index doesn't list in words of their own
+/// (`Data Blob …  not found in index`): it fails
+/// `repository-index-incomplete` too (review L3).
+#[tokio::test]
+async fn a_download_of_a_file_of_several_chunks_no_index_file_lists_fails_index_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("big.bin"), &Rng(10).bytes(6 << 20));
+    back_up(&location, &scratch).await;
+    let first = index_files(&scratch.repo_dir());
+    write_file(scratch.source().join("b.bin"), &Rng(11).bytes(4096));
+    back_up(&location, &scratch).await;
+    for file in first {
+        fs::remove_file(scratch.repo_dir().join("index").join(file)).unwrap();
+    }
+
+    let reason = failure(dump_job(&scratch, &location, "big.bin")).await;
+
+    assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
+    assert!(format!("{reason:?}").contains("Data Blob"), "{reason:?}");
 }
