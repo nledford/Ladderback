@@ -24,6 +24,8 @@ api.workspace = true
 app.workspace = true
 domain.workspace = true
 spawn-gate.workspace = true
+# A retention read's `rclone` starts behind a guard (§16, decision 221).
+lifeline.workspace = true
 async-trait.workspace = true
 # A download's pieces travel in the protocol's JSON lines as base64.
 base64.workspace = true
@@ -60,6 +62,10 @@ testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # The history declarations' format, read by the tests and the example.
 toml.workspace = true
+
+# `process`: the group a test's server is in.
+[target.'cfg(unix)'.dev-dependencies]
+nix = { workspace = true, features = ["fs", "process"] }
 
 [lints]
 workspace = true

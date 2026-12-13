@@ -183,7 +183,10 @@ async fn adopt(agent: &mut Agent, plan: String) {
         Arc::new(platform::SystemClock),
         agent.store().await,
         resolve,
-        Arc::new(engine::RusticRetention),
+        Arc::new(engine::RusticRetention::new(lifeline::Guard::new(
+            super::LADDERBACK,
+            ["guard"],
+        ))),
         Arc::new(config),
         Arc::default(),
         agent.agent_id,

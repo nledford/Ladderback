@@ -18,6 +18,10 @@ mod support;
 
 use support::{PASSWORD, Scratch, engine, run_to_end, write_file};
 
+// A retention read starts its `rclone` behind a lifeline guard: this
+// test binary, run again as one.
+testkit::guard_entry!();
+
 /// The repository's snapshots as the use case sees them: the listing's,
 /// newest first.
 async fn listed(engine: &WorkerEngine, access: &RepositoryAccess) -> Vec<Snapshot> {
@@ -85,7 +89,7 @@ impl RetentionHarness for ScratchRepositories {
             .unwrap_or_else(PoisonError::into_inner)
             .push(scratch);
         Repository {
-            retention: Arc::new(RusticRetention),
+            retention: Arc::new(RusticRetention::new(lifeline_guard())),
             access,
             snapshots,
         }
@@ -128,7 +132,7 @@ async fn evaluation_does_not_recreate_a_missing_opendal_root() {
     for scheme in ["fs", "file"] {
         let mut location = support::Location::opendal_fs(&root, None);
         location.repository = format!("opendal:{scheme}");
-        RusticRetention
+        RusticRetention::new(lifeline_guard())
             .removes(&location.access(PASSWORD), &RetentionPolicy::default(), &[])
             .await
             .expect_err("a missing repository cannot be evaluated");
@@ -146,7 +150,7 @@ async fn evaluation_does_not_create_a_missing_atomic_directory() {
     std::fs::create_dir_all(&root).unwrap();
     let atomic = scratch.dir.path().join("unplugged").join("temporary");
     let location = support::Location::opendal_fs(&root, Some(&atomic));
-    RusticRetention
+    RusticRetention::new(lifeline_guard())
         .removes(&location.access(PASSWORD), &RetentionPolicy::default(), &[])
         .await
         .expect_err("evaluation needs the atomic directory");
@@ -178,7 +182,7 @@ async fn an_error_never_carries_the_repository_credentials() {
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }];
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -229,7 +233,7 @@ async fn an_error_never_carries_what_a_reference_resolved_to() {
         options_cold: Default::default(),
         secrets: vec![domain::secrets::SecretValue::new(canary)],
     };
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -268,7 +272,7 @@ async fn an_rclone_repository_s_server_inherits_no_pipe_another_start_has_open()
         found.display()
     );
     let access = rclone_repository(stand_in);
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -325,7 +329,7 @@ async fn an_rclone_that_never_serves_holds_up_no_other_start() {
     );
     let access = rclone_repository(stand_in);
     let evaluation = tokio::spawn(async move {
-        RusticRetention
+        RusticRetention::new(lifeline_guard())
             .removes(
                 &access,
                 &RetentionPolicy {
@@ -412,7 +416,7 @@ async fn an_rclone_repository_is_read_where_its_server_serves_and_the_server_sto
     access
         .options
         .insert("retry".to_owned(), "false".to_owned());
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -465,7 +469,7 @@ async fn an_error_never_carries_the_rclone_server_s_credentials() {
     access
         .options
         .insert("rest-url".to_owned(), "http://bad host:1".to_owned());
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -501,7 +505,7 @@ async fn an_rclone_command_that_cannot_start_is_not_quoted_in_the_failure() {
         "{} serve restic --token={canary}",
         missing.display()
     ));
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -527,7 +531,7 @@ async fn an_rclone_command_that_cannot_start_is_not_quoted_in_the_failure() {
 async fn an_rclone_command_that_cannot_be_split_is_not_quoted_in_the_failure() {
     let canary = "CANARY-typed-token";
     let access = rclone_repository(format!("rclone serve restic --token={canary} 'unclosed"));
-    let error = RusticRetention
+    let error = RusticRetention::new(lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {

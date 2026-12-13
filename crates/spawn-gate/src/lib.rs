@@ -14,7 +14,9 @@
 //! the next start begins.
 //!
 //! Whatever starts a child goes through [`hold`], and so does whatever makes
-//! a descriptor that is not close-on-exec from the start.
+//! a descriptor that is not close-on-exec from the start. A start that must
+//! prove it is made under the gate (a guard's, whose lifeline no other
+//! start may inherit) takes a [`Held`], which only [`hold_with`] gives.
 //!
 //! A start can also hold a copy of every descriptor of the process, close-on-
 //! exec or not: where the standard library starts a child with `fork` and
@@ -40,6 +42,7 @@
     clippy::unreachable
 )]
 
+use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError, TryLockError};
 
 /// The gate: one per process, as the descriptor table is.
@@ -52,6 +55,21 @@ static GATE: Mutex<()> = Mutex::new(());
 pub fn hold<T>(start: impl FnOnce() -> T) -> T {
     let _held = GATE.lock().unwrap_or_else(PoisonError::into_inner);
     start()
+}
+
+/// Proof that the caller holds the gate: only [`hold_with`] makes one, and
+/// lends it to its call alone, on its own thread.
+///
+/// ```compile_fail
+/// let held = spawn_gate::Held { _held: std::marker::PhantomData };
+/// ```
+pub struct Held<'a> {
+    _held: PhantomData<(&'a (), *const ())>,
+}
+
+/// [`hold`], lending `start` the proof that it holds the gate.
+pub fn hold_with<T>(start: impl FnOnce(&Held<'_>) -> T) -> T {
+    hold(|| start(&Held { _held: PhantomData }))
 }
 
 /// [`hold`] if the gate is free now: `None`, without waiting and without
@@ -94,7 +112,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{hold, try_hold};
+    use super::{hold, hold_with, try_hold};
 
     /// `try_hold` with `start`, tried until the gate is free: the other
     /// tests of this binary hold it a while, and `cargo test` runs them at
@@ -108,6 +126,18 @@ mod tests {
             assert!(Instant::now() < deadline, "the gate never came free");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// `hold_with` runs its call while it holds the gate: no other call
+    /// takes the gate meanwhile.
+    #[test]
+    fn hold_with_holds_the_gate_while_its_call_runs() {
+        let (tried, returned) = hold_with(|_held| {
+            let other = thread::spawn(|| try_hold(|| ()));
+            (other.join().unwrap(), 7)
+        });
+        assert_eq!(tried, None, "another call took the gate hold_with held");
+        assert_eq!(returned, 7, "hold_with returns what its call returns");
     }
 
     /// `try_hold` runs its call when no other holds the gate.

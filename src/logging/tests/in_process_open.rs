@@ -171,7 +171,7 @@ async fn open_logged(filter: Option<&str>, credential: &str) -> (String, String)
         options_cold: Default::default(),
         secrets: Vec::new(),
     };
-    let removed = RusticRetention
+    let removed = RusticRetention::new(crate::tests::lifeline_guard())
         .removes(
             &access,
             &RetentionPolicy {
@@ -265,7 +265,7 @@ async fn at_debug_an_rclone_command_s_text_is_never_logged() {
         options_cold: Default::default(),
         secrets: Vec::new(),
     };
-    let removed = RusticRetention
+    let removed = RusticRetention::new(crate::tests::lifeline_guard())
         .removes(&access, &RetentionPolicy::default(), &[])
         .await;
     let log = pipe.text();

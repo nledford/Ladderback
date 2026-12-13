@@ -241,6 +241,7 @@ test("what macOS builds differently turns on its Check", () => {
     "crates/adapters/platform/src/lib.rs",
     "crates/adapters/secrets/src/lib.rs",
     "crates/adapters/secrets/Cargo.toml",
+    "crates/lifeline/src/guard.rs",
     "src/service.rs",
     "src/main.rs",
     "Cargo.toml",

@@ -1764,6 +1764,7 @@ dependencies = [
  "engine",
  "futures",
  "jiff 1.1.1",
+ "lifeline",
  "log",
  "nix 0.32.0",
  "reqwest",
@@ -3387,6 +3388,7 @@ dependencies = [
  "http-adapter",
  "interop",
  "l10n",
+ "lifeline",
  "log",
  "mcp",
  "nix 0.32.0",
@@ -3661,6 +3663,17 @@ dependencies = [
  "cc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "lifeline"
+version = "0.8.0"
+dependencies = [
+ "nix 0.32.0",
+ "signal-hook",
+ "spawn-gate",
+ "tempfile",
+ "testkit",
 ]
 
 [[package]]

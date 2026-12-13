@@ -1,0 +1,33 @@
+[package]
+name = "lifeline"
+description = "A guard per child process: it stops the child's process group once whatever started the child is gone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spawn-gate.workspace = true
+
+# Process groups, signals and pipes: Ladderback targets macOS and Linux
+# (technical design §1); elsewhere nothing here is built.
+[target.'cfg(unix)'.dependencies]
+# `process` for the group and, on Linux, the guard's name; `poll` for the
+# ready line's deadline; `fs` for `/dev/null` in place of the guard's
+# stderr once it has said it is ready.
+nix = { workspace = true, features = ["fs", "poll", "process", "signal"] }
+# The guard outlives every signal its group is sent but SIGKILL.
+signal-hook.workspace = true
+
+[dev-dependencies]
+# A test binary run again as a guard.
+testkit.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+# `pthread` interrupts one thread's wait.
+nix = { workspace = true, features = ["poll", "process", "pthread", "signal"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

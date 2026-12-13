@@ -78,6 +78,10 @@ async fn serving_behind_silent_rclone(agent: &mut Agent, plan: String, timeout: 
 
 #[then("no stand-in for rclone is left running")]
 async fn no_stand_in_left(agent: &mut Agent) {
+    // A daemon that ignored the signal it was sent runs on, its rclone too.
+    if agent.killed_daemon.skipped {
+        return;
+    }
     let marker = marker(agent).display().to_string();
     let since = Instant::now();
     loop {
@@ -178,6 +182,18 @@ async fn wrapped_child_running(agent: &mut Agent) {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+#[then("the wrapped rclone's child is still running")]
+async fn wrapped_child_still_running(agent: &mut Agent) {
+    if agent.killed_daemon.skipped {
+        return;
+    }
+    let child = format!("{}-child", marker(agent).display());
+    assert!(
+        !blocking(move || running_with(&child)).await.is_empty(),
+        "the wrapped rclone's child stopped"
+    );
 }
 
 /// What names this scenario's stand-ins in `ps`.

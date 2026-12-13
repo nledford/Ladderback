@@ -698,7 +698,7 @@ sources = ["/home/demo"]
             clock,
             Arc::new(app::fakes::InMemoryOperationStore::new()),
             app::secrets::ResolveRepository::new(Arc::new(secrets::SystemSecrets::default())),
-            Arc::new(engine::RusticRetention),
+            Arc::new(engine::RusticRetention::new(crate::tests::lifeline_guard())),
             Arc::clone(&parts.config),
             Arc::default(),
             domain::AgentId::from_uuid(uuid::Uuid::from_u128(1)),
