@@ -18,7 +18,7 @@ mutants_packages := "--package domain --package app --package api --package l10n
 # `config-adapter` (I2's keys, I4: scrubbed error messages), `interop` (I4:
 # scrubbed error messages), `spawn-gate` (I4: no child holds another's pipes,
 # decision 58), `lifeline` (I4: a guard's empty environment; no child the
-# daemon guards outlives it, decision 219) and `web` (A1 to A6). A crate joins when it starts enforcing an
+# daemon guards outlives it, decision 221) and `web` (A1 to A6). A crate joins when it starts enforcing an
 # invariant; the other gated crates are left to the scheduled runs (decision 208).
 # `scripts/changed-paths.sh` reads it.
 mutants_pr_packages := "--package domain --package app --package secrets --package hooks --package config-adapter --package interop --package spawn-gate --package lifeline --package web"

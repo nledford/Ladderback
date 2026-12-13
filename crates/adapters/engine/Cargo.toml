@@ -24,7 +24,7 @@ api.workspace = true
 app.workspace = true
 domain.workspace = true
 spawn-gate.workspace = true
-# A retention read's `rclone` starts behind a guard (§16, decision 219).
+# A retention read's `rclone` starts behind a guard (§16, decision 221).
 lifeline.workspace = true
 async-trait.workspace = true
 # A download's pieces travel in the protocol's JSON lines as base64.

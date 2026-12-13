@@ -191,7 +191,7 @@ enum Command {
         priority: Option<domain::planning::Lowering>,
     },
     // Guards a child the daemon starts: stops the child's process group
-    // once the daemon is gone (§16, decision 219). Started by the daemon,
+    // once the daemon is gone (§16, decision 221). Started by the daemon,
     // with its arguments read by the guard itself, `--v1` first; hidden as
     // `worker` is.
     #[command(hide = true)]

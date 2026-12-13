@@ -78,7 +78,7 @@ ladderback/
 │  ├─ testkit/                # test support, a dev-dependency only: `skip!`, `daemon::isolate` (§13.5)
 │  ├─ spawn-gate/             # the spawn gate: one child process starts at a time (decision 58); shared by every
 │  │                          # adapter that starts a child, the HTTP server's accept on macOS (decision 66) and the @e2e runner
-│  ├─ lifeline/               # a guard per child that stops the child's group once the daemon is gone (decision 219)
+│  ├─ lifeline/               # a guard per child that stops the child's group once the daemon is gone (decision 221)
 │  ├─ web/                    # Leptos CSR app (trunk); inbound adapter in the browser
 │  │  ├─ src/<page>.rs        # one module per page: what the page decides, tested on the host; `<page>_page.rs`
 │  │  │                       # is the glue that draws it (`plans.rs`, `plans_page.rs`); older pages still mix the two (#739)

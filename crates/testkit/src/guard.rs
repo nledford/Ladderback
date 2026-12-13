@@ -1,4 +1,4 @@
-//! A libtest binary run again as a lifeline guard (§16, decision 219): a
+//! A libtest binary run again as a lifeline guard (§16, decision 221): a
 //! crate's tests can't reach the `ladderback` binary, whose `guard` command
 //! is what production starts. [`guard_entry!`](crate::guard_entry) adds an
 //! ignored test that runs the guard, and a `lifeline_guard()` that starts

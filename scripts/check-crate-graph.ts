@@ -68,7 +68,7 @@ export const GRAPH: Readonly<Record<string, Row | typeof ANY>> = {
   app: { normal: ["domain", "api"], dev: ["testkit"] },
   api: { normal: [] },
   "spawn-gate": { normal: [] },
-  // A guard per child that must not outlive its starter (§16, decision 219).
+  // A guard per child that must not outlive its starter (§16, decision 221).
   lifeline: { normal: ["spawn-gate"], dev: ["testkit"] },
   testkit: { normal: ["spawn-gate"] },
   l10n: { normal: ["api"], dev: ["spawn-gate"] },

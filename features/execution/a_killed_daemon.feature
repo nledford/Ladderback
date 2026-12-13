@@ -3,7 +3,7 @@ Feature: A daemon that dies leaves nothing it started running
   daemon's orderly stop ends (decision 206). A daemon that dies without
   that stop (killed, out of memory, crashed, its terminal closed) leaves it
   to a guard of its own, which stops it once the daemon is gone (§16,
-  decision 219).
+  decision 221).
 
   @e2e
   Scenario Outline: A daemon that dies by <signal> while a forget preview starts its rclone leaves nothing running

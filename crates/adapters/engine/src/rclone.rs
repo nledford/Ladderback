@@ -19,7 +19,7 @@
 //! its servers the same way, and each REST request has a bounded timeout
 //! and no REST retries (#346). On Unix that group is the one a lifeline
 //! guard leads, started first, which kills it if this process dies without
-//! stopping it (§16, decision 219).
+//! stopping it (§16, decision 221).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -461,7 +461,7 @@ impl WriteBackend for Served {
 }
 
 /// A started `rclone` and, on Unix, the guard whose process group it is
-/// in (§16, decision 219).
+/// in (§16, decision 221).
 struct Server {
     child: Child,
     #[cfg(unix)]
@@ -539,7 +539,7 @@ impl ReadServers {
     }
 
     /// Starts a guard, ready by `deadline`, for a server to start in the
-    /// group it leads (§16, decision 219): under the gate as any start is,
+    /// group it leads (§16, decision 221): under the gate as any start is,
     /// and waited for outside it. Its grace is none: rclone holds nothing
     /// a SIGTERM would let it put right.
     #[cfg(unix)]
@@ -690,7 +690,7 @@ struct Rclone {
 impl Rclone {
     /// Starts `command`, on Unix in the process group of a lifeline guard
     /// started first and ready by `deadline`, which stops it if this
-    /// process dies (§16, decision 219), unless the read is dropped or the
+    /// process dies (§16, decision 221), unless the read is dropped or the
     /// process is stopping, and registers it with both; `error` says why it
     /// couldn't start. Without a guard, it doesn't start.
     fn spawn(

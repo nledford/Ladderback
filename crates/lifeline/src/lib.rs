@@ -1,7 +1,7 @@
 //! A guard per child process: a child whose life must not outlast what
 //! started it (a retention read's `rclone`) starts in a process group its
 //! guard leads, and the guard stops that group once the starter is gone,
-//! however it went (§16, decision 219; #2042).
+//! however it went (§16, decision 221; #2042).
 //!
 //! The guard is `ladderback guard --v1 --starter <pid> --grace-ms <n>`,
 //! re-executed as a worker is, with an empty environment ([`guard`] is what

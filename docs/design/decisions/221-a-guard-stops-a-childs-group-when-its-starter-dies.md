@@ -1,4 +1,4 @@
-# Decision 219: A guard stops a child's group when its starter dies
+# Decision 221: A guard stops a child's group when its starter dies
 
 **On Unix, each `rclone version` and `rclone serve` the daemon starts to evaluate retention starts in the process group of a lifeline guard, started first: `ladderback guard --v1 --starter <pid> --grace-ms <n>`, the daemon run again with an empty environment. The guard holds the read end of a pipe only the daemon writes to, and stops its group (SIGTERM, then SIGKILL once the grace has passed) when that pipe ends or carries anything but the release byte, or when its parent is no longer the daemon. The `rclone` is still the daemon's own child, started into the guard's group; the registry of [decision 206](206-rclone-stops-with-its-process-group.md) holds the guard's group** (recorded 2026-12-12, #2042).
 

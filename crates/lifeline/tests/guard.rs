@@ -1,6 +1,6 @@
 //! The guard program, run as this crate's `lifeline-guard` binary with a
 //! lifeline of the test's own: when it stops its group, and when it refuses
-//! to run (§16, decision 219).
+//! to run (§16, decision 221).
 #![cfg(unix)]
 
 use std::io::{Read, Write};

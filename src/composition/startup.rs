@@ -845,7 +845,7 @@ async fn state_over(
         args: vec![("detail", text(detail))],
     })?;
     // So are the guards that stop what a retention read starts if the
-    // daemon dies: `ladderback guard` (§16, decision 219).
+    // daemon dies: `ladderback guard` (§16, decision 221).
     let guard = lifeline::Guard::new(&program, ["guard"]);
     // Before serving: a missing grant is said in the log once, at the start.
     let (full_disk_access, full_disk_access_route) = full_disk_access_over(&program).await;
