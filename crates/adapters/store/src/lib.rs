@@ -115,6 +115,12 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// that a burst of calls queues instead of piling locks on the file.
 const MAX_CONNECTIONS: u32 = 4;
 
+/// The most warnings the log stores for one operation: the first
+/// [`MAX_STORED_WARNINGS`], then the first of each kind past them, every
+/// kind and [`WarningKind::Other`](domain::execution::WarningKind::Other),
+/// as the operation keeps them (invariant I11, decision 223).
+const MOST_STORED_WARNINGS: usize = MAX_STORED_WARNINGS + codec::WARNING_KINDS.len() + 1;
+
 /// Why the database couldn't be opened.
 #[derive(Debug)]
 pub enum OpenError {
@@ -608,7 +614,7 @@ async fn write(
         .execute(&mut *conn)
         .await
         .map_err(unavailable)?;
-    for warning in operation.warnings().iter().take(MAX_STORED_WARNINGS) {
+    for warning in operation.warnings().iter().take(MOST_STORED_WARNINGS) {
         sqlx::query(sql::INSERT_WARNING)
             .bind(id)
             .bind(warning.item.as_deref())
@@ -745,7 +751,7 @@ impl OperationStore for SqliteStore {
             .map_err(unavailable)?;
         let warning_rows = match found {
             Some(_) => {
-                let most = i64::try_from(MAX_STORED_WARNINGS).unwrap_or(i64::MAX);
+                let most = i64::try_from(MOST_STORED_WARNINGS).unwrap_or(i64::MAX);
                 sqlx::query(sql::GET_WARNINGS)
                     .bind(id.as_str())
                     .bind(most)
