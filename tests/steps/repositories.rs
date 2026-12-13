@@ -134,7 +134,10 @@ impl Agent {
     }
 
     fn resolver() -> ResolveRepository {
-        ResolveRepository::new(Arc::new(SystemSecrets::new()))
+        ResolveRepository::new(Arc::new(SystemSecrets::new(lifeline::Guard::new(
+            super::LADDERBACK,
+            ["guard"],
+        ))))
     }
 }
 

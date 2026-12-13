@@ -7,7 +7,7 @@ use std::sync::Arc;
 use api::ErrorCode;
 use app::execution::RunOperation;
 use app::maintenance::MaintenanceError;
-use app::ports::ConfigStore;
+use app::ports::{ConfigStore, SecretResolver};
 use app::restore::{RestoreAsk, RestoreError, RestoreSetup, Restores};
 use async_trait::async_trait;
 use domain::browse::FolderPath;
@@ -16,6 +16,7 @@ use domain::restore::{RestoreOrigin, RestoreRefused};
 use domain::{RepositoryAlias, SnapshotId};
 use http_adapter::{MaintenanceRefusal, RestoreRefusal, RestoreStart, SignIn};
 use platform::SystemClock;
+use secrets::SystemSecrets;
 
 use super::plan_runner::PlanRunner;
 use super::{CancelRegistry, maintenance, new_operation, runs};
@@ -24,6 +25,8 @@ use super::{CancelRegistry, maintenance, new_operation, runs};
 pub(super) struct RestoreService {
     restores: Arc<Restores>,
     config: Arc<dyn ConfigStore>,
+    /// What a refusal reads the repository's secrets again through.
+    secrets: Arc<SystemSecrets>,
     registry: Arc<CancelRegistry>,
     runs: runs::Runs,
 }
@@ -58,6 +61,7 @@ impl RestoreService {
         Self {
             restores: Arc::new(restores),
             config: Arc::clone(&runner.config),
+            secrets: Arc::clone(&runner.secrets),
             registry: Arc::clone(&runner.registry),
             runs: runner.runs.clone(),
         }
@@ -74,6 +78,7 @@ fn alias_of(repository: &str) -> Result<RepositoryAlias, RestoreRefusal> {
 /// maintenance reads tell it.
 async fn refusal(
     config: &dyn ConfigStore,
+    secrets: &dyn SecretResolver,
     alias: &RepositoryAlias,
     error: RestoreError,
 ) -> RestoreRefusal {
@@ -103,7 +108,7 @@ async fn refusal(
         RestoreError::Resolve(error) => MaintenanceError::Resolve(error),
         RestoreError::Read(error) => error,
     };
-    RestoreRefusal::Repository(maintenance::refusal(config, alias, read).await)
+    RestoreRefusal::Repository(maintenance::refusal(config, secrets, alias, read).await)
 }
 
 #[async_trait]
@@ -128,7 +133,9 @@ impl http_adapter::Restores for RestoreService {
                 kept: plan.files_kept,
                 bytes: plan.bytes_to_write,
             }),
-            Err(error) => Err(refusal(self.config.as_ref(), &alias, error).await),
+            Err(error) => {
+                Err(refusal(self.config.as_ref(), self.secrets.as_ref(), &alias, error).await)
+            }
         }
     }
 
@@ -173,6 +180,7 @@ impl http_adapter::Restores for RestoreService {
         let restores = Arc::clone(&self.restores);
         let registry = Arc::clone(&self.registry);
         let config = Arc::clone(&self.config);
+        let secrets = Arc::clone(&self.secrets);
         tokio::spawn(
             self.runs
                 .until_frozen(app::run_log::running(operation, async move {
@@ -180,8 +188,9 @@ impl http_adapter::Restores for RestoreService {
                     let prepared = match restores.start(operation, ask).await {
                         Ok(prepared) => prepared,
                         Err(error) => {
-                            let _ =
-                                started.send(Err(refusal(config.as_ref(), &alias, error).await));
+                            let refused =
+                                refusal(config.as_ref(), secrets.as_ref(), &alias, error).await;
+                            let _ = started.send(Err(refused));
                             return;
                         }
                     };

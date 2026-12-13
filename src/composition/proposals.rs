@@ -29,6 +29,7 @@ use domain::planning::{
 use http_adapter::{Approval, PlansError, ProposalsError, SignIn};
 use platform::SystemClock;
 use platform::random::OsRandom;
+use secrets::SystemSecrets;
 
 use super::new_operation;
 use super::plans::{problem_of, violated};
@@ -42,6 +43,8 @@ pub(super) struct ProposalParts {
     pub(super) file: Arc<FileConfigStore>,
     pub(super) store: Arc<dyn ProposalStore>,
     pub(super) config: Arc<dyn ConfigStore>,
+    /// What a refused read reads the repository's secrets again through.
+    pub(super) secrets: Arc<SystemSecrets>,
     /// The lock every write of the configuration holds.
     pub(super) writes: Arc<ConfigWrites>,
     /// Wakes the scheduler after an apply.
@@ -94,6 +97,8 @@ pub(super) struct ProposalService {
     maintenance: Arc<RunMaintenance>,
     /// The configuration, whose secrets a refused read masks (I4).
     config: Arc<dyn ConfigStore>,
+    /// What those secrets are read again through.
+    secrets: Arc<SystemSecrets>,
 }
 
 impl ProposalService {
@@ -116,6 +121,7 @@ impl ProposalService {
             proposals: Arc::new(proposals),
             maintenance: Arc::new(maintenance),
             config: Arc::clone(&parts.config),
+            secrets: Arc::clone(&parts.secrets),
         }
     }
 }
@@ -238,9 +244,14 @@ impl http_adapter::Proposals for ProposalService {
                 // the repository's settings masked (I4).
                 Err(error) => api::RepositoryForgetDto::Refused {
                     repository: repository.as_str().to_owned(),
-                    error: super::maintenance::refusal(self.config.as_ref(), &repository, error)
-                        .await
-                        .error(repository.as_str()),
+                    error: super::maintenance::refusal(
+                        self.config.as_ref(),
+                        self.secrets.as_ref(),
+                        &repository,
+                        error,
+                    )
+                    .await
+                    .error(repository.as_str()),
                 },
             });
         }
@@ -678,6 +689,7 @@ sources = ["/home/demo"]
         let file_store = Arc::new(FileConfigStore::new(file.clone(), Arc::new(SystemClock)));
         let parts = ProposalParts {
             config: file_store.clone(),
+            secrets: Arc::new(crate::composition::system_secrets()),
             file: file_store,
             store: Arc::new(InMemoryProposalStore::new()),
             writes: Arc::default(),
@@ -697,7 +709,9 @@ sources = ["/home/demo"]
             Arc::new(app::fakes::SimulatedEngine::new(Arc::clone(&clock))),
             clock,
             Arc::new(app::fakes::InMemoryOperationStore::new()),
-            app::secrets::ResolveRepository::new(Arc::new(secrets::SystemSecrets::default())),
+            app::secrets::ResolveRepository::new(Arc::new(secrets::SystemSecrets::new(
+                crate::tests::lifeline_guard(),
+            ))),
             Arc::new(engine::RusticRetention::new(crate::tests::lifeline_guard())),
             Arc::clone(&parts.config),
             Arc::default(),

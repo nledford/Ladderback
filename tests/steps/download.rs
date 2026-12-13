@@ -76,7 +76,10 @@ impl Agent {
             self.engine.clone(),
             Arc::new(SystemClock),
             Arc::new(config),
-            ResolveRepository::new(Arc::new(SystemSecrets::new())),
+            ResolveRepository::new(Arc::new(SystemSecrets::new(lifeline::Guard::new(
+                super::LADDERBACK,
+                ["guard"],
+            )))),
             Arc::new(OsRandom),
             store,
         )

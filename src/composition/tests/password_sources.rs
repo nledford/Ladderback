@@ -84,6 +84,7 @@ async fn the_list_shows_where_each_password_comes_from_and_never_the_password() 
         .await
         .expect("the configuration saves");
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config,
         engine: engine(),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),

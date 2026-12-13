@@ -474,6 +474,11 @@ pub fn refused(
             with(from(source), ("seconds", MsgArg::Count(*seconds))),
             None,
         ),
+        R::SecretCommandGuardNotReady { source, seconds } => (
+            ErrorCode::SecretCommandGuardNotReady,
+            with(from(source), ("seconds", MsgArg::Count(*seconds))),
+            None,
+        ),
         R::SecretKeyringTimedOut { source, seconds } => (
             ErrorCode::SecretKeyringTimedOut,
             with(from(source), ("seconds", MsgArg::Count(*seconds))),
@@ -1563,6 +1568,20 @@ mod tests {
                 ErrorCode::SecretKeyringTimedOut,
                 "secret-keyring-timed-out",
                 vec![field(), source(), ("seconds", MsgArg::Count(60))],
+                None,
+            ),
+            (
+                R::SecretCommandGuardNotReady {
+                    source: "pass".to_owned(),
+                    seconds: 60,
+                },
+                ErrorCode::SecretCommandGuardNotReady,
+                "secret-command-guard-not-ready",
+                vec![
+                    field(),
+                    ("source", MsgArg::Text("pass".to_owned())),
+                    ("seconds", MsgArg::Count(60)),
+                ],
                 None,
             ),
             (

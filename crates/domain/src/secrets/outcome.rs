@@ -62,6 +62,9 @@ pub enum Problem {
     CommandFailed { status: Option<i32>, detail: String },
     /// The command ran for longer than it may.
     TimedOut { seconds: u64 },
+    /// The command was never started: the guard that stops it if the daemon
+    /// dies wasn't ready within the `seconds` it may take (decision 221).
+    GuardNotReady { seconds: u64 },
     /// The command exited, but what was read of its stdout ends before the
     /// end of its first line, the secret: something it started still held
     /// stdout open when the pipe grace ran out, so that line may have gone

@@ -270,6 +270,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::SecretCommandFailed
                 | ErrorCode::SecretCommandOutputOpen
                 | ErrorCode::SecretCommandTimedOut
+                | ErrorCode::SecretCommandGuardNotReady
                 | ErrorCode::SecretKeyringTimedOut
                 | ErrorCode::SecretFileTimedOut
                 | ErrorCode::SecretInProcessArguments

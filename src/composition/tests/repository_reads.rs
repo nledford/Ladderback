@@ -81,6 +81,7 @@ async fn catalog_at(
         .await
         .expect("the configuration saves");
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config,
         engine,
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -124,6 +125,7 @@ async fn the_plans_list_carries_the_planned_run_of_each_scheduled_plan() {
             .expect("the run is kept");
     }
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::new(FileConfigStore::new(file, Arc::new(SystemClock))),
         engine: engine(),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -214,6 +216,7 @@ async fn paired_catalog(
         .expect("the pin is kept");
     let clock = Arc::new(app::fakes::FakeClock::new(now));
     ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::clone(&config) as _,
         engine: engine(),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -761,7 +764,13 @@ fn timed_out_settings() -> RepositorySettings {
 #[tokio::test]
 async fn a_listing_that_ran_out_of_time_is_refused_as_a_read_that_timed_out() {
     let alias = RepositoryAlias::parse("slow").expect("an alias");
-    let refused = listing_refusal(&alias, &timed_out_settings(), SnapshotError::TimedOut).await;
+    let refused = listing_refusal(
+        &alias,
+        &timed_out_settings(),
+        SnapshotError::TimedOut,
+        &crate::composition::system_secrets(),
+    )
+    .await;
     assert_eq!(refused, SnapshotsError::TimedOut);
 }
 
@@ -775,6 +784,7 @@ async fn a_folder_read_that_ran_out_of_time_is_refused_as_a_read_that_timed_out(
         &alias,
         &timed_out_settings(),
         BrowseError::Read(app::maintenance::MaintenanceError::TimedOut),
+        &crate::composition::system_secrets(),
     )
     .await;
     assert_eq!(refused, FolderError::Repository(SnapshotsError::TimedOut));
@@ -882,7 +892,7 @@ async fn the_words_of_a_failed_command_cut_at_the_cap_show_no_start_of_a_secret(
         },
         Problem::command_failed(Some(1), stderr.as_bytes()),
     );
-    let detail = secret_refusal(&error, &settings, &SystemSecrets::default())
+    let detail = secret_refusal(&error, &settings, &crate::composition::system_secrets())
         .await
         .detail
         .expect("the words are kept");
@@ -906,7 +916,7 @@ async fn the_words_of_a_failed_command_show_no_start_of_a_secret_just_before_the
         },
         Problem::command_failed(Some(1), stderr.as_bytes()),
     );
-    let detail = secret_refusal(&error, &settings, &SystemSecrets::default())
+    let detail = secret_refusal(&error, &settings, &crate::composition::system_secrets())
         .await
         .detail
         .expect("the words are kept");
@@ -932,7 +942,7 @@ async fn a_keyring_with_no_service_is_refused_with_what_to_use_instead() {
             cause: domain::secrets::KeyringCause::NoService,
         },
     );
-    let refusal = secret_refusal(&error, &settings, &SystemSecrets::default()).await;
+    let refusal = secret_refusal(&error, &settings, &crate::composition::system_secrets()).await;
     assert_eq!(
         refusal,
         SecretRefusal {

@@ -133,7 +133,7 @@ async fn a_secret_file_others_can_read_is_logged_by_its_masked_path_and_mode() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
         .expect("the file's mode");
     let scratch_path = scratch.path().to_str().expect("a scratch path is text");
-    let resolved = ResolveRepository::new(Arc::new(SystemSecrets::default()))
+    let resolved = ResolveRepository::new(Arc::new(crate::composition::system_secrets()))
         .telling(Arc::new(log_secret_warning))
         .resolve(&demo_settings(SecretRef::File {
             path: path.to_str().expect("a scratch path is text").to_owned(),
@@ -923,4 +923,39 @@ async fn only_a_daemon_whose_background_runs_keeps_the_daily_copy() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     serving.abort();
+}
+
+/// Every resolver of the daemon starts its password commands behind the
+/// guard the daemon built at its start, a listing's too: one looked up
+/// again for each request would start the guard of whatever program now
+/// sits at the daemon's path, or none, once that is replaced (#2253).
+#[tokio::test]
+async fn a_listing_reads_its_password_behind_the_guard_the_daemon_started_with() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let (config, data) = own_folders(scratch.path());
+    let ran = scratch.path().join("ran");
+    std::fs::write(
+        config.join("config.toml"),
+        format!(
+            "schema = 1\n\n[repositories.vault]\nrepository = \"/srv/backups/vault\"\n\
+             password-command = \"/bin/sh -c 'echo ran > {}; exit 3'\"\n",
+            ran.display()
+        ),
+    )
+    .expect("the config file");
+    // A guard that ends before it is ready: no command starts behind it.
+    let ends = lifeline::Guard::new("/bin/sh", ["-c", "exit 2"]);
+    let daemon = daemon_guarded_by(Some(config), Some(data), None, Some(ends))
+        .await
+        .map_err(|refused| refused.message)
+        .expect("the daemon starts");
+    let listed = daemon.state.catalog.snapshots("vault".to_owned()).await;
+    assert!(
+        matches!(listed, Err(SnapshotsError::SecretRefused(_))),
+        "{listed:?}"
+    );
+    assert!(
+        !ran.exists(),
+        "the listing started its password command behind a guard of its own"
+    );
 }

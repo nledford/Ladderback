@@ -12,7 +12,7 @@
 
 ## Consequences
 
-- **A crate of its own, `lifeline`,** beside `spawn-gate`: shared infrastructure, not an adapter. `engine` and `hooks` depend on it; the composition builds the `Guard` and hands it to `RusticRetention::new` and `ProcessHookRunner::new`. It is mutation-gated on pull requests: no child the daemon guards outlives it, and the guard gets none of the daemon's environment (I4).
+- **A crate of its own, `lifeline`,** beside `spawn-gate`: shared infrastructure, not an adapter. `engine`, `hooks` and `secrets` depend on it; the composition builds the `Guard` and hands it to `RusticRetention::new`, `ProcessHookRunner::new` and `SystemSecrets::new`. It is mutation-gated on pull requests: no child the daemon guards outlives it, and the guard gets none of the daemon's environment (I4).
 - **Started under the gate, waited for outside it.** The guard's start takes `spawn_gate::Held`, which only `spawn_gate::hold_with` makes, so its lifeline is close-on-exec before any other start can inherit it. Its ready line is waited for within the open's start deadline, outside the gate. A guard that doesn't start or isn't ready fails the open: `rclone` never starts unguarded.
 - **What the guard refuses.** It exits 2 and signals nothing unless its arguments are exactly a guard's (`--v1`, a starter ID, a grace of at most 60 s) and it leads its own group, so a stray run can't reach its caller's group. It outlives SIGTERM, SIGINT, SIGHUP and SIGQUIT sent to its group, and dies with its group's SIGKILL.
 - **No grace for `rclone`.** It holds nothing a SIGTERM would let it put right, so its guard kills at once: SIGKILL alone, with no SIGTERM first, as for any guard with no grace.
@@ -26,6 +26,7 @@
   - A hook lets its guard go as soon as it is reaped, before its output pipes are let go through the gate.
   - The hook isn't its group's leader any more: `kill 0` in a hook reaches its group, and `kill -- -$$` doesn't.
   - A hook that ends by itself, or on its timeout's SIGTERM within the grace, lets its guard go, which signals nothing, so what it left running runs on ([decision 34](34-a-hooks-output-after-the-hook.md)); one killed at the end of the grace takes its guard and group with it.
+- **Password commands too (#2253).** Each password command starts the same way, with the 5 s grace its limit's stop gives it. The guard's start and ready, and the command's start and run, count against the resolver's limit: a guard that can't start or ends first leaves the secret unreachable, and one not ready within it is refused as `secret-command-guard-not-ready`, not timed out, as the command never ran; so a password is never read from a command started unguarded. A start given up on kills its guard at once. A command that ends by itself, or on its limit's SIGTERM within the grace, lets its guard go as soon as it is reaped, before its pipes' grace; one killed keeps its guard, which kills the group once more as it is dropped. The composition builds each `SystemSecrets` with the `Guard`.
 - **A daemon run under `nohup`** ignores a hangup, as the person meant it to: it keeps serving, and its `rclone` keeps running.
 
 ## Known limits
@@ -37,7 +38,6 @@
 - **`pkill -9 ladderback` on macOS** matches the guards as well as the daemon, since `pkill` matches any process whose name holds the word, and macOS takes a process's name from its executable, which can't change safely. The guards die with the daemon, and a wrapped `rclone` in their groups runs on: nothing is left to stop it. A plain `pkill ladderback` (SIGTERM) does no harm: the guards outlive SIGTERM, and the daemon's orderly stop kills the groups. Only an exact match, `pkill -9 -x ladderback` or `killall -9 ladderback`, spares the guards. On Linux the guard's own name keeps it out of both.
 - **A member that runs as another user** (a wrapper that runs `rclone` through `sudo`) refuses the guard's signals, as it refuses the daemon's.
 - **On macOS a process forked by a member while `killpg` runs may escape the signal** [INFERENCE: not shown, the kernel doesn't promise otherwise]; on Linux `kill` of a group reaches a child forked meanwhile.
-- **Password commands** aren't guarded yet; they follow in #2042's next pull request.
 
 ## Considered
 

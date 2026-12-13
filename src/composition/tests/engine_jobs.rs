@@ -51,6 +51,7 @@ async fn every_job_names_the_repository_id_the_configuration_recorded() {
     .expect("the config file");
     let expected = Some(domain::RepositoryId::parse(&recorded).expect("a repository ID"));
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::clone(&runner.config),
         engine: Arc::clone(&runner.engine),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -134,6 +135,7 @@ async fn every_job_carries_the_entry_it_was_made_from() {
         alias,
     });
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::clone(&runner.config),
         engine: Arc::clone(&runner.engine),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -226,6 +228,7 @@ async fn a_job_that_opens_an_entry_without_an_id_records_it_in_the_file() {
         }
     };
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::clone(&config),
         engine: Arc::new(app::repositories::RecordOpened::new(
             Arc::new(Opens(

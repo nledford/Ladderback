@@ -11,7 +11,7 @@ use app::maintenance::{
     Adoption, AdoptionSource, DueMaintenance, MaintenanceError, MaintenanceKind,
     MaintenancePreview, Queued, RepositoryGroups, RunMaintenance, ScheduledEnd, ScheduledStart,
 };
-use app::ports::{ConfigStore, EngineError, StoreError};
+use app::ports::{ConfigStore, EngineError, SecretResolver, StoreError};
 use app::secrets::ResolveError;
 use app::stats::{ReadStats, StatsError};
 use domain::execution::FailureReason;
@@ -23,7 +23,6 @@ use domain::planning::ScheduledMaintenance;
 use domain::{PlanId, RepositoryAlias};
 use http_adapter::{MaintenanceRefusal, MaintenanceRequest};
 use platform::SystemClock;
-use secrets::SystemSecrets;
 
 use super::plan_runner::PlanRunner;
 use super::{FailureRefusal, failure_refusal, new_operation, secret_refusal};
@@ -159,6 +158,7 @@ pub(super) async fn start(
     let (started, wait_for_start) = futures::channel::oneshot::channel();
     let registry = Arc::clone(&runner.registry);
     let config = Arc::clone(&runner.config);
+    let secrets = Arc::clone(&runner.secrets);
     // A start the daemon's stop freezes answers nothing, so the route says
     // the operation failed; a run it freezes is ended by the stop (decision
     // 92), and one it freezes while it waits for its turn stays queued for
@@ -173,14 +173,17 @@ pub(super) async fn start(
                     Ok(Queued::Turn(turn)) => match use_case.start_turn(turn).await {
                         Ok(prepared) => Run::Now(Box::new(prepared)),
                         Err(refused) => {
-                            let _ =
-                                started.send(Err(refusal(config.as_ref(), &alias, refused).await));
+                            let refused =
+                                refusal(config.as_ref(), secrets.as_ref(), &alias, refused).await;
+                            let _ = started.send(Err(refused));
                             return;
                         }
                     },
                     Ok(Queued::Waiting(waiting)) => Run::Waiting(Box::new(waiting)),
                     Err(refused) => {
-                        let _ = started.send(Err(refusal(config.as_ref(), &alias, refused).await));
+                        let refused =
+                            refusal(config.as_ref(), secrets.as_ref(), &alias, refused).await;
+                        let _ = started.send(Err(refused));
                         return;
                     }
                 };
@@ -228,6 +231,7 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
     let use_case = runner.maintenance();
     let registry = Arc::clone(&runner.registry);
     let config = Arc::clone(&runner.config);
+    let secrets = Arc::clone(&runner.secrets);
     let schedules = Arc::clone(&runner.schedules);
     let runs = runner.runs.clone();
     let operation = new_operation();
@@ -268,7 +272,7 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
         };
         let queued = match queued {
             Ok(queued) => queued,
-            Err(error) => return log_refused(config.as_ref(), alias, kind, error).await,
+            Err(error) => return log_refused(config.as_ref(), secrets.as_ref(), alias, kind, error).await,
         };
         let cancel = registry.register(operation);
         let cancel = async move {
@@ -280,7 +284,7 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
         registry.finish(&operation);
         match ended {
             ScheduledEnd::Finished(finished) => super::plan_runner::log_ended(&finished),
-            ScheduledEnd::Refused(error) => log_refused(config.as_ref(), alias, kind, error).await,
+            ScheduledEnd::Refused(error) => log_refused(config.as_ref(), secrets.as_ref(), alias, kind, error).await,
             // The use case logged the skip, or why the run ended.
             ScheduledEnd::Skipped {
                 unrecorded: None, ..
@@ -309,11 +313,12 @@ pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
 /// start, in the words its refusal has for a person's run.
 async fn log_refused(
     config: &dyn ConfigStore,
+    secrets: &dyn SecretResolver,
     alias: &RepositoryAlias,
     kind: ScheduledMaintenance,
     error: MaintenanceError,
 ) {
-    let why = refusal(config, alias, error).await;
+    let why = refusal(config, secrets, alias, error).await;
     log::info!(
         "the scheduled {} of repository {} didn't start: {why:?}",
         kind.as_str(),
@@ -368,6 +373,7 @@ pub(super) async fn stats(
         Err(error) => {
             return Err(refusal(
                 runner.config.as_ref(),
+                runner.secrets.as_ref(),
                 &alias,
                 MaintenanceError::Store(error),
             )
@@ -389,7 +395,13 @@ pub(super) async fn read_stats(
     let operation = new_operation();
     match runner.stats_reader().read(operation, &alias, &entry).await {
         Ok(reading) => Ok(reading_dto(&reading)),
-        Err(error) => Err(refusal(runner.config.as_ref(), &alias, maintenance_error(error)).await),
+        Err(error) => Err(refusal(
+            runner.config.as_ref(),
+            runner.secrets.as_ref(),
+            &alias,
+            maintenance_error(error),
+        )
+        .await),
     }
 }
 
@@ -661,7 +673,13 @@ async fn told<T>(
 ) -> Result<T, MaintenanceRefusal> {
     match result {
         Ok(value) => Ok(value),
-        Err(error) => Err(refusal(runner.config.as_ref(), repository, error).await),
+        Err(error) => Err(refusal(
+            runner.config.as_ref(),
+            runner.secrets.as_ref(),
+            repository,
+            error,
+        )
+        .await),
     }
 }
 
@@ -669,9 +687,10 @@ async fn told<T>(
 /// answers with. A secret that couldn't be resolved is told as the repository
 /// routes tell it, by the code of its cause, with what a command or the
 /// platform said masked of every secret of `repository`'s settings (I4): those
-/// are read from the configuration as it stands now.
+/// are read from the configuration as it stands now, through `secrets`.
 pub(super) async fn refusal(
     config: &dyn ConfigStore,
+    secrets: &dyn SecretResolver,
     repository: &RepositoryAlias,
     error: MaintenanceError,
 ) -> MaintenanceRefusal {
@@ -714,7 +733,9 @@ pub(super) async fn refusal(
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
         // The configuration is refused as a save of it is (#347).
         MaintenanceError::Unavailable(error) => app::ports::config_unusable(*error, unavailable),
-        MaintenanceError::Resolve(error) => secret_refused(config, repository, &error).await,
+        MaintenanceError::Resolve(error) => {
+            secret_refused(config, secrets, repository, &error).await
+        }
         MaintenanceError::Engine { detail } => {
             unavailable(ErrorCode::EngineUnavailable, Vec::new(), Some(detail))
         }
@@ -755,6 +776,7 @@ pub(super) async fn refusal(
 /// longer holds is unknown.
 async fn secret_refused(
     config: &dyn ConfigStore,
+    secrets: &dyn SecretResolver,
     repository: &RepositoryAlias,
     error: &ResolveError,
 ) -> MaintenanceRefusal {
@@ -763,9 +785,9 @@ async fn secret_refused(
         Err(unusable) => return app::ports::config_unusable(unusable, unavailable),
     };
     match loaded.repository(repository) {
-        Some(found) => MaintenanceRefusal::SecretRefused(
-            secret_refusal(error, &found.settings, &SystemSecrets::default()).await,
-        ),
+        Some(found) => {
+            MaintenanceRefusal::SecretRefused(secret_refusal(error, &found.settings, secrets).await)
+        }
         None => MaintenanceRefusal::UnknownRepository,
     }
 }
@@ -1223,6 +1245,7 @@ mod tests {
         assert_eq!(
             refusal(
                 &InMemoryConfigStore::new(),
+                &crate::composition::system_secrets(),
                 &alias(),
                 MaintenanceError::NotOwner
             )
@@ -1238,6 +1261,7 @@ mod tests {
             assert_eq!(
                 refusal(
                     &InMemoryConfigStore::new(),
+                    &crate::composition::system_secrets(),
                     &alias(),
                     MaintenanceError::NoLease(why)
                 )
@@ -1316,6 +1340,7 @@ mod tests {
             assert_eq!(
                 refusal(
                     &InMemoryConfigStore::new(),
+                    &crate::composition::system_secrets(),
                     &alias(),
                     MaintenanceError::NoLease(why)
                 )
@@ -1330,6 +1355,7 @@ mod tests {
         assert_eq!(
             refusal(
                 &InMemoryConfigStore::new(),
+                &crate::composition::system_secrets(),
                 &alias(),
                 MaintenanceError::PruneHeld
             )
@@ -1420,7 +1446,17 @@ mod tests {
         let config = InMemoryConfigStore::new();
         for (error, expected) in cases {
             let said = format!("{error:?}");
-            assert_eq!(refusal(&config, &alias(), error).await, expected, "{said}");
+            assert_eq!(
+                refusal(
+                    &config,
+                    &crate::composition::system_secrets(),
+                    &alias(),
+                    error
+                )
+                .await,
+                expected,
+                "{said}"
+            );
         }
     }
 
@@ -1435,6 +1471,7 @@ mod tests {
             assert_eq!(
                 refusal(
                     &InMemoryConfigStore::new(),
+                    &crate::composition::system_secrets(),
                     &alias(),
                     MaintenanceError::Unavailable(Box::new(error.clone()))
                 )
@@ -1649,7 +1686,13 @@ mod tests {
         for (reason, expected) in cases {
             let said = format!("{reason:?}");
             assert_eq!(
-                refusal(&config, &alias(), MaintenanceError::Failed(reason)).await,
+                refusal(
+                    &config,
+                    &crate::composition::system_secrets(),
+                    &alias(),
+                    MaintenanceError::Failed(reason)
+                )
+                .await,
                 expected,
                 "{said}"
             );
@@ -1711,7 +1754,13 @@ mod tests {
             }),
         });
         assert_eq!(
-            refusal(&config, &alias(), error).await,
+            refusal(
+                &config,
+                &crate::composition::system_secrets(),
+                &alias(),
+                error
+            )
+            .await,
             MaintenanceRefusal::SecretRefused(SecretRefusal {
                 code: ErrorCode::SecretCommandFailed,
                 args: vec![("field", text("password")), ("source", text("pass"))],
@@ -1732,11 +1781,23 @@ mod tests {
             })
         };
         assert_eq!(
-            refusal(&InMemoryConfigStore::new(), &alias(), error()).await,
+            refusal(
+                &InMemoryConfigStore::new(),
+                &crate::composition::system_secrets(),
+                &alias(),
+                error()
+            )
+            .await,
             MaintenanceRefusal::UnknownRepository
         );
         assert_eq!(
-            refusal(&Unreadable, &alias(), error()).await,
+            refusal(
+                &Unreadable,
+                &crate::composition::system_secrets(),
+                &alias(),
+                error()
+            )
+            .await,
             unavailable_with(
                 ErrorCode::ConfigUnavailable,
                 vec![("file", text("config.toml"))],

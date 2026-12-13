@@ -234,6 +234,7 @@ fn a_code_declares_the_arguments_its_producers_send() {
     );
     for code in [
         ErrorCode::SecretCommandTimedOut,
+        ErrorCode::SecretCommandGuardNotReady,
         ErrorCode::SecretKeyringTimedOut,
         ErrorCode::SecretFileTimedOut,
     ] {

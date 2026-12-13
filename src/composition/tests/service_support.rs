@@ -165,6 +165,7 @@ pub(super) fn service(engine: &Arc<Scripted>, config: Arc<dyn ConfigStore>) -> R
         config,
         Arc::new(app::fakes::InMemoryOperationStore::new()),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     )
     .with_keyring(Arc::new(FakeSecrets::new()))
 }

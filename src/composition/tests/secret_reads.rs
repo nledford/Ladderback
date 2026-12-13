@@ -166,6 +166,20 @@ async fn a_secret_that_failed_to_resolve_is_refused_with_the_code_of_its_cause()
             None,
         ),
         (
+            unresolved(
+                Field::Password,
+                command(),
+                Problem::GuardNotReady { seconds: 60 },
+            ),
+            ErrorCode::SecretCommandGuardNotReady,
+            vec![
+                ("field", text("password")),
+                ("source", text("pass")),
+                ("seconds", count(60)),
+            ],
+            None,
+        ),
+        (
             unresolved(Field::Password, command(), Problem::OutputCut),
             ErrorCode::SecretCommandOutputOpen,
             at("password", "pass"),
@@ -231,7 +245,7 @@ async fn a_secret_that_failed_to_resolve_is_refused_with_the_code_of_its_cause()
     ];
     for (error, code, args, detail) in cases {
         assert_eq!(
-            secret_refusal(&error, &settings, &SystemSecrets::default()).await,
+            secret_refusal(&error, &settings, &crate::composition::system_secrets()).await,
             SecretRefusal {
                 code,
                 args,
@@ -337,7 +351,7 @@ async fn the_words_of_a_failed_secret_are_masked_of_every_secret_of_the_reposito
             detail: said.to_owned(),
         },
     );
-    let refusal = secret_refusal(&error, &settings, &SystemSecrets::default()).await;
+    let refusal = secret_refusal(&error, &settings, &crate::composition::system_secrets()).await;
     let detail = refusal.detail.expect("the command's words are kept");
     assert_eq!(
         detail,

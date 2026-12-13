@@ -269,7 +269,10 @@ async fn lists(agent: &mut Agent) {
     let use_case = ListSnapshots::new(
         agent.engine.clone(),
         Arc::new(SystemClock),
-        ResolveRepository::new(Arc::new(SystemSecrets::new())),
+        ResolveRepository::new(Arc::new(SystemSecrets::new(lifeline::Guard::new(
+            super::LADDERBACK,
+            ["guard"],
+        )))),
         Arc::default(),
     );
     let entry = agent.snapshot_entry();
@@ -522,7 +525,10 @@ async fn open(agent: &mut Agent, folder: FolderPath, from: u64) {
     let use_case = BrowseSnapshot::new(
         agent.engine.clone(),
         Arc::new(SystemClock),
-        ResolveRepository::new(Arc::new(SystemSecrets::new())),
+        ResolveRepository::new(Arc::new(SystemSecrets::new(lifeline::Guard::new(
+            super::LADDERBACK,
+            ["guard"],
+        )))),
         Arc::default(),
     );
     let entry = agent.snapshot_entry();

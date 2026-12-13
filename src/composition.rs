@@ -80,6 +80,28 @@ fn new_operation_from(context: &Mutex<ContextV7>) -> OperationId {
     operation_id_from_timestamp(Timestamp::now(&*context))
 }
 
+/// `ladderback guard` at `program`, this program run again: what stops a
+/// retention read's rclone, a hook or a password command if this process
+/// dies (§16, decision 221). A process looks its program up once, at its
+/// start, and builds every guard from it.
+#[cfg(not(test))]
+pub(crate) fn own_guard(program: &std::path::Path) -> lifeline::Guard {
+    lifeline::Guard::new(program, ["guard"])
+}
+
+/// This test binary, run again as a guard: `guard` would name its tests.
+#[cfg(test)]
+pub(crate) fn own_guard(_: &std::path::Path) -> lifeline::Guard {
+    crate::tests::lifeline_guard()
+}
+
+/// What reads secrets in a test, its password commands behind this test
+/// binary's guard.
+#[cfg(test)]
+pub(crate) fn system_secrets() -> secrets::SystemSecrets {
+    secrets::SystemSecrets::new(crate::tests::lifeline_guard())
+}
+
 /// A fresh operation ID whose UUIDv7 counter preserves same-millisecond order.
 pub(super) fn new_operation() -> OperationId {
     new_operation_from(&OPERATION_CONTEXT)

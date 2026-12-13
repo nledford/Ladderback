@@ -31,6 +31,7 @@ use domain::secrets::{
     FileRead, KeyringCause, KeyringEntry, Problem, SecretError, SecretRef, SecretValue, SourceName,
     decode,
 };
+use lifeline::Guard;
 use zeroize::Zeroizing;
 
 use keyring_store::{Failure, KeyringStore};
@@ -48,6 +49,8 @@ pub struct SystemSecrets {
     /// `None`: the process environment.
     environment: Option<BTreeMap<String, String>>,
     command_timeout: Duration,
+    /// What starts the guard each command starts behind.
+    guard: Arc<Guard>,
     keyring: Arc<dyn KeyringStore>,
     file_reader: FileReader,
     activation: ActivationProbe,
@@ -62,11 +65,12 @@ pub struct SystemSecrets {
 
 impl SystemSecrets {
     /// Reads the process environment and the OS keyring; a command may run
-    /// for a minute.
-    pub fn new() -> Self {
+    /// for a minute, behind a guard `guard` starts.
+    pub fn new(guard: Guard) -> Self {
         Self {
             environment: None,
             command_timeout: DEFAULT_COMMAND_TIMEOUT,
+            guard: Arc::new(guard),
             keyring: keyring_store::os_store(),
             file_reader: Arc::new(file::read),
             activation: Arc::new(keyring_store::os_activation),
@@ -144,12 +148,6 @@ pub(crate) type ActivationProbe = Arc<dyn Fn() -> KeyringActivation + Send + Syn
 /// Whether the keyring is locked, asked of the platform without reading an
 /// entry, so it raises no unlock prompt (#1221).
 pub(crate) type LockProbe = Arc<dyn Fn() -> keyring_store::Lock + Send + Sync>;
-
-impl Default for SystemSecrets {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 impl std::fmt::Debug for SystemSecrets {
     // Never the variables: they may hold secrets.
@@ -317,7 +315,7 @@ impl SecretResolver for SystemSecrets {
             SecretRef::Inline(value) => Ok(resolved(value.clone())),
             SecretRef::Env(name) => self.env(name),
             SecretRef::File { path, read } => self.file(path, *read).await,
-            SecretRef::Command(command) => command::run(command, self.command_timeout)
+            SecretRef::Command(command) => command::run(command, self.command_timeout, &self.guard)
                 .await
                 .map(resolved),
             SecretRef::Keyring(entry) => self.keyring(entry).await,
