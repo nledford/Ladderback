@@ -18,10 +18,11 @@
 //! bytes; what it keeps afterwards is 72 bytes for each blob a listing
 //! prune keeps lists.
 
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use rustic_core::jiff::Timestamp;
-use rustic_core::repofile::{BlobType, IndexFile, IndexPack};
+use rustic_core::repofile::{BlobType, IndexFile, IndexId, IndexPack};
 use rustic_core::{Id, Open, Repository};
 
 /// One index file's listing of a pack.
@@ -153,6 +154,19 @@ impl IndexScan {
     /// lists then counts as listed nowhere, never as awaiting recovery.
     pub(crate) fn read<S: Open>(repository: &Repository<S>) -> IndexScan {
         match repository.stream_files::<IndexFile>() {
+            Ok(files) => IndexScan::of(files.map(|file| file.map(|(_, file)| file))),
+            Err(error) => IndexScan::of([Err::<IndexFile, _>(error)]),
+        }
+    }
+
+    /// Reads the index files `files` of `repository` once, as
+    /// [`IndexScan::read`] reads them all.
+    pub(crate) fn read_listed<S: Open>(
+        repository: &Repository<S>,
+        files: &BTreeSet<Id>,
+    ) -> IndexScan {
+        let files = files.iter().copied().map(IndexId::from).collect();
+        match repository.stream_files_list::<IndexFile>(files) {
             Ok(files) => IndexScan::of(files.map(|file| file.map(|(_, file)| file))),
             Err(error) => IndexScan::of([Err::<IndexFile, _>(error)]),
         }

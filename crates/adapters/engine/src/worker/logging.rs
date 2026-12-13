@@ -7,6 +7,7 @@
 //! redacts secrets in them like in everything else it writes.
 
 use log::{Level as LogLevel, LevelFilter, Log, Metadata, Record, SetLoggerError};
+use rustic_core::Id;
 
 use super::events::Events;
 use crate::job::{Level, WorkerEvent};
@@ -44,6 +45,8 @@ impl Log for EventLogger {
         let message = record.args().to_string();
         if is_parent_data_reread(record.target(), &message) {
             self.events.count_parent_data_reread();
+        } else if let Some(tree) = parent_tree_not_in_index(record.target(), &message) {
+            self.events.record_parent_tree(tree);
         }
         // A log record has nobody to tell about a broken stream: see
         // `Events::report`.
@@ -96,6 +99,36 @@ pub(crate) fn parent_data_reread(count: u64) -> Option<WorkerEvent> {
         code: api::WarningCode::ParentDataReread,
         detail: count.to_string(),
     })
+}
+
+/// A tree of a backup's parent snapshot that rustic couldn't load because
+/// the index it read doesn't list it (#2165): rustic's first 8 hex digits
+/// of its ID, and the whole ID where rustic's line gives it (a parent's
+/// root tree).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParentTree {
+    pub(crate) short: String,
+    pub(crate) full: Option<Id>,
+}
+
+/// How rustic's archiver starts its line about a parent tree it couldn't
+/// load (`archiver/parent.rs`), before the tree's ID.
+const PARENT_TREE_ERROR: &str = "ignoring error when loading parent tree ";
+
+/// rustic 0.14's words, as its `display_log` writes them after the tree's
+/// ID, for a tree the index doesn't list (`blob/tree.rs`), around the
+/// tree's short ID. Nothing may follow: a cause is a backend, decryption or
+/// JSON error, which is no index finding.
+const TREE_NOT_IN_INDEX: (&str, &str) = (
+    ": Error: Tree ID `",
+    "` not found in index (kind: related to internal operations)",
+);
+
+/// The tree `message`, a record of `target`, names when it is rustic's
+/// line that a backup couldn't load a parent tree because the index
+/// doesn't list it, and nothing else.
+fn parent_tree_not_in_index(target: &str, message: &str) -> Option<ParentTree> {
+    todo!("{target}{message}{PARENT_TREE_ERROR}{TREE_NOT_IN_INDEX:?}")
 }
 
 /// The target of rustic's local backend, which runs a repository's
@@ -470,6 +503,108 @@ mod tests {
                 detail: "3".to_owned(),
             })
         );
+    }
+
+    /// rustic 0.14's line, word for word, for a parent tree its index
+    /// doesn't list (`archiver/parent.rs`, `blob/tree.rs`): `id` is the
+    /// tree as the archiver writes it, `short` as the error's context does.
+    /// A rustic that rewords either fails here and in the engine's
+    /// `index_damage` tests, which run rustic itself.
+    fn parent_tree_line(id: &str, short: &str) -> String {
+        format!(
+            "ignoring error when loading parent tree {id}: Error: Tree ID `{short}` not found \
+             in index (kind: related to internal operations)"
+        )
+    }
+
+    const FULL: &str = "5ca1ab1e00000000000000000000000000000000000000000000000000000001";
+
+    /// Both of rustic's forms name the tree: a parent's root by its whole
+    /// ID in `TreeId(…)`, a folder's tree by its short ID (I11).
+    #[test]
+    fn rustic_s_parent_tree_line_names_the_tree_the_index_lacks() {
+        assert_eq!(
+            parent_tree_not_in_index(ARCHIVER_PARENT, &parent_tree_line("5ca1ab1e", "5ca1ab1e")),
+            Some(ParentTree {
+                short: "5ca1ab1e".to_owned(),
+                full: None,
+            })
+        );
+        assert_eq!(
+            parent_tree_not_in_index(
+                ARCHIVER_PARENT,
+                &parent_tree_line(&format!("TreeId({FULL})"), "5ca1ab1e")
+            ),
+            Some(ParentTree {
+                short: "5ca1ab1e".to_owned(),
+                full: Some(FULL.parse().unwrap()),
+            })
+        );
+    }
+
+    /// A tree the server couldn't send, decrypt or parse is no index
+    /// finding, nor is a line whose two IDs disagree, or another target's
+    /// (I11: a backup is never made to look damaged by what isn't rustic's
+    /// missing-index line).
+    #[test]
+    fn a_parent_tree_line_with_another_cause_names_no_tree() {
+        let line = parent_tree_line("5ca1ab1e", "5ca1ab1e");
+        for (target, message) in [
+            ("rustic_core::archiver::tree", line.clone()),
+            (
+                ARCHIVER_PARENT,
+                "ignoring error when loading parent tree 5ca1ab1e: Error: Failed to read \
+                 file (kind: related to the backend): caused by: connection reset"
+                    .to_owned(),
+            ),
+            (
+                ARCHIVER_PARENT,
+                "ignoring error when loading parent tree 5ca1ab1e: Error: Data decryption \
+                 failed. (kind: related to cryptographic operations)"
+                    .to_owned(),
+            ),
+            (
+                ARCHIVER_PARENT,
+                format!("{line}: caused by: expected value at line 1 column 1"),
+            ),
+            (
+                ARCHIVER_PARENT,
+                parent_tree_line(&format!("TreeId({FULL})"), "deadbeef"),
+            ),
+            (ARCHIVER_PARENT, parent_tree_line("deadbeef", "5ca1ab1e")),
+            (ARCHIVER_PARENT, parent_tree_line("5CA1AB1E", "5CA1AB1E")),
+            (ARCHIVER_PARENT, parent_tree_line("5ca1ab", "5ca1ab")),
+            (ARCHIVER_PARENT, parent_tree_line("5ca1ab1g", "5ca1ab1g")),
+            (
+                ARCHIVER_PARENT,
+                parent_tree_line("TreeId(5ca1ab1e)", "5ca1ab1e"),
+            ),
+        ] {
+            assert_eq!(
+                parent_tree_not_in_index(target, &message),
+                None,
+                "{message:?}"
+            );
+        }
+    }
+
+    /// The logger keeps each tree once, however often rustic names it, and
+    /// still forwards every line.
+    #[test]
+    fn a_backup_keeps_each_parent_tree_once() {
+        let (events, capture) = capture();
+        let logger = EventLogger::new(events.clone());
+        for short in ["5ca1ab1e", "0ddba11a", "5ca1ab1e"] {
+            record_of(
+                &logger,
+                Level::Warn,
+                ARCHIVER_PARENT,
+                &parent_tree_line(short, short),
+            );
+        }
+        let shorts: Vec<_> = events.parent_trees().into_iter().map(|t| t.short).collect();
+        assert_eq!(shorts, ["0ddba11a", "5ca1ab1e"]);
+        assert_eq!(capture.parsed().len(), 3);
     }
 
     /// Only the local backend's warnings of a post command are rewritten.
