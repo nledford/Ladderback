@@ -138,6 +138,10 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
             IndexFinding::parse(warning_code(warning.kind), &warning.detail)
                 .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
         }
+        WarningKind::ParentDataReread => warning
+            .detail
+            .parse()
+            .map_or_default(|count| vec![MsgArg::Count(count)]),
         WarningKind::SecretFileReadable
         | WarningKind::SecretFileWritable
         | WarningKind::PriorityNotLowered => warning

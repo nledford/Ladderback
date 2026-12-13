@@ -41,6 +41,10 @@ impl Log for EventLogger {
             LogLevel::Info => Level::Info,
             LogLevel::Debug | LogLevel::Trace => Level::Debug,
         };
+        let message = record.args().to_string();
+        if is_parent_data_reread(record.target(), &message) {
+            self.events.count_parent_data_reread();
+        }
         // A log record has nobody to tell about a broken stream: see
         // `Events::report`.
         self.events.report(&WorkerEvent::Log {
@@ -48,7 +52,7 @@ impl Log for EventLogger {
             message: format!(
                 "{}: {}",
                 record.target(),
-                without_post_command(record.target(), record.args().to_string())
+                without_post_command(record.target(), message)
             ),
         });
     }
@@ -69,19 +73,29 @@ pub(crate) fn install(events: Events) -> Result<(), SetLoggerError> {
 const ARCHIVER_PARENT: &str = "rustic_core::archiver::parent";
 
 /// Whether `message`, a record of `target`, is rustic's warning that a
-/// backup reads an unchanged file again because no index file lists the
-/// data its parent snapshot holds of it (#2165).
+/// backup reads an unchanged file again because the index it read doesn't
+/// list the data its parent snapshot holds of it as in use (#2165): no
+/// index file lists it, or only a pack a prune marked holds it, which
+/// rustic can't tell apart here. The path between the line's words is the
+/// file's, whatever it holds.
 fn is_parent_data_reread(target: &str, message: &str) -> bool {
-    let _ = (target, message, ARCHIVER_PARENT);
-    todo!()
+    target == ARCHIVER_PARENT
+        && message
+            .strip_prefix("missing blobs in index for unchanged file ")
+            .and_then(|rest| rest.strip_suffix("; re-reading file"))
+            .is_some()
 }
 
 /// The warning a backup ends with when it read `count` unchanged files
-/// again because no index file lists their data, none when it read none
-/// (#2165; invariant I11, decision 223).
+/// again because the index doesn't list their data as in use, none when it
+/// read none (#2165; invariant I11, decision 223).
 pub(crate) fn parent_data_reread(count: u64) -> Option<WorkerEvent> {
-    let _ = count;
-    todo!()
+    (count > 0).then(|| WorkerEvent::Warning {
+        item: None,
+        during: "backup".to_owned(),
+        code: api::WarningCode::ParentDataReread,
+        detail: count.to_string(),
+    })
 }
 
 /// The target of rustic's local backend, which runs a repository's

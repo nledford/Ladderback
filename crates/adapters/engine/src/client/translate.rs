@@ -490,8 +490,10 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
 /// `warning` as the daemon keeps it: a check's finding Ladderback words whose
 /// facts a secret's mask changed, so that they no longer read as its code's
 /// arguments, is kept as a finding of its level in the masked words, as
-/// every other finding is. No event or record of it then lacks the
-/// arguments its code's message needs.
+/// every other finding is. A backup's count of files it read again that the
+/// mask changed, or that isn't a count, is kept as a warning this version
+/// can't describe, in those words: a backup has no level of its own. No
+/// event or record of it then lacks the arguments its code's message needs.
 fn facts_or_level(warning: Warning) -> Warning {
     let (code, level) = match warning.kind {
         WarningKind::CheckPacksUnindexed => {
@@ -511,11 +513,16 @@ fn facts_or_level(warning: Warning) -> Warning {
             WarningCode::RepositoryDataAwaitingRecovery,
             WarningKind::CheckError,
         ),
+        WarningKind::ParentDataReread => (WarningCode::ParentDataReread, WarningKind::Other),
         _ => return warning,
     };
-    if PackFinding::parse(code, &warning.detail).is_some()
-        || IndexFinding::parse(code, &warning.detail).is_some()
-    {
+    let readable = if code == WarningCode::ParentDataReread {
+        warning.detail.parse::<u64>().is_ok()
+    } else {
+        PackFinding::parse(code, &warning.detail).is_some()
+            || IndexFinding::parse(code, &warning.detail).is_some()
+    };
+    if readable {
         warning
     } else {
         Warning {
@@ -1048,6 +1055,31 @@ mod tests {
         assert_eq!(
             translate(found("many"), &redactor_of(&["hunter2-demo"])),
             kept(WarningKind::Other, "many")
+        );
+    }
+
+    /// A fake engine plays a backup's warning that it read files again back
+    /// under its own code, as a worker sends it (I11, decision 223).
+    #[test]
+    fn a_fake_parent_data_reread_plays_back_under_its_code() {
+        let played = job_kind(Job::Fake(FakeJob {
+            steps: 0,
+            step_delay: Duration::ZERO,
+            warnings: vec![Warning {
+                kind: WarningKind::ParentDataReread,
+                item: None,
+                during: "backup".to_owned(),
+                detail: "3".to_owned(),
+            }],
+            end: FakeEnd::Succeed,
+            deadline_budget: None,
+        }));
+        let Ok(JobKind::Fake(spec)) = played else {
+            panic!("not a fake job: {played:?}");
+        };
+        assert_eq!(
+            spec.warnings.iter().map(|w| w.code).collect::<Vec<_>>(),
+            [WarningCode::ParentDataReread]
         );
     }
 

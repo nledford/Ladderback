@@ -7,7 +7,7 @@
 
 use api::MsgArg;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,8 @@ struct Shared {
     /// Every log record crosses at the debug level: see
     /// [`Events::log_backend_at_debug`].
     backend_at_debug: AtomicBool,
+    /// See [`Events::count_parent_data_reread`].
+    parent_data_rereads: AtomicU64,
     /// What a caller with nobody to tell does when it finds the stream
     /// broken: see [`Events::report`].
     on_broken: Option<Box<dyn Fn() + Send + Sync>>,
@@ -77,6 +79,7 @@ impl Events {
             redactor: RwLock::new(Redactor::default()),
             started: AtomicBool::new(false),
             backend_at_debug: AtomicBool::new(false),
+            parent_data_rereads: AtomicU64::new(0),
             on_broken,
         }))
     }
@@ -114,15 +117,19 @@ impl Events {
         self.0.backend_at_debug.load(Ordering::SeqCst)
     }
 
-    /// Counts one file a backup reads again because no index file lists the
-    /// data its parent snapshot holds of it (#2165).
+    /// Counts one file a backup reads again because the index doesn't list
+    /// the data its parent snapshot holds of it as in use (#2165).
     pub(crate) fn count_parent_data_reread(&self) {
-        todo!()
+        // At the top it stays there: a count is never wrapped to few.
+        let _ = self
+            .0
+            .parent_data_rereads
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1));
     }
 
     /// How many files [`Events::count_parent_data_reread`] counted.
     pub(crate) fn parent_data_rereads(&self) -> u64 {
-        todo!()
+        self.0.parent_data_rereads.load(Ordering::SeqCst)
     }
 
     /// Whether [`WorkerEvent::Started`] was written. Progress that begins

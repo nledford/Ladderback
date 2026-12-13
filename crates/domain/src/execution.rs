@@ -669,7 +669,7 @@ impl WarningKind {
             Self::SecretFileWritable => "secret-file-writable",
             Self::FullDiskAccessMissing => "full-disk-access-missing",
             Self::DatabaseCopyNotTaken => "database-copy-not-taken",
-            Self::ParentDataReread => todo!(),
+            Self::ParentDataReread => "parent-data-reread",
             Self::PriorityNotLowered => "priority-not-lowered",
             Self::Other => "unknown",
         }

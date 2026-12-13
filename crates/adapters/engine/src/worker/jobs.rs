@@ -25,6 +25,7 @@ use super::find::{self, Child, Root, Trees};
 use super::findings::check_report;
 use super::index_scan::IndexScan;
 use super::listing;
+use super::logging::parent_data_reread;
 use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
@@ -455,6 +456,12 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
     // result goes out before the repository, and its index, is dropped,
     // which a deadline passing meanwhile must not turn into a failure.
     ctx.disarm();
+    // Files read again because the index doesn't list their parent's data
+    // as in use mean it lost data older snapshots use, or a prune marked
+    // it: never green either way (I11, #2165).
+    if let Some(warning) = parent_data_reread(ctx.events.parent_data_rereads()) {
+        ctx.events.emit(&warning)?;
+    }
     ctx.report(OpResult::Backup(backup_result(id, &snapshot)?))?;
     Ok(Done::Reported)
 }
