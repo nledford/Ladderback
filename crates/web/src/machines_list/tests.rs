@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use l10n::Localizer;
 
 use super::rows::*;
-use super::several::SeveralShown;
+use super::several::{
+    ChoiceProblem, Pressed, RefusedChoice, SeveralShown, choice_problem, gone_choices,
+};
 use super::*;
 use crate::routes::text_with;
 
@@ -1827,14 +1829,14 @@ fn none_ticked_or_two_under_one_machine_id_keep_the_list_from_being_sent() {
         row
     };
     let rows = [back("desktop"), twin("key-1"), back("nas"), twin("key-2")];
-    let empty = choice_problem(rows.iter().zip([false; 4]));
+    let empty = choice_problem(rows.iter().zip([false; 4]), &[]);
     assert_eq!(empty, Some(ChoiceProblem::Empty));
     assert_eq!(empty.as_ref().map(ChoiceProblem::focused), Some(0));
     assert_eq!(
-        empty.map(|problem| problem.words()),
+        empty.and_then(|problem| problem.words()),
         Some(words(msg::UI_MACHINES_CHOOSE_NONE, &[]))
     );
-    let shared = choice_problem(rows.iter().zip([true, true, true, true]));
+    let shared = choice_problem(rows.iter().zip([true, true, true, true]), &[]);
     assert_eq!(
         shared,
         Some(ChoiceProblem::SharedId {
@@ -1844,18 +1846,327 @@ fn none_ticked_or_two_under_one_machine_id_keep_the_list_from_being_sent() {
     );
     assert_eq!(shared.as_ref().map(ChoiceProblem::focused), Some(3));
     assert_eq!(
-        shared.map(|problem| problem.words()),
+        shared.and_then(|problem| problem.words()),
         Some(words(
             msg::UI_MACHINES_CHOOSE_SHARED_ID,
             &[("hostname", "laptop")]
         ))
     );
     assert_eq!(
-        choice_problem(rows.iter().zip([true, true, true, false])),
+        choice_problem(rows.iter().zip([true, true, true, false]), &[]),
         None
     );
     assert_eq!(
-        choice_problem(rows.iter().zip([false, false, true, true])),
+        choice_problem(rows.iter().zip([false, false, true, true]), &[]),
         None
+    );
+}
+
+/// A machine back after the recovery named `hostname` under `machine_id`,
+/// with a key of its own.
+fn twin_named(hostname: &str, machine_id: &str) -> HubAgentDto {
+    let mut row = back(hostname);
+    row.machine_id = machine_id.to_owned();
+    row.key = format!("key-{machine_id}");
+    row
+}
+
+/// A machine back after the recovery named `hostname` under `machine_id`,
+/// whose name key, the hub's, is `name_key`.
+fn hub_named(hostname: &str, machine_id: &str, name_key: &str) -> HubAgentDto {
+    let mut row = twin_named(hostname, machine_id);
+    name_key.clone_into(&mut row.name_key);
+    row
+}
+
+/// A box is gone once the live rows no longer list its machine waiting
+/// under its machine ID and key: approved, absent, or listed under another
+/// key. The boxes still waiting aren't.
+#[test]
+fn the_boxes_whose_machine_no_longer_waits_are_gone() {
+    let snapshot = [back("laptop"), back("desktop"), back("nas"), back("pi")];
+    let mut approved = back("desktop");
+    approved.status = AgentStatusDto::Approved;
+    let mut rekeyed = back("pi");
+    rekeyed.key = "key-other".to_owned();
+    let live = [back("laptop"), approved, rekeyed];
+    assert_eq!(gone_choices(&snapshot, &live), [1, 2, 3]);
+    assert_eq!(gone_choices(&snapshot, &snapshot), Vec::<usize>::new());
+}
+
+/// Two ticked under one name, however its case is written, keep the list
+/// from being sent, naming the later box, which takes focus and says it;
+/// two under one machine ID say that first.
+#[test]
+fn two_ticked_under_one_name_keep_the_list_from_being_sent() {
+    // One name written two ways, its accent composed and decomposed: the
+    // hub's name key (NFC, then lowercase) is the same, which a page-local
+    // lowercase of the hostnames isn't.
+    let (composed, decomposed) = ("Caf\u{e9}", "cafe\u{301}");
+    let rows = [
+        back("desktop"),
+        hub_named(composed, "agent-1", "caf\u{e9}"),
+        hub_named(decomposed, "agent-2", "caf\u{e9}"),
+    ];
+    assert_ne!(composed.to_lowercase(), decomposed.to_lowercase());
+    let shared = choice_problem(rows.iter().zip([true, true, true]), &[]);
+    assert_eq!(
+        shared,
+        Some(ChoiceProblem::SharedName {
+            later: 2,
+            hostname: decomposed.to_owned(),
+        })
+    );
+    assert_eq!(shared.as_ref().map(ChoiceProblem::focused), Some(2));
+    let said = Some(words(
+        msg::UI_MACHINES_CHOOSE_SHARED_NAME,
+        &[("hostname", decomposed)],
+    ));
+    assert_eq!(shared.as_ref().and_then(ChoiceProblem::words), said);
+    assert_eq!(shared.as_ref().and_then(ChoiceProblem::box_words), said);
+    assert_eq!(
+        choice_problem(rows.iter().zip([true, false, true]), &[]),
+        None
+    );
+    // Hostnames equal in any case under two name keys are two names to the
+    // hub, so the page sends them.
+    let two_keys = [
+        hub_named("laptop", "agent-1", "laptop"),
+        hub_named("Laptop", "agent-2", "laptop-2"),
+    ];
+    assert_eq!(choice_problem(two_keys.iter().zip([true, true]), &[]), None);
+    let same_id = [
+        twin_named("laptop", "agent-1"),
+        twin_named("laptop", "agent-1"),
+    ];
+    assert!(matches!(
+        choice_problem(same_id.iter().zip([true, true]), &[]),
+        Some(ChoiceProblem::SharedId { later: 1, .. })
+    ));
+}
+
+/// A ticked box that no longer waits keeps the list from being sent: focus
+/// goes to the first such box, which says it, and the group says nothing.
+/// An unticked gone box doesn't, and none ticked is said first.
+#[test]
+fn a_ticked_gone_box_keeps_the_list_from_being_sent() {
+    let rows = [back("laptop"), back("desktop"), back("nas")];
+    let gone = choice_problem(rows.iter().zip([true, true, true]), &[2, 1]);
+    assert_eq!(gone, Some(ChoiceProblem::Gone { first: 1 }));
+    assert_eq!(gone.as_ref().map(ChoiceProblem::focused), Some(1));
+    assert_eq!(gone.as_ref().and_then(ChoiceProblem::words), None);
+    assert_eq!(
+        gone.as_ref().and_then(ChoiceProblem::box_words),
+        Some(gone_mark())
+    );
+    assert_eq!(gone_mark(), words(msg::UI_MACHINES_CHOOSE_GONE, &[]));
+    assert_eq!(
+        choice_problem(rows.iter().zip([true, false, false]), &[1, 2]),
+        None
+    );
+    assert_eq!(
+        choice_problem(rows.iter().zip([false; 3]), &[0]),
+        Some(ChoiceProblem::Empty)
+    );
+    assert_eq!(ChoiceProblem::Empty.box_words(), None);
+    let twins = [
+        twin_named("laptop", "agent-1"),
+        twin_named("laptop", "agent-1"),
+    ];
+    assert!(matches!(
+        ChoiceProblem::SharedId { later: 1, hostname: "laptop".to_owned() }.box_words(),
+        Some(said) if said.id == msg::UI_MACHINES_CHOOSE_SHARED_ID
+    ));
+    assert_eq!(
+        choice_problem(twins.iter().zip([true, true]), &[1]),
+        Some(ChoiceProblem::Gone { first: 1 })
+    );
+}
+
+/// The hub's refusal of a machine that no longer waits, or whose name a
+/// registered machine holds, falls on the ticked box under its machine ID;
+/// one that names no ticked box falls on the first ticked box, and any
+/// other refusal on no box.
+#[test]
+fn the_hubs_refusal_falls_on_the_box_it_names() {
+    let rows = [
+        twin_named("laptop", "agent-1"),
+        back("desktop"),
+        twin_named("laptop", "agent-2"),
+        back("nas"),
+    ];
+    let ticks = [false, true, true, true];
+    let named = |id: &str| vec![("machine_id".to_owned(), MsgArg::Text(id.to_owned()))];
+    let gone = refused_choice(
+        api::ErrorCode::ApprovalNotWaiting,
+        &named("agent-2"),
+        rows.iter().zip(ticks),
+    );
+    assert_eq!(gone, Some(RefusedChoice::Gone { at: 2 }));
+    assert_eq!(gone.as_ref().map(RefusedChoice::focused), Some(2));
+    assert_eq!(gone.as_ref().map(RefusedChoice::words), Some(gone_mark()));
+    let mut taken_args = named("agent-nas");
+    taken_args.push(("hostname".to_owned(), MsgArg::Text("nas".to_owned())));
+    taken_args.push(("holder".to_owned(), MsgArg::Text("demo-nas".to_owned())));
+    let taken = refused_choice(
+        api::ErrorCode::ApprovalNameTaken,
+        &taken_args,
+        rows.iter().zip(ticks),
+    );
+    assert_eq!(
+        taken,
+        Some(RefusedChoice::NameTaken {
+            at: 3,
+            holder: "demo-nas".to_owned(),
+        })
+    );
+    assert_eq!(taken.as_ref().map(RefusedChoice::focused), Some(3));
+    assert_eq!(
+        taken.as_ref().map(RefusedChoice::words),
+        Some(words(
+            msg::UI_MACHINES_CHOOSE_NAME_TAKEN,
+            &[("holder", "demo-nas")]
+        ))
+    );
+    assert_eq!(gone.as_ref().map(RefusedChoice::sticks), Some(true));
+    assert_eq!(taken.as_ref().map(RefusedChoice::sticks), Some(false));
+    // A refusal naming only an unticked box, or no machine at all, falls on
+    // no box: the review's alert says it, and focus stays where it was.
+    assert_eq!(
+        refused_choice(
+            api::ErrorCode::ApprovalNotWaiting,
+            &named("agent-1"),
+            rows.iter().zip(ticks),
+        ),
+        None
+    );
+    assert_eq!(
+        refused_choice(
+            api::ErrorCode::ApprovalNotWaiting,
+            &[],
+            rows.iter().zip(ticks),
+        ),
+        None
+    );
+    // A name-taken refusal that leaves out its holder names no one on the
+    // box: the alert says the hub's sentence alone.
+    assert_eq!(
+        refused_choice(
+            api::ErrorCode::ApprovalNameTaken,
+            &named("agent-nas"),
+            rows.iter().zip(ticks),
+        ),
+        None
+    );
+    assert_eq!(
+        refused_choice(
+            api::ErrorCode::ApprovalSelectionShared,
+            &named("agent-2"),
+            rows.iter().zip(ticks),
+        ),
+        None
+    );
+}
+
+/// A press clears every box's error but a gone box's mark, so a problem the
+/// reader fixed isn't said again: two ticked under one name, pressed, then
+/// the earlier one unticked and pressed again, sends the list, the later
+/// box's stale error cleared.
+#[test]
+fn a_press_clears_the_errors_the_reader_since_fixed() {
+    let rows = [
+        twin_named("laptop", "agent-1"),
+        twin_named("laptop", "agent-2"),
+    ];
+    let first = pressed(
+        rows.iter()
+            .zip([true, true])
+            .map(|(row, ticked)| (row, ticked, false)),
+        &rows,
+    );
+    assert_eq!(
+        first,
+        Pressed {
+            marks: vec![Mark::Cleared, Mark::Cleared],
+            problem: Some(ChoiceProblem::SharedName {
+                later: 1,
+                hostname: "laptop".to_owned(),
+            }),
+        }
+    );
+    let again = pressed(
+        rows.iter()
+            .zip([false, true])
+            .map(|(row, ticked)| (row, ticked, false)),
+        &rows,
+    );
+    assert_eq!(
+        again,
+        Pressed {
+            marks: vec![Mark::Cleared, Mark::Cleared],
+            problem: None,
+        }
+    );
+}
+
+/// On a press, a box already marked gone stays gone, ticked or not, even
+/// once the live rows list its machine waiting again; a box whose machine
+/// the live rows, read on the press whether paused or not, no longer list
+/// waiting becomes gone; and a ticked gone box keeps the list from being
+/// sent while an unticked one doesn't.
+#[test]
+fn a_press_marks_the_boxes_whose_machine_no_longer_waits() {
+    let rows = [back("laptop"), back("desktop"), back("nas")];
+    let live = [back("laptop"), back("nas")];
+    let unticked = pressed(
+        [
+            (&rows[0], true, false),
+            (&rows[1], false, false),
+            (&rows[2], false, true),
+        ],
+        &live,
+    );
+    assert_eq!(
+        unticked,
+        Pressed {
+            marks: vec![Mark::Cleared, Mark::Gone, Mark::Gone],
+            problem: None,
+        }
+    );
+    let ticked = pressed(
+        [
+            (&rows[0], true, false),
+            (&rows[1], true, false),
+            (&rows[2], true, true),
+        ],
+        &live,
+    );
+    assert_eq!(ticked.marks, [Mark::Cleared, Mark::Gone, Mark::Gone]);
+    assert_eq!(ticked.problem, Some(ChoiceProblem::Gone { first: 1 }));
+    assert_eq!(
+        pressed([(&rows[0], true, false)], &rows).marks,
+        [Mark::Cleared]
+    );
+}
+
+/// The boxes are marked gone as the live rows change only while the review
+/// is open and no approval is on its way: the hub's own approval, which
+/// takes the machines out of the list, marks none.
+#[test]
+fn boxes_are_marked_gone_only_while_the_review_holds_still() {
+    let snapshot = [back("laptop"), back("desktop")];
+    let live = [back("laptop")];
+    assert_eq!(marked_live(&snapshot, &live, true, false), [1]);
+    assert_eq!(
+        marked_live(&snapshot, &live, true, true),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        marked_live(&snapshot, &live, false, false),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        marked_live(&snapshot, &snapshot, true, false),
+        Vec::<usize>::new()
     );
 }

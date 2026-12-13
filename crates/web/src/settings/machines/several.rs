@@ -281,18 +281,20 @@ pub(super) fn approve_several(
                 choices
                     .iter()
                     .map(|choice| (&choice.row, choice.checked.get_untracked())),
+                &[],
             )?;
-            let words = problem.words();
-            let refused = text_with(&localizer, words.id, &words.args);
+            let refused = problem
+                .words()
+                .map(|words| text_with(&localizer, words.id, &words.args));
             let focused = choices.get(problem.focused())?;
             if let ChoiceProblem::SharedId { .. } = problem {
-                focused.error.set(Some(refused.clone()));
+                focused.error.set(refused.clone());
             }
             Some((refused, row_control_id("choose", &focused.row)))
         });
         review
             .group_error
-            .set(refused.as_ref().map(|(refused, _)| refused.clone()));
+            .set(refused.as_ref().and_then(|(refused, _)| refused.clone()));
         if let Some((_, id)) = refused {
             focus_element(&id);
             return;

@@ -4,7 +4,7 @@
 //! them, and what it says once the hub approved them. Decided here, on the
 //! host; `settings/machines/several.rs` draws it.
 
-use api::{HubAgentDto, MsgArg};
+use api::{ErrorCode, HubAgentDto, MsgArg};
 use l10n::msg;
 
 use crate::wording::Words;
@@ -73,50 +73,137 @@ pub(crate) fn ticked<'a>(
         .collect()
 }
 
+/// What a press of the review's button leaves on a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// Its error, if any, is cleared: what keeps the list from being sent
+    /// is decided again.
+    Cleared,
+    /// Its machine no longer waits: it says so, kept while the review is
+    /// open.
+    Gone,
+}
+
+/// What a press of the review's button decides: each box's mark, in the
+/// review's order, and what keeps the list from being sent, if anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pressed {
+    pub(crate) marks: Vec<Mark>,
+    pub(crate) problem: Option<ChoiceProblem>,
+}
+
+/// What a press decides of the review's boxes, each its machine beside
+/// whether it is ticked and whether it is already marked gone, against the
+/// `live` rows, read on the press whether the lists are paused or not: a
+/// box marked gone stays gone, a box whose machine `live` no longer lists
+/// waiting becomes gone, and every other box's error is cleared, so a
+/// problem the reader since fixed isn't said again.
+pub(crate) fn pressed<'a>(
+    boxes: impl IntoIterator<Item = (&'a HubAgentDto, bool, bool)>,
+    live: &[HubAgentDto],
+) -> Pressed {
+    let _ = (boxes.into_iter(), live);
+    todo!()
+}
+
+/// The places of the `snapshot` rows to mark gone, while the review is
+/// `open`, as the `live` rows the page shows change: none while the
+/// approval is `busy` on its way or once the review closed, since the hub's
+/// own approval takes the machines out of the list.
+pub(crate) fn marked_live(
+    snapshot: &[HubAgentDto],
+    live: &[HubAgentDto],
+    open: bool,
+    busy: bool,
+) -> Vec<usize> {
+    let _ = (snapshot, live, open, busy);
+    todo!()
+}
+
 /// What keeps the review from sending the boxes as they are ticked, before
-/// the hub is asked and the step-up spent. The hub refuses both anyway, but
-/// only as a body it can't take.
+/// the hub is asked and the step-up spent. The hub refuses each anyway, but
+/// only once the step-up is spent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ChoiceProblem {
     /// No box is ticked.
     Empty,
+    /// The box at `first`, the first ticked one whose machine no longer
+    /// waits, can't be approved.
+    Gone { first: usize },
     /// The box at `later`, of the machine `hostname`, is ticked under the
     /// machine ID of an earlier ticked box: at most one machine is ever
     /// approved under a machine ID.
     SharedId { later: usize, hostname: String },
+    /// The box at `later`, of the machine `hostname`, is ticked under the
+    /// name of an earlier ticked box: at most one machine is ever approved
+    /// under a name.
+    SharedName { later: usize, hostname: String },
 }
 
 impl ChoiceProblem {
     /// The box focus goes to, by its place in the review: the first box,
-    /// or the later of the two under one machine ID.
+    /// the first gone one, or the later of the two under one machine ID or
+    /// name.
     pub(crate) fn focused(&self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::SharedId { later, .. } => *later,
+            Self::Gone { first } => *first,
+            Self::SharedId { later, .. } | Self::SharedName { later, .. } => *later,
         }
     }
 
-    /// What the group of boxes says of it.
-    pub(crate) fn words(&self) -> Words {
+    /// What the group of boxes says of it: nothing of a gone box, which
+    /// says it on its own.
+    pub(crate) fn words(&self) -> Option<Words> {
         match self {
-            Self::Empty => Words {
+            Self::Empty => Some(Words {
                 id: msg::UI_MACHINES_CHOOSE_NONE,
                 args: Vec::new(),
-            },
-            Self::SharedId { hostname, .. } => Words {
+            }),
+            Self::Gone { .. } => None,
+            Self::SharedId { hostname, .. } => Some(Words {
                 id: msg::UI_MACHINES_CHOOSE_SHARED_ID,
                 args: vec![("hostname", MsgArg::Text(hostname.clone()))],
-            },
+            }),
+            Self::SharedName { hostname, .. } => Some(Words {
+                id: msg::UI_MACHINES_CHOOSE_SHARED_NAME,
+                args: vec![("hostname", MsgArg::Text(hostname.clone()))],
+            }),
         }
+    }
+
+    /// What the focused box says of it: nothing of an empty list, whose
+    /// group says it.
+    pub(crate) fn box_words(&self) -> Option<Words> {
+        todo!()
     }
 }
 
+/// What a box whose machine no longer waits says.
+pub(crate) fn gone_mark() -> Words {
+    Words {
+        id: msg::UI_MACHINES_CHOOSE_GONE,
+        args: Vec::new(),
+    }
+}
+
+/// The places in the review of the `snapshot` rows whose machine, by machine
+/// ID and key, the `live` rows no longer list as waiting: it was approved,
+/// rejected or removed, or it lapsed.
+pub(crate) fn gone_choices(snapshot: &[HubAgentDto], live: &[HubAgentDto]) -> Vec<usize> {
+    let _ = (snapshot, live);
+    todo!()
+}
+
 /// What keeps the review's boxes, each beside whether it is ticked, from
-/// being sent: none ticked, or two ticked under one machine ID, the first
-/// such pair in the review's order. `None` when they can be sent.
+/// being sent, the boxes at the places `gone` no longer waiting: none
+/// ticked, a ticked box gone, or two ticked under one machine ID or name,
+/// the first such pair in the review's order. `None` when they can be sent.
 pub(crate) fn choice_problem<'a>(
     choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
+    gone: &[usize],
 ) -> Option<ChoiceProblem> {
+    let _ = gone;
     let mut seen: Vec<&str> = Vec::new();
     for (index, (row, ticked)) in choices.into_iter().enumerate() {
         if !ticked {
@@ -131,4 +218,47 @@ pub(crate) fn choice_problem<'a>(
         seen.push(&row.machine_id);
     }
     seen.is_empty().then_some(ChoiceProblem::Empty)
+}
+
+/// The box a refusal of the hub concerns, by its place in the review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RefusedChoice {
+    /// The machine of the box at `at` no longer waits.
+    Gone { at: usize },
+    /// The name of the machine of the box at `at` is held by the registered
+    /// machine `holder`.
+    NameTaken { at: usize, holder: String },
+}
+
+impl RefusedChoice {
+    /// The box focus goes to, by its place in the review.
+    pub(crate) fn focused(&self) -> usize {
+        todo!()
+    }
+
+    /// Whether the box stays marked for the rest of the review: its
+    /// machine no longer waits, which no later press changes.
+    pub(crate) fn sticks(&self) -> bool {
+        todo!()
+    }
+
+    /// What the box says of it.
+    pub(crate) fn words(&self) -> Words {
+        todo!()
+    }
+}
+
+/// The box of the review's boxes, each beside whether it is ticked, that
+/// the hub's refusal `code` with its `args` concerns: a ticked machine that
+/// no longer waits, or whose name a registered machine holds, found by its
+/// machine ID. `None` for any other refusal, for one that names no ticked
+/// box or leaves out the name's holder, which a correct hub never sends:
+/// the review's alert says those alone.
+pub(crate) fn refused_choice<'a>(
+    code: ErrorCode,
+    args: &[(String, MsgArg)],
+    choices: impl IntoIterator<Item = (&'a HubAgentDto, bool)>,
+) -> Option<RefusedChoice> {
+    let _ = (code, args, choices.into_iter());
+    todo!()
 }
