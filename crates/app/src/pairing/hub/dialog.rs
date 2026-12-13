@@ -142,7 +142,11 @@ pub struct ApprovalsAsk {
 
 impl fmt::Debug for ApprovalsAsk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("{f:p}")
+        f.debug_struct("ApprovalsAsk")
+            .field("chosen", &self.chosen)
+            .field("peer", &self.peer)
+            .field("beyond_loopback", &self.beyond_loopback)
+            .finish_non_exhaustive()
     }
 }
 
@@ -263,8 +267,9 @@ impl HubPairing {
         &self,
         ask: ApprovalsAsk,
     ) -> Result<Result<Vec<AgentRecord>, ApprovalsRefused>, TokenAskRefused> {
-        drop(ask);
-        todo!()
+        self.stepped_up(ask.beyond_loopback, ask.peer, ask.confirmation)
+            .await?;
+        Ok(self.approve_list_now(&ask.chosen).await?)
     }
 
     /// Whether the admin password that made a token in the session `ask`
