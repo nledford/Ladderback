@@ -1,5 +1,7 @@
 <!-- Title: a Conventional Commit written for users (feat:, fix:, docs: …); it becomes the changelog entry. Check it with `just check-pr-title "<title>"`. A breaking change is `feat!:`/`fix!:` with a `BREAKING CHANGE:` paragraph below (development.md §13.8). -->
 
+<!-- The release notes credit you: your pull request's line reads "(#N, thanks @you)", and the release's Thanks section lists you, docs and test pull requests included. A co-author is credited through a `Co-authored-by: Name <email>` trailer whose address belongs to their GitHub account (operations.md §12.1, "Credits"). -->
+
 <!-- One of: "Closes #N" when this finishes the issue, "Part of #N" when it is one slice of it. -->
 Closes #
 
