@@ -384,7 +384,7 @@ A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log
 
 - **A title with "and" is two pull requests**, unless the two can't be told apart by a person: a refusal and the message that names it are one behavior.
 - **What the behavior needs comes first, on its own.** A refactor, a rename or a dependency bump it needs is its own pull request before it, as it is its own commit (AGENTS.md, "Commits").
-- **The size signal.** About 600 changed lines of production code, not counting tests, scenarios, docs, catalogs and fixtures, calls for a split check before the pull request opens. Over it, the body says why the change can't be split; under it, nothing is said.
+- **The size signal.** About 600 changed lines of production code, not counting tests, scenarios, docs, catalogs and fixtures, calls for a split check before the pull request opens. Over it, the body says why the change can't be split; under it, nothing is said. `just pr-size [base]` gives the count.
 - **Each slice is safe to ship alone.** `main` stays releasable after each merge: nothing half-wired that a person can reach, no code waiting for a later slice to be used. A slice may leave a known limit that names the issue taking it.
 - **Scope found mid-work becomes an issue.** A related gap found while building is filed, not added, unless the pull request's own tests need it.
 - **Slices are planned before code.** A feature too big for one pull request is sliced in its plan, along a stable seam (machine and hub, store and use case, domain and UI), each slice with its title, and the maintainer agrees the slices before the first is built.
