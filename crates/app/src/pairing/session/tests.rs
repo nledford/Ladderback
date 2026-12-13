@@ -381,3 +381,44 @@ async fn pair_through_steps(hub: &Hub, identity: &Arc<InMemoryIdentity>) -> &'st
         other => panic!("{other:?}"),
     }
 }
+
+/// The machine [`agent_id`], registered on a hub of 0.8.0, connects naming
+/// `connected`, then closes the connection with `reason` before its
+/// `Welcome`: what the hub keeps of it (#2210).
+async fn closed_as(
+    connected: Option<&str>,
+    reason: &str,
+) -> Option<domain::fleet::RefusedConnection> {
+    let (hub, _) = hub_telling("0.8.0").await;
+    let mut session = hub
+        .pairing
+        .session(None, domain::fleet::IntakeFrom::Proxied)
+        .await
+        .unwrap();
+    let connect = Connect {
+        agent_id: agent_id(),
+        agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
+        binding_kind: BindingKind::from_byte(0).unwrap(),
+    };
+    let named = connected.map(|version| domain::fleet::MachineVersion::parse(version).unwrap());
+    let step = hub
+        .pairing
+        .step(&mut session, &connect_frame(&connect, named.as_ref()))
+        .await;
+    assert!(matches!(step, HubStep::Reply(_)), "{step:?}");
+    hub.pairing.machine_closed(&mut session, reason).await;
+    hub.pairing.refused_connection(agent_id())
+}
+
+/// A close in the handshake keeps nothing, whatever it names: the machine
+/// proved nothing yet, so any device naming a registered machine's ID
+/// could send it, and a machine of another build closes only after its
+/// `Welcome` (#2210).
+#[tokio::test]
+async fn a_close_before_the_welcome_keeps_nothing() {
+    assert_eq!(
+        closed_as(Some("0.7.0"), "version-mismatch 0.7.1").await,
+        None
+    );
+    assert_eq!(closed_as(None, "version-mismatch 0.7.1").await, None);
+}

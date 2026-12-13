@@ -46,6 +46,12 @@ pub trait HubLink: Send {
     async fn listen(&mut self) -> Result<HubFrame, LinkError> {
         self.receive().await
     }
+
+    /// Ends the connection from the agent's side, giving the hub `reason`,
+    /// a close code of at most 123 bytes, as its close reason: the hub's
+    /// transport hands it to the hub's session (#2031). A link the hub
+    /// already closed is [`LinkError::Closed`], and the hub hears nothing.
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError>;
 }
 
 /// Why the connection couldn't be opened or went on no further. None

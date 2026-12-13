@@ -518,6 +518,10 @@ impl HubLink for RewritingLink {
         };
         Ok((self.rewrite)(&forge, frame))
     }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.inner.close(reason).await
+    }
 }
 
 /// One report, of place 1 in a new epoch.
@@ -645,6 +649,11 @@ impl HubLink for WatchingLink {
         self.answers
             .pop_front()
             .ok_or(LinkError::Closed { reason: None })
+    }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.hub.machine_closed(&mut self.session, reason).await;
+        Ok(())
     }
 }
 

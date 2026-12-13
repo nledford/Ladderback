@@ -25,7 +25,8 @@ use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
@@ -349,6 +350,19 @@ where
                 return heard;
             }
         }
+    }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        let frame = CloseFrame {
+            code: CloseCode::Policy,
+            reason: reason.to_owned().into(),
+        };
+        // As a send: a hub that stops reading can't hold the close past
+        // the deadline for an answer.
+        tokio::time::timeout(self.within, self.socket.close(Some(frame)))
+            .await
+            .map_err(|_| no_answer())?
+            .map_err(|_| LinkError::Closed { reason: None })
     }
 }
 

@@ -196,6 +196,40 @@ async fn a_frame_the_hub_cant_read_closes_naming_the_hubs_build_unless_the_build
     assert_eq!(unreadable_proof_after("0.0.0-test").await, PROTOCOL_ERROR);
 }
 
+/// An approved machine that can't read the hub's `Welcome` closes the
+/// connection `version-mismatch` naming its build, and the hub's transport,
+/// syncing with it past the handshake, hands that close to the hub, which
+/// keeps it as refused with that build (#2210).
+#[tokio::test]
+async fn a_machines_close_after_its_welcome_is_kept_as_refused() {
+    let (connecting, agent, hostname, pairing) =
+        approved_agent_shaped(Bounds::DECIDED, None, true).await;
+    let connected = connecting.connect(agent, hostname, None).await;
+    assert!(
+        matches!(
+            connected,
+            Err(app::pairing::ConnectFailure::VersionMismatch(_))
+        ),
+        "{connected:?}"
+    );
+    let kept = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(refused) = pairing.refused_connection(agent) {
+                return refused;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the hub keeps the machine's close");
+    assert_eq!(
+        kept.mismatch
+            .machine
+            .map(|machine| machine.as_str().to_owned()),
+        Some("0.0.0-agent".to_owned())
+    );
+}
+
 /// A frame over the handshake's bound ends the connection before it is read
 /// (decision 120, "Bounds before the proofs").
 #[tokio::test]
@@ -724,15 +758,21 @@ async fn a_route_beside_the_sync_routes_under_sync_is_never_reached() {
 /// An agent's link over a plain WebSocket to `address`, whatever the route,
 /// as one with no TLS of the hub's own carries its frames. With `pad`, each
 /// frame the link sends whose place is in its range, counted from 0, is
-/// padded to its length by a field the hub ignores.
+/// padded to its length by a field the hub ignores. With `unread_welcome`,
+/// the hub's `Welcome` doesn't read, as on a machine of another build.
 struct Plain {
     address: String,
     pad: Option<(std::ops::Range<usize>, usize)>,
+    unread_welcome: bool,
 }
 
 impl Plain {
     fn to(address: String) -> Self {
-        Self { address, pad: None }
+        Self {
+            address,
+            pad: None,
+            unread_welcome: false,
+        }
     }
 }
 
@@ -740,6 +780,7 @@ struct PlainLink {
     socket: Socket,
     pad: Option<(std::ops::Range<usize>, usize)>,
     sent: usize,
+    unread_welcome: bool,
 }
 
 #[async_trait]
@@ -760,6 +801,7 @@ impl app::ports::HubConnector for Plain {
             socket: open(&self.address).await,
             pad: self.pad.clone(),
             sent: 0,
+            unread_welcome: self.unread_welcome,
         }))
     }
 }
@@ -795,13 +837,41 @@ impl app::ports::HubLink for PlainLink {
     async fn receive(&mut self) -> Result<HubFrame, app::ports::LinkError> {
         loop {
             return match self.socket.next().await {
-                Some(Ok(Message::Text(text))) => HubFrame::from_text(text.as_str())
-                    .map_err(|_| app::ports::LinkError::Unreadable),
+                Some(Ok(Message::Text(text))) => match HubFrame::from_text(text.as_str()) {
+                    Ok(HubFrame::Signed { kind, .. })
+                        if self.unread_welcome && kind == "Welcome" =>
+                    {
+                        Err(app::ports::LinkError::Unreadable)
+                    }
+                    read => read.map_err(|_| app::ports::LinkError::Unreadable),
+                },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 _ => Err(app::ports::LinkError::Closed { reason: None }),
             };
         }
     }
+
+    async fn close(&mut self, reason: &str) -> Result<(), app::ports::LinkError> {
+        machine_close(&mut self.socket, reason)
+            .await
+            .map_err(|_| app::ports::LinkError::Closed { reason: None })
+    }
+}
+
+/// The machine closes `socket`, `reason` its close reason.
+async fn machine_close(
+    socket: &mut Socket,
+    reason: &str,
+) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    socket
+        .close(Some(CloseFrame {
+            code: CloseCode::Policy,
+            reason: reason.to_owned().into(),
+        }))
+        .await
 }
 
 /// A hub that keeps reports, served on loopback under `bounds`, and an
@@ -822,6 +892,21 @@ async fn approved_agent(
 async fn approved_agent_padding(
     bounds: Bounds,
     pad: Option<(std::ops::Range<usize>, usize)>,
+) -> (
+    app::pairing::ConnectToHub,
+    domain::AgentId,
+    domain::fleet::Hostname,
+    Arc<HubPairing>,
+) {
+    approved_agent_shaped(bounds, pad, false).await
+}
+
+/// [`approved_agent_padding`], whose connections can't read the hub's
+/// `Welcome` when `unread_welcome`.
+async fn approved_agent_shaped(
+    bounds: Bounds,
+    pad: Option<(std::ops::Range<usize>, usize)>,
+    unread_welcome: bool,
 ) -> (
     app::pairing::ConnectToHub,
     domain::AgentId,
@@ -884,7 +969,11 @@ async fn approved_agent_padding(
         Arc::new(FakeClock::new(
             Timestamp::from_second(1_800_000_030).unwrap(),
         )),
-        Arc::new(Plain { address, pad }),
+        Arc::new(Plain {
+            address,
+            pad,
+            unread_welcome,
+        }),
         "0.0.0-agent".to_owned(),
         None,
     );

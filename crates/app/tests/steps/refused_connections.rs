@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use api::sync::AgentFrame;
+use app::fakes::Garbled;
 use cucumber::{given, then, when};
 use domain::AgentId;
 use domain::fleet::{IntakeFrom, Older, RefusedConnection};
@@ -107,6 +108,29 @@ async fn sends_unreadable_connect(agent: &mut Agent, version: String) {
 )]
 async fn unknown_sends_unreadable_proof(agent: &mut Agent, version: String) {
     send_unreadable(agent, unknown_machine(), Some(version), false).await;
+}
+
+#[when(
+    expr = "the agent, running Ladderback {string}, checks its link to a hub whose Challenge it can't read"
+)]
+async fn cant_read_challenge(agent: &mut Agent, version: String) {
+    // The hub's first answer is its `Challenge`.
+    super::refused_for_its_build::check_link(agent, version, |connector| {
+        connector.garble_answers_from(1, Garbled::NotAFrame);
+    })
+    .await;
+}
+
+#[then("the agent gives its hub no close reason")]
+fn agent_gives_no_close(agent: &mut Agent) {
+    let connector = agent.pairing.connector.as_ref().expect("a connection");
+    assert_eq!(connector.closes(), Vec::<String>::new());
+}
+
+#[then(expr = "the agent closes the connection with {string}")]
+fn agent_closes_with(agent: &mut Agent, reason: String) {
+    let connector = agent.pairing.connector.as_ref().expect("a connection");
+    assert_eq!(connector.closes(), [reason]);
 }
 
 #[then(expr = "the hub closes the connection with {string}")]

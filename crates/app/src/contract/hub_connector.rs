@@ -18,7 +18,9 @@ use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAgentRegistry, InMemoryIdentity, InMemoryLeaseCache,
     InMemoryReportInbox, SeededRandom,
 };
-use crate::pairing::{AgentPairing, ConnectToHub, HubPairing, PROTOCOL_ERROR, PairWithHub};
+use crate::pairing::{
+    AgentPairing, ConnectFailure, ConnectToHub, HubPairing, PROTOCOL_ERROR, PairWithHub,
+};
 use crate::ports::{AgentRegistry as _, HubConnector, HubLink, LinkError};
 
 #[async_trait]
@@ -40,6 +42,8 @@ pub async fn run(harness: &dyn HubConnectorHarness) {
     a_pinned_route_opened_to_any_key_names_the_key_its_session_presented(harness).await;
     a_route_nothing_answers_on_is_unreachable(harness).await;
     a_link_the_agent_drops_ends_its_session_on_the_hub(harness).await;
+    a_close_the_agent_gives_reaches_the_hub_with_its_reason(harness).await;
+    closing_a_link_the_hub_closed_is_closed(harness).await;
 }
 
 fn pairing() -> Arc<HubPairing> {
@@ -229,11 +233,21 @@ fn token_route(route: &HubRoute) -> Option<(HubAddress, TokenTls)> {
     Some((address.ok()?, tls))
 }
 
-/// A link the agent drops ends its session on the hub: the hub's transport
-/// sees it close, and the machine is offline at once rather than once the
-/// hub's idle bound passes, as when the agent's sync lets go of its
-/// connection for a scheduler that stopped (§16, decision 196).
-async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubConnectorHarness) {
+/// What [`approved`] made: a hub keeping reports that approved `agent`,
+/// the connector to it, and the machine's identity and clock.
+struct Approved {
+    pairing: Arc<HubPairing>,
+    connector: Arc<dyn HubConnector>,
+    identity: Arc<InMemoryIdentity>,
+    agent: AgentId,
+    hostname: Hostname,
+    clock: Arc<FakeClock>,
+}
+
+/// A hub through `harness` that keeps reports, with agent 1 paired with it
+/// through the connector and approved; `None`, after a failed assertion,
+/// if any step failed.
+async fn approved(harness: &dyn HubConnectorHarness) -> Option<Approved> {
     let clock = Arc::new(FakeClock::new(
         Timestamp::from_second(1_800_000_000).unwrap_or(Timestamp::UNIX_EPOCH),
     ));
@@ -251,12 +265,10 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
         .with_inbox(Arc::new(InMemoryReportInbox::default())),
     );
     let (connector, route) = harness.hub(pairing.clone()).await;
-    let Some((address, tls)) = token_route(&route) else {
-        return;
-    };
+    let (address, tls) = token_route(&route)?;
     let agent = AgentId::from_uuid(Uuid::from_u128(1));
     let Ok(hostname) = Hostname::parse("laptop-1") else {
-        return;
+        return None;
     };
     let token = match pairing.keys().await {
         Ok(keys) => pairing.make_token(&keys, address, tls, None).await,
@@ -264,7 +276,7 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
     };
     assert!(token.is_ok(), "no token: {token:?}");
     let Ok(token) = token else {
-        return;
+        return None;
     };
     let identity = Arc::new(InMemoryIdentity::default());
     let paired = PairWithHub::new(
@@ -293,6 +305,32 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
         _ => false,
     };
     assert!(approved, "not approved: {waiting:?}");
+    Some(Approved {
+        pairing,
+        connector,
+        identity,
+        agent,
+        hostname,
+        clock,
+    })
+}
+
+/// A link the agent drops ends its session on the hub: the hub's transport
+/// sees it close, and the machine is offline at once rather than once the
+/// hub's idle bound passes, as when the agent's sync lets go of its
+/// connection for a scheduler that stopped (§16, decision 196).
+async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubConnectorHarness) {
+    let Some(approved) = approved(harness).await else {
+        return;
+    };
+    let Approved {
+        pairing,
+        connector,
+        identity,
+        agent,
+        hostname,
+        clock,
+    } = approved;
     let connected = ConnectToHub::new(
         identity,
         Arc::new(FakeSigning),
@@ -320,11 +358,20 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
     assert!(pairing.is_online(agent), "the connection went live");
 
     drop(channel);
-    // The hub's transport hears the close on a task of its own, which runs
-    // while this one yields to its runtime. The core has no timer of its
-    // own, so the wait is bounded by yields: far more than the close needs.
+    heard_until(|| !pairing.is_online(agent)).await;
+    assert!(
+        !pairing.is_online(agent),
+        "the hub still holds the dropped link"
+    );
+}
+
+/// Yields until `done`, at most a bound of times. The hub's transport hears
+/// what the agent sends on a task of its own, which runs while this one
+/// yields to its runtime. The core has no timer of its own, so the wait is
+/// bounded by yields: far more than any frame needs.
+async fn heard_until(done: impl Fn() -> bool) {
     for _ in 0..1_000_000 {
-        if !pairing.is_online(agent) {
+        if done() {
             break;
         }
         let mut yielded = false;
@@ -338,8 +385,102 @@ async fn a_link_the_agent_drops_ends_its_session_on_the_hub(harness: &dyn HubCon
         })
         .await;
     }
+}
+
+/// The agent's close reaches the hub's session with its reason (#2210):
+/// an approved machine that can't read the hub's `Welcome` closes
+/// `version-mismatch` naming its build, and the hub keeps it as refused,
+/// that build named.
+async fn a_close_the_agent_gives_reaches_the_hub_with_its_reason(
+    harness: &dyn HubConnectorHarness,
+) {
+    let Some(approved) = approved(harness).await else {
+        return;
+    };
+    let connected = ConnectToHub::new(
+        approved.identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        approved.clock,
+        Arc::new(UnreadWelcome(approved.connector)),
+        "0.5.0".to_owned(),
+        None,
+    )
+    .connect(approved.agent, approved.hostname, None)
+    .await;
     assert!(
-        !pairing.is_online(agent),
-        "the hub still holds the dropped link"
+        matches!(connected, Err(ConnectFailure::VersionMismatch(_))),
+        "{connected:?}"
+    );
+    let (pairing, agent) = (approved.pairing, approved.agent);
+    heard_until(|| pairing.refused_connection(agent).is_some()).await;
+    let named = pairing
+        .refused_connection(agent)
+        .and_then(|refused| refused.mismatch.machine)
+        .map(|machine| machine.as_str().to_owned());
+    assert_eq!(named.as_deref(), Some("0.5.0"), "the hub heard no close");
+}
+
+/// A connector through `.0` on whose links a `Welcome` doesn't read, as on
+/// a machine of a build that can't read the hub's.
+struct UnreadWelcome(Arc<dyn HubConnector>);
+
+struct UnreadWelcomeLink(Box<dyn HubLink>);
+
+#[async_trait]
+impl HubConnector for UnreadWelcome {
+    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        Ok(Box::new(UnreadWelcomeLink(self.0.connect(route).await?)))
+    }
+
+    async fn connect_any_key(
+        &self,
+        route: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        let (link, presented) = self.0.connect_any_key(route).await?;
+        Ok((Box::new(UnreadWelcomeLink(link)), presented))
+    }
+}
+
+#[async_trait]
+impl HubLink for UnreadWelcomeLink {
+    fn exporter(&self) -> Option<[u8; domain::fleet::KEY_BYTES]> {
+        self.0.exporter()
+    }
+
+    async fn send(&mut self, frame: &AgentFrame) -> Result<(), LinkError> {
+        self.0.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        match self.0.receive().await? {
+            HubFrame::Signed { kind, .. } if kind == "Welcome" => Err(LinkError::Unreadable),
+            frame => Ok(frame),
+        }
+    }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.0.close(reason).await
+    }
+}
+
+/// A link the hub already closed can't be closed again: the agent's close
+/// is [`LinkError::Closed`], and reaches no session (#2210).
+async fn closing_a_link_the_hub_closed_is_closed(harness: &dyn HubConnectorHarness) {
+    let Some((mut link, _)) = open(harness).await else {
+        return;
+    };
+    // The hub may close before the frame is through.
+    let _ = link.send(&a_pair_no_challenge_was_made_for()).await;
+    assert_eq!(
+        link.receive().await,
+        Err(LinkError::Closed {
+            reason: Some(PROTOCOL_ERROR.to_owned())
+        })
+    );
+    let closed = link.close("version-mismatch 0.5.0").await;
+    assert!(
+        matches!(closed, Err(LinkError::Closed { .. })),
+        "{closed:?}"
     );
 }

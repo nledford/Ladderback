@@ -11,6 +11,10 @@ Feature: The hub says when it refuses a machine's connection, and why
   pages say which to upgrade. A later connection of that machine that gets
   past the handshake clears it. The hub keeps nothing of a machine ID it
   never registered, nor of a frame that doesn't read after its `Welcome`.
+  A machine that can't read a frame from the hub its `Challenge` proved
+  closes the connection with `version-mismatch` and its own build, and the
+  hub keeps that as it keeps its own refusals, so a hub newer than its
+  machine says so too (#2210).
 
   Scenario: A proof the hub can't read from an older release closes the connection, and the hub says the machine is older
     Given a hub running Ladderback "0.7.0"
@@ -20,6 +24,23 @@ Feature: The hub says when it refuses a machine's connection, and why
     Then the hub closes the connection with "version-mismatch 0.7.0"
     And the hub shows the agent's connection refused, its build "0.6.0" older than the hub's "0.7.0"
     And the hub's browsers were told the agent's refused connection changed
+
+  Scenario: A machine that can't read its newer hub's answer closes the connection naming its build, and the hub says the machine is older
+    Given a hub running Ladderback "0.8.0"
+    And an agent paired with a hub
+    And a person approved the agent on the hub
+    When the agent, running Ladderback "0.7.0", checks its link to its hub and can't read the hub's answer to its proof
+    Then the agent closes the connection with "version-mismatch 0.7.0"
+    And the hub shows the agent's connection refused, its build "0.7.0" older than the hub's "0.8.0"
+    And the hub's browsers were told the agent's refused connection changed
+
+  Scenario: A machine sends no build to a hub whose Challenge it can't read, and the hub keeps nothing
+    Given a hub running Ladderback "0.8.0"
+    And an agent paired with a hub
+    And a person approved the agent on the hub
+    When the agent, running Ladderback "0.7.0", checks its link to a hub whose Challenge it can't read
+    Then the agent gives its hub no close reason
+    And the hub shows no refused connection of the agent
 
   Scenario: A machine that names no build is shown as older than the check
     Given a hub running Ladderback "0.7.0"

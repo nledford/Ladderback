@@ -29,7 +29,7 @@ async fn hub_naming_no_build(agent: &mut Agent) {
 
 /// The first agent, now running Ladderback `version`, checks its link to
 /// its hub, as `hub-status` does, through a connector `shaped` makes.
-async fn check_link(
+pub(super) async fn check_link(
     agent: &mut Agent,
     version: String,
     shaped: impl FnOnce(&LoopbackHubConnector),
