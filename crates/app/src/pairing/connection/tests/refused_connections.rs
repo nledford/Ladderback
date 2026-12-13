@@ -816,3 +816,52 @@ async fn a_machine_sends_no_close_for_a_fault_of_its_own_build() {
     assert_eq!(outcome, Err(ConnectFailure::OutOfTurn));
     assert_eq!(connector.closes(), Vec::<String>::new());
 }
+
+/// An approved machine that can't read the hub's `Welcome` on two attempts
+/// in a row is one refusal streak: the browsers are told once, not told it
+/// cleared and started again at each `Welcome` the hub sends. Its first
+/// connection that goes live clears it (#2210; decision 219).
+#[tokio::test]
+async fn a_welcome_unread_twice_is_one_refusal_until_a_connection_goes_live() {
+    let told = Arc::new(super::intake::Told::default());
+    let hub = hub_with(1, |pairing| {
+        pairing
+            .with_inbox(Arc::new(crate::fakes::InMemoryReportInbox::default()))
+            .with_events(told.clone())
+    });
+    let identity = approved(&hub).await;
+    told.taken();
+    for attempt in 1..=2 {
+        let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+        // The hub's second answer is its `Welcome`.
+        connector.garble_answers_from(2, Garbled::NotAFrame);
+        let outcome = connecting(identity.clone(), connector)
+            .connect(agent_id(1), hostname(1), None)
+            .await;
+        assert!(
+            matches!(outcome, Err(ConnectFailure::VersionMismatch(_))),
+            "{attempt}: {outcome:?}"
+        );
+    }
+    let refused = |events: Vec<api::UiEvent>| {
+        events
+            .into_iter()
+            .filter(|event| matches!(event, api::UiEvent::MachineRefused { .. }))
+            .count()
+    };
+    assert_eq!(refused(told.taken()), 1, "told once for the streak");
+    assert!(hub.pairing.refused_connection(agent_id(1)).is_some());
+
+    let (_, mut channel) = connecting(
+        identity,
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect_channel(agent_id(1), hostname(1), None, None)
+    .await
+    .unwrap();
+    // The first message after the `Welcome` makes the connection live.
+    channel.send_heartbeat(None).await.unwrap();
+    channel.receive_heartbeat_ack().await.unwrap();
+    assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+    assert_eq!(refused(told.taken()), 1, "told it cleared");
+}
