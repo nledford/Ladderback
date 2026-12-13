@@ -8,8 +8,9 @@ Feature: The hub says when it refuses a machine's connection, and why
   own: then the frame is a fault, not a skew. While the handshake goes on,
   the hub keeps the refusal of a machine it registered, approved or
   waiting, with both builds and which side runs the older release, so its
-  pages say which to upgrade. A later connection of that machine that gets
-  past the handshake clears it. The hub keeps nothing of a machine ID it
+  pages say which to upgrade. A later connection of that machine clears
+  it once it goes live, or, for a waiting machine, once the hub sends its
+  `Welcome`. The hub keeps nothing of a machine ID it
   never registered, nor of a frame that doesn't read after its `Welcome`.
   A machine that can't read a frame from the hub its `Challenge` proved
   closes the connection with `version-mismatch` and its own build, and the
@@ -82,12 +83,12 @@ Feature: The hub says when it refuses a machine's connection, and why
     Then the hub closes the connection with "version-mismatch 0.7.0"
     And the hub keeps no refused connection of the machine it doesn't know
 
-  Scenario: A refused connection clears at the machine's next connection that gets past the handshake
+  Scenario: A refused connection clears once the machine's next connection goes live
     Given a hub running Ladderback "0.7.0"
     And an agent paired with a hub
     And a person approved the agent on the hub
     And the agent, running Ladderback "0.6.0", sent its hub a proof the hub can't read
-    When the agent, running Ladderback "0.7.0", connects to its hub
+    When the agent, running Ladderback "0.7.0", connects to its hub and its connection goes live
     Then the hub shows no refused connection of the agent
     And the hub's browsers were told the agent's refused connection changed
 
