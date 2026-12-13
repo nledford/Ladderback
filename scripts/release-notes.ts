@@ -15,6 +15,11 @@
 //   from <the last release>", and of those only the newest candidate's, which
 //   restates the others. The candidates' own entries stay below it.
 //
+// The entry is then credited as release-plz's is (scripts/release-credits.ts):
+// outside contributors thanked on their lines, and a Thanks section for every
+// one since the tag the entry compares with, which for the release replaces
+// the candidates' own.
+//
 // Run in a checkout after `release-plz set-version <version>` with
 // CHANGELOG.md as it was: `node scripts/release-notes.ts <version>
 // [--date YYYY-MM-DD]`. The pure parts are exported for
@@ -22,6 +27,8 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+
+import { creditEntry } from "./release-credits.ts";
 
 export type Commit = { message: string };
 
@@ -195,10 +202,18 @@ function merge(lists: Section[][]): Section[] {
 /**
  * CHANGELOG.md with the entry for `version` added above the newest one, from
  * the `commits` since the last tag, oldest first, and for a release after
- * candidates their entries folded in (see the top of this file).
+ * candidates their entries folded in, their Thanks sections left out; then
+ * passed through `credit` (see the top of this file).
  */
-export function releaseNotes(input: { changelog: string; version: string; tags: string[]; commits: Commit[]; date: string }): string {
-  const { changelog, version, tags, commits, date } = input;
+export function releaseNotes(input: {
+  changelog: string;
+  version: string;
+  tags: string[];
+  commits: Commit[];
+  date: string;
+  credit?: (entry: string) => string;
+}): string {
+  const { changelog, version, tags, commits, date, credit = (entry: string) => entry } = input;
   const repo = /\((https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/compare\//.exec(changelog)?.[1];
   if (!repo) throw new Error("CHANGELOG.md has no compare link to take the repository's address from");
   const known = entries(changelog);
@@ -209,7 +224,7 @@ export function releaseNotes(input: { changelog: string; version: string; tags: 
   const folded = candidates.map((candidate) => {
     const entry = known.get(candidate);
     if (entry === undefined) throw new Error(`CHANGELOG.md has no entry for ${candidate} to fold into ${version}`);
-    return sections(entry).filter((s) => !s.title.startsWith("Upgrading") || s.title === upgrading);
+    return sections(entry).filter((s) => s.title !== "Thanks" && (!s.title.startsWith("Upgrading") || s.title === upgrading));
   });
   // A later candidate's "Upgrading from <the last release>" replaces an earlier one's: it restates them.
   const newest = folded.findLastIndex((list) => list.some((s) => s.title === upgrading));
@@ -217,7 +232,7 @@ export function releaseNotes(input: { changelog: string; version: string; tags: 
   const body = merge([...kept, commitSections(commits, repo)])
     .map((s) => (s.title === "" ? `\n${s.body.join("\n")}\n` : `\n### ${s.title}\n\n${s.body.join("\n")}\n`))
     .join("");
-  const entry = `## [${version}](${repo}/compare/${from}...v${version}) - ${date}\n${body}`;
+  const entry = credit(`## [${version}](${repo}/compare/${from}...v${version}) - ${date}\n${body}`);
   const unreleased = /^## \[Unreleased\]\n\n?/m.exec(changelog);
   if (!unreleased) throw new Error("CHANGELOG.md has no `## [Unreleased]` heading to add the entry under");
   const at = unreleased.index + unreleased[0].length;
@@ -242,7 +257,7 @@ function main(args: string[]): void {
   const today = new Date();
   const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const changelog = readFileSync("CHANGELOG.md", "utf8");
-  writeFileSync("CHANGELOG.md", releaseNotes({ changelog, version, tags, commits, date: date ?? local }));
+  writeFileSync("CHANGELOG.md", releaseNotes({ changelog, version, tags, commits, date: date ?? local, credit: creditEntry }));
 }
 
 if (import.meta.main) {

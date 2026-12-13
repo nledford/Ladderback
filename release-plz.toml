@@ -104,6 +104,16 @@ body = """
 {% endfor -%}
 {% endfor -%}
 """
+# Credits outside contributors (#2293): their lines read `(#N, thanks
+# @user)`, and a Thanks section ends the entry with everyone whose pull
+# request merged since the last tag, docs and tests included, which the
+# template can't see (skipped commits never reach it). The script reads git
+# and asks GitHub through `gh`, so the release PR's body, CHANGELOG.md and the
+# GitHub release, all this rendered entry, carry the same credits. The
+# pattern matches the release's heading, not the header's `[Unreleased]`.
+postprocessors = [
+    { pattern = '(?m)^## \[[0-9]', replace_command = "node scripts/release-credits.ts" },
+]
 
 [[package]]
 name = "lifeline"

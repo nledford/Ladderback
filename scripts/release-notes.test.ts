@@ -4,13 +4,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { gitEnv } from "./git-env.ts";
 
+import { credit } from "./release-credits.ts";
 import { commitLine, nextRelease, releaseNotes } from "./release-notes.ts";
 
 const repo = "https://github.com/nledford/Ladderback";
@@ -166,6 +167,54 @@ rustic tag
   assert.equal(out, `${header}\n${entry}\n${rc2}\n${rc1}\n${older}`);
 });
 
+test("the final release thanks every outside contributor since the last release once, in place of the candidates' Thanks", () => {
+  const thanked = `## [0.6.0-rc.2](${repo}/compare/v0.6.0-rc.1...v0.6.0-rc.2) - 2026-11-26
+
+### Added
+
+- A hub's start page is its dashboard ([#1667](${repo}/pull/1667), thanks @ada)
+
+### Thanks
+
+- @ada ([#1667](${repo}/pull/1667)), their first contribution
+`;
+  const pulls = [
+    { number: 1667, author: { login: "ada" }, coauthors: [] },
+    { number: 1679, author: { login: "fred-vu" }, coauthors: [] },
+    { number: 1680, author: { login: "nledford" }, coauthors: [{ login: "grace" }] },
+    { number: 1681, author: { login: "nledford" }, coauthors: [] },
+  ];
+  const out = releaseNotes({
+    changelog: `${header}\n${thanked}\n${rc1}\n${older}`,
+    version: "0.6.0",
+    tags: ["v0.5.0", "v0.6.0-rc.1", "v0.6.0-rc.2"],
+    commits: [
+      { message: "docs: a guide (#1679)" },
+      { message: "fix: the last fix (#1680)" },
+      { message: "feat: one more thing (#1681)" },
+    ],
+    date: "2026-12-01",
+    credit: (entry) => credit(entry, { repo, pulls, first: new Set(["ada", "fred-vu"]) }),
+  });
+  const entry = out.slice(out.indexOf("## [0.6.0]("), out.indexOf("## [0.6.0-rc.2]("));
+  assert.match(entry, /^- A hub's start page is its dashboard \(\[#1667\]\([^)]+\), thanks @ada\)$/m);
+  assert.match(entry, /^- The last fix \(\[#1680\]\([^)]+\), thanks @grace\)$/m);
+  assert.match(entry, /^- One more thing \(\[#1681\]\([^)]+\)\)$/m);
+  assert.ok(
+    entry.endsWith(`### Thanks
+
+- @ada ([#1667](${repo}/pull/1667)), their first contribution
+- @fred-vu ([#1679](${repo}/pull/1679)), their first contribution
+- @grace ([#1680](${repo}/pull/1680))
+
+`),
+    entry,
+  );
+  assert.equal(entry.match(/### Thanks/g)?.length, 1);
+  // The candidate's own entry stays as it was.
+  assert.ok(out.includes(thanked));
+});
+
 test("the final release with no commits since the last candidate still gets its entry", () => {
   const out = releaseNotes({
     changelog,
@@ -237,15 +286,42 @@ test("the version must follow the last candidate: its next candidate or its rele
   assert.throws(() => nextRelease("0.6.1", ["v0.5.0", "v0.6.0"]), /not a release candidate/);
 });
 
-test("run in a repository, it writes CHANGELOG.md from the commits since the last tag", () => {
+// A stand-in for `gh api graphql`, run in the test's repository: each commit's
+// author name is its GitHub login, as is each `Co-authored-by:` name; the
+// `(#N)` in its subject is its merged pull request; no login has merged a pull
+// request before. Plain CommonJS, as Node runs a file with no extension.
+const fakeGh = `#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const query = process.argv.find((a) => a.startsWith("query=")) ?? "";
+const data = {};
+for (const [, alias, login] of query.matchAll(/(s\\d+): search\\(query: "[^"]* author:([^"]+)"/g))
+  data[alias] = login === "linus" ? { issueCount: 101, nodes: [] } : { issueCount: 0, nodes: [] };
+const repository = {};
+for (const [, alias, oid] of query.matchAll(/(c\\d+): object\\(oid: "([0-9a-f]{40})"\\)/g)) {
+  const [name, email, subject, trailers] = execFileSync("git", ["show", "-s", "--format=%an%x00%ae%x00%s%x00%(trailers:key=Co-authored-by,valueonly)", oid], { encoding: "utf8" }).split("\\0");
+  const coauthors = trailers.split("\\n").map((t) => /^(.+) <(.+)>$/.exec(t.trim())).filter(Boolean);
+  const number = /\\(#(\\d+)\\)$/.exec(subject)?.[1];
+  repository[alias] = {
+    authors: { nodes: [{ email, user: name === "deleted" ? null : { login: name } }, ...coauthors.map(([, login, mail]) => ({ email: mail, user: { login } }))] },
+    associatedPullRequests: { nodes: number ? [{ number: Number(number), merged: true, author: name === "deleted" ? null : { __typename: name === "dependabot" ? "Bot" : "User", login: name } }] : [] },
+  };
+}
+if (Object.keys(repository).length > 0) data.repository = repository;
+process.stdout.write(JSON.stringify({ data }));
+`;
+
+test("run in a repository, it writes CHANGELOG.md from the commits since the last tag, crediting outside contributors", () => {
   const dir = mkdtempSync(join(tmpdir(), "release-notes-"));
+  const bin = mkdtempSync(join(tmpdir(), "release-notes-gh-"));
   try {
     const git = (...args: string[]) =>
       execFileSync(
         "git",
-        ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
+        ["-c", "user.name=nledford", "-c", "user.email=n@n", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
         { cwd: dir, env: gitEnv(), encoding: "utf8" },
       );
+    writeFileSync(join(bin, "gh"), fakeGh);
+    chmodSync(join(bin, "gh"), 0o755);
     git("init", "--quiet", "--initial-branch=main");
     writeFileSync(join(dir, "CHANGELOG.md"), `${header}\n${rc1}\n${older}`);
     git("add", ".");
@@ -253,21 +329,39 @@ test("run in a repository, it writes CHANGELOG.md from the commits since the las
     git("tag", "v0.5.0");
     git("commit", "--quiet", "--allow-empty", "-m", "chore: release v0.6.0-rc.1");
     git("tag", "v0.6.0-rc.1");
-    git("commit", "--quiet", "--allow-empty", "-m", "feat: a new thing (#1700)");
-    git("commit", "--quiet", "--allow-empty", "-m", "docs: about it");
+    git("commit", "--quiet", "--allow-empty", "-m", "feat: a new thing (#1700)", "-m", "Co-authored-by: grace <grace@example.com>");
+    git("commit", "--quiet", "--allow-empty", "--author=fred-vu <fred@example.com>", "-m", "docs: about it (#1701)");
+    git("commit", "--quiet", "--allow-empty", "--author=dependabot <d@example.com>", "-m", "fix: bump a crate (#1702)");
+    git("commit", "--quiet", "--allow-empty", "--author=deleted <x@example.com>", "-m", "fix: an old fix (#1703)");
+    git("commit", "--quiet", "--allow-empty", "--author=linus <linus@example.com>", "-m", "fix: again (#1704)");
+    // More than one query's worth (50) of commits after them, so theirs are asked about in a second one.
+    for (let i = 0; i < 50; i++) git("commit", "--quiet", "--allow-empty", "-m", `chore: tidy ${i}`);
     execFileSync(process.execPath, [join(import.meta.dirname, "release-notes.ts"), "0.6.0-rc.2", "--date", "2026-11-28"], {
       cwd: dir,
-      env: gitEnv(),
+      env: { ...gitEnv(), PATH: `${bin}:${process.env.PATH ?? ""}` },
     });
     const out = readFileSync(join(dir, "CHANGELOG.md"), "utf8");
     const entry = `## [0.6.0-rc.2](${repo}/compare/v0.6.0-rc.1...v0.6.0-rc.2) - 2026-11-28
 
 ### Added
 
-- A new thing ([#1700](${repo}/pull/1700))
+- A new thing ([#1700](${repo}/pull/1700), thanks @grace)
+
+### Fixed
+
+- Bump a crate ([#1702](${repo}/pull/1702))
+- An old fix ([#1703](${repo}/pull/1703))
+- Again ([#1704](${repo}/pull/1704), thanks @linus)
+
+### Thanks
+
+- @grace ([#1700](${repo}/pull/1700)), their first contribution
+- @fred-vu ([#1701](${repo}/pull/1701)), their first contribution
+- @linus ([#1704](${repo}/pull/1704))
 `;
     assert.equal(out, `${header}\n${entry}\n${rc1}\n${older}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
   }
 });

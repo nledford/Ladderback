@@ -880,16 +880,24 @@ _quick-suites *args:
     cargo test --workspace --test acceptance
 
 # Shows the version bump and CHANGELOG.md entry that the release PR would
-# contain for the committed history (§12.1). Changes nothing.
+# contain for the committed history (§12.1). Changes nothing. The clone keeps
+# this checkout's `origin` address, so the entry links its pull requests and
+# compares with the last tag as the release PR's does, and the credits to
+# outside contributors (scripts/release-credits.ts) know the repository; they
+# read GitHub through `gh`, which must be signed in.
 [doc('Preview the next release.')]
 [group('release')]
 release-preview:
     #!/usr/bin/env bash
     set -euo pipefail
+    for tool in gh node release-plz; do
+        command -v "$tool" >/dev/null || { echo "error: $tool is not installed (just setup)" >&2; exit 2; }
+    done
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     git clone --quiet --no-local '{{ root }}' "$scratch/ladderback"
     cd "$scratch/ladderback"
+    git remote set-url origin "$(git -C '{{ root }}' remote get-url origin)"
     release-plz update
     git --no-pager diff -- Cargo.toml CHANGELOG.md
 
@@ -1217,8 +1225,11 @@ release-pr version='':
         git commit --quiet -m "chore: release v$version"
         # A new branch: the lease fails if one of that name exists.
         git push --quiet --force-with-lease="$branch:" origin "HEAD:refs/heads/$branch"
+        # The body carries the entry, credits included, as release-plz's does
+        # and as the GitHub release will.
+        notes=$(awk -v heading="## [$version]" 'index($0, heading) == 1 { s = 1; print; next } s && /^## \[/ { exit } s { print }' CHANGELOG.md)
         url=$(gh pr create --draft --base main --head "$branch" --label release --title "chore: release v$version" \
-            --body "Release PR for v$version, made by \`just release-pr\`: after a release candidate the Release workflow opens none (technical design §12.1).")
+            --body "Release PR for v$version, made by \`just release-pr\`: after a release candidate the Release workflow opens none (technical design §12.1)."$'\n\n'"$notes")
         echo "Release PR opened: $url"
         exit 0
     fi
