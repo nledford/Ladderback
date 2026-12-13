@@ -28,13 +28,13 @@ pub use connection::{
 };
 pub use heard::HeardFromHub;
 pub use hub::{
-    AgentsListed, ApprovalAsk, CloseConnection, CommandAsk, CommandAskRefused, CommandQueue,
-    HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubRecovery, HubStart, KitAsk,
-    KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk, KitShown,
-    KitState, MACHINES_WATCHED_EVERY, Machine, MachineRecorded, MadeToken, MessageRefused,
-    NamedForApproval, OutgoingCommand, ProofAnswer, ReadAsk, ReadAskRefused, RecoverRefused,
-    Recovered, RecoveryAsk, RecoveryKit, RecoveryKitCommand, RefusedBecause, RefusedClaim,
-    RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines, progress_dto,
+    AgentsListed, ApprovalAsk, ApprovalsAsk, CloseConnection, CommandAsk, CommandAskRefused,
+    CommandQueue, HelloAnswer, HubHandshake, HubKeys, HubPairing, HubPairingError, HubRecovery,
+    HubStart, KitAsk, KitAskRefused, KitConfirmRefused, KitConfirmation, KitDownload, KitGroupAsk,
+    KitShown, KitState, MACHINES_WATCHED_EVERY, Machine, MachineRecorded, MadeToken,
+    MessageRefused, NamedForApproval, OutgoingCommand, ProofAnswer, ReadAsk, ReadAskRefused,
+    RecoverRefused, Recovered, RecoveryAsk, RecoveryKit, RecoveryKitCommand, RefusedBecause,
+    RefusedClaim, RemovalAsk, TokenAsk, TokenAskRefused, UnusedTokens, WatchMachines, progress_dto,
     proven_floors, signed_grants, time_of,
 };
 pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_number};

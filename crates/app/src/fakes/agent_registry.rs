@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -15,6 +16,7 @@ use domain::fleet::{
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
+use futures::channel::oneshot;
 
 use super::FakeClock;
 use crate::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
@@ -26,6 +28,12 @@ pub struct InMemoryAgentRegistry {
     kept: Mutex<Kept>,
     keeping: Mutex<Option<Keeping>>,
     approving: Mutex<Option<Timestamp>>,
+    /// What the next approval of a list waits for before it reads anything.
+    list_hold: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Whether a held approval of a list has begun to wait.
+    list_waits: AtomicBool,
+    /// Whether the next approval of a list panics.
+    list_panics: AtomicBool,
     /// The error listing the agents fails with, as a database that can't
     /// be read does.
     unlisted: Mutex<Option<StoreError>>,
@@ -170,6 +178,29 @@ impl InMemoryAgentRegistry {
             .held_read
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(gate);
+    }
+
+    /// The next approval of a list waits, before it reads anything, until
+    /// the sender answered is used or dropped, as a store slow to answer
+    /// does.
+    pub fn holds_next_list_approval(&self) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        *self
+            .list_hold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(held);
+        release
+    }
+
+    /// Whether a held approval of a list has begun to wait.
+    pub fn list_approval_waits(&self) -> bool {
+        self.list_waits.load(Ordering::SeqCst)
+    }
+
+    /// The next approval of a list panics before it reads anything, as a
+    /// fault of Ladderback's own does.
+    pub fn panics_at_next_list_approval(&self) {
+        self.list_panics.store(true, Ordering::SeqCst);
     }
 
     /// Reading one agent waits `by` on `clock` from now on, as a store
@@ -753,6 +784,20 @@ impl AgentRegistry for InMemoryAgentRegistry {
         chosen: &ApprovalSelection,
         now: Timestamp,
     ) -> Result<IntakeApprovals, StoreError> {
+        let held = self
+            .list_hold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(held) = held {
+            self.list_waits.store(true, Ordering::SeqCst);
+            // Released or dropped, the approval goes on alike.
+            let _ = held.await;
+        }
+        assert!(
+            !self.list_panics.swap(false, Ordering::SeqCst),
+            "the approval of a list panicked, as asked"
+        );
         let now = to_the_millisecond(now);
         let mut kept = self.kept();
         let tombstoned_ids: Vec<AgentId> = kept.tombstones.iter().map(|t| t.agent_id).collect();

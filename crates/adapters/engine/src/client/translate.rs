@@ -456,6 +456,9 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MachineUnknown
                 | ErrorCode::MachineApprovedAlready
                 | ErrorCode::WaitingNameTaken
+                | ErrorCode::ApprovalNotWaiting
+                | ErrorCode::ApprovalSelectionShared
+                | ErrorCode::ApprovalNameTaken
                 | ErrorCode::RecoveryNeedsHandover
                 | ErrorCode::HubUnavailable
                 | ErrorCode::MachineOffline

@@ -6,9 +6,9 @@
 use std::sync::PoisonError;
 
 use domain::fleet::{
-    AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Hostname, HostnameKey, HubAddress,
-    IntakeApproval, IntakeEntry, PairingToken, PublicKey, TokenId, TokenRecord, TokenTls, TokenUse,
-    UNUSED_TOKEN_LIMIT, token_life,
+    AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, ApprovalsRefused, BindingKind,
+    Hostname, HostnameKey, HubAddress, IntakeApproval, IntakeApprovals, IntakeEntry, PairingToken,
+    PublicKey, TokenId, TokenRecord, TokenTls, TokenUse, UNUSED_TOKEN_LIMIT, token_life,
 };
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -218,6 +218,51 @@ impl HubPairing {
             log::info!("{}", logged::dropped_waiting(entry, approved.as_ref().ok()));
         }
         Ok(approved)
+    }
+
+    /// Approves the machines waiting after a recovery that a person chose
+    /// in one list, each under the key they compared, all or none, now
+    /// (decision 185, item 4). Each machine approved is logged and told as
+    /// a single approval is, and each entry the list drops is logged
+    /// naming the approval that dropped it. A refused list approves
+    /// nothing and tells nothing; it logs only the chosen entries it
+    /// dropped because they can never be approved.
+    pub(super) async fn approve_list_now(
+        &self,
+        chosen: &ApprovalSelection,
+    ) -> Result<Result<Vec<AgentRecord>, ApprovalsRefused>, HubPairingError> {
+        self.drop_lapsed().await?;
+        let now = self.clock.now();
+        let (approved, dropped) = match self.registry.approve_intake_list(chosen, now).await? {
+            IntakeApprovals::Applied { approved, dropped } => (approved, dropped),
+            IntakeApprovals::Refused {
+                refusal,
+                unapprovable,
+            } => {
+                for entry in &unapprovable {
+                    log::info!("{}", logged::dropped_waiting(entry, None));
+                }
+                return Ok(Err(refusal));
+            }
+        };
+        let approved: Vec<AgentRecord> = approved
+            .into_iter()
+            .map(|approved| approved.record)
+            .collect();
+        // Every line is logged before the first event is told, with no
+        // await between them, so a request cut short while the hub tells
+        // its browsers has logged the whole list.
+        for agent in &approved {
+            log::info!("{}", logged::approved(agent));
+        }
+        for dropped in &dropped {
+            let by = approved.iter().find(|agent| agent.agent_id == dropped.by);
+            log::info!("{}", logged::dropped_waiting(&dropped.entry, by));
+        }
+        for agent in &approved {
+            self.tell(fleet::approved(agent, now)).await;
+        }
+        Ok(Ok(approved))
     }
 }
 

@@ -179,3 +179,47 @@ Feature: A hub rebuilt from its Recovery Kit takes its machines back waiting
     And the laptop and the stranger wait after the recovery
     When the person names "laptop" to approve at the rebuilt hub's terminal
     Then the rebuilt hub's terminal refuses, as two machines wait under that name
+
+  # A person approves the machines waiting after a recovery in one list, with
+  # one fresh step-up: every machine chosen is approved, or none is (§16,
+  # decision 185, item 4).
+
+  Scenario: A person approves two waiting machines in one list with one step-up, and both sync with no pairing token
+    Given the laptop and the NAS wait after the recovery
+    When a person approves the laptop and the NAS in one list on the rebuilt hub's page, confirming once with the admin password
+    Then the laptop and the NAS are approved on the rebuilt hub, and the hub's browsers are told so of each as of any approval
+    And the laptop's and the NAS's next connections to the rebuilt hub are told they are approved, and no pairing token was made
+
+  Scenario: A list holding a machine that no longer waits approves none
+    Given the laptop and the NAS wait after the recovery
+    And a person rejected the NAS on the rebuilt hub's page
+    When a person approves the laptop and the NAS in one list on the rebuilt hub's page, confirming once with the admin password
+    Then the rebuilt hub approves nothing, naming the NAS's machine ID as no longer waiting
+    And the laptop still waits after the recovery
+
+  Scenario: A list holding two machines under one name approves none
+    Given a stranger that followed the recovery handover naming itself "laptop"
+    And the laptop and the stranger wait after the recovery
+    When a person approves the laptop and the stranger in one list on the rebuilt hub's page, confirming once with the admin password
+    Then the rebuilt hub approves nothing, because two of the machines chosen share the name "laptop"
+    And the laptop and the stranger still wait after the recovery
+
+  Scenario: A list holding a machine whose name a registered machine holds approves none
+    Given the laptop and the NAS wait after the recovery
+    And a machine named "nas" paired with a token on the rebuilt hub
+    When a person approves the laptop and the NAS in one list on the rebuilt hub's page, confirming once with the admin password
+    Then the rebuilt hub approves nothing, naming the waiting NAS's machine ID and "nas" as holding its name
+    And the laptop and the NAS still wait after the recovery
+
+  Scenario: A wrong admin password approves none of the list, and counts once against the address
+    Given the laptop and the NAS wait after the recovery
+    When a person approves the laptop and the NAS in one list on the rebuilt hub's page with a wrong admin password
+    Then the rebuilt hub approves nothing, refusing the step-up
+    And one failed sign-in is counted against the page's address
+
+  Scenario: Approving in one list drops the others under each approved machine's name or machine ID, saying which approval dropped them
+    Given a stranger that followed the recovery handover naming itself "laptop"
+    And the laptop, the stranger and the NAS wait after the recovery
+    When a person approves the laptop and the NAS in one list on the rebuilt hub's page, confirming once with the admin password
+    Then the rebuilt hub's page lists the laptop and the NAS approved, and the stranger no longer waits
+    And the hub's log says the stranger was dropped because a person approved the laptop

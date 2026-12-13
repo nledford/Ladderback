@@ -279,6 +279,13 @@ pub fn machine_approval_path(machine_id: &str) -> String {
     format!("{HUB_MACHINES_PATH}/{machine_id}/approval")
 }
 
+/// Where the page approves, in one list with one step-up, the machines
+/// waiting after the hub's recovery from its Recovery Kit that a person
+/// chose: `POST` an [`ApproveAgentsDto`], answered with a [`HubAgentsDto`]
+/// of the machines approved, in the order chosen. Every machine is
+/// approved, or none is (decision 185, item 4).
+pub const MACHINE_APPROVALS_PATH: &str = "/api/v1/hub/machines/approvals";
+
 /// Where the page removes the machine `machine_id`, waiting or approved:
 /// `POST` a [`RemoveAgentDto`], answered `204 No Content`.
 pub fn machine_removal_path(machine_id: &str) -> String {
@@ -669,6 +676,35 @@ impl std::fmt::Debug for ApproveAgentDto {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ApproveAgentDto")
             .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One machine waiting after the hub's recovery that a person chose in a
+/// list: its machine ID and the key they compared (64 hex digits, as
+/// [`HubAgentDto::key`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ChosenMachineDto {
+    pub machine_id: String,
+    pub key: String,
+}
+
+/// An approval of several machines waiting after the hub's recovery, asked
+/// for in one list: from 1 to 20 machines, each once, in the order chosen,
+/// and one step-up confirmation, as [`ApproveAgentDto::confirmation`]. The
+/// confirmation is never logged or shown (I4): its `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ApproveAgentsDto {
+    pub machines: Vec<ChosenMachineDto>,
+    pub confirmation: String,
+}
+
+impl std::fmt::Debug for ApproveAgentsDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApproveAgentsDto")
+            .field("machines", &self.machines)
             .finish_non_exhaustive()
     }
 }

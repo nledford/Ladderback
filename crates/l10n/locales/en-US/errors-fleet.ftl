@@ -34,6 +34,34 @@ error-hostname-taken = The { -hub } already has a { -machine } named { $hostname
 # $last_seen (instant): when the hub last heard from it, read in the viewer's zone.
 error-waiting-name-taken = Nothing was approved: the { -hub } already has a { -machine } named { $holder }, last seen { DATETIME($last_seen, dateStyle: "medium", timeStyle: "short") }, so this { -machine } stays waiting. If { $holder } is this same { -machine }, paired again with a token, reject this one. Otherwise remove { $holder } on this page first, then approve this one.
 
+# A person chose several machines waiting for approval after the hub was
+# rebuilt from its Recovery Kit and approved them in one list, but one of
+# them no longer waits: it was approved, rejected or removed, or it lapsed
+# while the list was open. The list is approved whole or not at all, so
+# nothing was approved. Shown in the list's review on the Machines tab,
+# whose box for that machine says it no longer waits.
+# $machine_id (text): the machine ID (a UUID) of the machine that no longer waits.
+error-approval-not-waiting = Nothing was approved: one of the { -machine(form: "other") } chosen no longer waits for approval. It was approved, rejected or removed, or it lapsed, and its box says so. Clear its box and approve the others. (Its machine ID is { $machine_id }.)
+
+# A person approved several machines waiting after the hub's recovery in one
+# list, but two of those chosen share a name, and only one of them can ever
+# be approved, so nothing was approved. Shown in the list's review on the
+# Machines tab.
+# $hostname (text): the name of the later of the two machines, as it connected.
+error-approval-selection-shared = Nothing was approved: two of the { -machine(form: "other") } chosen share the name of { $hostname }, and only one of them can be approved. Choose one of them.
+
+# A person approved several machines waiting after the hub's recovery in one
+# list, but a machine the hub has registered, pending or approved, already
+# has the name of one of them, so nothing was approved. If the registered one
+# is the same machine, paired again with a token since the rebuild, the
+# waiting one is rejected; otherwise the registered one is removed first.
+# Shown in the list's review on the Machines tab.
+# $machine_id (text): the machine ID (a UUID) of the waiting machine whose name is taken.
+# $hostname (text): the name of that waiting machine, as it connected.
+# $holder (text): the name of the registered machine, as it paired.
+# $last_seen (instant): when the hub last heard from the registered machine, read in the viewer's zone.
+error-approval-name-taken = Nothing was approved: the { -hub } already has a { -machine } named { $holder }, last seen { DATETIME($last_seen, dateStyle: "medium", timeStyle: "short") }, so { $hostname } can't be approved under that name. Clear its box to approve the others. If { $holder } is the same { -machine }, paired again with a token, reject { $hostname }. Otherwise remove { $holder } on this page first. (Its machine ID is { $machine_id }.)
+
 # The hub has another machine under this machine's ID.
 error-machine-key-mismatch = The { -hub } has another { -machine } under this { -machine }'s ID. Don't pair again; ask whoever runs the { -hub }.
 
