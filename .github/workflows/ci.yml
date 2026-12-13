@@ -1092,17 +1092,20 @@ jobs:
           SHARDS: ${{ needs.mutants-shard.result }}
 
   # Every mutant of the gated crates, weekly (decision 208), split round-robin
-  # over 48 runners. One runner had 8,551 mutants to test and ran out of its
-  # 180 minutes every night. Over 32 runners, a 32nd of the 12,062 there
-  # were on 2026-12-04, about 377, took a median of 140 minutes on
-  # 2026-12-03, about 22 seconds a mutant two at a time, and seven shards
-  # outran the step's 165 minutes the next night (run 47266304859). A 48th,
-  # about 251, takes about 95 minutes at that rate. The mutants grow with
-  # the code: when shards near the limit again, add shards rather than
-  # raise it, which would only hide the growth. At most 8 run at once, about
-  # nine hours for the 48, so the run leaves 12 of GitHub Free's 20 runners
-  # to the pull requests and pushes it runs into: a pull request's mutation
-  # gate comes first, then main's CI, then this safety net (decision 208).
+  # over 64 runners. One runner had 8,551 mutants to test and ran out of its
+  # 180 minutes every night. Over 32 runners, about 377 mutants each took a
+  # median of 140 minutes, and seven shards outran the step's 165 minutes
+  # (run 47266304859). Over 48, about 251 each took a median of 116 minutes
+  # on 2026-12-05; a week later, about 283 each took a median of 130 and
+  # eight shards outran the limit (run 49008055481, #2257): nine tenths of a
+  # mutant's time is its build, and an `app` mutant's build grew from 118 to
+  # 165 seconds that week. A 64th, about 212, takes about 100 minutes at
+  # that rate. The mutants grow with the code: when shards near the limit
+  # again, add shards rather than raise it, which would only hide the
+  # growth. At most 8 run at once, about eleven and a half hours for the 64,
+  # so the run leaves 12 of GitHub Free's 20 runners to the pull requests
+  # and pushes it runs into: a pull request's mutation gate comes first,
+  # then main's CI, then this safety net (decision 208).
   # It runs on Saturdays and by hand, never on the daily schedule.
   # The step's own limit is under the job's, so running out of time fails
   # the step rather than canceling the job, which `mutants-report` would
@@ -1111,7 +1114,7 @@ jobs:
   # cargo-mutants' exit code, so the step after it can say the shard
   # tested every mutant (the daily run's base, decision 208).
   mutants-full:
-    name: Mutation testing (full, shard ${{ matrix.shard }} of 48)
+    name: Mutation testing (full, shard ${{ matrix.shard }} of 64)
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * 6'
     runs-on: ubuntu-26.04
     timeout-minutes: 180
@@ -1121,7 +1124,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1138,7 +1141,7 @@ jobs:
       - id: mutants
         run: |
           status=0
-          just mutants-all --jobs 2 --shard "$SHARD/48" --sharding round-robin --caught --unviable || status=$?
+          just mutants-all --jobs 2 --shard "$SHARD/64" --sharding round-robin --caught --unviable || status=$?
           echo "exit=$status" >> "$GITHUB_OUTPUT"
           exit "$status"
         timeout-minutes: 165
@@ -1285,7 +1288,7 @@ jobs:
   # run's base past its code (scripts/last-completed-mutation-run.sh, which
   # matches this job's name and counts a run with a missed mutant only once
   # this job succeeded). One job for every shard, so their failures make one
-  # report, not 48 racing to open the issue. A cancel isn't reported; a shard
+  # report, not 64 racing to open the issue. A cancel isn't reported; a shard
   # that ran out of time failed its step (above). Its name matches no
   # required check.
   mutants-report:
