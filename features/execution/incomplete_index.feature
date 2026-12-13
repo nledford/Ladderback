@@ -38,3 +38,38 @@ Feature: An incomplete index
     When the agent backs up the plan
     Then the operation ends as succeeded
     And the operation names no "repository-index-incomplete" warning
+
+  # I11 (decision 223): a restore that meets data no index file lists, nor
+  # any pack a prune marked, fails with the index's own code, never as if
+  # the repository were whole.
+  @e2e
+  Scenario: A restore of a file whose data no index file lists fails with the index code
+    Given a repository with a snapshot of a source folder
+    And the snapshot's file "source/docs/notes.md" holds data the repository's index no longer lists
+    When the agent restores "source/docs/notes.md" of the snapshot into a new folder
+    Then the restore fails with the code "repository-index-incomplete"
+
+  # I11: the same for a tree, which rustic names in other words.
+  @e2e
+  Scenario: A restore of a snapshot whose tree no index file lists fails with the index code
+    Given a repository with a snapshot of a source folder
+    And the snapshot's root tree is one the repository's index no longer lists
+    When the agent restores "source/docs" of the snapshot into a new folder
+    Then the restore fails with the code "repository-index-incomplete"
+
+  # I11, decision 223: data a backup saved again while a prune marked its
+  # pack is no damage; the next prune but one brings it back.
+  @e2e
+  Scenario: A restore of a snapshot whose pack waits to be brought back says when it can be restored
+    Given a repository with a snapshot of a source folder
+    And the snapshot's packs are ones a prune marked for deletion while the snapshot was saved
+    When the agent restores "source/docs" of the snapshot into a new folder
+    Then the restore fails with the code "repository-data-awaiting-recovery"
+
+  # I11: a download meets the data as a restore does.
+  @e2e
+  Scenario: A download of a file whose data no index file lists fails with the index code
+    Given a repository with a snapshot of a source folder
+    And the snapshot's file "source/docs/notes.md" holds data the repository's index no longer lists
+    When the agent downloads "source/docs/notes.md" of the snapshot
+    Then the download fails with the code "repository-index-incomplete"

@@ -18,6 +18,7 @@ use rustic_core::{
 };
 
 use super::findings::CheckReport;
+use super::index_missing::{self, Missing};
 use crate::job::{BackupResult, CheckResult, PrunePlanResult, PruneResult, SourceFilterSpec};
 
 /// How a job ended badly.
@@ -32,6 +33,10 @@ pub(crate) enum JobError {
         half: Option<RepositoryHalf>,
         detail: String,
     },
+    /// rustic met data the index it read doesn't list, which a read judges
+    /// ([`index_missing::judged`]); otherwise it fails `operation-failed`
+    /// with `detail`, rustic's words.
+    IndexMissing { missing: Missing, detail: String },
     /// The event stream broke, so there is no one to tell.
     Events(io::Error),
 }
@@ -44,13 +49,22 @@ impl JobError {
             detail: detail.into(),
         }
     }
+
+    /// The failure of rustic's `error`, in its words.
+    pub(crate) fn rustic(error: &RusticError) -> Self {
+        // The one-line form: the plain `Display` is several lines and a
+        // backtrace. The event stream redacts secrets in it.
+        let detail = error.display_log();
+        match index_missing::missing(error) {
+            Some(missing) => Self::IndexMissing { missing, detail },
+            None => Self::failed(detail),
+        }
+    }
 }
 
 impl From<Box<RusticError>> for JobError {
     fn from(error: Box<RusticError>) -> Self {
-        // The one-line form: the plain `Display` is several lines and a
-        // backtrace. The event stream redacts secrets in it.
-        Self::failed(error.display_log())
+        Self::rustic(&error)
     }
 }
 

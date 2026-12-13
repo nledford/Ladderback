@@ -1251,6 +1251,12 @@ fn an_operation_unfinished_canceled_or_failed_for_its_own_reason_tells_nothing()
         failed(FailureReason::RepositoryExists),
         failed(FailureReason::LeaseLapsed),
         failed(FailureReason::DeletionUnanswered),
+        failed(FailureReason::IndexIncomplete {
+            detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+        }),
+        failed(FailureReason::DataAwaitingRecovery {
+            detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+        }),
     ] {
         assert_eq!(status.repository_reading(), None, "{status:?}");
     }

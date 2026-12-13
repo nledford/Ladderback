@@ -218,6 +218,19 @@ impl IndexScan {
     /// as `short`, its first 8 hex digits. Another tree whose ID starts
     /// alike is found too: about one in 2³² for each marked tree.
     pub(crate) fn tree_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
+        self.short_holders(short, true)
+    }
+
+    /// The marked packs prune keeps that list a file's data whose ID rustic
+    /// writes as `short`, its first 8 hex digits, as [`Self::tree_holders`]
+    /// finds a tree's.
+    pub(crate) fn data_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
+        self.short_holders(short, false)
+    }
+
+    /// The marked packs prune keeps that list a blob whose ID rustic writes
+    /// as `short`, a tree when `tree` and a file's data otherwise.
+    fn short_holders<'a>(&'a self, short: &'a str, tree: bool) -> impl Iterator<Item = &'a Id> {
         let start = format!("{short:0<64}")
             .parse::<Id>()
             .map_or(self.kept.len(), |lowest| {
@@ -228,7 +241,7 @@ impl IndexScan {
             .unwrap_or_default()
             .iter()
             .take_while(move |kept| kept.blob.to_string() == short)
-            .filter(|kept| kept.tree)
+            .filter(move |kept| kept.tree == tree)
             .map(|kept| &kept.pack)
     }
 
@@ -394,6 +407,24 @@ mod tests {
         );
         for other in ["5c5c5c5c", "22222223", "2222222a", "22222221", "zz", "6"] {
             assert_eq!(scan.tree_holders(other).count(), 0, "{other}");
+        }
+    }
+
+    /// A file's data is found by the short ID rustic writes for it, as a
+    /// tree is, and only data: a tree is no file's data (#2229).
+    #[test]
+    fn marked_data_is_found_by_the_short_id_rustic_writes_and_no_tree_is() {
+        let scan = IndexScan::of([file(
+            vec![],
+            vec![listed(0x02, "tree", &[0x22]), pack(0x03, &[0x5c])],
+            vec![],
+        )]);
+        assert_eq!(
+            scan.data_holders("5c5c5c5c").copied().collect::<Vec<_>>(),
+            [id(0x03)]
+        );
+        for other in ["22222222", "5c5c5c5d", "5c5c5c5b", "zz", "5"] {
+            assert_eq!(scan.data_holders(other).count(), 0, "{other}");
         }
     }
 

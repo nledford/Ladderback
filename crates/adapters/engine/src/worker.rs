@@ -19,6 +19,7 @@ mod events;
 mod fake;
 mod find;
 mod findings;
+mod index_missing;
 mod index_scan;
 mod jobs;
 mod listing;
@@ -492,6 +493,16 @@ fn run_events(
         Err(JobError::Failed { code, detail }) => {
             events.emit(&WorkerEvent::Failed {
                 code,
+                args: Vec::new(),
+                detail: Some(detail),
+            })?;
+            Ok(Exit::Reported { failed: true })
+        }
+        // Only a restore and a download judge the data (#2229): any other
+        // job fails in rustic's words, as before.
+        Err(JobError::IndexMissing { detail, .. }) => {
+            events.emit(&WorkerEvent::Failed {
+                code: ErrorCode::OperationFailed,
                 args: Vec::new(),
                 detail: Some(detail),
             })?;

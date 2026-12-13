@@ -661,6 +661,20 @@ pub enum ErrorCode {
     /// or a path it restores in place, refused it (§10.4). What it wrote
     /// before stays.
     RestoreTargetUnwritable,
+    /// A restore or a download met data a snapshot uses that no index file
+    /// of the repository lists, nor any pack a prune marked that the
+    /// storage holds: the repository's index is incomplete, so the snapshot
+    /// may not restore whole (§16, decision 223; #2229). Nothing more was
+    /// read.
+    RepositoryIndexIncomplete,
+    /// A restore or a download met data a snapshot uses that only packs a
+    /// prune marked hold, which the storage still has: a backup saved it
+    /// again while the prune ran (I3). Only the data it met was judged:
+    /// that data isn't lost, and a later prune brings it back once
+    /// `keep-delete` has passed; other data of the snapshot may still be
+    /// missing, so a read that fails again after that prune calls for a
+    /// check (§16, decision 223; #2229).
+    RepositoryDataAwaitingRecovery,
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.
     RestoreRunning,
@@ -2045,6 +2059,8 @@ impl ErrorCode {
             Self::MaintenanceSelectionChanged
             | Self::MaintenanceDataFolderCopied
             | Self::MaintenanceLeaseLapsed
+            | Self::RepositoryIndexIncomplete
+            | Self::RepositoryDataAwaitingRecovery
             | Self::MaintenanceHubLeaseLapsed
             | Self::MaintenanceDeletionUnanswered
             | Self::MachineNotCopied

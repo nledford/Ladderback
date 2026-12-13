@@ -37,18 +37,24 @@ pub(crate) trait ParentIndex {
 }
 
 impl<S: Open> ParentIndex for Repository<S> {
-    type Error = Box<rustic_core::RusticError>;
+    /// rustic's one-line form of its error: the plain `Display` is several
+    /// lines, with advice and a backtrace.
+    type Error = String;
 
     fn scan(&self, files: &BTreeSet<Id>) -> IndexScan {
         IndexScan::read_listed(self, files)
     }
 
     fn index_files(&self) -> Result<BTreeSet<Id>, Self::Error> {
-        index_files(self)
+        index_files(self).map_err(|error| error.display_log())
     }
 
     fn packs(&self) -> Result<BTreeSet<Id>, Self::Error> {
-        Ok(self.list::<PackId>()?.map(|pack| *pack).collect())
+        Ok(self
+            .list::<PackId>()
+            .map_err(|error| error.display_log())?
+            .map(|pack| *pack)
+            .collect())
     }
 }
 

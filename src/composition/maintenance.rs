@@ -1654,6 +1654,26 @@ mod tests {
                 unavailable_with(ErrorCode::RestoreTargetUnwritable, Vec::new(), None),
             ),
             (
+                FailureReason::IndexIncomplete {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                unavailable_with(
+                    ErrorCode::RepositoryIndexIncomplete,
+                    Vec::new(),
+                    Some("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                FailureReason::DataAwaitingRecovery {
+                    detail: "Tree ID `0ddba11a` not found in index".to_owned(),
+                },
+                unavailable_with(
+                    ErrorCode::RepositoryDataAwaitingRecovery,
+                    Vec::new(),
+                    Some("Tree ID `0ddba11a` not found in index"),
+                ),
+            ),
+            (
                 FailureReason::NoLocationUsable,
                 unavailable_with(ErrorCode::NoLocationUsable, Vec::new(), None),
             ),

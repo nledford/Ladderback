@@ -47,6 +47,21 @@ error-step-up-failed = That confirmation is not right, so nothing was restored. 
 # path it restores in place, refused it. Whatever it wrote before stays.
 error-restore-target-unwritable = The restore could not write where it was to write, so it stopped. Make the restore folder, or the original files' folder, writable for the user { -brand-name } runs as, then restore again.
 
+# A restore or a download met data a snapshot uses that no index file of the
+# repository lists, nor any pack a prune marked: the index is incomplete.
+# Nothing more was read.
+# $detail (text): rustic's words naming the data by the start of its ID. It is shown as it came, in English.
+error-repository-index-incomplete = The { -snapshot } uses data that no { -index } of the repository lists, so it can't be restored whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are.
+    .with-detail = The { -snapshot } uses data that no { -index } of the repository lists, so it can't be restored whole. Restoring it needs the { -index } repaired; until then, keep the repository's files as they are. The data: { $detail }
+
+# A restore or a download met data that only packs a prune marked hold,
+# because a backup ran while the prune did. Only the data it met was judged:
+# that data isn't lost, and a later prune brings it back once the wait before
+# deleting has passed. Other data of the snapshot may still be missing.
+# $detail (text): rustic's words naming the data by the start of its ID. It is shown as it came, in English.
+error-repository-data-awaiting-recovery = Data of this { -snapshot } that this restore or download met is held only by packs a prune marked, because a backup ran while a prune did, so it can't be read yet. That data isn't lost: once the wait before deleting has passed, a later prune brings it back. Try again after that prune, and if it fails again, check the repository.
+    .with-detail = Data of this { -snapshot } that this restore or download met is held only by packs a prune marked, because a backup ran while a prune did, so it can't be read yet. That data isn't lost: once the wait before deleting has passed, a later prune brings it back. Try again after that prune, and if it fails again, check the repository. The data: { $detail }
+
 # Another restore already runs on this machine, which runs one at a time, so
 # the request was refused and nothing ran.
 # $operation (text): the running restore's operation ID.
