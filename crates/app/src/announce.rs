@@ -116,6 +116,7 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
         WarningKind::FullDiskAccessMissing => WarningCode::FullDiskAccessMissing,
         WarningKind::DatabaseCopyNotTaken => WarningCode::DatabaseCopyNotTaken,
+        WarningKind::ParentDataReread => WarningCode::ParentDataReread,
         WarningKind::PriorityNotLowered => WarningCode::PriorityNotLowered,
         WarningKind::Other => WarningCode::Unknown,
     }
@@ -137,6 +138,10 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
             IndexFinding::parse(warning_code(warning.kind), &warning.detail)
                 .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
         }
+        WarningKind::ParentDataReread => warning
+            .detail
+            .parse()
+            .map_or_default(|count| vec![MsgArg::Count(count)]),
         WarningKind::SecretFileReadable
         | WarningKind::SecretFileWritable
         | WarningKind::PriorityNotLowered => warning
@@ -638,6 +643,7 @@ mod tests {
             WarningKind::SecretFileWritable,
             WarningKind::FullDiskAccessMissing,
             WarningKind::DatabaseCopyNotTaken,
+            WarningKind::ParentDataReread,
             WarningKind::PriorityNotLowered,
             WarningKind::Other,
         ] {
@@ -692,6 +698,10 @@ mod tests {
         assert_eq!(
             warning_args(&warning(WarningKind::CheckPacksUnindexed, None, "40")),
             [MsgArg::Count(40)]
+        );
+        assert_eq!(
+            warning_args(&warning(WarningKind::ParentDataReread, None, "3")),
+            [MsgArg::Count(3)]
         );
         assert_eq!(
             warning_args(&warning(

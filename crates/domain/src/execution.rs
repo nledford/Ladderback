@@ -26,7 +26,9 @@ use crate::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, 
 
 /// The most warnings one operation keeps (technical design §9). Warnings
 /// past it are counted but not kept ([`Operation::warning_count`]), so a
-/// source with millions of unreadable files can't grow the log without bound.
+/// source with millions of unreadable files can't grow the log without bound;
+/// only the first warning of a kind none of those kept is, one more for
+/// each kind at most.
 pub const MAX_STORED_WARNINGS: usize = 10_000;
 
 /// The most bytes one text field of a kept warning holds: its item, what the
@@ -629,6 +631,13 @@ pub enum WarningKind {
     /// last daily copy, if there is one. No `item`; `during` is `copy` and
     /// `detail` the database's or the operating system's own words.
     DatabaseCopyNotTaken,
+    /// A backup read unchanged files again because the repository's index
+    /// doesn't list the data its parent snapshot holds of them where a
+    /// backup can use it: no index file lists it, or a prune marked the
+    /// packs that hold it, which a check tells apart (#2165). It is never
+    /// shown as healthy (invariant I11, decision 223). One per backup; no
+    /// `item`, `during` is `backup` and `detail` how many files it read.
+    ParentDataReread,
     /// A worker or a hook ran on at the priority it started with for one
     /// part of the agent's priority, which the system didn't lower (§16,
     /// decision 209; #2064). `item` is the part, `cpu` or `disk`; `during`
@@ -662,6 +671,7 @@ impl WarningKind {
             Self::SecretFileWritable => "secret-file-writable",
             Self::FullDiskAccessMissing => "full-disk-access-missing",
             Self::DatabaseCopyNotTaken => "database-copy-not-taken",
+            Self::ParentDataReread => "parent-data-reread",
             Self::PriorityNotLowered => "priority-not-lowered",
             Self::Other => "unknown",
         }
@@ -856,7 +866,8 @@ pub struct Operation {
     finished_at: Option<Timestamp>,
     warnings: Vec<Warning>,
     /// Every warning recorded; `warnings` keeps only the first
-    /// [`MAX_STORED_WARNINGS`].
+    /// [`MAX_STORED_WARNINGS`], and past them the first of each kind not
+    /// kept yet.
     warning_count: u64,
     /// How many warnings of each kind were recorded, kept or not, each kind
     /// once, in the order the first of each came. An operation an earlier
@@ -1078,7 +1089,8 @@ impl Operation {
     }
 
     /// Records a warning. Only the first [`MAX_STORED_WARNINGS`] are kept,
-    /// but every one is counted ([`Self::warning_count`]). A kept warning's
+    /// and past them the first of each kind not kept yet, but every one is
+    /// counted ([`Self::warning_count`]). A kept warning's
     /// text is cut to [`MAX_WARNING_TEXT_BYTES`] in each field, ending in
     /// [`WARNING_TEXT_CUT`] where it was.
     pub fn record_warning(&mut self, warning: Warning) -> Result<(), LifecycleError> {
@@ -1105,7 +1117,11 @@ impl Operation {
     }
 
     /// Counts `warning` and keeps a cut copy of it while there is room
-    /// ([`Self::record_warning`]). An operation names a secret file others
+    /// ([`Self::record_warning`]), or past it when it is the first of its
+    /// kind, so the kept warnings name every kind the operation met:
+    /// a backup's warning that it read files again for data missing from
+    /// the index comes after all the others and is never lost behind them
+    /// (invariant I11, decision 223). An operation names a secret file others
     /// can read or change once, however many of its reads met it (#386):
     /// such a warning for a path already kept is neither kept nor counted
     /// again.
@@ -1122,15 +1138,24 @@ impl Operation {
             return;
         }
         self.warning_count = self.warning_count.saturating_add(1);
-        match self
+        // The first of its kind: every warning before the cap is kept, so a
+        // kind counted already has one kept, and the kept ones aren't
+        // searched for each warning past the cap.
+        let first_of_kind = match self
             .warning_counts
             .iter_mut()
             .find(|(kind, _)| *kind == warning.kind)
         {
-            Some((_, count)) => *count = count.saturating_add(1),
-            None => self.warning_counts.push((warning.kind, 1)),
-        }
-        if self.warnings.len() < MAX_STORED_WARNINGS {
+            Some((_, count)) => {
+                *count = count.saturating_add(1);
+                false
+            }
+            None => {
+                self.warning_counts.push((warning.kind, 1));
+                true
+            }
+        };
+        if self.warnings.len() < MAX_STORED_WARNINGS || first_of_kind {
             // Every field is named, so a text field added to `Warning` must
             // be given its cut, or left whole on purpose, to compile.
             self.warnings.push(Warning {

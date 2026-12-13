@@ -333,9 +333,9 @@ pub struct OperationRecord {
     /// Every warning the operation recorded, kept or not.
     pub warning_count: u64,
     /// The kinds of the warnings the log keeps (the first
-    /// [`MAX_STORED_WARNINGS`](domain::execution::MAX_STORED_WARNINGS)), each
-    /// once, in the order the first of each came (#508). A kind only past
-    /// the cap is not known.
+    /// [`MAX_STORED_WARNINGS`](domain::execution::MAX_STORED_WARNINGS), and
+    /// past them the first of each kind not kept yet), each once, in the
+    /// order the first of each came (#508): every kind the operation met.
     pub warning_kinds: Vec<WarningKind>,
     /// What the engine reported when the operation succeeded.
     pub result: Option<EngineResult>,
@@ -445,6 +445,7 @@ pub struct OperationDetail {
     pub record: OperationRecord,
     /// In the order they were recorded. Only the first
     /// [`MAX_STORED_WARNINGS`](domain::execution::MAX_STORED_WARNINGS) are
-    /// kept: `record.warning_count` has the total.
+    /// kept, and past them the first of each kind not kept yet:
+    /// `record.warning_count` has the total.
     pub warnings: Vec<Warning>,
 }

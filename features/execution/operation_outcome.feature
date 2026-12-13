@@ -42,6 +42,18 @@ Feature: Operation outcome
     And the history lists 10000 warnings for the operation
     And the history counts 10005 warnings for the operation
 
+  # I11 (decision 223): a backup that met data missing from the index is
+  # never shown as healthy, however many warnings of another kind came first.
+  Scenario: A warning of a kind not yet kept is kept past the cap, one of each kind
+    Given the engine will report 10000 unreadable files, then that the backup read 3 unchanged files again for data missing from the index, then another unreadable file and another such backup warning
+    When the agent runs the operation
+    Then the operation ends as succeeded with warnings
+    And the history shows the operation as it ended
+    And the history lists 10001 warnings for the operation
+    And the history counts 10003 warnings for the operation
+    And the history page names the operation's warnings "source-unreadable" and "parent-data-reread", in the order they came
+    And the operation's last warning is "parent-data-reread", counting 3 files read again
+
   Scenario: The history page names each kind of warning an operation recorded, once
     Given the engine will report an unreadable file, a check warning and another unreadable file
     When the agent runs the operation

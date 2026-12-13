@@ -41,6 +41,7 @@ pub async fn run(store: &dyn OperationStore) {
     a_later_save_replaces_the_warnings_too(store).await;
     one_operations_warnings_are_not_anothers(store).await;
     warnings_past_the_cap_are_counted_not_stored(store).await;
+    a_new_kind_past_the_cap_is_stored(store).await;
     history_names_each_operations_warnings_by_kind(store).await;
     times_are_kept_to_the_millisecond(store).await;
     history_cases(store, &fx).await;
@@ -961,6 +962,47 @@ async fn warnings_past_the_cap_are_counted_not_stored(store: &dyn OperationStore
     );
     assert_eq!(found.warnings.len(), MAX_STORED_WARNINGS);
     assert_eq!(found.warnings, op.warnings(), "the first ones are kept");
+}
+
+/// Past the cap, the operation keeps the first warning of each kind none
+/// kept yet, and the log stores and reads back each of them, with the kinds
+/// in the history: a backup's warning that the index lost data is never
+/// lost behind ten thousand others (invariant I11, decision 223).
+async fn a_new_kind_past_the_cap_is_stored(store: &dyn OperationStore) {
+    let mut op = started(queued(0xc9, None));
+    for n in 0..MAX_STORED_WARNINGS {
+        applied(op.record_warning(unreadable(&format!("/home/demo/file-{n}"))));
+    }
+    let late = |kind| Warning {
+        kind,
+        item: None,
+        during: "backup".to_owned(),
+        detail: "3".to_owned(),
+    };
+    for warning in [
+        late(WarningKind::ParentDataReread),
+        late(WarningKind::CheckError),
+        unreadable("/home/demo/late"),
+        late(WarningKind::ParentDataReread),
+    ] {
+        applied(op.record_warning(warning));
+    }
+    applied(op.succeed(at(70)));
+    save(store, &op, None).await;
+
+    let found = read(store, id(0xc9)).await;
+    assert!(found.is_some(), "the operation is found");
+    let Some(found) = found else { return };
+    assert_eq!(found.warnings.len(), MAX_STORED_WARNINGS + 2);
+    assert_eq!(found.warnings, op.warnings(), "the kept ones are stored");
+    assert_eq!(
+        found.record.warning_kinds,
+        [
+            WarningKind::SourceUnreadable,
+            WarningKind::ParentDataReread,
+            WarningKind::CheckError
+        ]
+    );
 }
 
 /// A page of history names each operation's warnings by kind, each once,

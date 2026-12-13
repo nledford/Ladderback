@@ -344,6 +344,33 @@ async fn backed_up(agent: &mut Agent) {
     agent.backup.earlier = Some(snapshot_id(&latest));
 }
 
+/// The plan's last snapshot uses the data of the `count` files of its
+/// folder, and no index file lists that data: the plan was backed up, then
+/// again with a new file, and the index files the first backup wrote are
+/// gone. The last snapshot's own tree is in the second backup's index
+/// file; the old files' data was only in the first's.
+#[given(
+    expr = "the plan's last snapshot uses the data of {int} files that the repository's index no longer lists"
+)]
+async fn last_snapshot_data_unlisted(agent: &mut Agent, count: usize) {
+    assert_eq!(
+        fs::read_dir(agent.source()).unwrap().count(),
+        count,
+        "the plan's folder holds another number of files"
+    );
+    backed_up(agent).await;
+    let index = agent.repository().cold.join("index");
+    let first: Vec<_> = fs::read_dir(&index)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    fs::write(agent.source().join("new.txt"), "a new demo file\n").unwrap();
+    backed_up(agent).await;
+    for file in first {
+        fs::remove_file(file).unwrap();
+    }
+}
+
 #[given("the plan's folder has moved")]
 fn folder_moved(agent: &mut Agent) {
     let from = agent.source();

@@ -99,6 +99,7 @@ fn each_warning_kind_has_the_code_the_history_names_it_by() {
         WarningKind::SecretFileWritable,
         WarningKind::FullDiskAccessMissing,
         WarningKind::DatabaseCopyNotTaken,
+        WarningKind::ParentDataReread,
         WarningKind::PriorityNotLowered,
         WarningKind::Other,
     ]
@@ -124,6 +125,7 @@ fn each_warning_kind_has_the_code_the_history_names_it_by() {
             "secret-file-writable",
             "full-disk-access-missing",
             "database-copy-not-taken",
+            "parent-data-reread",
             "priority-not-lowered",
             "unknown",
         ]
@@ -479,6 +481,36 @@ fn the_warnings_kept_are_the_first_ones_in_order() {
         Some(&unreadable("/home/demo/file-0"))
     );
     assert_eq!(op.warnings().last(), Some(&unreadable(&last_kept)));
+}
+
+/// Past the cap, the first warning of a kind none kept yet is still kept,
+/// one of each kind, so the history names every kind an operation met. A
+/// backup's warning that it read files again for data missing from the
+/// index comes last, and is never lost behind ten thousand others
+/// (invariant I11, decision 223).
+#[test]
+fn past_the_cap_the_first_warning_of_each_new_kind_is_still_kept() {
+    let mut op = warned(MAX_STORED_WARNINGS);
+    let reread = Warning {
+        kind: WarningKind::ParentDataReread,
+        item: None,
+        during: "backup".to_owned(),
+        detail: "3".to_owned(),
+    };
+    for warning in [
+        reread.clone(),
+        unreadable("/home/demo/late"),
+        reread.clone(),
+    ] {
+        op.record_warning(warning).unwrap();
+    }
+    assert_eq!(op.warning_count(), MAX_STORED_WARNINGS as u64 + 3);
+    assert_eq!(op.warnings().len(), MAX_STORED_WARNINGS + 1);
+    assert_eq!(op.warnings().last(), Some(&reread));
+    assert_eq!(
+        warning_kinds(op.warnings()),
+        [WarningKind::SourceUnreadable, WarningKind::ParentDataReread]
+    );
 }
 
 #[test]
