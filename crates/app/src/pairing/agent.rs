@@ -9,6 +9,7 @@ use domain::fleet::{
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
+use super::machine::AskedName;
 use crate::ports::{
     Attempt, Clock, DriveFlush, Identity, IdentityError, LeaseCache, Outbox, Random,
     RandomUnavailable, Signing, SigningError, StoreError,
@@ -318,7 +319,7 @@ impl AgentPairing {
         &self,
         token: PairingToken,
         agent_id: AgentId,
-        hostname: Hostname,
+        hostname: impl Into<AskedName>,
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
         self.pins_no_other(&token).await?;
@@ -326,7 +327,7 @@ impl AgentPairing {
             kind: BindingKind::of_token(token.tls()),
             token,
             agent_id,
-            hostname,
+            hostname: hostname.into().into_hostname(),
             zone,
             agent_nonce: Nonce::from_bytes(self.random.token()?),
         };

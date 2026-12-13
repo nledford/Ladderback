@@ -294,3 +294,28 @@ fn machine_holds_no_pin(agent: &mut Agent) {
     let pin = testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin");
     std::fs::remove_file(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
 }
+
+#[given(expr = "the machine's config.toml names it {string}")]
+fn machine_config_names_it(agent: &mut Agent, hostname: String) {
+    let folder = testkit::daemon::config_dir(&machine_root(agent));
+    std::fs::create_dir_all(&folder).expect("the machine's config folder");
+    std::fs::write(
+        folder.join("config.toml"),
+        format!("schema = 1\n\n[agent]\nhostname = \"{hostname}\"\n"),
+    )
+    .expect("the machine's config.toml");
+}
+
+#[given("the machine paired with the token from its terminal with no --hostname")]
+async fn machine_paired_unnamed(agent: &mut Agent) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let token = agent.pairing_terminal.token.clone().expect("a token");
+    let said = on_machine(
+        agent,
+        &["pair", &format!("http://{address}"), "--yes"],
+        Some(format!("{token}\n")),
+    )
+    .await;
+    assert!(said.success, "{said:?}");
+    agent.pairing_terminal.said = Some(said);
+}

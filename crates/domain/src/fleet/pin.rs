@@ -5,6 +5,7 @@
 //! file survives an older agent that rewrites it.
 
 use super::fingerprint::Fingerprint;
+use super::hostname::Hostname;
 use super::keys::{PublicKey, Signature, decode_hex32};
 use super::recovery::Recovery;
 use super::recovery_chain::{Followed, fork_against};
@@ -630,6 +631,26 @@ impl HubPin {
         }
         *self = pin;
         Ok(())
+    }
+
+    /// The name the hub registered this machine under when a token last
+    /// paired it, which its `Hello` carries (#2179); none in a pin kept
+    /// before it was.
+    pub fn paired_as(&self) -> Option<&Hostname> {
+        todo!()
+    }
+
+    /// The `paired-as` value this build doesn't read as a hostname (#2179).
+    pub fn paired_as_unread(&self) -> Option<&str> {
+        todo!()
+    }
+
+    /// Keeps `hostname` as the name the hub registered this machine under.
+    /// Says whether the pin changed; one that would be written past
+    /// [`MAX_PIN_BYTES`] is refused and kept as it was.
+    pub fn pair_as(&mut self, hostname: Hostname) -> Result<bool, PinRefused> {
+        let _ = hostname;
+        todo!()
     }
 
     /// Whether the pairing is fresh at `now`: less than [`FRESH_PAIRING`]

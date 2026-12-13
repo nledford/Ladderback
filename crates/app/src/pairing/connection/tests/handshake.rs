@@ -526,6 +526,55 @@ async fn a_hello_carries_this_computers_fingerprint_under_the_agents_id() {
     );
 }
 
+/// The hostnames the `Hello`s sent on `connector` carry.
+fn hello_hostnames(connector: &LoopbackHubConnector) -> Vec<Hostname> {
+    connector
+        .sent()
+        .iter()
+        .filter_map(
+            |text| match agent_message(&AgentFrame::from_text(text).unwrap()) {
+                Ok(AgentMessage::Signed(envelope)) if envelope.kind == hello_kind() => {
+                    Some(read_hello(&envelope.payload).unwrap().hostname)
+                }
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// The `Hello` carries the name the machine paired under, which its pin
+/// keeps, not the computer's own, so a rebuilt hub holds it waiting under
+/// that name; a pin kept before it was carries the computer's (#2179).
+#[tokio::test]
+async fn a_hello_carries_the_name_the_machine_paired_under() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let computer = Hostname::parse("the-computer").unwrap();
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    connecting(identity.clone(), connector.clone())
+        .connect(agent_id(1), computer.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(hello_hostnames(&connector), [hostname(1)]);
+
+    let text = identity.pin().await.unwrap().unwrap().to_text();
+    let older: String = text
+        .lines()
+        .filter(|line| !line.starts_with("paired-as"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    identity
+        .write_pin(&HubPin::parse(&older).unwrap())
+        .await
+        .unwrap();
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    connecting(identity, connector.clone())
+        .connect(agent_id(1), computer.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(hello_hostnames(&connector), [computer]);
+}
+
 /// A second computer under one agent's ID, as a copied data folder makes,
 /// is refused with a signed `identity-conflict`, keeps neither its reports,
 /// its zone nor its statement that the hub it left is gone on the hub, and

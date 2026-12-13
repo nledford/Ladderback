@@ -1101,7 +1101,7 @@ fn follow(
         agent_id,
         address,
         hostname,
-        platform::hostname,
+        computers_name,
         machine_zone(),
     ));
     match followed {
@@ -1145,13 +1145,21 @@ fn hostname_or_said(
     localizer: &Localizer,
     hostname: Option<String>,
 ) -> io::Result<Option<Hostname>> {
-    match hostname_or_own(hostname, platform::hostname) {
-        Ok(hostname) => Ok(Some(hostname)),
+    match hostname_or_own(hostname, computers_name) {
+        Ok(hostname) => Ok(Some(hostname.into_hostname())),
         Err(name) => {
             say_not_a_hostname(localizer, name)?;
             Ok(None)
         }
     }
+}
+
+/// The computer's own name, when a hub takes it.
+fn computers_name() -> Result<app::pairing::AskedName, NotAHostname> {
+    let name = platform::hostname();
+    Hostname::parse(&name)
+        .map(app::pairing::AskedName::Computers)
+        .map_err(|_| NotAHostname(name))
 }
 
 /// Says that `name` isn't a hostname a hub takes.
@@ -1215,7 +1223,7 @@ pub(crate) fn page_pairing(
             agent_id: Box::new(move || {
                 platform::agent_id::load_or_create(&ids).map_err(|error| error.to_string())
             }),
-            hostname: Box::new(platform::hostname),
+            hostname: Box::new(computers_name),
             zone: machine_zone(),
         },
         Arc::new(move || paired.notify_one()),

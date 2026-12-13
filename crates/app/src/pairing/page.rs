@@ -22,7 +22,7 @@ use domain::fleet::{Fingerprint, MachineZone, PairingToken, needs_sign_in};
 use super::agent::PairedHub;
 use super::client::PairWithHub;
 use super::heard::HeardFromHub;
-use super::machine::{NotAHostname, Unpaired, hostname_or_own};
+use super::machine::{AskedName, NotAHostname, Unpaired};
 use super::state::hub_shown;
 use crate::access::{Access, StepUpRefused, confirm_step_up};
 
@@ -33,7 +33,8 @@ pub struct PairingAs {
     /// The machine ID, or the system's words for why it can't be read or
     /// made.
     pub agent_id: Box<dyn Fn() -> Result<AgentId, String> + Send + Sync>,
-    pub hostname: Box<dyn Fn() -> String + Send + Sync>,
+    /// The name it goes by, or the one a hub doesn't take, as it is.
+    pub hostname: Box<dyn Fn() -> Result<AskedName, NotAHostname> + Send + Sync>,
     pub zone: Option<MachineZone>,
 }
 
@@ -167,8 +168,7 @@ impl PairFromPage {
         })?;
         let _one = self.one_at_a_time.lock().await;
         let agent_id = (self.machine.agent_id)().map_err(PageRefused::NoMachineId)?;
-        let hostname = hostname_or_own(None, || (self.machine.hostname)())
-            .map_err(PageRefused::NotAHostname)?;
+        let hostname = (self.machine.hostname)().map_err(PageRefused::NotAHostname)?;
         let address = ask.token.address().as_str().to_owned();
         let paired = self
             .pair

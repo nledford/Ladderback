@@ -49,7 +49,7 @@ impl PairingWorld {
                 .with_version(MachineVersion::parse(&machine.version).ok()),
             PairingAs {
                 agent_id: Box::new(move || Ok(agent_id)),
-                hostname: Box::new(move || hostname.clone()),
+                hostname: Box::new(move || app::pairing::own_name(None, || hostname.clone())),
                 zone: None,
             },
             Arc::new(|| {}),

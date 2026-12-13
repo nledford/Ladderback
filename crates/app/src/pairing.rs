@@ -39,7 +39,8 @@ pub use hub::{
 };
 pub use hub::{Folder, KitClaim, KitFingerprint, MIN_NUMBERS_LEFT, kit_recovery_number};
 pub use machine::{
-    Followed, NotAHostname, Refusal, Unconnected, Unpaired, forked, forked_after, hostname_or_own,
+    AskedName, Followed, HelloName, NotAHostname, Refusal, Unconnected, Unpaired, forked,
+    forked_after, hello_name, hostname_or_own, own_name,
 };
 pub use old_hub_gone::{HoldToEnd, OldHubGoneRefused, RunningHold};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};

@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use domain::AgentId;
-use domain::fleet::{Hostname, HubRoute, MachineVersion, MachineZone, PairingToken, RouteRefused};
+use domain::fleet::{HubRoute, MachineVersion, MachineZone, PairingToken, RouteRefused};
 
 use super::agent::{AgentPairing, AgentPairingError, PairedHub};
+use super::machine::AskedName;
 use super::proven::{BuildMismatch, ProvenBuilds};
 use super::wire::{HubMessage, connect_frame, hub_message, hub_version, pair_frame};
 use crate::ports::{HubConnector, LinkError};
@@ -82,7 +83,7 @@ impl PairWithHub {
         &self,
         token: PairingToken,
         agent_id: AgentId,
-        hostname: Hostname,
+        hostname: impl Into<AskedName> + Send,
         zone: Option<MachineZone>,
     ) -> Result<PairedHub, PairFailure> {
         let route = HubRoute::of(token.address(), token.tls()).map_err(PairFailure::Route)?;

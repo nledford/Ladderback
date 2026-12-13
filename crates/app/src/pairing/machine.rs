@@ -20,14 +20,76 @@ use super::connection::{ConnectFailure, ConnectToHub, Connected};
 use super::proven::{BuildMismatch, HubBuild};
 use crate::ports::{IdentityError, LinkError};
 
-/// The name this machine pairs and connects under: `asked`, the one the
-/// person gave, or else `own`, the machine's own name.
+/// The name a machine pairs under, and whether its person chose it: a name
+/// they chose replaces the one a pin of the same hub keeps, and the
+/// computer's own name, which nobody chose, doesn't (#2179).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedName {
+    /// Given with `--hostname` or as the configured `[agent] hostname`.
+    Chosen(Hostname),
+    /// The computer's own name.
+    Computers(Hostname),
+}
+
+impl AskedName {
+    pub fn into_hostname(self) -> Hostname {
+        match self {
+            Self::Chosen(hostname) | Self::Computers(hostname) => hostname,
+        }
+    }
+}
+
+impl From<Hostname> for AskedName {
+    fn from(hostname: Hostname) -> Self {
+        Self::Chosen(hostname)
+    }
+}
+
+/// The name this machine pairs under: `asked`, the one the person gave, or
+/// else `own`, the name it goes by.
 pub fn hostname_or_own(
     asked: Option<String>,
-    own: impl FnOnce() -> String,
-) -> Result<Hostname, NotAHostname> {
-    let name = asked.unwrap_or_else(own);
-    Hostname::parse(&name).map_err(|_| NotAHostname(name))
+    own: impl FnOnce() -> Result<AskedName, NotAHostname>,
+) -> Result<AskedName, NotAHostname> {
+    match asked {
+        Some(name) => Hostname::parse(&name)
+            .map(AskedName::Chosen)
+            .map_err(|_| NotAHostname(name)),
+        None => own(),
+    }
+}
+
+/// The name this machine goes by when the person gives none: the
+/// configured `[agent] hostname`, or else `computer`, the computer's own
+/// (#2179).
+pub fn own_name(
+    configured: Option<&domain::planning::Hostname>,
+    computer: impl FnOnce() -> String,
+) -> Result<AskedName, NotAHostname> {
+    let _ = (configured, computer);
+    todo!()
+}
+
+/// The name a connection's `Hello` carries (#2179).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HelloName {
+    /// The name the pin keeps; `set_aside` the name the person asked for.
+    Paired {
+        hostname: Hostname,
+        set_aside: Option<String>,
+    },
+    /// The name asked for, or the one the machine goes by.
+    Own(Hostname),
+}
+
+/// The name a connection's `Hello` carries (#2179).
+pub fn hello_name(
+    paired_as: Option<&Hostname>,
+    asked: Option<String>,
+    own: impl FnOnce() -> Result<AskedName, NotAHostname>,
+) -> Result<HelloName, NotAHostname> {
+    let _ = (paired_as, asked, own);
+    todo!()
 }
 
 /// A name a hub doesn't take as a hostname, as it was given.
@@ -69,7 +131,7 @@ impl ConnectToHub {
         agent_id: Option<AgentId>,
         address: &str,
         hostname: Option<String>,
-        own: impl FnOnce() -> String + Send,
+        own: impl FnOnce() -> Result<AskedName, NotAHostname> + Send,
         zone: Option<MachineZone>,
     ) -> Followed {
         let Some(agent_id) = agent_id else {
@@ -82,7 +144,7 @@ impl ConnectToHub {
             return Followed::NotAnAddress;
         };
         let hostname = match hostname_or_own(hostname, own) {
-            Ok(hostname) => hostname,
+            Ok(hostname) => hostname.into_hostname(),
             Err(name) => return Followed::NotAHostname(name),
         };
         followed(self.connect_at(agent_id, hostname, zone, address).await)

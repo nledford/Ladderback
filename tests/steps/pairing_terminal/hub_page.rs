@@ -212,12 +212,12 @@ pub(super) fn listed_id(agent: &Agent) -> &str {
 /// daemon has followed the recovery and connected: waiting after the
 /// recovery, under the machine ID the old hub listed it under and the key
 /// the machine showed when it paired, and no token was made (decision 185).
-/// It waits under the name its computer gives: the name it paired under
-/// was the old hub's alone.
+/// It waits under the name it paired under, which its hub pin keeps
+/// (#2179).
 #[then(
-    "the hub soon lists the machine waiting after the recovery, under its own machine ID and the key it showed"
+    expr = "the hub soon lists the machine waiting after the recovery as {string}, under its own machine ID and the key it showed"
 )]
-async fn soon_lists_waiting_after_recovery(agent: &mut Agent) {
+async fn soon_lists_waiting_after_recovery(agent: &mut Agent, hostname: String) {
     let started = std::time::Instant::now();
     let within = super::staying_connected::SHOWN_WITHIN;
     let mut last = None;
@@ -231,8 +231,8 @@ async fn soon_lists_waiting_after_recovery(agent: &mut Agent) {
             assert!(machine.recovered, "{listed:?}");
             assert_eq!(machine.status, api::AgentStatusDto::Pending);
             assert_eq!(machine.fingerprint, machine_key(agent));
-            // The name its `Hello` carries: its computer's own.
-            assert_eq!(machine.hostname, platform::hostname(), "{listed:?}");
+            // The name its `Hello` carries: the one it paired under.
+            assert_eq!(machine.hostname, hostname, "{listed:?}");
             assert_eq!(listed.machines.len(), 1, "{listed:?}");
             return;
         }
