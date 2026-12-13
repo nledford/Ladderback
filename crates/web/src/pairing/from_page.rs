@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use api::{IanaZone, MachinePairingDto, MsgArg, TokenCertificateDto};
+use api::{IanaZone, MachineForkDto, MachinePairingDto, MsgArg, TokenCertificateDto};
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
 
@@ -102,70 +102,224 @@ pub(crate) fn refused_said(
     Some((msg::ERROR_HUB_VERSION_MISMATCH, args))
 }
 
+/// One thing the tab says, with every argument its words take.
+type Said = (MessageId, Vec<(&'static str, MsgArg)>);
+
+/// What the tab says of how the machine's `pairing` stands, with the
+/// hostname the hub holds it under, none while it isn't paired.
+pub(crate) fn standing_said(pairing: &MachinePairingDto) -> Option<Said> {
+    let id = pairing_said(pairing)?;
+    let held = pairing
+        .heard
+        .as_ref()
+        .and_then(|heard| heard.held_as.clone());
+    Some((id, vec![("held", MsgArg::Text(held.unwrap_or_default()))]))
+}
+
+/// The parts of a pairing the tab tells the screen reader of, each known by
+/// what it is: the hub refusing this machine's build and how the pairing
+/// stands by their words, two hubs recovered from one Recovery Kit by the
+/// fork itself, whose words leave its fingerprints out.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Parts {
+    refused: Option<Said>,
+    fork: Option<MachineForkDto>,
+    standing: Option<Said>,
+}
+
+impl Parts {
+    fn of(pairing: Option<&MachinePairingDto>) -> Self {
+        pairing.map_or_else(Self::default, |pairing| Self {
+            refused: refused_said(pairing),
+            fork: pairing.fork.clone(),
+            standing: standing_said(pairing),
+        })
+    }
+
+    /// How many parts read otherwise than `before`.
+    fn changes_since(&self, before: &Self) -> usize {
+        usize::from(self.refused != before.refused)
+            .saturating_add(usize::from(self.fork != before.fork))
+            .saturating_add(usize::from(self.standing != before.standing))
+    }
+
+    /// What the tab says of `pairing`, these parts, after it last told
+    /// `before`, in order: the refusal above all, the fork, then how the
+    /// pairing stands, each when new or changed (`news`).
+    fn told_after(
+        &self,
+        before: &Self,
+        pairing: Option<&MachinePairingDto>,
+        zone: Option<&IanaZone>,
+    ) -> Vec<Words> {
+        let fork = news(before.fork.as_ref(), self.fork.as_ref())
+            .and(pairing)
+            .and_then(|pairing| fork_said(pairing, zone));
+        [
+            news(before.refused.as_ref(), self.refused.as_ref()).cloned(),
+            fork,
+            news(before.standing.as_ref(), self.standing.as_ref()).cloned(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(id, args)| Words { id, args })
+        .collect()
+    }
+}
+
 /// How the machine's pairing stands as the tab last read it, none before a
 /// read answered, and the copy the tab shows while the reader has paused
 /// it (A3, #2285). The reads go on while it is paused; reading what the tab
 /// shows then reads only the copy, so a read reaches nothing on the tab,
 /// and the announcer hears of nothing the tab doesn't show.
 #[derive(Clone, Copy)]
-pub(crate) struct Standing {}
+pub(crate) struct Standing {
+    live: RwSignal<Option<MachinePairingDto>>,
+    held: RwSignal<Option<Option<MachinePairingDto>>>,
+    /// The parts the tab last told the screen reader of.
+    told: StoredValue<Parts>,
+    /// Whether the next read answers the reader's Pair, whose own answer
+    /// was lost: the daemon may have paired all the same.
+    awaited: StoredValue<bool>,
+}
 
 impl Standing {
     pub(crate) fn new() -> Self {
-        todo!()
+        Self {
+            live: RwSignal::new(None),
+            held: RwSignal::new(None),
+            told: StoredValue::new(Parts::default()),
+            awaited: StoredValue::new(false),
+        }
     }
 
     /// The pairing as the tab last read it, paused or not: what the reads
     /// write and decide on.
-    pub(crate) fn live(self) -> RwSignal<Option<MachinePairingDto>> {
-        todo!()
+    pub(crate) const fn live(self) -> RwSignal<Option<MachinePairingDto>> {
+        self.live
     }
 
     /// What the tab shows: the copy while paused, the last read otherwise.
     pub(crate) fn shown(self) -> Option<MachinePairingDto> {
-        todo!()
+        self.held.with(|held| match held {
+            Some(held) => held.clone(),
+            None => self.live.get(),
+        })
     }
 
     /// Holds what the tab shows now. A tab already paused keeps the copy
     /// it took then.
     pub(crate) fn pause(self) {
-        todo!()
+        if self.held.with_untracked(Option::is_some) {
+            return;
+        }
+        self.held.set(Some(self.live.get_untracked()));
     }
 
     /// Whether the reader has paused the tab.
     pub(crate) fn paused(self) -> bool {
-        todo!()
+        self.held.with(Option::is_some)
     }
 
     /// How many parts of the tab will read otherwise on the resume: the
     /// hub refusing this machine's build, two hubs recovered from one
     /// Recovery Kit, how the pairing stands. None when it isn't paused.
     pub(crate) fn pending(self) -> usize {
-        todo!()
+        self.held.with(|held| {
+            held.as_ref().map_or(0, |held| {
+                self.live
+                    .with(|live| Parts::of(live.as_ref()).changes_since(&Parts::of(held.as_ref())))
+            })
+        })
     }
 
     /// What the tab tells the screen reader of what it shows by itself, in
     /// order, each part when new or changed (`news`): none while paused,
     /// whose resume says it.
     pub(crate) fn news(self, zone: Option<&IanaZone>) -> Vec<Words> {
-        let _ = zone;
-        todo!()
+        self.held.with(|held| {
+            if held.is_some() {
+                return Vec::new();
+            }
+            self.live.with(|live| self.tell(live.as_ref(), zone))
+        })
     }
 
     /// Shows the last read again, and what is said of it: how many parts
     /// changed meanwhile, then each part new or changed since the tab last
     /// told it, once. Nothing when the tab isn't paused.
     pub(crate) fn resume(self, zone: Option<&IanaZone>) -> Vec<Words> {
-        let _ = zone;
-        todo!()
+        let Some(held) = self.held.get_untracked() else {
+            return Vec::new();
+        };
+        let (count, said) = self.live.with_untracked(|live| {
+            let count = Parts::of(live.as_ref()).changes_since(&Parts::of(held.as_ref()));
+            (count, self.tell(live.as_ref(), zone))
+        });
+        self.held.set(None);
+        let mut words = vec![Words {
+            id: msg::UI_PAIR_WITH_HUB_RESUMED,
+            args: vec![(
+                "count",
+                MsgArg::Count(u64::try_from(count).unwrap_or(u64::MAX)),
+            )],
+        }];
+        words.extend(said);
+        words
     }
 
-    /// Shows the pairing the reader's own Pair came to, paused or not, as
-    /// the answer to the press, and what is said of it as a reply while
-    /// paused; unpaused, `news` says it.
+    /// Shows the pairing the reader's own Pair came to (`answer`): the
+    /// answer to the press, so no read after it is awaited as one.
     pub(crate) fn paired(self, pairing: MachinePairingDto, zone: Option<&IanaZone>) -> Vec<Words> {
-        let _ = (pairing, zone);
-        todo!()
+        self.awaited.set_value(false);
+        self.answer(pairing, zone)
+    }
+
+    /// Awaits the next read as the answer to the reader's Pair, whose own
+    /// answer was lost, so it lands as `paired` does.
+    pub(crate) fn await_answer(self) {
+        self.awaited.set_value(true);
+    }
+
+    /// Lands a read: in the last read, and while paused in the copy too
+    /// when it answers the reader's Pair, with what is then said of it as a
+    /// reply (`paired`). Only the first read after `await_answer` answers
+    /// it. None once the tab is gone, so the reads stop.
+    pub(crate) fn land(
+        self,
+        read: MachinePairingDto,
+        zone: Option<&IanaZone>,
+    ) -> Option<Vec<Words>> {
+        if self.awaited.try_get_value()? {
+            self.awaited.set_value(false);
+            return Some(self.answer(read, zone));
+        }
+        self.live.try_set(Some(read)).is_none().then(Vec::new)
+    }
+
+    /// Shows `pairing` as the answer to the reader's press, paused or not,
+    /// and what is said of it as a reply while paused; unpaused, `news`
+    /// says it.
+    fn answer(self, pairing: MachinePairingDto, zone: Option<&IanaZone>) -> Vec<Words> {
+        if self.held.with_untracked(Option::is_none) {
+            self.live.set(Some(pairing));
+            return Vec::new();
+        }
+        let said = self.tell(Some(&pairing), zone);
+        self.held.set(Some(Some(pairing.clone())));
+        self.live.set(Some(pairing));
+        said
+    }
+
+    /// What the tab says of `pairing` after what it last told, which it
+    /// then has told.
+    fn tell(self, pairing: Option<&MachinePairingDto>, zone: Option<&IanaZone>) -> Vec<Words> {
+        let now = Parts::of(pairing);
+        let said = self
+            .told
+            .with_value(|told| now.told_after(told, pairing, zone));
+        self.told.set_value(now);
+        said
     }
 }
 
@@ -175,10 +329,7 @@ impl Standing {
 /// the part is gone. A part is known by what it is, not by its words: two
 /// hubs recovered from one Recovery Kit by the fork itself, whose words
 /// leave its fingerprints out.
-pub(crate) fn news<'a, K: PartialEq + ?Sized>(
-    before: Option<&K>,
-    now: Option<&'a K>,
-) -> Option<&'a K> {
+fn news<'a, K: PartialEq + ?Sized>(before: Option<&K>, now: Option<&'a K>) -> Option<&'a K> {
     now.filter(|now| before != Some(*now))
 }
 
@@ -200,26 +351,6 @@ pub(crate) const fn step_up_failed_said(on: bool) -> MessageId {
         msg::UI_PAIR_WITH_HUB_STEP_UP_FAILED
     } else {
         msg::UI_PAIR_WITH_HUB_CONFIRMATION_FAILED
-    }
-}
-
-impl Standing {
-    /// Awaits the next read as the answer to the reader's Pair, whose own
-    /// answer was lost.
-    pub(crate) fn await_answer(self) {
-        todo!()
-    }
-
-    /// Lands a read: in the last read, and in the copy too while paused
-    /// when it answers the reader's Pair, with what is then said of it as a
-    /// reply. None once the tab is gone.
-    pub(crate) fn land(
-        self,
-        read: MachinePairingDto,
-        zone: Option<&IanaZone>,
-    ) -> Option<Vec<Words>> {
-        let _ = (read, zone);
-        todo!()
     }
 }
 
