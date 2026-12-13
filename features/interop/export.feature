@@ -111,6 +111,33 @@ Feature: Export a plan as a rustic profile
       And the exported profile doesn't hold "maintenance"
       And the exported profile doesn't hold "/home/demo/work"
 
+    # Invariant I5 (decision 222): only Ladderback's maintenance owner
+    # forgets, prunes, rewrites or repairs a repository Ladderback maintains.
+    Scenario: An exported profile says Ladderback maintains its repository, and not to forget, prune, rewrite or repair it with restic or rustic
+      Given a config file holding:
+        """
+        schema = 1
+
+        [repositories.nas]
+        repository = "/srv/demo-repo"
+        password-file = "/srv/demo-password"
+
+        [[plans]]
+        id = "home"
+        repository = "nas"
+        sources = ["/home/demo"]
+        """
+      When the owner exports the plan "home"
+      Then the export succeeds
+      And the exported profile opens with:
+        """
+        # A rustic profile for the Ladderback plan home, written by Ladderback.
+        # Ladderback maintains this repository. While it does, don't run forget,
+        # prune, rewrite or repair on it with restic or the rustic command line,
+        # this profile's [forget] included: only Ladderback's maintenance owner
+        # may (invariant I5).
+        """
+
     Scenario: Hooks go back where rustic reads them
       Given a config file holding:
         """
