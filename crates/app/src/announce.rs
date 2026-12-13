@@ -7,7 +7,9 @@
 //! engine's own start and end are no news: only the run knows when the log
 //! has them.
 
-use api::{ErrorCode, ErrorDto, MsgArg, PackFinding, UiEvent, WarningCode, WarningCount};
+use api::{
+    ErrorCode, ErrorDto, IndexFinding, MsgArg, PackFinding, UiEvent, WarningCode, WarningCount,
+};
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
     FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, Warning,
@@ -106,6 +108,8 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::CheckPacksUnindexed => WarningCode::CheckPacksUnindexed,
         WarningKind::CheckIndexMismatch => WarningCode::CheckIndexMismatch,
         WarningKind::CheckPackTimeUnset => WarningCode::CheckPackTimeUnset,
+        WarningKind::RepositoryIndexIncomplete => WarningCode::RepositoryIndexIncomplete,
+        WarningKind::RepositoryDataAwaitingRecovery => WarningCode::RepositoryDataAwaitingRecovery,
         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
@@ -127,6 +131,10 @@ pub fn warning_args(warning: &Warning) -> Vec<MsgArg> {
         | WarningKind::CheckIndexMismatch
         | WarningKind::CheckPackTimeUnset => {
             PackFinding::parse(warning_code(warning.kind), &warning.detail)
+                .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
+        }
+        WarningKind::RepositoryIndexIncomplete | WarningKind::RepositoryDataAwaitingRecovery => {
+            IndexFinding::parse(warning_code(warning.kind), &warning.detail)
                 .map_or_default(|finding| finding.args().into_iter().map(|(_, arg)| arg).collect())
         }
         WarningKind::SecretFileReadable
@@ -622,6 +630,8 @@ mod tests {
             WarningKind::CheckPacksUnindexed,
             WarningKind::CheckIndexMismatch,
             WarningKind::CheckPackTimeUnset,
+            WarningKind::RepositoryIndexIncomplete,
+            WarningKind::RepositoryDataAwaitingRecovery,
             WarningKind::OtherHosts,
             WarningKind::LocationSkipped,
             WarningKind::SecretFileReadable,
@@ -714,6 +724,32 @@ mod tests {
         assert_eq!(
             warning_args(&warning(WarningKind::CheckPackTimeUnset, None, "5ca1ab1e")),
             [text("5ca1ab1e")]
+        );
+        // Data the index doesn't list gives its count, never rustic's words,
+        // which can name a file.
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::RepositoryIndexIncomplete,
+                None,
+                "2: dir \"/home/demo/x\" subtree blob 5ca1ab1e is missing in index"
+            )),
+            [MsgArg::Count(2)]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::RepositoryDataAwaitingRecovery,
+                None,
+                "7:"
+            )),
+            [MsgArg::Count(7)]
+        );
+        assert_eq!(
+            warning_args(&warning(
+                WarningKind::RepositoryIndexIncomplete,
+                None,
+                "***: x"
+            )),
+            []
         );
         // A stored detail that isn't the facts gives no arguments to misread.
         assert_eq!(

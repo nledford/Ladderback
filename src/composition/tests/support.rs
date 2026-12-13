@@ -288,6 +288,7 @@ impl Engine for Completes {
         let result = match &job {
             Job::Identify(_) => EngineResult::Repository { id: repository },
             Job::Check(_) => EngineResult::Check(app::ports::CheckSummary {
+                index: Default::default(),
                 read: domain::planning::DataRead::Structure,
                 repository,
                 errors: 0,

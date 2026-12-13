@@ -725,3 +725,161 @@ async fn forget_removed_what_was_listed(agent: &mut Agent) {
     let newest = before.first().expect("the repository held snapshots");
     assert!(after.contains(newest), "the newest snapshot remains");
 }
+
+/// The names of the files directly in the repository's folder `folder`.
+fn files_in(root: &Path, folder: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    walk(&root.join(folder), folder, &mut names);
+    names
+}
+
+/// Removes the repository's files `names`, as [`walk`] names them.
+fn remove_files(root: &Path, names: &BTreeSet<String>) {
+    for name in names {
+        std::fs::remove_file(root.join(name)).expect("the file is removed");
+    }
+}
+
+/// The plan's folder holds a folder `x` with a file, and a file `c.bin`, and
+/// nothing else, each of its own contents.
+fn source_with_a_folder(agent: &mut Agent) {
+    let source = agent.backup.source.clone().expect("a plan source");
+    for entry in std::fs::read_dir(&source).expect("the source folder") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).expect("the folder is removed");
+        } else {
+            std::fs::remove_file(&path).expect("the file is removed");
+        }
+    }
+    std::fs::create_dir(source.join("x")).expect("the folder x");
+    std::fs::write(source.join("x").join("a.bin"), "the data of x/a.bin\n").expect("x/a.bin");
+    std::fs::write(source.join("c.bin"), "the data of c.bin\n").expect("c.bin");
+}
+
+/// The newest snapshot uses the folder `x`'s tree and `c.bin`'s data, both
+/// saved by the first backup; the first backup's index file and its
+/// snapshot are gone, so no index file lists either (#2165).
+#[given(
+    "a repository whose index lost a folder's tree and a file's data that its newest snapshot uses"
+)]
+async fn index_lost_a_tree_and_data(agent: &mut Agent) {
+    source_with_a_folder(agent);
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let root = agent.backup.repository.clone().expect("a repository");
+    let first = blocking({
+        let root = root.clone();
+        move || (files_in(&root, "index"), files_in(&root, "snapshots"))
+    })
+    .await;
+    let source = agent.backup.source.clone().expect("a plan source");
+    std::fs::write(source.join("b.bin"), "the data of b.bin\n").expect("b.bin");
+    finished_backups(agent, 1, "home".to_owned()).await;
+    blocking(move || {
+        remove_files(&root, &first.0);
+        remove_files(&root, &first.1);
+    })
+    .await;
+}
+
+/// The oldest snapshot's root tree is listed only in the index file its
+/// backup wrote, which is gone; the newest snapshot shares none of its data.
+#[given("a repository whose index lost the root tree of its oldest snapshot")]
+async fn index_lost_a_root_tree(agent: &mut Agent) {
+    change_source(agent);
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let root = agent.backup.repository.clone().expect("a repository");
+    let first = blocking({
+        let root = root.clone();
+        move || files_in(&root, "index")
+    })
+    .await;
+    change_source(agent);
+    finished_backups(agent, 1, "home".to_owned()).await;
+    blocking(move || remove_files(&root, &first)).await;
+}
+
+/// The I3 race (background.md): a prune marks the packs only the newest
+/// snapshot uses, as it does when that snapshot was saved after the prune
+/// read the repository's snapshots. The snapshot's file is put back after
+/// the prune, so it uses data that only marked packs hold.
+#[given("a backup that read the index before a prune marked a pack, and saved its snapshot after")]
+async fn snapshot_saved_after_a_prune_marked_its_packs(agent: &mut Agent) {
+    change_source(agent);
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let root = agent.backup.repository.clone().expect("a repository");
+    let before = blocking({
+        let root = root.clone();
+        move || files_in(&root, "snapshots")
+    })
+    .await;
+    change_source(agent);
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let (path, saved) = blocking(move || {
+        let newest: Vec<String> = files_in(&root, "snapshots")
+            .difference(&before)
+            .cloned()
+            .collect();
+        let [newest] = newest.as_slice() else {
+            panic!("one snapshot was added: {newest:?}");
+        };
+        let path = root.join(newest);
+        let saved = std::fs::read(&path).expect("the snapshot's file");
+        std::fs::remove_file(&path).expect("the snapshot's file is set aside");
+        (path, saved)
+    })
+    .await;
+    start_run(agent, r#"{"kind":"prune"}"#).await;
+    let id = started(agent);
+    wait_ended(agent, &id).await;
+    assert_eq!(operation_status(agent, &id).await, "succeeded");
+    blocking(move || std::fs::write(&path, saved).expect("the snapshot's file is put back")).await;
+}
+
+#[then(expr = "the check's first warning is {string}, counting {int}")]
+async fn check_first_warning_counts(agent: &mut Agent, code: String, count: u64) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    assert_eq!(detail.operation.status, "succeeded-with-warnings");
+    let first = detail.warnings.first().expect("the check found something");
+    assert_eq!(
+        serde_json::to_value(first.code).expect("a code"),
+        code.as_str(),
+        "{:?}",
+        detail.warnings
+    );
+    assert_eq!(first.during, "check");
+    assert_eq!(
+        api::IndexFinding::parse(first.code, &first.detail).map(|found| found.count),
+        Some(count),
+        "{first:?}"
+    );
+}
+
+#[then(expr = "the check names no {string}")]
+async fn check_names_no(agent: &mut Agent, code: String) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    assert!(
+        detail
+            .warnings
+            .iter()
+            .all(|warning| serde_json::to_value(warning.code).expect("a code") != code.as_str()),
+        "{:?}",
+        detail.warnings
+    );
+}
+
+/// rustic stops its walk through the snapshots' trees at a tree it can't
+/// read, and its error says so; the check keeps it among its errors.
+#[then("an error of the check says it stopped walking the snapshots' trees")]
+async fn check_says_the_walk_stopped(agent: &mut Agent) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    assert!(
+        detail
+            .warnings
+            .iter()
+            .any(|warning| warning.code == WarningCode::CheckError
+                && warning.detail.starts_with("error checking trees")),
+        "{:?}",
+        detail.warnings
+    );
+}

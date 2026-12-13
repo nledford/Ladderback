@@ -181,6 +181,7 @@ impl Engine for Held {
             ),
             Job::Check(job) => (
                 EngineResult::Check(CheckSummary {
+                    index: Default::default(),
                     read: {
                         self.reads
                             .lock()

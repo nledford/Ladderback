@@ -190,6 +190,79 @@ impl PackFinding {
     }
 }
 
+/// Which kind of data that snapshots use a check's index doesn't list
+/// (#2165; §16, decision 51).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexGap {
+    /// No index file lists it: the repository's index is incomplete, and
+    /// the snapshots that use it may not restore whole.
+    Incomplete,
+    /// The index lists it only in packs a prune marked, because a backup
+    /// overlapped that prune: a later prune brings it back.
+    AwaitingRecovery,
+}
+
+/// One kind of data that snapshots use and that a check's index doesn't
+/// list, folded into one warning per check: how many pieces of data, trees
+/// and file data, and the first in rustic's words, without the advice
+/// ([`without_advice`]). Those words can name a file; the count can't.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexFinding {
+    pub gap: IndexGap,
+    pub count: u64,
+    /// The first piece of data found, in rustic's words; empty when they
+    /// aren't shown, as to a program without Snapshot contents.
+    pub first: String,
+}
+
+impl IndexFinding {
+    /// The warning code the finding travels under.
+    pub fn code(&self) -> WarningCode {
+        match self.gap {
+            IndexGap::Incomplete => WarningCode::RepositoryIndexIncomplete,
+            IndexGap::AwaitingRecovery => WarningCode::RepositoryDataAwaitingRecovery,
+        }
+    }
+
+    /// The warning's detail, which [`IndexFinding::parse`] reads back:
+    /// `<count>: <first>`, or `<count>:` when there are no words.
+    pub fn detail(&self) -> String {
+        if self.first.is_empty() {
+            format!("{}:", self.count)
+        } else {
+            format!("{}: {}", self.count, self.first)
+        }
+    }
+
+    /// The finding a warning of `code` carries in `detail`, as
+    /// [`IndexFinding::detail`] writes it; `None` for another code or a
+    /// detail whose count doesn't read, such as one a secret's mask changed.
+    pub fn parse(code: WarningCode, detail: &str) -> Option<IndexFinding> {
+        let gap = match code {
+            WarningCode::RepositoryIndexIncomplete => IndexGap::Incomplete,
+            WarningCode::RepositoryDataAwaitingRecovery => IndexGap::AwaitingRecovery,
+            _ => return None,
+        };
+        let (count, words) = detail.split_once(':')?;
+        let first = if words.is_empty() {
+            ""
+        } else {
+            words.strip_prefix(' ')?
+        };
+        Some(IndexFinding {
+            gap,
+            count: number(count)?,
+            first: first.to_owned(),
+        })
+    }
+
+    /// The arguments of the finding's message, named as
+    /// [`WarningCode::args`] declares them.
+    pub fn args(&self) -> Vec<(&'static str, MsgArg)> {
+        vec![("count", MsgArg::Count(self.count))]
+    }
+}
+
 /// `text` when it is a pack ID's short form: [`SHORT_PACK_ID`] lowercase hex
 /// digits.
 fn short_pack_id(text: &str) -> Option<String> {

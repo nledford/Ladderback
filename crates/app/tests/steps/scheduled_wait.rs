@@ -503,6 +503,7 @@ impl Engine for Immediate {
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(job.read);
                 EngineResult::Check(CheckSummary {
+                    index: Default::default(),
                     read: job.read,
                     repository: nas_id(),
                     errors: 0,

@@ -712,6 +712,7 @@ impl Engine for Scripted {
                 },
             ))],
             Job::Check(_) => vec![EngineEvent::Succeeded(EngineResult::Check(CheckSummary {
+                index: Default::default(),
                 read: domain::planning::DataRead::Structure,
                 repository: self.repository_id.clone(),
                 errors: 0,

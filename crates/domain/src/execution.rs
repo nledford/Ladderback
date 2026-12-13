@@ -586,6 +586,16 @@ pub enum WarningKind {
     /// which the next prune sets (#2180): an error of the check, worded by
     /// Ladderback. `during` is `check` and `detail` the pack's short ID.
     CheckPackTimeUnset,
+    /// A check found data that snapshots use and that no index file lists
+    /// (#2165): an error of the check, one per check. `during` is `check`
+    /// and `detail` `<count>: <the first, in rustic's words>`, as the wire's
+    /// `repository-index-incomplete` writes it.
+    RepositoryIndexIncomplete,
+    /// A check found data that snapshots use and that the index lists only in
+    /// packs a prune marked (#2165): it waits for a later prune to bring it
+    /// back. An error of the check, one per check; `during` and `detail` as
+    /// for [`Self::RepositoryIndexIncomplete`].
+    RepositoryDataAwaitingRecovery,
     /// A forget, an adoption or a prune ran on a repository maintained here
     /// that holds snapshots from other hosts, any of which may maintain it
     /// too (I1, §7.3). `during` is the run (`forget`, `adopt` or `prune`)
@@ -644,6 +654,8 @@ impl WarningKind {
             Self::CheckPacksUnindexed => "check-packs-unindexed",
             Self::CheckIndexMismatch => "check-index-mismatch",
             Self::CheckPackTimeUnset => "check-pack-time-unset",
+            Self::RepositoryIndexIncomplete => "repository-index-incomplete",
+            Self::RepositoryDataAwaitingRecovery => "repository-data-awaiting-recovery",
             Self::OtherHosts => "maintenance-other-hosts",
             Self::LocationSkipped => "location-skipped",
             Self::SecretFileReadable => "secret-file-readable",

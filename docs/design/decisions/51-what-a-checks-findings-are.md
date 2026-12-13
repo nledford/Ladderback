@@ -31,3 +31,7 @@ A pack the index and the storage disagree about (`PackSizeMismatchIndex`, `HotPa
 `PackTimeNotSet` becomes `check-pack-time-unset`, still an error: the next prune sets the missing time.
 
 When a secret's mask changes a worded finding's facts so they no longer parse, the daemon keeps that finding at its level, in the masked words. An event or a record then never lacks the arguments its code's message needs. The facts name no file, so a program without Snapshot contents sees them.
+
+## Amended: data the index doesn't list, by kind (2026-12-12, #2165)
+
+Data snapshots use that the index doesn't list is folded into one warning per kind, sent before every other finding: an incomplete index, or data awaiting recovery that a later prune brings back. [Decision 220](220-a-check-tells-an-incomplete-index-from-data-awaiting-recovery.md) says how a check tells the two apart.

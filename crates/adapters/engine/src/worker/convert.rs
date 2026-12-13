@@ -270,6 +270,9 @@ pub(crate) fn check_result(
         read,
         errors: report.errors,
         warnings: report.warnings,
+        index_incomplete: report.index_incomplete,
+        awaiting_recovery: report.awaiting_recovery,
+        trees_walked: report.trees_walked,
     }
 }
 

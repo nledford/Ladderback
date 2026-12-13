@@ -2586,10 +2586,38 @@ fn a_checks_worded_findings_facts_are_shown_without_snapshot_contents() {
             api::WarningCode::CheckPacksUnindexed,
             "40 /home/demo/tax-2026.pdf",
         ),
+        (
+            api::WarningCode::RepositoryIndexIncomplete,
+            "two: file \"/home/demo/tax-2026.pdf\" blob 0dd0dd0d is missing in index",
+        ),
     ] {
         assert_eq!(
             warning_shown(Permissions::NONE, found(code, detail)).detail,
             ""
         );
+    }
+}
+
+/// Of data a check's index doesn't list, a program without Snapshot
+/// contents sees how much, never rustic's words for the first, which name
+/// a file (#2165).
+#[test]
+fn data_the_index_doesnt_list_is_counted_without_snapshot_contents() {
+    let found = |code, detail: &str| api::OperationWarningDto {
+        code,
+        item: None,
+        during: "check".to_owned(),
+        detail: detail.to_owned(),
+    };
+    let words = "2: file \"/home/demo/tax-2026.pdf\" blob 0dd0dd0d is missing in index";
+    for code in [
+        api::WarningCode::RepositoryIndexIncomplete,
+        api::WarningCode::RepositoryDataAwaitingRecovery,
+    ] {
+        assert_eq!(
+            warning_shown(Permissions::NONE, found(code, words)).detail,
+            "2:"
+        );
+        assert_eq!(warning_shown(every(), found(code, words)).detail, words);
     }
 }

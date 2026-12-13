@@ -78,7 +78,9 @@ pub(crate) fn every() -> Permissions {
 /// contents sees neither its item nor the engine's own words, either of
 /// which can name a file (decision 127). The facts of a check's finding
 /// Ladderback words (a count, a pack's short ID, sizes) name no file, and
-/// are shown whenever they read as those facts and nothing else.
+/// are shown whenever they read as those facts and nothing else. Of data a
+/// check's index doesn't list, the count is shown and rustic's words, which
+/// can name a file, are not.
 pub fn warning_shown(
     permissions: Permissions,
     warning: api::OperationWarningDto,
@@ -88,9 +90,17 @@ pub fn warning_shown(
     {
         return warning;
     }
+    let detail =
+        api::IndexFinding::parse(warning.code, &warning.detail).map_or_else(String::new, |found| {
+            api::IndexFinding {
+                first: String::new(),
+                ..found
+            }
+            .detail()
+        });
     api::OperationWarningDto {
         item: None,
-        detail: String::new(),
+        detail,
         ..warning
     }
 }

@@ -625,6 +625,7 @@ async fn every_result_reads_back(store: &dyn OperationStore, fx: &Fixtures) {
             packs_recovered: 3,
         }),
         EngineResult::Check(CheckSummary {
+            index: Default::default(),
             read: domain::planning::DataRead::Structure,
             repository: fx.repository.clone(),
             errors: 4,

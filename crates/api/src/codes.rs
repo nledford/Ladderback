@@ -1161,6 +1161,20 @@ pub enum WarningCode {
     /// short form; the warning's detail carries it
     /// ([`PackFinding`](crate::PackFinding)).
     CheckPackTimeUnset,
+    /// A check found data that snapshots use and that no index file lists,
+    /// so those snapshots may not restore whole (#2165; §16, decision 51): a
+    /// check-error, one per check, however many. The argument `count` is how
+    /// many pieces of data (trees and file data) it found; the warning's
+    /// detail is `<count>: <the first, in rustic's words>`
+    /// ([`IndexFinding`](crate::IndexFinding)).
+    RepositoryIndexIncomplete,
+    /// A check found data that snapshots use and that the index lists only in
+    /// packs a prune marked, for deletion or for recovery, that the storage
+    /// still holds, because a backup overlapped that prune (#2165; §16,
+    /// decision 220). Nothing is lost: a later prune brings it back, and
+    /// until then it can't be restored. A check-error, one per check; its
+    /// argument and detail are as for [`Self::RepositoryIndexIncomplete`].
+    RepositoryDataAwaitingRecovery,
     /// A repository maintained here holds snapshots from other hosts, any of
     /// which may maintain it too, which can't be detected without a hub (I1,
     /// §7.3). Said on its groups and the review of a forget, an adoption or
@@ -2220,6 +2234,11 @@ impl WarningCode {
             Self::CheckPackTimeUnset => &[ArgSpec {
                 name: "pack",
                 kind: ArgKind::Text,
+                optional: false,
+            }],
+            Self::RepositoryIndexIncomplete | Self::RepositoryDataAwaitingRecovery => &[ArgSpec {
+                name: "count",
+                kind: ArgKind::Count,
                 optional: false,
             }],
             Self::MaintenanceOtherHosts => &[

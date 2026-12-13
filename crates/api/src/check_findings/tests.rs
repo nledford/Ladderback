@@ -218,3 +218,75 @@ fn an_error_of_rustic_cores_keeps_its_message_alone() {
         "error checking trees : Tree ID `abcd1234` not found in index."
     );
 }
+
+fn gap(gap: IndexGap, count: u64, first: &str) -> IndexFinding {
+    IndexFinding {
+        gap,
+        count,
+        first: first.to_owned(),
+    }
+}
+
+/// Each kind of data a check's index doesn't list travels under its own
+/// code, one warning per check, its count first and rustic's words after;
+/// it reads back from that detail under its code and no other.
+#[test]
+fn data_the_index_doesnt_list_reads_back_from_its_detail_under_its_code_only() {
+    let words = "file \"x: y.bin\" blob 5ca1ab1e is missing in index";
+    for (finding, code, detail) in [
+        (
+            gap(IndexGap::Incomplete, 2, words),
+            WarningCode::RepositoryIndexIncomplete,
+            format!("2: {words}"),
+        ),
+        (
+            gap(IndexGap::AwaitingRecovery, 40, words),
+            WarningCode::RepositoryDataAwaitingRecovery,
+            format!("40: {words}"),
+        ),
+        (
+            gap(IndexGap::Incomplete, 1, ""),
+            WarningCode::RepositoryIndexIncomplete,
+            "1:".to_owned(),
+        ),
+    ] {
+        assert_eq!(finding.code(), code);
+        assert_eq!(finding.detail(), detail);
+        assert_eq!(
+            finding.args(),
+            vec![("count", MsgArg::Count(finding.count))]
+        );
+        assert_eq!(IndexFinding::parse(code, &detail), Some(finding.clone()));
+        for other in CODES
+            .into_iter()
+            .chain([
+                WarningCode::RepositoryIndexIncomplete,
+                WarningCode::RepositoryDataAwaitingRecovery,
+            ])
+            .filter(|other| *other != code)
+        {
+            let read = IndexFinding::parse(other, &detail);
+            assert!(
+                read.as_ref().is_none_or(|read| read.code() == other),
+                "{other:?}"
+            );
+            assert_ne!(read, Some(finding.clone()), "{other:?}");
+        }
+    }
+}
+
+/// A detail whose count doesn't read, such as one a secret's mask changed,
+/// is none; the words after the count may be anything.
+#[test]
+fn a_detail_whose_count_doesnt_read_is_no_index_finding() {
+    let code = WarningCode::RepositoryIndexIncomplete;
+    for detail in [
+        "", "2", "two: x", "+2: x", "-2: x", "***: x", "2:x", " 2: x",
+    ] {
+        assert_eq!(IndexFinding::parse(code, detail), None, "{detail:?}");
+    }
+    assert_eq!(
+        IndexFinding::parse(code, "3: a: b: ***"),
+        Some(gap(IndexGap::Incomplete, 3, "a: b: ***"))
+    );
+}

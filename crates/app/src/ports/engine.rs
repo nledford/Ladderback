@@ -976,6 +976,25 @@ pub struct CheckSummary {
     pub warnings: u64,
     /// What it read of the data beyond the structure (decision 184).
     pub read: DataRead,
+    /// What it found of the data snapshots use that the index doesn't list.
+    pub index: IndexFindings,
+}
+
+/// What a check found of the data snapshots use that the index it walked
+/// doesn't list, each piece counted once (#2165; §16, decision 51). The
+/// default is what a check recorded before these were counted reads as:
+/// none found, and a walk not known to have run to its end, so it shows
+/// nothing whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IndexFindings {
+    /// Data no index file lists: the index is incomplete.
+    pub incomplete: u64,
+    /// Data only packs a prune marked hold: a later prune brings it back.
+    pub awaiting_recovery: u64,
+    /// Whether the walk through the snapshots' trees ran to its end. rustic
+    /// stops it at its first tree it can't read, so the counts of a check
+    /// whose walk stopped may leave data out.
+    pub trees_walked: bool,
 }
 
 /// What an adoption's rewrite left in the repository.
