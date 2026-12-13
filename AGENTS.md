@@ -4,7 +4,7 @@ Guidance for coding agents working on Ladderback, a self-hosted backup manager f
 
 ## Status
 
-The MVP shipped in 0.6.0, and real-world testing has begun. The work now is what `1.0.0` needs: [docs/design/roadmap.md §14](docs/design/roadmap.md#14-milestones) holds the release order and what each milestone delivers, and the [GitHub milestones](https://github.com/nledford/Ladderback/milestones), each titled with its release, hold their issues. Common real-user paths come first: a rare edge case becomes a known limit written in the pull request, and a review's minor finding is fixed when it is quick and filed as an issue otherwise. What has merged is in the git history, and follow-up work is tracked as GitHub issues.
+The MVP shipped in 0.6.0, and real-world testing has begun. The work now is what `1.0.0` needs: [docs/design/roadmap.md §14](docs/design/roadmap.md#14-milestones) holds the release order and what each milestone delivers, and the [GitHub milestones](https://github.com/nledford/Ladderback/milestones), each titled with its theme, in release order, hold their issues; releases go out every Tuesday (decision 224). Common real-user paths come first: a rare edge case becomes a known limit written in the pull request, and a review's minor finding is fixed when it is quick and filed as an issue otherwise. What has merged is in the git history, and follow-up work is tracked as GitHub issues.
 
 ## Commands
 
