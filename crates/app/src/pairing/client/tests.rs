@@ -103,6 +103,13 @@ impl HubLink for LoopLink {
             }),
         }
     }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        if let Some(session) = self.session.as_mut() {
+            self.hub.pairing.machine_closed(session, reason).await;
+        }
+        Ok(())
+    }
 }
 
 struct Setup {
@@ -245,6 +252,9 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
         }
         async fn receive(&mut self) -> Result<HubFrame, LinkError> {
             self.0.take().ok_or(LinkError::Closed { reason: None })
+        }
+        async fn close(&mut self, _: &str) -> Result<(), LinkError> {
+            Ok(())
         }
     }
     let hub = Hub::new(1);

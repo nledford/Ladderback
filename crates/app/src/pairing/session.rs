@@ -338,6 +338,16 @@ impl HubPairing {
         CloseReason::version_mismatch(self.own_release().as_ref())
     }
 
+    /// Takes the agent's close of `session`, whose reason is `reason`: a
+    /// machine that can't read a frame of the hub's closes
+    /// `version-mismatch` naming its own build, which the hub keeps as the
+    /// refusal of a machine it registered, as when it can't read the
+    /// machine's, unless the machine's connection is live (#2210).
+    pub async fn machine_closed(&self, session: &mut HubSession, reason: &str) {
+        let _ = (session, reason);
+        todo!()
+    }
+
     /// The hub's command of `kind` holding `payload` to the agent it syncs
     /// with on `session`, signed for this connection with the hub's next
     /// sequence number (§16, decision 176); none before the agent's

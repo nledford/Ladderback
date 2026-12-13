@@ -50,6 +50,8 @@ pub struct LoopbackHubConnector {
 struct Tap {
     routes: Mutex<Vec<HubRoute>>,
     sent: Mutex<Vec<String>>,
+    /// The reason of every close the agent gave, in order.
+    closes: Mutex<Vec<String>>,
     /// Whether nothing answers on any route for now, as a hub that is down.
     down: AtomicBool,
     /// How many of the hub's next acknowledgements are lost, each with its
@@ -428,6 +430,16 @@ impl LoopbackHubConnector {
             .clone()
     }
 
+    /// The reason of every close the agent gave the hub on an open link,
+    /// in order.
+    pub fn closes(&self) -> Vec<String> {
+        self.tap
+            .closes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The text of every frame sent to the hub, in order.
     pub fn sent(&self) -> Vec<String> {
         self.tap
@@ -762,7 +774,7 @@ struct LoopLink {
 
 impl LoopLink {
     /// The hub closes the link, `reason` its close reason.
-    async fn close(&mut self, reason: Option<&str>) {
+    async fn closed_by_hub(&mut self, reason: Option<&str>) {
         self.reason = reason.map(str::to_owned);
         self.held.ended().await;
     }
@@ -846,7 +858,8 @@ impl HubLink for LoopLink {
                 Some(session) => Some(self.hub.unreadable(session, &text).await),
                 None => None,
             };
-            self.close(reason.as_ref().map(CloseReason::as_str)).await;
+            self.closed_by_hub(reason.as_ref().map(CloseReason::as_str))
+                .await;
             return Ok(());
         }
         let live = self
@@ -861,17 +874,17 @@ impl HubLink for LoopLink {
         if self.tap.failing_beats.load(Ordering::SeqCst)
             && matches!(frame, AgentFrame::Signed { kind, .. } if kind == "Heartbeat")
         {
-            self.close(None).await;
+            self.closed_by_hub(None).await;
             return Ok(());
         }
         let Some(session) = self.session.as_mut() else {
-            self.close(None).await;
+            self.closed_by_hub(None).await;
             return Ok(());
         };
         let read = match AgentFrame::from_text(&text) {
             Ok(read) if text.len() <= MAX_FRAME_BYTES => read,
             _ => {
-                self.close(None).await;
+                self.closed_by_hub(None).await;
                 return Ok(());
             }
         };
@@ -921,7 +934,7 @@ impl HubLink for LoopLink {
                         })
                         .is_ok();
                 if lost {
-                    self.close(None).await;
+                    self.closed_by_hub(None).await;
                 } else {
                     let delivered = self.delivered(answer);
                     self.inbox.push_back(delivered);
@@ -931,14 +944,14 @@ impl HubLink for LoopLink {
             HubStep::Last(answer) => {
                 let delivered = self.delivered(answer);
                 self.inbox.push_back(delivered);
-                self.close(None).await;
+                self.closed_by_hub(None).await;
             }
-            HubStep::Close(reason) => self.close(Some(reason.as_str())).await,
+            HubStep::Close(reason) => self.closed_by_hub(Some(reason.as_str())).await,
             HubStep::Unreadable => {
                 let reason = self.hub.unreadable(session, &text).await;
-                self.close(Some(reason.as_str())).await;
+                self.closed_by_hub(Some(reason.as_str())).await;
             }
-            HubStep::Fail(_) => self.close(None).await,
+            HubStep::Fail(_) => self.closed_by_hub(None).await,
         }
         Ok(())
     }
@@ -976,6 +989,24 @@ impl HubLink for LoopLink {
                 reason: self.reason.clone(),
             }),
         }
+    }
+
+    /// The agent's close reaches the hub's session with its reason, as the
+    /// hub's transport hands it on, unless the hub closed the link first.
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        if self.closed() {
+            return Err(LinkError::Closed { reason: None });
+        }
+        self.tap
+            .closes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(reason.to_owned());
+        if let Some(session) = self.session.as_mut() {
+            self.hub.machine_closed(session, reason).await;
+        }
+        self.held.ended().await;
+        Ok(())
     }
 
     /// The next frame the agent hasn't read, or a command the hub sends;

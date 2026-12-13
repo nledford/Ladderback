@@ -593,3 +593,172 @@ async fn a_pairing_closed_before_a_proven_challenge_is_a_lost_connection() {
         })
     );
 }
+
+/// Agent 1, approved on `hub`, connects through a connector `shaped` makes:
+/// the reasons of the closes it gave the hub (#2210).
+async fn closes_through(hub: &Hub, shaped: impl FnOnce(&LoopbackHubConnector)) -> Vec<String> {
+    let identity = approved(hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    shaped(&connector);
+    let _ = connecting(identity, connector.clone())
+        .connect(agent_id(1), hostname(1), None)
+        .await;
+    connector.closes()
+}
+
+/// A machine that can't read an answer from the hub its `Challenge`
+/// proved closes the connection `version-mismatch` naming its own build,
+/// which the hub keeps as refused (#2210).
+#[tokio::test]
+async fn a_machine_that_cant_read_its_proven_hubs_answer_closes_naming_its_build() {
+    for how in [Garbled::NotAFrame, Garbled::FieldUnread] {
+        let hub = keeping_reports(1);
+        // The hub's second answer is its answer to the proof.
+        let closes = closes_through(&hub, |connector| connector.garble_answers_from(2, how)).await;
+        assert_eq!(closes, ["version-mismatch 0.5.0-agent"], "{how:?}");
+        let refused = hub.pairing.refused_connection(agent_id(1)).expect("kept");
+        assert_eq!(
+            refused
+                .mismatch
+                .machine
+                .as_ref()
+                .map(|version| version.as_str()),
+            Some("0.5.0-agent")
+        );
+    }
+}
+
+/// A connector to the hub through `inner` whose links close with `reason`
+/// whatever reason the machine gives, as a machine of another build might
+/// word its close.
+struct Reclosing {
+    inner: Arc<LoopbackHubConnector>,
+    reason: String,
+}
+
+struct ReclosingLink {
+    inner: Box<dyn HubLink>,
+    reason: String,
+}
+
+#[async_trait]
+impl HubConnector for Reclosing {
+    async fn connect_any_key(
+        &self,
+        _: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
+    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        Ok(Box::new(ReclosingLink {
+            inner: self.inner.connect(route).await?,
+            reason: self.reason.clone(),
+        }))
+    }
+}
+
+#[async_trait]
+impl HubLink for ReclosingLink {
+    fn exporter(&self) -> Option<[u8; KEY_BYTES]> {
+        self.inner.exporter()
+    }
+
+    async fn send(&mut self, frame: &AgentFrame) -> Result<(), LinkError> {
+        self.inner.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        self.inner.receive().await
+    }
+
+    async fn close(&mut self, _: &str) -> Result<(), LinkError> {
+        self.inner.close(&self.reason).await
+    }
+}
+
+/// Agent 1, approved on a hub of 0.5.0-hub that keeps reports, its
+/// `Connect` naming 0.5.0-agent, can't read the hub's `Welcome` and closes
+/// the connection with `reason`: what the hub keeps of it (#2210).
+async fn closed_with(reason: &str) -> Option<domain::fleet::RefusedConnection> {
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let loopback = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    // The hub's second answer is its `Welcome`.
+    loopback.garble_answers_from(2, Garbled::NotAFrame);
+    let connector = Reclosing {
+        inner: loopback,
+        reason: reason.to_owned(),
+    };
+    let _ = connecting(identity, Arc::new(connector))
+        .connect(agent_id(1), hostname(1), None)
+        .await;
+    hub.pairing.refused_connection(agent_id(1))
+}
+
+/// The build `refused` names as the machine's.
+fn machine_build(refused: Option<domain::fleet::RefusedConnection>) -> Option<String> {
+    refused?
+        .mismatch
+        .machine
+        .map(|version| version.as_str().to_owned())
+}
+
+/// A machine's close `version-mismatch` names its build, which the hub
+/// keeps over the one its `Connect` named (#2210).
+#[tokio::test]
+async fn a_machines_close_naming_its_build_is_kept_with_that_build() {
+    assert_eq!(
+        machine_build(closed_with("version-mismatch 0.7.1").await).as_deref(),
+        Some("0.7.1")
+    );
+}
+
+/// A close `version-mismatch` naming no build, or one that doesn't read as
+/// a version, is kept with the build the machine's `Connect` named
+/// (#2210).
+#[tokio::test]
+async fn a_machines_close_naming_no_build_it_reads_is_kept_with_its_connects() {
+    let too_long = format!("version-mismatch {}", "7".repeat(65));
+    for reason in ["version-mismatch", "version-mismatch  0.7.1", &too_long] {
+        assert_eq!(
+            machine_build(closed_with(reason).await).as_deref(),
+            Some("0.5.0-agent"),
+            "{reason:?}"
+        );
+    }
+}
+
+/// A `Welcome` signed by the hub its `Challenge` proved, whose payload this
+/// build can't read, makes the machine close the connection
+/// `version-mismatch` naming its own build, which the hub keeps (#2210).
+#[tokio::test]
+async fn a_signed_welcome_the_machine_cant_read_closes_naming_its_build() {
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let later_status: Rewrite = |forge, frame| match hub_message(&frame) {
+        Ok(HubMessage::Signed(mut envelope)) if envelope.kind == welcome_kind() => {
+            envelope.payload = br#"{"status":"a-later-status"}"#.to_vec();
+            forge.sign(envelope)
+        }
+        _ => frame,
+    };
+    let connector = Rewriting {
+        hub: hub.pairing.clone(),
+        hub_identity: hub.identity.clone(),
+        rewrite: later_status,
+    };
+    let outcome = connecting(identity, Arc::new(connector))
+        .connect(agent_id(1), hostname(1), None)
+        .await;
+    assert_eq!(
+        outcome,
+        Err(ConnectFailure::VersionMismatch(hub_newer(
+            hub_key(&hub).await
+        )))
+    );
+    assert_eq!(
+        machine_build(hub.pairing.refused_connection(agent_id(1))).as_deref(),
+        Some("0.5.0-agent")
+    );
+}

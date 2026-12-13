@@ -350,6 +350,11 @@ where
             }
         }
     }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        let _ = reason;
+        todo!()
+    }
 }
 
 /// The frame a WebSocket message carries, or `None` for a control message

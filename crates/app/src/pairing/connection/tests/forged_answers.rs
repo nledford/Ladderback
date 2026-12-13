@@ -197,6 +197,10 @@ impl HubLink for DelayingLink {
         }
         Ok(frame)
     }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.inner.close(reason).await
+    }
 }
 
 /// A `Welcome` that reaches the agent as long after its `Hello` as the

@@ -109,6 +109,12 @@ async fn unknown_sends_unreadable_proof(agent: &mut Agent, version: String) {
     send_unreadable(agent, unknown_machine(), Some(version), false).await;
 }
 
+#[then(expr = "the agent closes the connection with {string}")]
+fn agent_closes_with(agent: &mut Agent, reason: String) {
+    let connector = agent.pairing.connector.as_ref().expect("a connection");
+    assert_eq!(connector.closes(), [reason]);
+}
+
 #[then(expr = "the hub closes the connection with {string}")]
 fn closes_with(agent: &mut Agent, reason: String) {
     assert_eq!(

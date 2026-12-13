@@ -100,7 +100,19 @@ where
     // The agent whose handshake ended, and whether its connection is live.
     let mut syncing = None;
     let mut live = false;
-    while let Some(Ok(Message::Text(text))) = socket.next().await {
+    while let Some(Ok(message)) = socket.next().await {
+        let text = match message {
+            Message::Text(text) => text,
+            // The agent's close, handed to its session with its reason.
+            Message::Close(frame) => {
+                let reason = frame.map(|frame| frame.reason.as_str().to_owned());
+                pairing
+                    .machine_closed(&mut session, reason.as_deref().unwrap_or_default())
+                    .await;
+                break;
+            }
+            _ => break,
+        };
         let frame = AgentFrame::from_text(text.as_str()).unwrap();
         let step = pairing.step(&mut session, &frame).await;
         if let Some(agent) = syncing
