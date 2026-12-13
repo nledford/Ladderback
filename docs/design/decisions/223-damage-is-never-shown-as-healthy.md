@@ -1,4 +1,4 @@
-# Decision 221: Damage is never shown as healthy (invariant I11)
+# Decision 223: Damage is never shown as healthy (invariant I11)
 
 **A new safety invariant, I11: *A check, backup, restore or prune that meets snapshot data no index file lists never reports success. Ladderback never rewrites a repository's index while a prune is unfinished, and the next prune finishes one that stopped partway*** (recorded 2026-12-12, the maintainer's decision; M17: #2165, #2167, #2168, #2172, #2183).
 
@@ -17,4 +17,4 @@
 ## Known limits
 
 - **Data Ladderback never reads isn't judged.** Only a check that reads the data, or a run that meets it, can tell; a check without `read-data` sees the index only.
-- **Another program's rewrite isn't stopped.** Decision 220's detections notice it afterwards.
+- **Another program's rewrite isn't stopped.** Decision 222's detections notice it afterwards.

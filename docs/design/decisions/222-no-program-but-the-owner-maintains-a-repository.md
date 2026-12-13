@@ -1,4 +1,4 @@
-# Decision 220: No program but the owner maintains a repository Ladderback maintains
+# Decision 222: No program but the owner maintains a repository Ladderback maintains
 
 **Invariant I5 covers the rustic command line as well as restic, and every way a repository is pruned, forgotten, rewritten or repaired from outside Ladderback. Its new text: *No program but the repository's Ladderback maintenance owner prunes, forgets, rewrites or repairs a repository Ladderback maintains, restic and the rustic command line included. The owner repairs only through its guarded repair. The UI and every exported rustic profile say so, and Ladderback notices when another program has pruned the repository or removed its snapshots*** (recorded 2026-12-12, the maintainer's decision; #2172, #2181, #2182).
 
