@@ -1,7 +1,11 @@
-# Releases (technical design §12.1).
-# - Run this workflow by hand to open or update the release PR, which bumps
+# Releases (technical design §12.1, decision 224).
+# - Every Tuesday the schedule opens or updates the release PR, which bumps
 #   the workspace version and CHANGELOG.md from the Conventional Commits since
-#   the last tag.
+#   the last tag. It skips the week when main's CI hasn't passed on the head,
+#   and release-plz opens nothing when no feat, fix, perf, revert or breaking
+#   commit landed since the last tag (release-plz.toml). Running the workflow
+#   by hand does the same at once: a same-day safety release, or the week's
+#   release once main is green again.
 # - Merging that PR to main makes the next push run tag `vX.Y.Z` and create
 #   the GitHub release, then build the Linux archives and packages of that
 #   commit (release-builds.yml) and attach them with a SHA256SUMS file (§16,
@@ -16,6 +20,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Tuesdays at 14:00 UTC, morning in the maintainer's time zone, so the
+  # release PR waits for a review the same day.
+  schedule:
+    - cron: "0 14 * * 2"
 
 permissions:
   contents: read
@@ -23,7 +31,9 @@ permissions:
 jobs:
   release-pr:
     name: Open or update the release PR
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'schedule' && github.repository == 'nledford/Ladderback')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     # One release-plz run at a time. On these two jobs, not the workflow, so
@@ -38,15 +48,37 @@ jobs:
     # workflow edited on another branch can't read the token.
     environment: release
     permissions:
+      actions: read # the skip rule reads main's CI runs
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Decision 224's skip rule: a scheduled release PR opens only on a head
+      # whose push CI passed. A run still going or one that failed skips the
+      # week; a run by hand is the maintainer's choice and skips nothing.
+      - id: green
+        name: Check main's CI on the head
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --branch main \
+            --event push --commit "$HEAD_SHA" --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+          if [ "$conclusion" = success ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No release PR this week: main's CI on $HEAD_SHA is '${conclusion:-not finished}'. Run this workflow by hand once it passes."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.green.outputs.ok != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: rustup toolchain install
-      - uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
+      - if: steps.green.outputs.ok != 'false'
+        run: rustup toolchain install
+      - if: steps.green.outputs.ok != 'false'
+        uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
         with:
           command: release-pr
         env:
