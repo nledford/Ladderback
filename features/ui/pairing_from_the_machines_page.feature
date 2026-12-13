@@ -8,8 +8,12 @@ Feature: Pairing a machine from its own page
   showed; with sign-in on, it asks for the admin password. The page then
   says the machine waits for the hub's approval, with this machine's key
   fingerprint to compare on the hub's page, and the announcer says it, and
-  says it again when it changes. Everything is reached by the keyboard
-  alone.
+  says it again when it changes. "Pause live updates" holds what the tab
+  shows, as the reads go on, until it is pressed again; the resume shows
+  every change at once and says once what changed (A3; §16, decision 65).
+  A pairing made while paused, its answer lost or not, shows and is said
+  at once, since it answers the press.
+  Everything is reached by the keyboard alone.
 
   Scenario: With only a keyboard, a pasted token shows its hub before anything is sent, and confirming pairs the machine
     Given a daemon with sign-in off
@@ -131,6 +135,50 @@ Feature: Pairing a machine from its own page
     And the page has no live region but the announcer's
     And the page has no accessibility violations
 
+  Scenario: Paused, the hub's approval leaves the tab as it was, and the resume shows it and says it once
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon is paired with that hub
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Waiting for approval"
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is pressed
+    And the polite region comes to contain "Live updates are paused."
+    And the button "Pause live updates" is described by "Live updates are paused. Nothing has changed since."
+    When the hub approves the machine
+    Then the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    And the tab says "Waiting for approval" and not "Paired and approved"
+    And the polite region never says "Paired and approved"
+    And focus stays on the button "Pause live updates"
+    And the page has no accessibility violations
+    When I press Enter
+    Then the button "Pause live updates" is not pressed
+    And the page says "Paired and approved" with the key fingerprint the hub lists for the machine
+    And the polite region reads "Live updates are on again. One change came in while they were paused. Paired and approved. The hub has approved this machine, so it reports to the hub."
+    And the polite region keeps reading "Live updates are on again. One change came in while they were paused. Paired and approved. The hub has approved this machine, so it reports to the hub."
+    And focus stays on the button "Pause live updates"
+    And the page has no live region but the announcer's
+    And the page has no accessibility violations
+
+  Scenario: Paused, the hub's refusal stays on the tab after a connection passes, until the resume
+    Given a daemon with sign-in off
+    And the daemon says its hub, running Ladderback "0.7.0", refuses its machine's "0.6.0"
+    When I open the address "/settings#pair-with-a-hub"
+    Then the page's warning says "older than the hub's 0.7.0" and "Upgrade this machine to 0.7.0."
+    When I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the machine's next connection to its hub passes
+    Then the button "Pause live updates" is described by "Live updates are paused. One change is waiting."
+    And the page's warning says "older than the hub's 0.7.0" and "Upgrade this machine to 0.7.0."
+    And the page has no accessibility violations
+    When I press Enter
+    Then the tab shows no warning
+    And the polite region reads "Live updates are on again. One change came in while they were paused."
+
   Scenario: A pairing whose answer is lost says so, then shows the pairing the daemon holds
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address
@@ -146,3 +194,54 @@ Feature: Pairing a machine from its own page
     Then the dialog "Pair with this hub?" is closed
     And the page's alert says "so whether this machine paired isn't known"
     And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+
+  Scenario: Paused, a pairing made by keyboard shows and is said at once, and the resume says nothing more of it
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is pressed
+    When I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Waiting for approval"
+    And the button "Pause live updates" is pressed
+    And the button "Pause live updates" is described by "Live updates are paused. Nothing has changed since."
+    When I press Shift+Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is not pressed
+    And the polite region reads "Live updates are on again. Nothing changed while they were paused."
+    And the polite region keeps reading "Live updates are on again. Nothing changed while they were paused."
+
+  Scenario: Paused, a pairing whose answer is lost shows and says the pairing the daemon holds at once
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon's answer to the page's pairing is lost on its way back
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is pressed
+    When I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the page's alert says "so whether this machine paired isn't known"
+    And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the polite region comes to contain "Waiting for approval"
+    And the button "Pause live updates" is pressed
+    And the button "Pause live updates" is described by "Live updates are paused. Nothing has changed since."
+    When I press Shift+Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the button "Pause live updates" is not pressed
+    And the polite region reads "Live updates are on again. Nothing changed while they were paused."

@@ -1190,6 +1190,18 @@ ui-pair-with-hub-forked-hub = { $neither ->
 # The name of the second key fingerprint listed under the warning that two hubs were recovered from one Recovery Kit: the other hub's.
 ui-pair-with-hub-forked-other = Key fingerprint of the other { -hub }
 
+# Said politely when live updates on the "Pair with a hub" tab are on again,
+# before what changed meanwhile, which the tab then shows.
+# $count (number): how many parts of the tab changed while the updates were
+# paused: the hub refusing this machine's build, two hubs recovered from one
+# Recovery Kit, and how this machine's pairing stands.
+ui-pair-with-hub-resumed =
+    { $count ->
+        [0] Live updates are on again. Nothing changed while they were paused.
+        [one] Live updates are on again. One change came in while they were paused.
+       *[other] Live updates are on again. { $count } changes came in while they were paused.
+    }
+
 # Said when the daemon gave no answer the page reads.
 ui-pair-with-hub-unanswered = { -brand-name } didn't answer, so nothing was paired. Check that its daemon is running, then try again.
 
