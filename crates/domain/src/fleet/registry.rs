@@ -246,8 +246,9 @@ pub struct ListedAgent {
     /// otherwise.
     pub held_after_leaving: Option<Timestamp>,
     /// The agent's connection the hub last refused while it said who it
-    /// was, until one of its connections gets past the handshake (#2031);
-    /// none otherwise.
+    /// was, until a later connection goes live or sends any frame after the
+    /// `Welcome` (a waiting machine's: until the hub sends its `Welcome`)
+    /// (#2031); none otherwise.
     pub refused_connection: Option<super::RefusedConnection>,
     /// For a machine waiting after a recovery from the Recovery Kit, not
     /// an agent the registry holds, what the hub flags on its row

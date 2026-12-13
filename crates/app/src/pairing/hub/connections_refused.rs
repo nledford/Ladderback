@@ -1,8 +1,10 @@
 //! The connections the hub refuses because a machine's build and its own
 //! don't read each other's frames (#2031). While the handshake goes on, the
 //! hub keeps the refusal of a machine it registered, waiting or approved,
-//! which its pages show, until a later connection of that machine gets past
-//! the handshake or a person removes it. Kept in memory only, bounded by
+//! which its pages show, until a person removes it or a later connection of
+//! that machine clears it: an approved machine's once it goes live or sends
+//! any frame after the `Welcome`, a waiting machine's once the hub sends its
+//! `Welcome` (#2210). Kept in memory only, bounded by
 //! the registry: a restart lets them go, and the next attempt sets each
 //! again.
 
@@ -28,7 +30,9 @@ impl HubPairing {
     }
 
     /// The connection of `agent` the hub last refused while it said who it
-    /// was, until one of its connections gets past the handshake.
+    /// was, until a later connection clears it: an approved machine's once
+    /// it goes live or sends any frame after the `Welcome`, a waiting
+    /// machine's once the hub sends its `Welcome` (#2210).
     pub fn refused_connection(&self, agent: AgentId) -> Option<RefusedConnection> {
         self.refused_connections
             .lock()
@@ -92,9 +96,10 @@ impl HubPairing {
             .is_some()
     }
 
-    /// Forgets the refused connection of `agent`, whose connection got past
-    /// the handshake or whom a person removed, telling the browsers when
-    /// there was one.
+    /// Forgets the refused connection of `agent`, whose connection went
+    /// live, sent a frame after its `Welcome` or, waiting, got its
+    /// `Welcome`, or whom a person removed, telling the browsers when there
+    /// was one.
     pub(in crate::pairing) async fn no_longer_refused(&self, agent: AgentId) {
         let had = self
             .refused_connections

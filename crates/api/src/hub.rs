@@ -468,8 +468,9 @@ pub struct HubAgentDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_after_leaving: Option<HeldAfterLeavingDto>,
     /// Its connection the hub last refused because their builds don't
-    /// read each other's frames, until one gets past the handshake
-    /// (#2031).
+    /// read each other's frames, until a later connection goes live or
+    /// sends any frame after the `Welcome` (a waiting machine's: until the
+    /// hub sends its `Welcome`) (#2031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_connection: Option<RefusedConnectionDto>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -619,8 +620,9 @@ pub struct HubMachineDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_claims: Vec<RefusedClaimDto>,
     /// Its connection the hub last refused because their builds don't
-    /// read each other's frames, until one of its connections gets past
-    /// the handshake (#2031); left out when there is none.
+    /// read each other's frames, until a later connection goes live or
+    /// sends any frame after the `Welcome` (a waiting machine's: until the
+    /// hub sends its `Welcome`) (#2031); left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_connection: Option<RefusedConnectionDto>,
 }

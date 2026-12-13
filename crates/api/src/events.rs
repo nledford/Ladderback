@@ -181,8 +181,9 @@ pub enum UiEvent {
     /// them again on hearing it.
     MachineNoted { machine: String },
     /// The hub refused the machine `machine`'s connection because their
-    /// builds don't read each other's frames, or one of its connections got
-    /// past the handshake since it did (#2031). A page that shows the
+    /// builds don't read each other's frames, or a later connection cleared
+    /// that refusal: it went live or sent a frame after its `Welcome`, or,
+    /// waiting, got its `Welcome` (#2031, #2210). A page that shows the
     /// hub's machines reads them again on hearing it.
     MachineRefused { machine: String },
     /// A proposal's status changed (decision 89, point 14): facts only,

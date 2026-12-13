@@ -133,7 +133,9 @@ pub struct HubPairing {
     /// the page asks for the password again.
     kit_openings: Mutex<KitOpenings>,
     /// The connections the hub refused of its registered machines, by
-    /// machine, until one gets past the handshake (#2031).
+    /// machine, until an approved machine's connection goes live or sends
+    /// any frame after the `Welcome`, or the hub sends a waiting machine's
+    /// its `Welcome` (#2031, #2210).
     refused_connections:
         Mutex<std::collections::BTreeMap<AgentId, domain::fleet::RefusedConnection>>,
 }
