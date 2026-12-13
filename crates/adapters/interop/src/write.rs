@@ -59,6 +59,15 @@ pub(crate) fn render(
         "# A rustic profile for the Ladderback plan {}, written by Ladderback.\n",
         plan.id.as_str()
     ));
+    // Invariant I5 (decision 222): an exported `[forget]` is one command from
+    // `rustic forget --prune`. A TOML comment rustic skips, so English like
+    // the line above, not UI text.
+    out.text.push_str(
+        "# Ladderback maintains this repository. While it does, don't run forget,\n\
+         # prune, rewrite or repair on it with restic or the rustic command line,\n\
+         # this profile's [forget] included: only Ladderback's maintenance owner\n\
+         # may (invariant I5).\n",
+    );
     // One list, in the order the text would have had what each notes.
     let mut notices = Vec::new();
     let commands = export.commands;

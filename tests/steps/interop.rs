@@ -677,7 +677,26 @@ fn exported_doesnt_hold(agent: &mut Agent, text: String) {
         .exported
         .as_deref()
         .expect("a plan was exported");
-    assert!(!profile.contains(&text), "{profile}");
+    // The header's comments name maintenance and prune on purpose (I5).
+    let settings = profile.lines().filter(|line| !line.starts_with('#'));
+    assert!(
+        settings.clone().all(|line| !line.contains(&text)),
+        "{profile}"
+    );
+}
+
+#[then("the exported profile opens with:")]
+fn exported_opens_with(agent: &mut Agent, step: &Step) {
+    let expected = step.docstring.as_deref().expect("the profile's opening");
+    let profile = agent
+        .interop
+        .exported
+        .as_deref()
+        .expect("a plan was exported");
+    assert!(
+        profile.starts_with(expected.trim_start_matches('\n')),
+        "{profile}"
+    );
 }
 
 #[then(expr = "the exported profile reads the password from the keyring entry {string}")]

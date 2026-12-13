@@ -153,6 +153,10 @@ fn a_plan_is_written_as_this_profile_exactly() {
     let expected = format!(
         "\
 # A rustic profile for the Ladderback plan home, written by Ladderback.
+# Ladderback maintains this repository. While it does, don't run forget,
+# prune, rewrite or repair on it with restic or the rustic command line,
+# this profile's [forget] included: only Ladderback's maintenance owner
+# may (invariant I5).
 
 [global.hooks]
 run-before = [\"echo agent\"]
@@ -251,7 +255,13 @@ fn what_ladderback_does_by_itself_is_not_in_the_profile() {
             .expect("a retry"),
     );
     export.repository.maintenance = domain::planning::Maintenance::Local;
-    let text = text(&export);
+    // The header's comments name maintenance and prune on purpose (I5); the
+    // settings are what must leave them out.
+    let text = text(&export)
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
     for left_out in [
         "schedule",
         "cron",
