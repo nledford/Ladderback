@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use app::ports::{
-    CheckSummary, DumpJob, EngineEvent, EngineResult, IndexFindings, Job, RestoreJob,
+    BrowseJob, CheckSummary, DumpJob, EngineEvent, EngineResult, IndexFindings, Job, RestoreJob,
     RestoreTarget,
 };
 use domain::browse::FolderPath;
@@ -566,7 +566,12 @@ fn restore_job(scratch: &Scratch, location: &Location, relative: &str) -> Job {
         snapshot: newest(location),
         entry: entry(scratch, relative),
         target: RestoreTarget::NewFolder(
-            scratch.dir.path().join("restored").to_string_lossy().into_owned(),
+            scratch
+                .dir
+                .path()
+                .join("restored")
+                .to_string_lossy()
+                .into_owned(),
         ),
         deadline_budget: HOUR,
     })
@@ -812,4 +817,48 @@ async fn a_download_of_a_file_of_several_chunks_no_index_file_lists_fails_index_
 
     assert_eq!(reason.code(), "repository-index-incomplete", "{reason:?}");
     assert!(format!("{reason:?}").contains("Data Blob"), "{reason:?}");
+}
+
+/// A restore of data the index lists, whose pack the storage lost, fails
+/// for the backend, in rustic's words: no index finding.
+#[tokio::test]
+async fn a_restore_of_data_whose_pack_the_storage_lost_is_no_index_finding() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.bin"), &Rng(9).bytes(4096));
+    back_up(&location, &scratch).await;
+    for folder in fs::read_dir(scratch.repo_dir().join("data")).unwrap() {
+        for pack in fs::read_dir(folder.unwrap().path()).unwrap() {
+            fs::remove_file(pack.unwrap().path()).unwrap();
+        }
+    }
+
+    let reason = failure(restore_job(&scratch, &location, "a.bin")).await;
+
+    assert_eq!(reason.code(), "operation-failed", "{reason:?}");
+}
+
+/// A browse judges nothing: one that meets a tree no index file lists
+/// fails in rustic's words, as before (#2229 covers restores and
+/// downloads).
+#[tokio::test]
+async fn a_browse_that_meets_a_tree_no_index_file_lists_fails_in_rustics_words() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let reason = failure(Job::Browse(BrowseJob {
+        repository: location.access(PASSWORD),
+        snapshot: newest(&location),
+        folder: entry(&scratch, "x"),
+        from: 0,
+        most: 10,
+    }))
+    .await;
+
+    let FailureReason::EngineFailed { detail } = &reason else {
+        panic!("{reason:?}");
+    };
+    assert!(detail.contains("not found in index"), "{detail}");
 }

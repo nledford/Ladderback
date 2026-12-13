@@ -258,6 +258,12 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         ),
         F::DeadlinePassed => ErrorDto::new(ErrorCode::DeadlinePassed, [], None),
         F::RestoreTargetUnwritable => ErrorDto::new(ErrorCode::RestoreTargetUnwritable, [], None),
+        F::IndexIncomplete { detail } => {
+            ErrorDto::new(ErrorCode::RepositoryIndexIncomplete, [], said(detail))
+        }
+        F::DataAwaitingRecovery { detail } => {
+            ErrorDto::new(ErrorCode::RepositoryDataAwaitingRecovery, [], said(detail))
+        }
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),
@@ -1015,6 +1021,20 @@ mod tests {
                 C::RestoreTargetUnwritable,
                 vec![],
             ),
+            (
+                F::IndexIncomplete {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                C::RepositoryIndexIncomplete,
+                vec![text("Tree ID `5ca1ab1e` not found in index")],
+            ),
+            (
+                F::DataAwaitingRecovery {
+                    detail: "Tree ID `0ddba11a` not found in index".to_owned(),
+                },
+                C::RepositoryDataAwaitingRecovery,
+                vec![text("Tree ID `0ddba11a` not found in index")],
+            ),
             (F::EngineStartTimedOut, C::EngineStartTimedOut, vec![]),
             (F::EngineExitTimedOut, C::EngineExitTimedOut, vec![]),
             (F::RepositoryExists, C::RepositoryExists, vec![]),
@@ -1195,6 +1215,26 @@ mod tests {
             (
                 F::RestoreTargetUnwritable,
                 ErrorDto::new(C::RestoreTargetUnwritable, [], None),
+            ),
+            (
+                F::IndexIncomplete {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                ErrorDto::new(
+                    C::RepositoryIndexIncomplete,
+                    [],
+                    said("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                F::DataAwaitingRecovery {
+                    detail: "Tree ID `0ddba11a` not found in index".to_owned(),
+                },
+                ErrorDto::new(
+                    C::RepositoryDataAwaitingRecovery,
+                    [],
+                    said("Tree ID `0ddba11a` not found in index"),
+                ),
             ),
             (
                 F::EngineStartTimedOut,

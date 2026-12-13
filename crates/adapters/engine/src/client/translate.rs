@@ -209,6 +209,12 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::InvalidJobSpec => FailureReason::JobRejected { detail },
                 ErrorCode::DeadlinePassed => FailureReason::DeadlinePassed,
                 ErrorCode::RestoreTargetUnwritable => FailureReason::RestoreTargetUnwritable,
+                // A restore or a download met data the index doesn't list
+                // (#2229): rustic's words name the data, redacted above.
+                ErrorCode::RepositoryIndexIncomplete => FailureReason::IndexIncomplete { detail },
+                ErrorCode::RepositoryDataAwaitingRecovery => {
+                    FailureReason::DataAwaitingRecovery { detail }
+                }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
                 // (decision 53), are the failures the agent reports as codes
@@ -741,6 +747,37 @@ mod tests {
                     half
                 })),
                 "{said:?}"
+            );
+        }
+    }
+
+    /// A read that met data the index doesn't list keeps whether no index
+    /// file lists it or it awaits recovery, with rustic's words (#2229).
+    #[test]
+    fn a_read_that_met_data_the_index_doesnt_list_keeps_how_it_stands() {
+        let detail = "Tree ID `5ca1ab1e` not found in index";
+        for (code, reason) in [
+            (
+                ErrorCode::RepositoryIndexIncomplete,
+                FailureReason::IndexIncomplete {
+                    detail: detail.to_owned(),
+                },
+            ),
+            (
+                ErrorCode::RepositoryDataAwaitingRecovery,
+                FailureReason::DataAwaitingRecovery {
+                    detail: detail.to_owned(),
+                },
+            ),
+        ] {
+            let event = WorkerEvent::Failed {
+                code,
+                args: Vec::new(),
+                detail: Some(detail.to_owned()),
+            };
+            assert_eq!(
+                translate(event, &Redactor::default()),
+                Some(EngineEvent::Failed(reason))
             );
         }
     }

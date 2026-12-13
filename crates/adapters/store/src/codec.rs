@@ -256,6 +256,14 @@ pub(crate) fn encode_failure(
         FailureReason::KeyFilesNotLeftOut => ("key-files-not-left-out", Vec::new(), None),
         FailureReason::NoLocationUsable => ("no-location-usable", Vec::new(), None),
         FailureReason::RestoreTargetUnwritable => ("restore-target-unwritable", Vec::new(), None),
+        FailureReason::IndexIncomplete { detail } => {
+            ("repository-index-incomplete", Vec::new(), Some(detail))
+        }
+        FailureReason::DataAwaitingRecovery { detail } => (
+            "repository-data-awaiting-recovery",
+            Vec::new(),
+            Some(detail),
+        ),
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
@@ -392,6 +400,10 @@ pub(crate) fn decode_failure(
         "key-files-not-left-out" => Ok(FailureReason::KeyFilesNotLeftOut),
         "no-location-usable" => Ok(FailureReason::NoLocationUsable),
         "restore-target-unwritable" => Ok(FailureReason::RestoreTargetUnwritable),
+        "repository-index-incomplete" => Ok(FailureReason::IndexIncomplete { detail: detail()? }),
+        "repository-data-awaiting-recovery" => {
+            Ok(FailureReason::DataAwaitingRecovery { detail: detail()? })
+        }
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
         "maintenance-lease-lapsed" => Ok(FailureReason::LeaseLapsed),
@@ -1033,6 +1045,37 @@ mod tests {
             Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
         };
         assert_eq!(back, FailureReason::RepositoryReplaced);
+    }
+
+    /// A persisted failure of a read that met data the index doesn't list
+    /// reads back as the typed reason with rustic's words (#2229).
+    #[test]
+    fn a_read_that_met_data_the_index_doesnt_list_round_trips() {
+        let detail = "Tree ID `5ca1ab1e` not found in index".to_owned();
+        for (reason, code) in [
+            (
+                FailureReason::IndexIncomplete {
+                    detail: detail.clone(),
+                },
+                "repository-index-incomplete",
+            ),
+            (
+                FailureReason::DataAwaitingRecovery {
+                    detail: detail.clone(),
+                },
+                "repository-data-awaiting-recovery",
+            ),
+        ] {
+            let columns = encode_failure(&reason).expect("the failure encodes");
+            assert_eq!(columns.code, code);
+            assert_eq!(columns.detail, Some(detail.as_str()));
+            let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail)
+            {
+                Ok(reason) => reason,
+                Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+            };
+            assert_eq!(back, reason);
+        }
     }
 
     /// A persisted failure of a prune stopped at its first delete reads back

@@ -90,6 +90,18 @@ fn every_reason() -> Vec<(FailureReason, FailureReport)> {
         (Why::KeyFilesNotLeftOut, Failed),
         (Why::NoLocationUsable, Failed),
         (Why::RestoreTargetUnwritable, Failed),
+        (
+            Why::IndexIncomplete {
+                detail: String::new(),
+            },
+            Failed,
+        ),
+        (
+            Why::DataAwaitingRecovery {
+                detail: String::new(),
+            },
+            Failed,
+        ),
         (Why::NoLocationRuleHolds, Failed),
         (Why::PasswordNotAccepted, Failed),
         (

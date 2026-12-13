@@ -218,6 +218,19 @@ impl IndexScan {
     /// as `short`, its first 8 hex digits. Another tree whose ID starts
     /// alike is found too: about one in 2³² for each marked tree.
     pub(crate) fn tree_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
+        self.short_holders(short, true)
+    }
+
+    /// The marked packs prune keeps that list a file's data whose ID rustic
+    /// writes as `short`, its first 8 hex digits, as [`Self::tree_holders`]
+    /// finds a tree's.
+    pub(crate) fn data_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
+        self.short_holders(short, false)
+    }
+
+    /// The marked packs prune keeps that list a blob whose ID rustic writes
+    /// as `short`, a tree when `tree` and a file's data otherwise.
+    fn short_holders<'a>(&'a self, short: &'a str, tree: bool) -> impl Iterator<Item = &'a Id> {
         let start = format!("{short:0<64}")
             .parse::<Id>()
             .map_or(self.kept.len(), |lowest| {
@@ -228,17 +241,8 @@ impl IndexScan {
             .unwrap_or_default()
             .iter()
             .take_while(move |kept| kept.blob.to_string() == short)
-            .filter(|kept| kept.tree)
+            .filter(move |kept| kept.tree == tree)
             .map(|kept| &kept.pack)
-    }
-
-    /// The marked packs prune keeps that list a file's data whose ID rustic
-    /// writes as `short`, its first 8 hex digits, as [`Self::tree_holders`]
-    /// finds a tree's.
-    pub(crate) fn data_holders<'a>(&'a self, short: &'a str) -> impl Iterator<Item = &'a Id> {
-        todo!("{short}");
-        #[expect(unreachable_code, reason = "a stub of the red commit")]
-        std::iter::empty()
     }
 
     /// A scan whose marked packs prune keeps list exactly `listed`: each

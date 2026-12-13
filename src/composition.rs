@@ -748,6 +748,16 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         F::RestoreTargetUnwritable => {
             unavailable(ErrorCode::RestoreTargetUnwritable, Vec::new(), None)
         }
+        F::IndexIncomplete { detail } => unavailable(
+            ErrorCode::RepositoryIndexIncomplete,
+            Vec::new(),
+            Some(detail),
+        ),
+        F::DataAwaitingRecovery { detail } => unavailable(
+            ErrorCode::RepositoryDataAwaitingRecovery,
+            Vec::new(),
+            Some(detail),
+        ),
         F::EngineStartTimedOut => unavailable(ErrorCode::EngineStartTimedOut, Vec::new(), None),
         F::EngineExitTimedOut => unavailable(ErrorCode::EngineExitTimedOut, Vec::new(), None),
         // Only a backup's before-hook stops a job this way: a repository job

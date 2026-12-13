@@ -60,6 +60,8 @@ impl FailureReason {
             | Self::KeyFilesNotLeftOut
             | Self::NoLocationUsable
             | Self::RestoreTargetUnwritable
+            | Self::IndexIncomplete { .. }
+            | Self::DataAwaitingRecovery { .. }
             | Self::NoLocationRuleHolds
             | Self::PasswordNotAccepted
             | Self::SecretRefused { .. }

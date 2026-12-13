@@ -120,6 +120,8 @@ impl OperationStatus {
                 | Why::ConfigUnusable
                 | Why::KeyFilesNotLeftOut
                 | Why::RestoreTargetUnwritable
+                | Why::IndexIncomplete { .. }
+                | Why::DataAwaitingRecovery { .. }
                 | Why::LeaseLapsed
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
@@ -254,6 +256,17 @@ pub enum FailureReason {
     /// or a path it restores in place, refused it (§10.4). What it wrote
     /// before stays.
     RestoreTargetUnwritable,
+    /// A restore or a download met data a snapshot uses that no index file
+    /// lists, nor any marked pack the storage holds: the repository's index
+    /// is incomplete (decision 223; #2229). `detail` is rustic's words,
+    /// naming the data by its short ID.
+    IndexIncomplete { detail: String },
+    /// A restore or a download met data a snapshot uses that only packs a
+    /// prune marked hold, which the storage still has: a later prune brings
+    /// that data back (decision 223; #2229). Only the data the read met was
+    /// judged, so other data of the snapshot may still be missing. `detail`
+    /// is rustic's words, naming the data by its short ID.
+    DataAwaitingRecovery { detail: String },
     /// No location's rule held when the job started (decision 80): each
     /// rule wasn't met on the machine's network link, or couldn't be
     /// evaluated. The operation's locations say which, by position.
@@ -417,6 +430,8 @@ impl FailureReason {
             Self::KeyFilesNotLeftOut => "key-files-not-left-out",
             Self::NoLocationUsable => "no-location-usable",
             Self::RestoreTargetUnwritable => "restore-target-unwritable",
+            Self::IndexIncomplete { .. } => "repository-index-incomplete",
+            Self::DataAwaitingRecovery { .. } => "repository-data-awaiting-recovery",
             Self::NoLocationRuleHolds => "no-location-rule-holds",
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),

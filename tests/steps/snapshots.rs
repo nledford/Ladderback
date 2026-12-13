@@ -564,7 +564,8 @@ async fn snapshot_packs_marked(agent: &mut Agent) {
             .instant_delete(false)
             .early_delete_index(false);
         let plan = repo.prune_plan(&options).expect("the prune plans");
-        repo.prune(&options, plan).expect("the prune marks the packs");
+        repo.prune(&options, plan)
+            .expect("the prune marks the packs");
         repo.save_snapshots(vec![snapshot])
             .expect("the snapshot is saved again");
         // Saved again, the snapshot's file, and so its ID, is new.

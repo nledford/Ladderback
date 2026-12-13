@@ -11,8 +11,10 @@
 
 use std::collections::BTreeSet;
 
+use api::ErrorCode;
 use rustic_core::{Id, RusticError};
 
+use super::convert::JobError;
 use super::parent_trees::ParentIndex;
 
 /// Data a read met that the index it read doesn't list: rustic's first 8
@@ -36,22 +38,144 @@ pub(crate) enum Standing {
     Unjudged(String),
 }
 
+/// rustic 0.14's errors for data the index doesn't list, by their
+/// templates: the key of the context that holds the data's short ID, and
+/// whether the data is a tree, or `None` where the context's `type` says.
+const TEMPLATES: [(&str, &str, Option<bool>); 4] = [
+    // `blob/tree.rs`: a tree read through the index.
+    (
+        "Tree ID `{tree_id}` not found in index",
+        "tree_id",
+        Some(true),
+    ),
+    // `repository.rs`, through restore's `get_index_entry`.
+    (
+        "Blob ID `{id}` not found in index, but should be there.",
+        "id",
+        Some(false),
+    ),
+    // `commands/dump.rs`: a large file's data.
+    ("Data Blob `{id}`  not found in index", "id", Some(false)),
+    // `index.rs`: a blob read by its type, as a small file's data.
+    (
+        "Blob `{id}` with type `{type}` not found in index",
+        "id",
+        None,
+    ),
+];
+
+/// How rustic's `Debug` form of an error starts, before its template.
+const GUIDANCE: &str = "RusticError { kind: Internal, guidance: \"";
+
+/// How that form writes the end of the context of the last template, by
+/// what the data is.
+const TYPED: [(bool, &str); 2] = [
+    (true, "\"), (\"type\", \"Tree\")]"),
+    (false, "\"), (\"type\", \"Data\")]"),
+];
+
 /// The data `error` names when it is one of rustic 0.14's four errors for
 /// data the index doesn't list, exactly as rustic raises it, and nothing
 /// else: an error with a cause, or with other context, is another.
 pub(crate) fn missing(error: &RusticError) -> Option<Missing> {
-    todo!("{error:?}")
+    let debug = format!("{error:?}");
+    let rest = debug.strip_prefix(GUIDANCE)?;
+    let (template, key, tree) = TEMPLATES.into_iter().find(|(template, _, _)| {
+        rest.strip_prefix(template)
+            .is_some_and(|after| after.starts_with("\", "))
+    })?;
+    let (_, context) = rest.get(template.len()..)?.split_once(" context: [(\"")?;
+    let context = context.strip_prefix(key)?.strip_prefix("\", \"")?;
+    let short = context.get(..8)?;
+    let after = context.get(8..)?;
+    let (tree, tail) = match tree {
+        Some(tree) => (tree, after.strip_prefix("\")]")?),
+        None => TYPED
+            .into_iter()
+            .find_map(|(tree, end)| Some((tree, after.strip_prefix(end)?)))?,
+    };
+    let hex = short
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    (hex && tail.starts_with(", source: None, ")).then(|| Missing {
+        short: short.to_owned(),
+        tree,
+    })
 }
 
 /// How `missing` stands, judged against `start`, the index files there
-/// were before rustic read the index.
+/// were before rustic read the index. Data no pack the scan read lists is
+/// left unjudged when an index file couldn't be read again.
 pub(crate) fn standing<R: ParentIndex>(
     missing: &Missing,
     start: &BTreeSet<Id>,
     repository: &R,
 ) -> Standing {
-    let _ = (start, repository.index_files().is_ok());
-    todo!("{missing:?}")
+    let scan = repository.scan(start);
+    match repository.index_files() {
+        Ok(now) if now.is_superset(start) => {}
+        Ok(_) => {
+            return Standing::Unjudged(
+                "the index changed while the read ran, as a prune that rewrote it leaves it"
+                    .to_owned(),
+            );
+        }
+        Err(error) => {
+            return Standing::Unjudged(format!("the index files couldn't be listed: {error}"));
+        }
+    }
+    let holders: Vec<Id> = if missing.tree {
+        scan.tree_holders(&missing.short).copied().collect()
+    } else {
+        scan.data_holders(&missing.short).copied().collect()
+    };
+    if holders.is_empty() {
+        // rustic read every index file of `start` moments before, so one the
+        // scan couldn't read again failed for the moment, and may list the
+        // data in a marked pack: that is no damage.
+        return match scan.unread() {
+            Some((count, first)) => Standing::Unjudged(format!(
+                "{count} index file(s) couldn't be read again; the first: {first}"
+            )),
+            None => Standing::Unlisted,
+        };
+    }
+    // A marked pack the storage lost brings nothing back (as a check's
+    // `NoPack`).
+    match repository.packs() {
+        Ok(packs) if holders.iter().any(|pack| packs.contains(pack)) => Standing::AwaitingRecovery,
+        Ok(_) => Standing::Unlisted,
+        Err(error) => Standing::Unjudged(format!("the packs couldn't be listed: {error}")),
+    }
+}
+
+/// `error`, a read's, with data the index doesn't list judged against
+/// `start`, the index files there were before rustic read the index:
+/// `repository-index-incomplete` when no index file lists it,
+/// `repository-data-awaiting-recovery` when a marked pack the storage
+/// holds does, each in rustic's words without advice. Only that data is
+/// judged: rustic stops at the first it meets. Data that couldn't
+/// be judged fails as rustic's error does, saying why. Any other error is
+/// itself.
+pub(crate) fn judged<R: ParentIndex>(
+    error: JobError,
+    start: &BTreeSet<Id>,
+    repository: &R,
+) -> JobError {
+    let JobError::IndexMissing { missing, detail } = error else {
+        return error;
+    };
+    let code = match standing(&missing, start, repository) {
+        Standing::Unlisted => ErrorCode::RepositoryIndexIncomplete,
+        Standing::AwaitingRecovery => ErrorCode::RepositoryDataAwaitingRecovery,
+        Standing::Unjudged(why) => {
+            return JobError::failed(format!("{detail}; the data is left unjudged: {why}"));
+        }
+    };
+    JobError::Failed {
+        code,
+        detail: api::without_advice(&detail),
+    }
 }
 
 #[cfg(test)]
@@ -127,12 +251,9 @@ mod tests {
     /// isn't 8 hex digits, or another template is no index finding.
     #[test]
     fn nothing_but_rustics_exact_errors_names_data() {
-        let with_source = RusticError::with_source(
-            ErrorKind::Internal,
-            TREE,
-            std::io::Error::other("backend"),
-        )
-        .attach_context("tree_id", "5ca1ab1e");
+        let with_source =
+            RusticError::with_source(ErrorKind::Internal, TREE, std::io::Error::other("backend"))
+                .attach_context("tree_id", "5ca1ab1e");
         assert_eq!(missing(&with_source), None);
         let other_kind =
             RusticError::new(ErrorKind::Backend, TREE).attach_context("tree_id", "5ca1ab1e");
@@ -154,7 +275,10 @@ mod tests {
             None
         );
         assert_eq!(
-            missing(&RusticError::new(ErrorKind::Internal, "Tree ID not found in index")),
+            missing(&RusticError::new(
+                ErrorKind::Internal,
+                "Tree ID not found in index"
+            )),
             None
         );
     }
@@ -232,7 +356,12 @@ mod tests {
     fn data_no_marked_pack_lists_is_unlisted_without_listing_the_packs() {
         let fake = Fake::new(marking(), &["11"], &[]);
         let start = ids(&["11"]);
-        for missing in [tree("deadbeef"), data("deadbeef"), data("5ca1ab1e"), tree("0ddba11a")] {
+        for missing in [
+            tree("deadbeef"),
+            data("deadbeef"),
+            data("5ca1ab1e"),
+            tree("0ddba11a"),
+        ] {
             assert_eq!(
                 standing(&missing, &start, &fake),
                 Standing::Unlisted,
@@ -309,5 +438,72 @@ mod tests {
             Standing::Unlisted
         );
         assert_eq!(fake.scanned.take(), Some(ids(&["11"])));
+    }
+
+    fn index_missing(missing: Missing) -> JobError {
+        JobError::IndexMissing {
+            missing,
+            detail: "Error: Tree ID `5ca1ab1e` not found in index (kind: related to internal \
+                     operations)"
+                .to_owned(),
+        }
+    }
+
+    /// A read fails with the code of how the data stands, in rustic's words
+    /// without advice; data left unjudged fails as rustic's error does,
+    /// saying why; any other failure is itself.
+    #[test]
+    fn a_read_fails_with_the_code_of_how_the_data_stands() {
+        let start = ids(&["11"]);
+        let holding = Fake {
+            packs: Ok([PACK.parse().unwrap()].into()),
+            ..Fake::new(marking(), &["11"], &[])
+        };
+        for (missing, fake, want) in [
+            (
+                tree("5ca1ab1e"),
+                &holding,
+                ErrorCode::RepositoryDataAwaitingRecovery,
+            ),
+            (
+                tree("deadbeef"),
+                &holding,
+                ErrorCode::RepositoryIndexIncomplete,
+            ),
+        ] {
+            let JobError::Failed { code, detail } =
+                judged(index_missing(missing.clone()), &start, fake)
+            else {
+                panic!("{missing:?}");
+            };
+            assert_eq!(code, want, "{missing:?}");
+            assert!(
+                detail.contains("Tree ID `5ca1ab1e` not found in index"),
+                "{detail}"
+            );
+        }
+        let offline = Fake {
+            files: Err("offline"),
+            ..Fake::new(marking(), &[], &[])
+        };
+        let JobError::Failed { code, detail } =
+            judged(index_missing(tree("deadbeef")), &start, &offline)
+        else {
+            panic!("not a failure");
+        };
+        assert_eq!(code, ErrorCode::OperationFailed);
+        assert!(
+            detail.contains("not found in index") && detail.contains("offline"),
+            "{detail}"
+        );
+        let JobError::Failed { code, detail } =
+            judged(JobError::failed("the server is gone"), &start, &offline)
+        else {
+            panic!("not a failure");
+        };
+        assert_eq!(
+            (code, detail.as_str()),
+            (ErrorCode::OperationFailed, "the server is gone")
+        );
     }
 }

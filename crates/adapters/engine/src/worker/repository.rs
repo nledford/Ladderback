@@ -861,6 +861,7 @@ mod tests {
             JobError::Failed { code, .. } => code,
             JobError::CredentialsRefused { .. } => api::ErrorCode::CredentialsRefused,
             JobError::Events(_) => panic!("`failure` panics on a broken stream"),
+            JobError::IndexMissing { .. } => api::ErrorCode::OperationFailed,
         }
     }
 

@@ -15,12 +15,14 @@ use api::ErrorCode;
 use jiff::SignedDuration;
 use rustic_core::repofile::{Metadata, Node, NodeType, SnapshotId as RusticSnapshotId};
 use rustic_core::{
-    IndexedTree, LocalDestination, LsOptions, OpenStatus, Repository, RestoreOptions, RestoreStats,
-    RusticError, RusticResult, TreeId,
+    IndexedFull, IndexedTree, LocalDestination, LsOptions, OpenStatus, Repository, RestoreOptions,
+    RestoreStats, RusticError, RusticResult, TreeId,
 };
 
 use super::convert::JobError;
+use super::index_missing;
 use super::panic_hook;
+use super::parent_trees::index_files;
 use super::repository::{open, repository_id};
 use super::{Context, Done};
 use crate::job::{OpResult, RestoreJobSpec, RestorePlanResult, RestoreResult, RestoreTargetSpec};
@@ -30,8 +32,20 @@ use crate::job::{OpResult, RestoreJobSpec, RestorePlanResult, RestoreResult, Res
 /// reads once `keep-delete` has passed).
 pub(crate) fn restore(ctx: &Context, job: &RestoreJobSpec) -> Result<Done, JobError> {
     let (repository, tree) = snapshot_tree(ctx, job, Some(job.deadline_budget))?;
+    let start = index_files(&repository)?;
     let repository = repository.to_indexed()?;
-    let (node, names) = entry(&repository, tree, &job.entry)?;
+    restore_indexed(ctx, job, &repository, tree)
+        .map_err(|error| index_missing::judged(error, &start, &repository))
+}
+
+/// [`restore`], once the index is read.
+fn restore_indexed<S: IndexedFull>(
+    ctx: &Context,
+    job: &RestoreJobSpec,
+    repository: &Repository<S>,
+    tree: TreeId,
+) -> Result<Done, JobError> {
+    let (node, names) = entry(repository, tree, &job.entry)?;
     let destination = match &job.target {
         RestoreTargetSpec::NewFolder { path } => {
             new_folder(Path::new(path))?;
@@ -62,8 +76,19 @@ pub(crate) fn restore(ctx: &Context, job: &RestoreJobSpec) -> Result<Done, JobEr
 /// nothing: a read, with no deadline.
 pub(crate) fn plan(ctx: &Context, job: &RestoreJobSpec) -> Result<Done, JobError> {
     let (repository, tree) = snapshot_tree(ctx, job, None)?;
+    let start = index_files(&repository)?;
     let repository = repository.to_indexed()?;
-    let (node, names) = entry(&repository, tree, &job.entry)?;
+    plan_indexed(job, &repository, tree)
+        .map_err(|error| index_missing::judged(error, &start, &repository))
+}
+
+/// [`plan`], once the index is read.
+fn plan_indexed<S: IndexedFull>(
+    job: &RestoreJobSpec,
+    repository: &Repository<S>,
+    tree: TreeId,
+) -> Result<Done, JobError> {
+    let (node, names) = entry(repository, tree, &job.entry)?;
     // A new folder doesn't exist yet: everything in the entry is added.
     let path = match &job.target {
         RestoreTargetSpec::NewFolder { path } => path.clone(),
@@ -209,14 +234,13 @@ fn restore_failure(error: &RusticError) -> JobError {
         })
         .filter_map(|error| error.downcast_ref::<io::Error>())
         .any(unwritable);
-    let detail = error.display_log();
     if refused {
         JobError::Failed {
             code: ErrorCode::RestoreTargetUnwritable,
-            detail,
+            detail: error.display_log(),
         }
     } else {
-        JobError::failed(detail)
+        JobError::rustic(error)
     }
 }
 

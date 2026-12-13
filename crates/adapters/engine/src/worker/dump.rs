@@ -12,12 +12,14 @@ use std::io::{self, Write};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use domain::restore::download::PIECE_BYTES;
-use rustic_core::LsOptions;
-use rustic_core::repofile::{NodeType, SnapshotId as RusticSnapshotId};
+use rustic_core::repofile::{NodeType, SnapshotFile, SnapshotId as RusticSnapshotId};
+use rustic_core::{IndexedFull, LsOptions, Repository};
 
 use super::convert::JobError;
 use super::events::Events;
+use super::index_missing;
 use super::listing::cut;
+use super::parent_trees::index_files;
 use super::repository::{open, repository_id};
 use super::restore::find_entry;
 use super::{Context, Done};
@@ -55,9 +57,21 @@ pub(crate) fn dump(ctx: &Context, job: &DumpJobSpec) -> Result<Done, JobError> {
     else {
         return unknown();
     };
+    let start = index_files(&repository)?;
     let repository = repository.to_indexed()?;
+    dump_indexed(ctx, job, &repository, &snapshot)
+        .map_err(|error| index_missing::judged(error, &start, &repository))
+}
+
+/// [`dump`], once the index is read.
+fn dump_indexed<S: IndexedFull>(
+    ctx: &Context,
+    job: &DumpJobSpec,
+    repository: &Repository<S>,
+    snapshot: &SnapshotFile,
+) -> Result<Done, JobError> {
     let entry_unknown = Ok(Done::Result(OpResult::Dump(DumpResult::EntryUnknown)));
-    let Some((node, _)) = find_entry(&repository, snapshot.tree, &job.entry)? else {
+    let Some((node, _)) = find_entry(repository, snapshot.tree, &job.entry)? else {
         return entry_unknown;
     };
     let found = match node.node_type {

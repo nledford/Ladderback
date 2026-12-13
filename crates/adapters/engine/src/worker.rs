@@ -498,6 +498,16 @@ fn run_events(
             })?;
             Ok(Exit::Reported { failed: true })
         }
+        // Only a restore and a download judge the data (#2229): any other
+        // job fails in rustic's words, as before.
+        Err(JobError::IndexMissing { detail, .. }) => {
+            events.emit(&WorkerEvent::Failed {
+                code: ErrorCode::OperationFailed,
+                args: Vec::new(),
+                detail: Some(detail),
+            })?;
+            Ok(Exit::Reported { failed: true })
+        }
         // The half whose server refused, as the code's optional argument.
         Err(JobError::CredentialsRefused { half, detail }) => {
             events.emit(&WorkerEvent::Failed {
