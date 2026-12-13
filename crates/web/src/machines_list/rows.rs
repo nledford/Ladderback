@@ -41,7 +41,7 @@ pub(crate) fn row_control_id(action: &str, row: &HubAgentDto) -> String {
     format!("machines-{action}-{}-{}", row.machine_id, row.key)
 }
 
-/// What a row's button does, which its name says.
+/// What a row's control does, which its name says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowAction {
     Approve,
@@ -202,6 +202,22 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The name of `row`'s checkbox in the review of approving several machines
+/// in one list (decision 185), told apart beside the waiting `rows` as its
+/// Approve button is, so no two boxes, and no box and its row's button,
+/// differ in how they tell a machine apart.
+pub(crate) fn choice_words(row: &HubAgentDto, rows: &[HubAgentDto]) -> Words {
+    todo!("{row:?} {rows:?}")
+}
+
+/// What `row`'s checkbox in that review says under its name, whole
+/// sentences in order: its machine ID, then each warning the single review
+/// gives ([`review_warnings`]). Every box is of a machine back after the
+/// recovery, so none notes it.
+pub(crate) fn choice_description(row: &HubAgentDto) -> Vec<Words> {
+    todo!("{row:?}")
 }
 
 /// The warnings the review of approving `row` shows after its fingerprint,

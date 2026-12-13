@@ -162,7 +162,7 @@ Given("the hub lists both as waiting after the recovery under the name {string}"
 /** The whole name of the button `name` of the doubled row's second key:
  *  `name` and the first group of that key's fingerprint, as its Key cell
  *  shows it first. */
-async function ofSecondKey(world: BrowserWorld, name: string): Promise<string> {
+export async function ofSecondKey(world: BrowserWorld, name: string): Promise<string> {
   await expect.poll(() => secondFingerprints.get(world) ?? "").not.toBe("");
   const group = (secondFingerprints.get(world) ?? "").split("-")[0];
   return `${name} ${group}`;
