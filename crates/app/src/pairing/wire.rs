@@ -31,6 +31,8 @@ use domain::maintenance::{
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
 
+use super::proven::HubBuild;
+
 use crate::ports::OutboxEntry;
 
 mod commands;
@@ -908,6 +910,20 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
             payload: payload_bytes(payload)?,
             signature: signature(signed)?,
         })),
+    }
+}
+
+/// The build a hub's `Challenge` frame names: unknown when it isn't shaped
+/// like a version, such as one of over 64 bytes, and unnamed when the
+/// frame names none (#2031). It is unsigned: shown only once the
+/// `Challenge` proved the hub.
+pub(super) fn hub_version(frame: &HubFrame) -> HubBuild {
+    match frame {
+        HubFrame::Challenge {
+            hub_version: Some(version),
+            ..
+        } => HubBuild::of(version),
+        _ => HubBuild::Unnamed,
     }
 }
 

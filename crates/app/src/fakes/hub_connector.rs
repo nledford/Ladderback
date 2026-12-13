@@ -14,7 +14,7 @@ use domain::{AgentId, SignedDuration};
 use futures::StreamExt as _;
 use futures::future::Either;
 
-use crate::pairing::{CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand};
+use crate::pairing::{CloseReason, CommandQueue, HubPairing, HubSession, HubStep, OutgoingCommand};
 use crate::ports::{Clock, HubConnector, HubLink, LinkError};
 
 /// The `tls-exporter` value both ends of a pinned link see.
@@ -100,6 +100,27 @@ struct Tap {
     /// Whether each machine's `Hello` waits before it reaches the hub, how
     /// many have waited, and who waits on them.
     hellos: Mutex<HelloGate>,
+    /// The agent's frame on each link from which on the hub reads none, as
+    /// a hub of another build reads them, 1 its `Connect`; 0 while it reads
+    /// every frame (#2031).
+    misread_from: AtomicUsize,
+    /// The hub's answer on each link from which on the agent reads none, 1
+    /// its `Challenge`; 0 while every answer reads (#2031).
+    garbled_from: AtomicUsize,
+    /// Whether a garbled answer is a frame holding a field that doesn't
+    /// read, rather than text that isn't a frame at all.
+    garbled_field: AtomicBool,
+}
+
+/// How the hub's answers reach an agent that can't read them
+/// ([`LoopbackHubConnector::garble_answers_from`]), as from a hub of
+/// another build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Garbled {
+    /// Text that isn't one of this build's frames.
+    NotAFrame,
+    /// A frame of this build's shape holding a field that doesn't read.
+    FieldUnread,
 }
 
 /// The `Hello`s held on their way to the hub, as on a slow network.
@@ -477,6 +498,23 @@ impl LoopbackHubConnector {
         self.tap.commands_ahead.store(true, Ordering::SeqCst);
     }
 
+    /// From now on, the hub can't read the agent's frames on each link
+    /// from its `frame`-th on, 1 its `Connect`, as a hub of another build
+    /// can't, and closes the link as its transport does (#2031).
+    pub fn misread_from(&self, frame: usize) {
+        self.tap.misread_from.store(frame, Ordering::SeqCst);
+    }
+
+    /// From now on, the agent can't read the hub's answers on each link
+    /// from its `answer`-th on, 1 its `Challenge`, which reach it as `how`
+    /// says, as from a hub of another build (#2031).
+    pub fn garble_answers_from(&self, answer: usize, how: Garbled) {
+        self.tap
+            .garbled_field
+            .store(how == Garbled::FieldUnread, Ordering::SeqCst);
+        self.tap.garbled_from.store(answer, Ordering::SeqCst);
+    }
+
     /// The connector closing each link that sent nothing for
     /// [`SILENCE_LIMIT`] by `clock`, the hub's, when asked to
     /// ([`Self::close_silent`]), as the hub's transport does.
@@ -648,6 +686,8 @@ impl LoopbackHubConnector {
             reason: None,
             queue: None,
             silent,
+            frames_sent: 0,
+            answers_read: 0,
         }))
     }
 
@@ -714,6 +754,10 @@ struct LoopLink {
     /// Whether the far end took the connection and never answers: a read
     /// waits for as long as it is polled.
     silent: bool,
+    /// How many frames the agent sent on this link.
+    frames_sent: usize,
+    /// How many of the hub's answers the agent read on this link.
+    answers_read: usize,
 }
 
 impl LoopLink {
@@ -779,10 +823,10 @@ impl HubLink for LoopLink {
     }
 
     async fn send(&mut self, frame: &AgentFrame) -> Result<(), LinkError> {
+        // As the TLS adapter's: a write on a closed connection carries no
+        // reason; only a read hears the hub's close.
         if self.closed() {
-            return Err(LinkError::Closed {
-                reason: self.reason.clone(),
-            });
+            return Err(LinkError::Closed { reason: None });
         }
         let text = frame.to_text();
         self.tap
@@ -795,6 +839,16 @@ impl HubLink for LoopLink {
             .heard
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = self.tap.heard_now();
+        self.frames_sent = self.frames_sent.saturating_add(1);
+        let misread = self.tap.misread_from.load(Ordering::SeqCst);
+        if misread != 0 && self.frames_sent >= misread {
+            let reason = match self.session.as_mut() {
+                Some(session) => Some(self.hub.unreadable(session, &text).await),
+                None => None,
+            };
+            self.close(reason.as_ref().map(CloseReason::as_str)).await;
+            return Ok(());
+        }
         let live = self
             .held
             .live
@@ -826,9 +880,7 @@ impl HubLink for LoopLink {
             // Links cut while it was held: it never reaches the hub. The
             // field is read, not `closed()`, as `session` borrows the link.
             if self.held.closed.load(Ordering::SeqCst) {
-                return Err(LinkError::Closed {
-                    reason: self.reason.clone(),
-                });
+                return Err(LinkError::Closed { reason: None });
             }
         }
         // A connection goes live at its first message after the `Welcome`
@@ -901,6 +953,22 @@ impl HubLink for LoopLink {
         }
         match self.inbox.pop_front() {
             Some(text) if text.len() <= MAX_FRAME_BYTES => {
+                self.answers_read = self.answers_read.saturating_add(1);
+                let garbled = self.tap.garbled_from.load(Ordering::SeqCst);
+                if garbled != 0 && self.answers_read >= garbled {
+                    return if self.tap.garbled_field.load(Ordering::SeqCst) {
+                        // A signature that isn't one's 64 bytes.
+                        Ok(HubFrame::Signed {
+                            kind: "Welcome".to_owned(),
+                            seq: 1,
+                            expires_at: 0,
+                            payload: String::new(),
+                            signature: "A".to_owned(),
+                        })
+                    } else {
+                        Err(LinkError::Unreadable)
+                    };
+                }
                 HubFrame::from_text(&text).map_err(|_| LinkError::Unreadable)
             }
             Some(_) => Err(LinkError::Unreadable),
@@ -1110,6 +1178,8 @@ mod tests {
             reason: None,
             queue: None,
             silent: false,
+            frames_sent: 0,
+            answers_read: 0,
         };
         assert_eq!(link.receive().await, Err(LinkError::Unreadable));
     }

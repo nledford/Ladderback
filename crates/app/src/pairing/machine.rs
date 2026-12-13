@@ -5,6 +5,8 @@
 //! and how each failure to pair or to connect is said, in words of its own
 //! or by its error code and arguments, so both ask and say the same.
 
+use std::cmp::Ordering;
+
 use api::{ErrorCode, MsgArg};
 use domain::fleet::{
     Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, PublicKey, RouteRefused,
@@ -15,6 +17,7 @@ use domain::{AgentId, Timestamp};
 use super::agent::{AgentPairingError, ChallengeRefused};
 use super::client::PairFailure;
 use super::connection::{ConnectFailure, ConnectToHub, Connected};
+use super::proven::{BuildMismatch, HubBuild};
 use crate::ports::{IdentityError, LinkError};
 
 /// The name this machine pairs and connects under: `asked`, the one the
@@ -146,6 +149,35 @@ fn forked_refusal(hub: &PublicKey, number: u32, other: &PublicKey, other_number:
     }
 }
 
+/// Builds that don't read each other's frames, said by
+/// `hub-version-mismatch`: which side is older, as far as the hub's build
+/// tells, the hub's build, when it named one that reads, and this
+/// machine's (#2031). `hub-status`, `pair` and the page all say it through
+/// this.
+fn mismatch_refusal(mismatch: &BuildMismatch) -> Refusal {
+    let older = match &mismatch.hub {
+        HubBuild::Named(hub) => match mismatch.machine.against(hub) {
+            Some(Ordering::Less) => "machine",
+            Some(Ordering::Greater) => "hub",
+            Some(Ordering::Equal) | None => "another-build",
+        },
+        // A hub that named no build runs a release from before builds were
+        // named, older than this machine's.
+        HubBuild::Unnamed => "unnamed-hub",
+        HubBuild::Unknown => "unknown",
+    };
+    let mut args = vec![("older", text(older))];
+    if let HubBuild::Named(hub) = &mismatch.hub {
+        args.push(("hub", text(hub.as_str())));
+    }
+    args.push(("machine", text(mismatch.machine.as_str())));
+    Refusal {
+        code: ErrorCode::HubVersionMismatch,
+        args,
+        detail: None,
+    }
+}
+
 /// How a pairing that failed is said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unpaired {
@@ -220,6 +252,7 @@ impl PairFailure {
             Self::Link(LinkError::Closed { reason: None } | LinkError::Unreadable)
             | Self::OutOfTurn
             | Self::Pairing(AgentPairingError::Unsigned) => lost(),
+            Self::VersionMismatch(mismatch) => mismatch_refusal(mismatch),
             Self::Pairing(AgentPairingError::ServingAsHub) => {
                 Refusal::of(ErrorCode::HubPairedWithAHub)
             }
@@ -321,6 +354,7 @@ impl ConnectFailure {
                 &forked.other.new_hub_key,
                 forked.other.number,
             )),
+            Self::VersionMismatch(mismatch) => Unconnected::Refused(mismatch_refusal(mismatch)),
             Self::PinFull | Self::Identity(_) | Self::Signing(_) | Self::Random(_) => {
                 Unconnected::Refused(Refusal {
                     code: ErrorCode::Unknown,

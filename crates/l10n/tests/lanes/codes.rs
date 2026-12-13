@@ -760,3 +760,56 @@ fn each_finding_ladderback_words_renders_its_own_sentence_with_exact_sizes() {
         "{unset}"
     );
 }
+
+/// `hub-version-mismatch` says which side to upgrade by its `older`
+/// argument alone: a hub whose build reads `none` is never told as one
+/// that named none, and a hub whose build is unknown is never told as the
+/// older (#2031).
+#[test]
+fn a_version_mismatch_says_which_side_to_upgrade_by_older_alone() {
+    let localizer = english();
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let said = |older: &str, hub: Option<&str>, machine: &str| {
+        let mut args = vec![("older", text(older))];
+        if let Some(hub) = hub {
+            args.push(("hub", text(hub)));
+        }
+        args.push(("machine", text(machine)));
+        let shown = localizer.error(ErrorCode::HubVersionMismatch, &args, None);
+        assert!(shown.problems().is_empty(), "{:?}", shown.problems());
+        shown.text().replace(['\u{2068}', '\u{2069}'], "")
+    };
+    let machine = said("machine", Some("0.7.0"), "0.6.0");
+    assert!(
+        machine.contains("Upgrade this machine to 0.7.0."),
+        "{machine}"
+    );
+    let hub = said("hub", Some("0.7.0"), "0.8.0");
+    assert!(hub.contains("Upgrade the hub to 0.8.0."), "{hub}");
+    let another = said("another-build", Some("0.8.0"), "0.8.0+3f937cf");
+    assert!(
+        another.contains("0.8.0+3f937cf") && another.contains("a build of 0.8.0 other than"),
+        "{another}"
+    );
+    assert!(another.contains("Run the same build on both."), "{another}");
+    let unnamed = said("unnamed-hub", None, "0.8.0");
+    assert!(
+        unnamed.contains("older than this machine's 0.8.0")
+            && unnamed.contains("Upgrade the hub to 0.8.0."),
+        "{unnamed}"
+    );
+    let unknown = said("unknown", None, "0.8.0");
+    assert!(
+        !unknown.contains("older") && !unknown.contains("Upgrade"),
+        "{unknown}"
+    );
+    // The machine never sends a hub's build of `none` (it is unknown); were
+    // one sent, no arm would say a side is older.
+    for older in ["machine", "hub", "another-build"] {
+        let none = said(older, Some("none"), "0.8.0");
+        assert!(
+            !none.contains("older") && !none.contains("Upgrade"),
+            "{older}: {none}"
+        );
+    }
+}

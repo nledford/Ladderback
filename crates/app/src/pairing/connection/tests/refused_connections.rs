@@ -3,6 +3,7 @@
 //! over.
 
 use super::*;
+use crate::fakes::Garbled;
 
 /// A signed message the hub can't read after its `Welcome`, as a newer
 /// build's message of a later shape, closes the connection
@@ -239,4 +240,341 @@ async fn a_forged_refusal_still_reading_when_the_machine_is_removed_is_not_kept(
     let ((), removed) = futures::join!(forging, removing);
     removed.unwrap().unwrap();
     assert_eq!(hub.pairing.refused_connection(agent_id(1)), None);
+}
+
+/// The builds the hub of these tests and its machine run: `0.5.0-hub` is
+/// the newer, by its pre-release.
+fn hub_newer() -> crate::pairing::BuildMismatch {
+    crate::pairing::BuildMismatch {
+        hub: crate::pairing::HubBuild::Named(
+            domain::fleet::MachineVersion::parse("0.5.0-hub").unwrap(),
+        ),
+        machine: domain::fleet::MachineVersion::parse("0.5.0-agent").unwrap(),
+    }
+}
+
+/// Agent 1, approved on `hub`, connects through `connector`.
+async fn connect_through(
+    hub: &Hub,
+    connector: LoopbackHubConnector,
+) -> Result<Connected, ConnectFailure> {
+    let identity = approved(hub).await;
+    connecting(identity, Arc::new(connector))
+        .connect(agent_id(1), hostname(1), None)
+        .await
+}
+
+/// Once the hub's `Challenge` proved it, the hub's close `version-mismatch`
+/// of a proof it can't read is a mismatch of the two builds. The hub closes
+/// before the machine's `Hello` goes out, so that send fails with no
+/// reason, as on the real transport, and the close read after it wins
+/// (#2031).
+#[tokio::test]
+async fn a_proven_hubs_close_of_a_proof_it_cant_read_is_a_mismatch() {
+    let hub = hub(1);
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    // The agent's second frame is its proof.
+    connector.misread_from(2);
+    assert_eq!(
+        connect_through(&hub, connector).await,
+        Err(ConnectFailure::VersionMismatch(hub_newer()))
+    );
+}
+
+/// A close `version-mismatch` before a `Challenge` proved the hub could
+/// come from anyone on the path, so it is believed no more than any close:
+/// the connection was lost (#2031).
+#[tokio::test]
+async fn a_close_before_a_proven_challenge_is_a_lost_connection() {
+    let hub = hub(1);
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    // The agent's first frame is its `Connect`.
+    connector.misread_from(1);
+    let failure = connect_through(&hub, connector).await.unwrap_err();
+    assert_eq!(
+        failure,
+        ConnectFailure::Link(LinkError::Closed {
+            reason: Some("version-mismatch 0.5.0-hub".to_owned()),
+        })
+    );
+    assert_eq!(
+        failure.said("https://hub.example"),
+        crate::pairing::Unconnected::Refused(crate::pairing::Refusal {
+            code: api::ErrorCode::HubLinkLost,
+            args: Vec::new(),
+            detail: None,
+        })
+    );
+}
+
+/// An answer to the proof that isn't a frame of this build's, or holds a
+/// field that doesn't read, from a hub whose `Challenge` proved it and
+/// named another release, is a mismatch with that release (#2031).
+#[tokio::test]
+async fn an_answer_that_doesnt_read_from_a_proven_hub_is_a_mismatch() {
+    for how in [Garbled::NotAFrame, Garbled::FieldUnread] {
+        let hub = hub(1);
+        let connector = LoopbackHubConnector::to(hub.pairing.clone());
+        // The hub's second answer is its answer to the proof.
+        connector.garble_answers_from(2, how);
+        assert_eq!(
+            connect_through(&hub, connector).await,
+            Err(ConnectFailure::VersionMismatch(hub_newer())),
+            "{how:?}"
+        );
+    }
+}
+
+/// A `Challenge` that doesn't read is no proof, whatever build it names:
+/// the connection is treated as dropped (#2031).
+#[tokio::test]
+async fn a_challenge_that_doesnt_read_is_a_dropped_connection() {
+    let hub = hub(1);
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    connector.garble_answers_from(1, Garbled::NotAFrame);
+    assert_eq!(
+        connect_through(&hub, connector).await,
+        Err(ConnectFailure::Link(LinkError::Unreadable))
+    );
+}
+
+/// An answer that doesn't read from a hub of this machine's very build is
+/// a fault, not a skew: the connection is treated as dropped (#2031).
+#[tokio::test]
+async fn an_answer_that_doesnt_read_from_the_same_build_is_out_of_turn() {
+    let hub = hub_with(1, |pairing| pairing);
+    let identity = approved(&hub).await;
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    connector.garble_answers_from(2, Garbled::FieldUnread);
+    let outcome = ConnectToHub::new(
+        identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_030).unwrap(),
+        )),
+        Arc::new(connector),
+        "0.5.0-hub".to_owned(),
+        None,
+    )
+    .connect(agent_id(1), hostname(1), None)
+    .await;
+    assert_eq!(outcome, Err(ConnectFailure::OutOfTurn));
+}
+
+/// A hub of another build that refuses the proof, signed, still says
+/// `proof-refused`, whose advice is to pair again: its answer reads,
+/// whatever the builds (#2031).
+#[tokio::test]
+async fn a_refused_proof_from_another_build_still_says_to_pair_again() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    // Another agent key under the same pin: the hub refuses its proof.
+    let stranger = with_pin_of(&identity).await;
+    let failure = connecting(
+        stranger,
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    )
+    .connect(agent_id(1), hostname(1), None)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        failure.said("https://hub.example"),
+        crate::pairing::Unconnected::Refused(crate::pairing::Refusal {
+            code: api::ErrorCode::ProofRefused,
+            args: Vec::new(),
+            detail: None,
+        })
+    );
+}
+
+/// An answer that doesn't read from a hub of this machine's release in
+/// another build is a mismatch of the two builds, neither older (#2031).
+#[tokio::test]
+async fn an_answer_that_doesnt_read_from_another_build_of_this_release_is_a_mismatch() {
+    let hub = hub(1);
+    let identity = approved(&hub).await;
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    connector.garble_answers_from(2, Garbled::FieldUnread);
+    let outcome = ConnectToHub::new(
+        identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_030).unwrap(),
+        )),
+        Arc::new(connector),
+        "0.5.0-hub+3f937cf".to_owned(),
+        None,
+    )
+    .connect(agent_id(1), hostname(1), None)
+    .await;
+    let Err(ConnectFailure::VersionMismatch(mismatch)) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        mismatch,
+        crate::pairing::BuildMismatch {
+            hub: crate::pairing::HubBuild::Named(
+                domain::fleet::MachineVersion::parse("0.5.0-hub").unwrap()
+            ),
+            machine: domain::fleet::MachineVersion::parse("0.5.0-hub+3f937cf").unwrap(),
+        }
+    );
+    assert_eq!(
+        ConnectFailure::VersionMismatch(mismatch).said("https://hub.example"),
+        crate::pairing::Unconnected::Refused(crate::pairing::Refusal {
+            code: api::ErrorCode::HubVersionMismatch,
+            args: vec![
+                ("older", api::MsgArg::Text("another-build".to_owned())),
+                ("hub", api::MsgArg::Text("0.5.0-hub".to_owned())),
+                ("machine", api::MsgArg::Text("0.5.0-hub+3f937cf".to_owned())),
+            ],
+            detail: None,
+        })
+    );
+}
+
+/// A `Welcome` the hub signed whose payload this build can't read, as a
+/// later status, is a mismatch of the two builds; from a hub of this very
+/// build it is a fault, and treated as unsigned (#2031).
+#[tokio::test]
+async fn a_signed_welcome_whose_payload_doesnt_read_is_a_mismatch() {
+    use crate::pairing::proven::{HubBuild, ProvenBuilds};
+
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let pin = identity.pin().await.unwrap().expect("a pin");
+    let connecting = connecting(
+        identity,
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    );
+    let welcome = HubEnvelope {
+        kind: welcome_kind(),
+        seq: FIRST_SEQUENCE,
+        expires_at: EpochSeconds::from_seconds(0),
+        payload: br#"{"status":"a-later-status"}"#.to_vec(),
+        signature: domain::fleet::Signature::from_bytes([0; 64]).unwrap(),
+    };
+    let version = |text: &str| domain::fleet::MachineVersion::parse(text).unwrap();
+    for (hub_build, failure) in [
+        (
+            "0.7.0",
+            ConnectFailure::VersionMismatch(crate::pairing::BuildMismatch {
+                hub: HubBuild::Named(version("0.7.0")),
+                machine: version("0.6.0"),
+            }),
+        ),
+        ("0.6.0", ConnectFailure::Unsigned),
+    ] {
+        let builds = ProvenBuilds {
+            hub: HubBuild::Named(version(hub_build)),
+            machine: Some(version("0.6.0")),
+        };
+        let taken = connecting
+            .take_welcome(
+                pin.clone(),
+                pin.hub_key,
+                &welcome,
+                SignedDuration::ZERO,
+                false,
+                &builds,
+            )
+            .await;
+        assert_eq!(taken.err(), Some(failure), "{hub_build}");
+    }
+}
+
+/// A machine running `version` pairs with a token of `hub` through a
+/// connector `shaped` makes.
+async fn pair_through(
+    hub: &Hub,
+    version: &str,
+    shaped: impl FnOnce(&LoopbackHubConnector),
+) -> Result<crate::pairing::PairedHub, crate::pairing::PairFailure> {
+    let keys = hub.pairing.keys().await.unwrap();
+    let address = HubAddress::parse("https://hub.example:9443").unwrap();
+    let tls = TokenTls::Pinned(Fingerprint::from_digest([7; 32]));
+    let token = hub
+        .pairing
+        .make_token(&keys, address, tls, None)
+        .await
+        .unwrap();
+    let pairing = AgentPairing::new(
+        Arc::new(InMemoryIdentity::default()),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9_001)),
+        Arc::new(crate::fakes::InMemoryLeaseCache::default()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(domain::Uuid::nil()),
+        )),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_000).unwrap(),
+        )),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    );
+    let connector = LoopbackHubConnector::to(hub.pairing.clone());
+    shaped(&connector);
+    PairWithHub::new(pairing, Arc::new(connector))
+        .with_version(domain::fleet::MachineVersion::parse(version).ok())
+        .pair(token, agent_id(1), hostname(1), None)
+        .await
+}
+
+/// A pairing whose hub's `Challenge` proved the token's hub and whose
+/// answer to the pairing doesn't read, as text that isn't a frame or a
+/// frame whose fields don't read, is a mismatch with the `Challenge`'s
+/// build: another build of the machine's release included, and a fault
+/// only from the machine's very build (#2031).
+#[tokio::test]
+async fn a_pairing_answer_that_doesnt_read_from_a_proven_hub_is_a_mismatch() {
+    use crate::pairing::{BuildMismatch, HubBuild, PairFailure};
+
+    let version = |text: &str| domain::fleet::MachineVersion::parse(text).unwrap();
+    let mismatch = |machine: &str| {
+        PairFailure::VersionMismatch(BuildMismatch {
+            hub: HubBuild::Named(version("0.5.0-hub")),
+            machine: version(machine),
+        })
+    };
+    for (machine, how, failure) in [
+        ("0.5.0-agent", Garbled::NotAFrame, mismatch("0.5.0-agent")),
+        ("0.5.0-agent", Garbled::FieldUnread, mismatch("0.5.0-agent")),
+        (
+            "0.5.0-hub+3f937cf",
+            Garbled::FieldUnread,
+            mismatch("0.5.0-hub+3f937cf"),
+        ),
+        ("0.5.0-hub", Garbled::FieldUnread, PairFailure::OutOfTurn),
+    ] {
+        let hub = hub(1);
+        // The hub's second answer is its answer to the pairing.
+        let outcome = pair_through(&hub, machine, |connector| {
+            connector.garble_answers_from(2, how)
+        })
+        .await;
+        assert_eq!(outcome.err(), Some(failure), "{machine} {how:?}");
+    }
+}
+
+/// A close `version-mismatch` before the pairing's `Challenge` proved the
+/// token's hub could come from anyone on the path: the pairing says the
+/// connection was lost (#2031).
+#[tokio::test]
+async fn a_pairing_closed_before_a_proven_challenge_is_a_lost_connection() {
+    let hub = hub(1);
+    // The machine's first frame is its `Connect`.
+    let Err(failure) =
+        pair_through(&hub, "0.5.0-agent", |connector| connector.misread_from(1)).await
+    else {
+        panic!("the pairing went through");
+    };
+    assert_eq!(
+        failure.said("https://hub.example"),
+        crate::pairing::Unpaired::Refused(crate::pairing::Refusal {
+            code: api::ErrorCode::HubConnectionLost,
+            args: Vec::new(),
+            detail: None,
+        })
+    );
 }

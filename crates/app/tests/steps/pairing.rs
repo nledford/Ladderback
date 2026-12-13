@@ -69,6 +69,8 @@ mod recovery_followed;
 mod recovery_kit;
 #[path = "refused_connections.rs"]
 mod refused_connections;
+#[path = "refused_for_its_build.rs"]
+mod refused_for_its_build;
 #[path = "removed_new_id.rs"]
 mod removed_new_id;
 #[path = "removing.rs"]

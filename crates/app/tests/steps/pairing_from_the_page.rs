@@ -12,7 +12,7 @@ use app::pairing::{
 };
 use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
-use domain::fleet::{AgentStatus, Fingerprint, PairingToken};
+use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
 
 use super::{Agent, Hub, Machine, PairingWorld};
 
@@ -45,7 +45,8 @@ impl PairingWorld {
         let agent_id = machine.agent_id;
         let hostname = machine.hostname.as_str().to_owned();
         PairFromPage::new(
-            PairWithHub::new(machine.pairing(), connector),
+            PairWithHub::new(machine.pairing(), connector)
+                .with_version(MachineVersion::parse(&machine.version).ok()),
             PairingAs {
                 agent_id: Box::new(move || Ok(agent_id)),
                 hostname: Box::new(move || hostname.clone()),
@@ -103,6 +104,33 @@ async fn confirms_another(agent: &mut Agent) {
 )]
 async fn from_another_computer(agent: &mut Agent) {
     agent.pairing.pair_from_page(true, None).await;
+}
+
+#[when(
+    expr = "the person, on a machine running Ladderback {string}, pairs from its page with a hub that can't read its pairing"
+)]
+async fn pairs_from_page_with_hub_that_cant_read(agent: &mut Agent, version: String) {
+    let world = &mut agent.pairing;
+    world.page.machine = Some(Machine {
+        version,
+        ..Machine::new(1, "laptop")
+    });
+    let connector = Arc::new(LoopbackHubConnector::to(Arc::clone(&world.hub().pairing)));
+    // The agent's second frame is its pairing.
+    connector.misread_from(2);
+    world.page.connector = Some(connector);
+    world.pair_from_page(false, None).await;
+}
+
+#[then(
+    expr = "the page says to upgrade this machine to the hub's {string}, naming its own {string}"
+)]
+fn page_says_upgrade_machine(agent: &mut Agent, hub: String, machine: String) {
+    let Some(Err(PageRefused::Unpaired(Unpaired::Refused(refusal)))) = &agent.pairing.page.paired
+    else {
+        panic!("refused: {:?}", agent.pairing.page.paired);
+    };
+    super::refused_for_its_build::assert_upgrade(refusal, "machine", Some(&hub), &machine);
 }
 
 #[given("the machine of the page paired with the hub")]

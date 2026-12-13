@@ -28,6 +28,7 @@ use testkit::children::Owned;
 
 use super::{Agent, LADDERBACK, blocking};
 
+mod build_refused;
 mod claim_rejected;
 mod forked_recovery;
 mod hub;
@@ -120,6 +121,9 @@ pub struct PairingTerminal {
     hold_written: Option<std::time::Instant>,
     /// The reason the hub closed the last raw sync connection with.
     refused_close: Option<String>,
+    /// The stand-in at the hub's old address that relays the machine's
+    /// connections to the hub.
+    stand_in: Option<build_refused::StandIn>,
 }
 
 /// What a command said, and whether it succeeded.

@@ -12,6 +12,7 @@ mod hub;
 mod machine;
 mod old_hub_gone;
 mod page;
+mod proven;
 mod session;
 mod state;
 mod wire;
@@ -42,6 +43,7 @@ pub use machine::{
 };
 pub use old_hub_gone::{HoldToEnd, OldHubGoneRefused, RunningHold};
 pub use page::{PageAsk, PageRefused, PairFromPage, PairingAs, paired_shown};
+pub use proven::{BuildMismatch, HubBuild};
 pub use session::{
     BINDING_UNAVAILABLE, CloseReason, HubSession, HubStep, OUTBOX_DIVERGED, PROTOCOL_ERROR,
     SEQUENCE_ERROR, VERSION_MISMATCH,

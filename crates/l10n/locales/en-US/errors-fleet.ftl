@@ -164,6 +164,38 @@ error-hub-connection-lost = The connection to the { -hub } ended before the pair
 error-hub-link-lost = The connection to the { -hub } ended, or the { -hub } sent something this machine can't trust, so nothing it sent was acted on. This machine keeps backing up. Check that the { -hub } is running, then try again.
     .with-detail = The connection to the { -hub } ended, or the { -hub } sent something this machine can't trust, so nothing it sent was acted on. This machine keeps backing up. Check that the { -hub } is running, then try again. The { -hub } said: { $detail }
 
+# Once the hub proved itself, it closed the connection because its build
+# and this machine's can't read each other's messages, or it sent what
+# this build can't read.
+# $older (text): which side is older: machine or hub by release;
+# another-build when neither is (two builds of one release, or a version
+# that isn't a release number); unnamed-hub when the hub named no build, as
+# a release from before builds were named does, which is older than this
+# machine's; unknown when the hub named a build this machine can't read.
+# $hub (text, optional): the hub's build, such as 0.7.0; given with
+# machine, hub and another-build, none with the others. Selected on only
+# where $older says nothing of it.
+# $machine (text): this machine's build, such as 0.8.0+3f937cf.
+error-hub-version-mismatch = { $older ->
+    [machine] { $hub ->
+        [none] This machine runs { -brand-name } { $machine }, and the { -hub } runs a build this machine can't read the name of; the two can't read each other's messages. This machine keeps backing up. Run the same release on both.
+       *[other] This machine runs { -brand-name } { $machine }, older than the { -hub }'s { $hub }, and the two can't read each other's messages. It keeps backing up. Upgrade this machine to { $hub }.
+    }
+    [hub] { $hub ->
+        [none] This machine runs { -brand-name } { $machine }, and the { -hub } runs a build this machine can't read the name of; the two can't read each other's messages. This machine keeps backing up. Run the same release on both.
+       *[other] The { -hub } runs { -brand-name } { $hub }, older than this machine's { $machine }, and the two can't read each other's messages. This machine keeps backing up. Upgrade the { -hub } to { $machine }.
+    }
+    [another-build] { $hub ->
+        [none] This machine runs { -brand-name } { $machine }, and the { -hub } runs a build this machine can't read the name of; the two can't read each other's messages. This machine keeps backing up. Run the same release on both.
+       *[other] This machine runs { -brand-name } { $machine }, and the { -hub } runs a build of { $hub } other than this machine's; the two can't read each other's messages. This machine keeps backing up. Run the same build on both.
+    }
+    [unnamed-hub] The { -hub } runs a release of { -brand-name } older than this machine's { $machine }, and the two can't read each other's messages. This machine keeps backing up. Upgrade the { -hub } to { $machine }.
+   *[unknown] { $hub ->
+        [none] This machine runs { -brand-name } { $machine }, and the { -hub } runs a build this machine can't read the name of; the two can't read each other's messages. This machine keeps backing up. Run the same release on both.
+       *[other] This machine runs { -brand-name } { $machine } and the { -hub } runs { $hub }, builds that can't read each other's messages. This machine keeps backing up. Run the same build on both.
+    }
+}
+
 # The hub offered a lower generation than this machine has already seen.
 # `ladderback hub-recover` is a command: keep it a string literal.
 error-generation-lower = The { -hub } offered an older state than this machine has already seen, so it ignored it. It keeps backing up. If you restored the { -hub } from a backup, or moved it, ask whoever runs it. If you didn't, the { -hub }'s key may be leaked: on the { -hub }'s machine run { "ladderback hub-recover" } with the recovery kit. A leaked key always needs a recovery or a reset of the { -hub } key.

@@ -1859,3 +1859,33 @@ fn a_hold_with_a_millisecond_left_travels_as_1_second() {
         Ok(ReportedHold::heard(1, None))
     );
 }
+
+/// The build a hub's `Challenge` names is read up to 64 bytes: one longer,
+/// or one that isn't shaped like a version, is unknown, a frame that names
+/// none names no build, and the frame still reads (#2031).
+#[test]
+fn a_challenges_build_is_read_up_to_64_bytes() {
+    let named = |version: &str| {
+        let challenge = challenge();
+        let mut frame = challenge_frame(&challenge, None);
+        if let HubFrame::Challenge { hub_version, .. } = &mut frame {
+            *hub_version = Some(version.to_owned());
+        }
+        assert_eq!(
+            hub_message(&frame),
+            Ok(HubMessage::Challenge(challenge)),
+            "{version}"
+        );
+        hub_version(&frame)
+    };
+    let build = |text: &str| HubBuild::Named(MachineVersion::parse(text).unwrap());
+    let longest = format!("0.7.0+{}", "a".repeat(58));
+    assert_eq!(named(&longest), build(&longest));
+    assert_eq!(named(&format!("{longest}a")), HubBuild::Unknown);
+    assert_eq!(named("0.7.0 beta"), HubBuild::Unknown);
+    assert_eq!(named("0.7.0"), build("0.7.0"));
+    assert_eq!(
+        hub_version(&challenge_frame(&challenge(), None)),
+        HubBuild::Unnamed
+    );
+}

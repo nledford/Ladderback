@@ -189,6 +189,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     PlainAddress => msg::ERROR_PLAIN_ADDRESS,
     HubConnectionLost => msg::ERROR_HUB_CONNECTION_LOST,
     HubLinkLost => msg::ERROR_HUB_LINK_LOST,
+    HubVersionMismatch => msg::ERROR_HUB_VERSION_MISMATCH,
     GenerationLower => msg::ERROR_GENERATION_LOWER,
     ProtocolOutOfDate => msg::ERROR_PROTOCOL_OUT_OF_DATE,
     PairingNeedsSignIn => msg::ERROR_PAIRING_NEEDS_SIGN_IN,

@@ -796,6 +796,15 @@ pub enum ErrorCode {
     /// sent what isn't the next message, or one it didn't sign on this
     /// connection: nothing in it was acted on.
     HubLinkLost,
+    /// Once the hub proved itself, it closed the connection
+    /// `version-mismatch`, or sent what this build can't read: the hub's
+    /// build and the machine's don't read each other's frames (#2031). The
+    /// argument `older` is the side whose release is older, `machine` or
+    /// `hub`; `another-build` when neither is; `unnamed-hub` for a hub that
+    /// named no build, a release older than this check; `unknown` for one
+    /// whose build doesn't read. `machine` is this machine's build, and the
+    /// optional `hub` the hub's release, given with the first three only.
+    HubVersionMismatch,
     /// The hub's `Welcome` carries a lower generation than the agent's pin
     /// holds: the agent ignored it (decision 120, "Generation and
     /// addresses").
@@ -1443,6 +1452,23 @@ impl ErrorCode {
                 ArgSpec {
                     name: "other_number",
                     kind: ArgKind::Count,
+                    optional: false,
+                },
+            ],
+            Self::HubVersionMismatch => &[
+                ArgSpec {
+                    name: "older",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "hub",
+                    kind: ArgKind::Text,
+                    optional: true,
+                },
+                ArgSpec {
+                    name: "machine",
+                    kind: ArgKind::Text,
                     optional: false,
                 },
             ],
