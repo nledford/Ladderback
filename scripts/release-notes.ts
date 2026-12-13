@@ -197,7 +197,14 @@ function merge(lists: Section[][]): Section[] {
  * the `commits` since the last tag, oldest first, and for a release after
  * candidates their entries folded in (see the top of this file).
  */
-export function releaseNotes(input: { changelog: string; version: string; tags: string[]; commits: Commit[]; date: string }): string {
+export function releaseNotes(input: {
+  changelog: string;
+  version: string;
+  tags: string[];
+  commits: Commit[];
+  date: string;
+  credit?: (entry: string) => string;
+}): string {
   const { changelog, version, tags, commits, date } = input;
   const repo = /\((https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/compare\//.exec(changelog)?.[1];
   if (!repo) throw new Error("CHANGELOG.md has no compare link to take the repository's address from");
