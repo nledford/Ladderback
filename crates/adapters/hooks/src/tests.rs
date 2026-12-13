@@ -26,9 +26,72 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use crate::{
-    HookPriority, ProcessHookRunner, READ_CHUNK, Stop, hand_over, read_capped, resolve, said,
-    signal_group, start, unanswered,
+    HookPriority, ProcessHookRunner, READ_CHUNK, Stop, guard, hand_over, hand_over_guard,
+    read_capped, resolve, said, signal_group, start, unanswered,
 };
+
+// Each hook starts behind a lifeline guard: this test binary, run again as
+// one.
+testkit::guard_entry!();
+
+/// A runner whose hooks start behind this test binary's guard.
+fn runner() -> ProcessHookRunner {
+    ProcessHookRunner::new(lifeline_guard())
+}
+
+/// A guard of this test binary's, ready, for a start to start in its group.
+fn guarded() -> lifeline::Guarded {
+    spawn_gate::hold_with(|held| lifeline_guard().spawn(held, Duration::from_secs(5)))
+        .unwrap()
+        .ready(Duration::from_secs(10))
+        .unwrap()
+}
+
+/// Whether the guard that led `group` is gone, reaped, within a second.
+async fn guard_gone(group: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while kill(Pid::from_raw(group), None).is_ok() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    true
+}
+
+/// The group `guarded` leads, for a start to join.
+fn group_of(guarded: &lifeline::Guarded) -> i32 {
+    i32::try_from(guarded.group()).unwrap()
+}
+
+/// A guard that is `sh` running `script`, which never says it is ready,
+/// and that writes its process ID to `pid` first. Its environment is
+/// empty, so the path is in the script's text.
+fn a_guard_that_writes_its_pid(pid: &Path, script: &str) -> lifeline::Guard {
+    lifeline::Guard::new(
+        "sh",
+        [
+            "-c".to_owned(),
+            format!("echo $$ > '{}'\n{script}", pid.display()),
+        ],
+    )
+}
+
+/// The process ID a guard of [`a_guard_that_writes_its_pid`] wrote, once
+/// it has.
+async fn the_pid_in(file: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(pid) = fs::read_to_string(file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "the guard wrote no pid");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
 
 /// A stop's signals, sent for real, by the runner's own `signal_group`, and
 /// remembered, each with whether the leader of the group was there (not
@@ -47,6 +110,13 @@ impl Signals {
     fn sent(&self) -> Vec<(Signal, bool)> {
         self.0.lock().unwrap().clone()
     }
+}
+
+/// Whether `pid` still runs a moment from now: one just killed is a zombie
+/// until it is reaped, and a zombie takes signal 0.
+async fn still_runs(pid: i32) -> bool {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    kill(Pid::from_raw(pid), None).is_ok()
 }
 
 /// Kills what is left of a process a test started, whatever the test found.
@@ -200,7 +270,7 @@ async fn run_trapping(
     let log = scratch.path().join("log");
     let entry = sh(script, &log);
     let context = context();
-    let runner = ProcessHookRunner::with_timeout(timeout);
+    let runner = runner().with_timeout(timeout);
     let mut written = Vec::new();
     for _ in 0..3 {
         fs::write(&log, "").unwrap();
@@ -287,7 +357,7 @@ async fn a_hook_that_will_not_die_does_not_hold_the_runner_up() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let entry = sh(r#"echo "pid $$" >> "$1"; exec sleep 20"#, &log);
-    let runner = ProcessHookRunner::with_timeout(Duration::from_millis(300));
+    let runner = runner().with_timeout(Duration::from_millis(300));
     let sent = Mutex::new(Vec::new());
     let lost = |_: Pid, signal: Signal| sent.lock().unwrap().push(signal);
     let stop = Stop {
@@ -392,7 +462,7 @@ async fn dropping_the_call_during_the_grace_kills_the_hook() {
         ),
         &log,
     );
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(1));
+    let runner = runner().with_timeout(Duration::from_secs(1));
     let context = context();
     for attempt in 0..3 {
         fs::write(&log, "").unwrap();
@@ -436,7 +506,7 @@ async fn a_hook_that_ends_by_itself_is_never_signalled() {
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(5));
+    let runner = runner().with_timeout(Duration::from_secs(5));
     let signals = Signals::default();
     let stop = Stop {
         grace: Duration::from_secs(5),
@@ -465,7 +535,7 @@ async fn a_hook_that_ends_is_reaped_while_a_descendant_holds_its_output() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let timeout = Duration::from_secs(10);
-    let runner = ProcessHookRunner::with_timeout(timeout);
+    let runner = runner().with_timeout(timeout);
     let signals = Signals::default();
     let stop = Stop {
         grace: Duration::from_secs(5),
@@ -498,7 +568,7 @@ async fn what_a_hook_wrote_before_it_ended_is_kept_while_a_descendant_holds_its_
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = sh(
         concat!(
             "sleep 300 &\n",
@@ -525,7 +595,7 @@ async fn what_a_descendant_says_after_the_hook_was_reaped_is_kept() {
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = sh(
         concat!(
             "hook=$$\n",
@@ -550,7 +620,7 @@ async fn a_descendant_cannot_write_to_a_hook_s_output_after_the_call_returned() 
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     // Both wait for the call to return (the test makes `$1.go`) and write.
     let wait = r#"while [ ! -e "$1.go" ]; do sleep 1 & wait $!; done"#;
     let entry = sh(
@@ -589,7 +659,7 @@ async fn the_call_lets_go_of_the_pipes_only_while_no_start_is_in_flight() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let go = scratch.path().join("log.go");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = sh(
         r#"echo started >> "$1"; while [ ! -e "$1.go" ]; do sleep 0.01; done"#,
         &log,
@@ -635,7 +705,7 @@ async fn a_hook_inherits_no_pipe_another_start_has_open() {
         OnFailure::Error,
     )
     .unwrap();
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let outcome = within(
         Duration::from_secs(5),
         runner.run(&entry, &context(), &Redactor::default()),
@@ -658,7 +728,7 @@ async fn a_hook_inherits_no_pipe_another_start_has_open() {
 async fn a_hook_waits_for_the_gate_off_the_runtime() {
     let _alone = alone().await;
     let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(2));
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = HookEntry::new("sh", ["-c", "exit 0"], OnFailure::Error).unwrap();
     let context = context();
     let let_go = async {
@@ -685,7 +755,7 @@ async fn the_call_waits_to_let_go_of_the_pipes_off_the_runtime() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let go = scratch.path().join("log.go");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = sh(
         r#"echo started >> "$1"; while [ ! -e "$1.go" ]; do sleep 0.01; done"#,
         &log,
@@ -735,7 +805,7 @@ async fn the_call_waits_for_a_killed_hook_to_be_reaped() {
     };
     let scratch = TempDir::new().unwrap();
     let entry = sh("exec sleep 60", &scratch.path().join("log"));
-    let runner = ProcessHookRunner::with_timeout(timeout);
+    let runner = runner().with_timeout(timeout);
     let context = context();
     let call = runner.spawn_and_wait_with(&entry, &context, Vec::new(), &stop);
     let (status, _) = within(Duration::from_secs(5), call).await;
@@ -780,9 +850,10 @@ async fn a_hook_can_say_more_than_a_pipe_holds_when_it_gets_sigterm() {
     assert_eq!(trapped.sent, [(Signal::SIGTERM, true)]);
 }
 
-/// What the grace can't do: a hook that ends on the SIGTERM is reaped, and
-/// the group is not signalled after that, as its id may be another process's
-/// by then. A descendant that ignores the SIGTERM too is left running.
+/// What the grace leaves alone: a hook that ends on the SIGTERM is reaped,
+/// and the group is not signalled after that, nor by the guard, which the
+/// hook lets go (decision 34). A descendant that ignores the SIGTERM too is
+/// left running.
 #[tokio::test]
 async fn a_descendant_that_ignores_sigterm_outlives_a_hook_that_ended_on_it() {
     let _beside = beside_others().await;
@@ -808,10 +879,7 @@ async fn a_descendant_that_ignores_sigterm_outlives_a_hook_that_ended_on_it() {
     assert_eq!(trapped.status, HookStatus::TimedOut);
     assert!(trapped.wrote("term"), "{:?}", trapped.lines);
     assert_eq!(trapped.sent, [(Signal::SIGTERM, true)]);
-    assert!(
-        kill(Pid::from_raw(descendant), None).is_ok(),
-        "{descendant} was killed"
-    );
+    assert!(still_runs(descendant).await, "{descendant} was killed");
 }
 
 /// A hook's process group holds what the hook started, and a stop is for the
@@ -867,7 +935,7 @@ async fn dropping_the_call_stops_what_the_hook_started() {
     // The loop of `TICKER` runs for as long as the log is there.
     fs::write(&log, "").unwrap();
     let entry = sh(&format!("{TICKER}echo ready >> \"$1\"\nwait"), &log);
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(60));
+    let runner = runner().with_timeout(Duration::from_secs(60));
     let context = context();
     let stop = Stop {
         grace: Duration::from_secs(60),
@@ -889,6 +957,344 @@ async fn dropping_the_call_stops_what_the_hook_started() {
     );
 }
 
+/// The value of the line of `lines` that starts with `name` and a space.
+fn said_as<'a>(lines: &'a [String], name: &str) -> &'a str {
+    lines
+        .iter()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
+        .unwrap_or_else(|| panic!("the script said no {name}: {lines:?}"))
+}
+
+/// What a hook's script writes to its log, `$1`: its process group.
+const SAYS_ITS_GROUP: &str = r#"echo "pgid $(ps -o pgid= -p $$ | tr -d ' ')" >> "$1""#;
+
+/// A hook starts in the process group its guard leads, not one of its own,
+/// so a daemon that dies stops it (§16, decision 221): `kill 0` reaches its
+/// group, and `kill -- -$$` doesn't.
+#[tokio::test]
+async fn a_hook_starts_in_the_group_its_guard_leads() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let script = format!(
+        "echo \"pid $$\" >> \"$1\"\n{SAYS_ITS_GROUP}\n{}",
+        r#"echo "leader $(ps -o args= -p "$(ps -o pgid= -p $$ | tr -d ' ')")" >> "$1""#,
+    );
+    let outcome = within(
+        Duration::from_secs(10),
+        runner().run(&sh(&script, &log), &context(), &Redactor::default()),
+    )
+    .await;
+    assert_eq!(outcome.status, HookStatus::Succeeded);
+    let lines = lines(&log);
+    assert_ne!(
+        said_as(&lines, "pid"),
+        said_as(&lines, "pgid"),
+        "the hook leads its group"
+    );
+    let leader = said_as(&lines, "leader");
+    assert!(
+        leader.contains(testkit::guard::SENTINEL) && leader.contains("--v1"),
+        "the group's leader isn't a guard: {leader}"
+    );
+}
+
+/// A hook that ends by itself lets its guard go: the guard ends and is
+/// reaped, and what the hook left running is not signalled (decision 34).
+#[tokio::test]
+async fn a_hook_that_ends_by_itself_lets_its_guard_go_and_leaves_what_it_started() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let script =
+        format!("sleep 300 >/dev/null 2>&1 &\necho \"pid $!\" >> \"$1\"\n{SAYS_ITS_GROUP}\nexit 0");
+    let outcome = within(
+        Duration::from_secs(10),
+        runner().run(&sh(&script, &log), &context(), &Redactor::default()),
+    )
+    .await;
+    let lines = lines(&log);
+    let descendant = pid_in(&lines);
+    let _reaper = Reaper(descendant);
+    assert_eq!(outcome.status, HookStatus::Succeeded);
+    let group: i32 = said_as(&lines, "pgid").parse().unwrap();
+    assert!(guard_gone(group).await, "the hook's guard is still there");
+    assert!(
+        still_runs(descendant).await,
+        "what the hook started was stopped"
+    );
+}
+
+/// A guard killed alone (`kill -9 0` would) still names its group while it
+/// is unreaped: a hook that outlives its timeout is stopped with what it
+/// started all the same.
+#[tokio::test]
+async fn a_hook_whose_guard_was_killed_alone_is_still_stopped_at_its_timeout() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    fs::write(&log, "").unwrap();
+    let script = format!("{SAYS_ITS_GROUP}\n{TICKER}echo ready >> \"$1\"\nwait");
+    let runner = runner().with_timeout(Duration::from_secs(2));
+    let entry = sh(&script, &log);
+    let context = context();
+    let redactor = Redactor::default();
+    let (outcome, ()) = within(Duration::from_secs(10), async {
+        tokio::join!(runner.run(&entry, &context, &redactor), async {
+            logged(&log, "ready").await;
+            let group: i32 = said_as(&lines(&log), "pgid").parse().unwrap();
+            kill(Pid::from_raw(group), Signal::SIGKILL).unwrap();
+        })
+    })
+    .await;
+    assert_eq!(outcome.status, HookStatus::TimedOut);
+    assert!(
+        ticks_stop(&log).await,
+        "what the hook started is still running"
+    );
+}
+
+/// A guard that can't start, or ends before it says it is ready, leaves
+/// the hook not started: unguarded, a daemon that died would leave it
+/// running.
+#[tokio::test]
+async fn a_hook_whose_guard_fails_is_not_started() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let entry = sh(r#"echo ran >> "$1""#, &log);
+    for guard in [
+        lifeline::Guard::new("sh", ["-c", "exit 2"]),
+        lifeline::Guard::new(scratch.path().join("no-such-guard"), [""; 0]),
+    ] {
+        let runner = ProcessHookRunner::new(guard).with_gate_limit(Duration::from_secs(5));
+        let outcome = within(
+            Duration::from_secs(5),
+            runner.run(&entry, &context(), &Redactor::default()),
+        )
+        .await;
+        assert!(
+            matches!(outcome.status, HookStatus::NotStarted { .. }),
+            "{:?}",
+            outcome.status
+        );
+    }
+    assert_eq!(lines(&log), Vec::<String>::new(), "the hook ran");
+}
+
+/// A guard that doesn't say it is ready within the gate limit times the
+/// hook out at the limit, as a start that isn't made within it does (the
+/// `HookRunner` contract), and is killed then; the hook never runs.
+#[tokio::test]
+async fn a_hook_whose_guard_is_not_ready_within_the_limit_is_timed_out() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let pid = scratch.path().join("guard");
+    let entry = sh(r#"echo ran >> "$1""#, &log);
+    let limit = Duration::from_millis(500);
+    let runner = ProcessHookRunner::new(a_guard_that_writes_its_pid(&pid, "exec sleep 30"))
+        .with_gate_limit(limit);
+    let begun = Instant::now();
+    let outcome = within(
+        Duration::from_secs(5),
+        runner.run(&entry, &context(), &Redactor::default()),
+    )
+    .await;
+    let elapsed = begun.elapsed();
+    assert_eq!(outcome.status, HookStatus::TimedOut);
+    assert!(
+        elapsed < limit + Duration::from_millis(700),
+        "the hook waited {elapsed:?} for its guard"
+    );
+    assert!(
+        guard_gone(the_pid_in(&pid).await).await,
+        "the guard is left"
+    );
+    assert_eq!(lines(&log), Vec::<String>::new(), "the hook ran");
+}
+
+/// A call dropped while its guard has not said it is ready kills the guard
+/// at once, rather than leaving it to the end of the gate limit.
+#[tokio::test]
+async fn a_call_dropped_before_its_guard_is_ready_leaves_no_guard() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let pid = scratch.path().join("guard");
+    let entry = sh(r#"echo ran >> "$1""#, &log);
+    let runner = ProcessHookRunner::new(a_guard_that_writes_its_pid(&pid, "exec sleep 30"))
+        .with_gate_limit(Duration::from_secs(30));
+    let (context, redactor) = (context(), Redactor::default());
+    let guard = {
+        let call = runner.run(&entry, &context, &redactor);
+        tokio::pin!(call);
+        tokio::select! {
+            outcome = &mut call => panic!("the call ended: {:?}", outcome.status),
+            guard = the_pid_in(&pid) => guard,
+        }
+        // The call is dropped here, its guard not ready.
+    };
+    assert!(guard_gone(guard).await, "the guard is left");
+}
+
+/// A guard whose start the call gave up on before the gate came free is
+/// never started, not started and then killed: it doesn't stall the gate
+/// a second time (#968).
+#[tokio::test]
+async fn a_guard_given_up_on_before_the_gate_came_free_is_never_started() {
+    let _alone = alone().await;
+    let scratch = TempDir::new().unwrap();
+    let spawned = scratch.path().join("spawned");
+    let spawn = {
+        let spawned = spawned.clone();
+        move |held: &spawn_gate::Held<'_>| {
+            fs::write(&spawned, "")?;
+            lifeline_guard().spawn(held, Duration::from_secs(5))
+        }
+    };
+    let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(5));
+    let started = within(
+        Duration::from_secs(3),
+        guard(spawn, Duration::from_millis(300)),
+    )
+    .await;
+    let _ = release.send(());
+    stalled.join().unwrap();
+    assert!(
+        matches!(started, Ok(None)),
+        "the guard given up on was started or refused"
+    );
+    // The start given up on has the gate moments after it is free.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!spawned.exists(), "the guard given up on was started");
+}
+
+/// The guard's start and its ready line count against the gate limit: a
+/// guard that takes most of it to be ready leaves the hook's own start
+/// only the rest, and a hook whose start the gate then holds up is timed
+/// out at the limit, counted from the call, and never runs.
+#[tokio::test]
+async fn a_slow_guard_leaves_the_hook_s_start_only_the_rest_of_the_limit() {
+    let _alone = alone().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let entry = sh(r#"echo ran >> "$1""#, &log);
+    // This test binary's guard, after a second's sleep: `exec` keeps the
+    // process, its group and its parent.
+    let slow = lifeline::Guard::new(
+        "sh",
+        ["-c".into(), r#"sleep 1; exec "$0" "$@""#.into()]
+            .into_iter()
+            .chain([testkit::guard::program().into_os_string()])
+            .chain(testkit::guard::entry_arguments(module_path!())),
+    );
+    let limit = Duration::from_secs(3);
+    let runner = ProcessHookRunner::new(slow).with_gate_limit(limit);
+    let (context, redactor) = (context(), Redactor::default());
+    let begun = Instant::now();
+    let (outcome, (release, stalled)) = within(Duration::from_secs(10), async {
+        tokio::join!(runner.run(&entry, &context, &redactor), async {
+            // Once the guard has started, before it is ready.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio::task::spawn_blocking(|| {
+                testkit::inheritable::stalled_start(Duration::from_secs(8))
+            })
+            .await
+            .unwrap()
+        },)
+    })
+    .await;
+    let elapsed = begun.elapsed();
+    let _ = release.send(());
+    stalled.join().unwrap();
+    assert_eq!(outcome.status, HookStatus::TimedOut);
+    assert!(
+        elapsed < limit + Duration::from_millis(600),
+        "the hook's start was given {elapsed:?}"
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(lines(&log), Vec::<String>::new(), "the hook ran");
+}
+
+/// A guard whose start waited for the gate has only the rest of the limit
+/// to say it is ready.
+#[tokio::test]
+async fn a_guard_that_waited_for_the_gate_has_only_the_rest_of_the_limit_to_be_ready() {
+    let _alone = alone().await;
+    let scratch = TempDir::new().unwrap();
+    let pid = scratch.path().join("guard");
+    let entry = sh("exit 0", &scratch.path().join("log"));
+    let limit = Duration::from_secs(2);
+    let runner = ProcessHookRunner::new(a_guard_that_writes_its_pid(&pid, "exec sleep 30"))
+        .with_gate_limit(limit);
+    // Lets go of the gate by itself after a second.
+    let (_release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(1));
+    let begun = Instant::now();
+    let outcome = within(
+        Duration::from_secs(10),
+        runner.run(&entry, &context(), &Redactor::default()),
+    )
+    .await;
+    let elapsed = begun.elapsed();
+    stalled.join().unwrap();
+    assert_eq!(outcome.status, HookStatus::TimedOut);
+    assert!(
+        elapsed < limit + Duration::from_millis(600),
+        "the guard was waited for {elapsed:?}"
+    );
+}
+
+/// A hook that ends lets its guard go as soon as it is reaped, not once its
+/// pipes are let go, which waits for the gate: a daemon that dies meanwhile
+/// leaves what the hook started running (decision 34). Here the gate is
+/// held from before the hook ends until after the guard is checked.
+#[tokio::test]
+async fn a_hook_that_ended_lets_its_guard_go_before_its_pipes_are_let_go() {
+    let _alone = alone().await;
+    let scratch = TempDir::new().unwrap();
+    let log = scratch.path().join("log");
+    let hold = PathBuf::from(format!("{}.hold", log.display()));
+    fs::write(&hold, "").unwrap();
+    let script = format!(
+        concat!(
+            "sleep 300 >/dev/null 2>&1 &\n",
+            "echo \"pid $!\" >> \"$1\"\n",
+            "{}\n",
+            "echo ready >> \"$1\"\n",
+            "while [ -e \"$1.hold\" ]; do sleep 0.02; done",
+        ),
+        SAYS_ITS_GROUP
+    );
+    let runner = runner();
+    let (entry, context, redactor) = (sh(&script, &log), context(), Redactor::default());
+    let (outcome, (let_go, stalled)) = within(Duration::from_secs(20), async {
+        tokio::join!(runner.run(&entry, &context, &redactor), async {
+            logged(&log, "ready").await;
+            let (release, stalled) = tokio::task::spawn_blocking(|| {
+                testkit::inheritable::stalled_start(Duration::from_secs(10))
+            })
+            .await
+            .unwrap();
+            fs::remove_file(&hold).unwrap();
+            let group: i32 = said_as(&lines(&log), "pgid").parse().unwrap();
+            let let_go = guard_gone(group).await;
+            let _ = release.send(());
+            (let_go, stalled)
+        })
+    })
+    .await;
+    stalled.join().unwrap();
+    let descendant = pid_in(&lines(&log));
+    let _reaper = Reaper(descendant);
+    assert_eq!(outcome.status, HookStatus::Succeeded);
+    assert!(let_go, "the guard waited for the hook's pipes");
+    assert!(
+        still_runs(descendant).await,
+        "what the hook started was stopped"
+    );
+}
+
 /// A runner built with a timeout stops a hook at it, not at the default of
 /// five minutes: this hook would run for a minute.
 #[tokio::test]
@@ -897,7 +1303,7 @@ async fn a_runner_built_with_a_timeout_stops_the_hook_at_it() {
     let scratch = TempDir::new().unwrap();
     let entry = sh("exec sleep 60", &scratch.path().join("log"));
     let timeout = Duration::from_millis(300);
-    let runner = ProcessHookRunner::with_timeout(timeout);
+    let runner = runner().with_timeout(timeout);
     let started = Instant::now();
     let outcome = within(
         Duration::from_secs(5),
@@ -923,7 +1329,9 @@ async fn a_hook_that_cannot_start_within_its_limit_is_timed_out_and_never_runs()
     let log = scratch.path().join("log");
     let entry = sh(r#"echo ran >> "$1""#, &log);
     let limit = Duration::from_millis(300);
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10)).with_gate_limit(limit);
+    let runner = runner()
+        .with_timeout(Duration::from_secs(10))
+        .with_gate_limit(limit);
     let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(5));
     let started = Instant::now();
     let outcome = within(
@@ -973,6 +1381,8 @@ async fn a_start_given_up_on_before_the_gate_came_free_is_never_made() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let built = scratch.path().join("built");
+    let guarded = guarded();
+    let group = group_of(&guarded);
     let mut command = tokio::process::Command::new("sh");
     command
         .args([
@@ -982,7 +1392,7 @@ async fn a_start_given_up_on_before_the_gate_came_free_is_never_made() {
             &log.display().to_string(),
         ])
         .kill_on_drop(true)
-        .process_group(0);
+        .process_group(group);
     let build = {
         let built = built.clone();
         move || {
@@ -993,14 +1403,26 @@ async fn a_start_given_up_on_before_the_gate_came_free_is_never_made() {
     let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(5));
     let started = within(
         Duration::from_secs(3),
-        start(build, Duration::from_millis(300), &GIVEN_UP_STOP),
+        start(
+            build,
+            Duration::from_millis(300),
+            guarded,
+            Pid::from_raw(group),
+            &GIVEN_UP_STOP,
+        ),
     )
     .await;
+    // At once, not when the gate comes free (#968).
+    let guard_gone_at_once = guard_gone(group).await;
     let _ = release.send(());
     stalled.join().unwrap();
     assert!(
         matches!(started, Ok(None)),
         "the start given up on was made or refused"
+    );
+    assert!(
+        guard_gone_at_once,
+        "the guard of the start given up on waited for the gate"
     );
     // The start the call gave up on has the gate moments after it is free.
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1026,6 +1448,8 @@ async fn a_hook_whose_lookup_stalls_is_timed_out_at_the_gate_limit_and_never_run
     let _alone = alone().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
+    let guarded = guarded();
+    let group = group_of(&guarded);
     let mut command = tokio::process::Command::new("sh");
     command
         .args([
@@ -1035,7 +1459,7 @@ async fn a_hook_whose_lookup_stalls_is_timed_out_at_the_gate_limit_and_never_run
             &log.display().to_string(),
         ])
         .kill_on_drop(true)
-        .process_group(0);
+        .process_group(group);
     // The stall is short: the spawn gate is the process's own, and `cargo
     // test` (as `cargo mutants` runs it) runs this file's tests on threads
     // of one process, whose starts would wait out a longer one.
@@ -1046,7 +1470,13 @@ async fn a_hook_whose_lookup_stalls_is_timed_out_at_the_gate_limit_and_never_run
     let begun = Instant::now();
     let started = within(
         Duration::from_secs(5),
-        start(stalled_lookup, Duration::from_millis(100), &GIVEN_UP_STOP),
+        start(
+            stalled_lookup,
+            Duration::from_millis(100),
+            guarded,
+            Pid::from_raw(group),
+            &GIVEN_UP_STOP,
+        ),
     )
     .await;
     assert!(
@@ -1073,9 +1503,10 @@ async fn a_hook_whose_lookup_stalls_is_timed_out_at_the_gate_limit_and_never_run
     );
 }
 
-/// A hook started through the gate, as every start of this binary is, that
-/// has started `TICKER`'s loop, which runs for as long as `log` is there.
-async fn a_hook_that_started_a_ticker(log: &Path) -> tokio::process::Child {
+/// A hook started through the gate, as every start of this binary is, in
+/// `group`, that has started `TICKER`'s loop, which runs for as long as
+/// `log` is there.
+async fn a_hook_that_started_a_ticker(log: &Path, group: i32) -> tokio::process::Child {
     fs::write(log, "").unwrap();
     let mut command = tokio::process::Command::new("sh");
     command
@@ -1089,7 +1520,7 @@ async fn a_hook_that_started_a_ticker(log: &Path) -> tokio::process::Child {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
-        .process_group(0);
+        .process_group(group);
     let child = spawn_gate::hold_blocking(move || command.spawn())
         .await
         .unwrap()
@@ -1106,10 +1537,12 @@ async fn a_start_handed_over_too_late_is_killed_with_what_it_started() {
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let child = a_hook_that_started_a_ticker(&log).await;
+    let guarded = guarded();
+    let group = group_of(&guarded);
+    let child = a_hook_that_started_a_ticker(&log, group).await;
     let (to, given_up) = tokio::sync::oneshot::channel();
     drop(given_up);
-    hand_over(Ok(child), to, &Stop::REAL);
+    hand_over(Ok(child), guarded, Pid::from_raw(group), to, &Stop::REAL);
     assert!(
         ticks_stop(&log).await,
         "what the hook started is still running"
@@ -1123,9 +1556,11 @@ async fn a_start_handed_over_to_a_call_dropped_before_it_took_it_is_killed_with_
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let child = a_hook_that_started_a_ticker(&log).await;
+    let guarded = guarded();
+    let group = group_of(&guarded);
+    let child = a_hook_that_started_a_ticker(&log, group).await;
     let (to, taken) = tokio::sync::oneshot::channel();
-    hand_over(Ok(child), to, &Stop::REAL);
+    hand_over(Ok(child), guarded, Pid::from_raw(group), to, &Stop::REAL);
     drop(taken);
     assert!(
         ticks_stop(&log).await,
@@ -1144,12 +1579,49 @@ fn a_start_the_runtime_shut_down_before_it_ran_cannot_start() {
     let handle = runtime.handle().clone();
     drop(runtime);
     let command = tokio::process::Command::new("true");
+    let guarded = guarded();
+    let group = Pid::from_raw(group_of(&guarded));
     let started = handle.block_on(start(
         move || Ok(command),
         Duration::from_secs(5),
+        guarded,
+        group,
         &Stop::REAL,
     ));
     assert!(started.is_err(), "the start was not refused");
+}
+
+/// A guard the runtime shut down before its start ran can't start, rather
+/// than being timed out: it never waited for the gate.
+#[test]
+fn a_guard_the_runtime_shut_down_before_it_ran_cannot_start() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let handle = runtime.handle().clone();
+    drop(runtime);
+    let started = handle.block_on(guard(
+        |held| lifeline_guard().spawn(held, Duration::from_secs(5)),
+        Duration::from_secs(5),
+    ));
+    assert!(started.is_err(), "the guard's start was not refused");
+}
+
+/// A guard whose start ends after the call gave up on it, as one whose
+/// `exec` stalled does, is killed and reaped in the gate.
+#[tokio::test]
+async fn a_guard_handed_over_too_late_is_killed() {
+    let _beside = beside_others().await;
+    let scratch = TempDir::new().unwrap();
+    let pid = scratch.path().join("guard");
+    let late = a_guard_that_writes_its_pid(&pid, "exec sleep 30");
+    let starting = spawn_gate::hold_with(|held| late.spawn(held, Duration::from_secs(5)));
+    let group = the_pid_in(&pid).await;
+    let (to, given_up) = tokio::sync::oneshot::channel();
+    drop(given_up);
+    hand_over_guard(starting, to);
+    assert!(guard_gone(group).await, "the late guard is left");
 }
 
 /// The call waits for the gate to let go of the hook's pipes for at most its
@@ -1164,7 +1636,8 @@ async fn the_call_waits_to_let_go_of_the_pipes_no_longer_than_its_limit() {
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let go = scratch.path().join("log.go");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10))
+    let runner = runner()
+        .with_timeout(Duration::from_secs(10))
         .with_gate_limit(Duration::from_secs(2));
     let entry = sh(
         r#"echo started >> "$1"; while [ ! -e "$1.go" ]; do sleep 0.01; done"#,
@@ -1239,7 +1712,7 @@ async fn the_output_of_a_hook_of_exactly_the_cap_is_whole_and_one_byte_more_is_c
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(30));
+    let runner = runner().with_timeout(Duration::from_secs(30));
     for (written, cut) in [
         (MAX_HOOK_OUTPUT_BYTES, false),
         (MAX_HOOK_OUTPUT_BYTES + 1, true),
@@ -1319,7 +1792,7 @@ async fn output_a_descendant_holds_open_past_the_grace_is_masked_as_cut() {
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let entry = sh(
         concat!(
             "sleep 300 &\n",
@@ -1351,7 +1824,7 @@ async fn output_of_a_hook_stopped_at_its_timeout_is_masked_as_cut() {
         "printf 'said hunter2-'; printf 'said hunter2-' >&2\nexec sleep 60",
         &scratch.path().join("log"),
     );
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(1));
+    let runner = runner().with_timeout(Duration::from_secs(1));
     for _ in 0..3 {
         let outcome = within(
             ENDS_ON_TERM,
@@ -1383,7 +1856,7 @@ async fn output_of_a_hook_stopped_at_its_timeout_is_masked_as_cut() {
 async fn output_a_hook_cut_short_itself_leaves_nothing_of_a_secret() {
     let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10));
+    let runner = runner().with_timeout(Duration::from_secs(10));
     let plain = sh(
         "printf 'said hello\\n'; printf 'said hello' >&2",
         &scratch.path().join("plain"),
@@ -1420,17 +1893,19 @@ async fn the_proxy_credentials_a_hook_is_given_are_masked_by_its_environment_sec
     use std::ffi::OsString;
     let scratch = TempDir::new().unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10)).with_environment([
-        (OsString::from("PATH"), path),
-        (
-            OsString::from("https_proxy"),
-            OsString::from("http://demo:canary-proxy@proxy.demo:3128"),
-        ),
-        (
-            OsString::from("DEMO_URL"),
-            OsString::from("http://demo:not-kept@demo.example"),
-        ),
-    ]);
+    let runner = runner()
+        .with_timeout(Duration::from_secs(10))
+        .with_environment([
+            (OsString::from("PATH"), path),
+            (
+                OsString::from("https_proxy"),
+                OsString::from("http://demo:canary-proxy@proxy.demo:3128"),
+            ),
+            (
+                OsString::from("DEMO_URL"),
+                OsString::from("http://demo:not-kept@demo.example"),
+            ),
+        ]);
     let entry = sh(
         r#"printf '%s|%s\n' "$https_proxy" "${DEMO_URL-unset}""#,
         &scratch.path().join("log"),
@@ -1496,7 +1971,7 @@ impl ProcessPriority for Prefixing {
 async fn a_hook_is_started_at_the_agents_priority() {
     let _beside = beside_others().await;
     let port = Arc::new(Prefixing::default());
-    let runner = ProcessHookRunner::new().with_priority(port.clone(), at(seven()));
+    let runner = runner().with_priority(port.clone(), at(seven()));
     let entry = HookEntry::new("sh", ["-c", "echo $LOWERED"], OnFailure::Error).unwrap();
     let outcome = within(
         Duration::from_secs(5),
@@ -1549,7 +2024,7 @@ async fn a_hook_started_at_a_nice_reads_it_from_its_first_instruction() {
     if !Path::new("/usr/bin/nice").is_file() {
         testkit::skip!("/usr/bin/nice isn't installed here");
     }
-    let runner = ProcessHookRunner::new().with_priority(Arc::new(NiceSeven), at(seven()));
+    let runner = runner().with_priority(Arc::new(NiceSeven), at(seven()));
     let entry = HookEntry::new("sh", ["-c", "ps -o ni= -p $$"], OnFailure::Error).unwrap();
     let outcome = within(
         Duration::from_secs(5),
@@ -1574,7 +2049,8 @@ async fn a_hook_that_writes_a_mebibyte_ends_within_its_timeout() {
         slow_lower: Duration::from_secs(3),
         ..Prefixing::default()
     });
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(2))
+    let runner = runner()
+        .with_timeout(Duration::from_secs(2))
         .with_priority(port, at(Priority::Background));
     let entry = HookEntry::new(
         "sh",
@@ -1619,7 +2095,7 @@ async fn a_hook_whose_tools_are_missing_runs_as_it_started_with_one_warning() {
              (nice: the tool isn't installed; I/O class: the tool isn't installed)"
         )
     );
-    let runner = ProcessHookRunner::new().with_priority(port, at(Priority::Background));
+    let runner = runner().with_priority(port, at(Priority::Background));
     let entry = HookEntry::new("sh", ["-c", "echo ran"], OnFailure::Error).unwrap();
     let outcome = within(
         Duration::from_secs(5),
@@ -1644,7 +2120,8 @@ async fn a_hook_whose_tools_are_missing_runs_as_it_started_with_one_warning() {
 async fn a_hook_the_gate_kept_from_starting_says_nothing_of_its_priority() {
     let _alone = alone().await;
     let limit = Duration::from_millis(300);
-    let runner = ProcessHookRunner::with_timeout(Duration::from_secs(10))
+    let runner = runner()
+        .with_timeout(Duration::from_secs(10))
         .with_gate_limit(limit)
         .with_priority(
             Arc::new(FakeProcessPriority::refusing()),
@@ -1705,7 +2182,7 @@ async fn a_configuration_that_doesnt_answer_leaves_a_hook_in_the_background() {
     let _beside = beside_others().await;
     let port = Arc::new(Prefixing::default());
     let never: CurrentPriority = Arc::new(|| Box::pin(std::future::pending()));
-    let runner = ProcessHookRunner::new().with_priority(port.clone(), never);
+    let runner = runner().with_priority(port.clone(), never);
     let entry = HookEntry::new("sh", ["-c", "echo $LOWERED"], OnFailure::Error).unwrap();
     // The lookup's limit, then the hook's own start, which may wait out
     // another test's 2 s hold of the process's spawn gate under `cargo test`.
@@ -1753,8 +2230,7 @@ async fn tools_that_dont_answer_in_time_leave_a_hook_as_it_started() {
 #[tokio::test]
 async fn a_hook_started_lowered_whose_program_isnt_there_is_not_started() {
     let _beside = beside_others().await;
-    let runner = ProcessHookRunner::new()
-        .with_priority(Arc::new(Prefixing::default()), at(Priority::Background));
+    let runner = runner().with_priority(Arc::new(Prefixing::default()), at(Priority::Background));
     for program in ["/nonexistent/demo-hook", "ladderback-no-such-demo-hook"] {
         let entry = HookEntry::new(program, Vec::<String>::new(), OnFailure::Error).unwrap();
         let outcome = within(
@@ -1781,7 +2257,7 @@ async fn a_hook_started_lowered_is_found_on_its_own_path() {
     let hook = dir.path().join("demo-hook");
     fs::write(&hook, "#!/bin/sh\necho found $LOWERED\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
-    let runner = ProcessHookRunner::new()
+    let runner = runner()
         .with_environment([
             ("HOME", "/home/demo".into()),
             ("PATH", dir.path().as_os_str().to_owned()),
@@ -1803,7 +2279,7 @@ async fn a_hook_started_lowered_is_found_on_its_own_path() {
 #[tokio::test]
 async fn a_hook_started_lowered_without_a_path_is_found_where_libc_looks() {
     let _beside = beside_others().await;
-    let runner = ProcessHookRunner::new()
+    let runner = runner()
         .with_environment([("HOME", "/home/demo")])
         .with_priority(Arc::new(Prefixing::default()), at(Priority::Background));
     let entry = HookEntry::new("sh", ["-c", "echo found $LOWERED"], OnFailure::Error).unwrap();

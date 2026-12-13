@@ -1,5 +1,5 @@
 //! The hooks adapter: a [`HookRunner`] that spawns each hook's command as a
-//! process, without a shell, in a process group of its own, with the
+//! process, without a shell, in the process group of a lifeline guard, with the
 //! worker's scrubbed environment (components/worker.md §4.1, security.md §10.2),
 //! through the spawn gate (decision 58), so a hook inherits no other child's
 //! pipes and no other child inherits its pipes.
@@ -26,6 +26,16 @@
 //! hook's output is over. A hook that starts something long-lived redirects
 //! its output. Nothing is signalled, as the hook was reaped.
 //!
+//! A hook starts in the process group of a lifeline guard, started first,
+//! which stops that group (SIGTERM, then SIGKILL after the 5 s grace) once
+//! the daemon is gone, however it went (§16, decisions 34 and 221): a hook
+//! is not its group's leader, and `kill 0` reaches its group, not `kill --
+//! -$$`. A guard not ready within the gate limit times the hook out, and
+//! one that can't start or ends first leaves it not started. A hook that
+//! ends by itself, or on its timeout's SIGTERM within the grace, lets its
+//! guard go as soon as it is reaped, which signals nothing; one killed
+//! takes its guard with it.
+//!
 //! The two adapters each hold their own copy: adapters never depend on each
 //! other, and the one place both could share it, `app`, has no process code.
 
@@ -43,8 +53,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use app::ports::{
     CurrentPriority, HOOK_TIMEOUT, HookContext, HookOutcome, HookOutput, HookRunner, HookStatus,
@@ -54,9 +64,11 @@ use app::ports::{
 use async_trait::async_trait;
 use domain::planning::{BackgroundWork, HookEntry, Lowering, Priority};
 use domain::secrets::{Redactor, SecretValue, proxy_credentials};
+use lifeline::{Guard, Guarded, Starting};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
+use spawn_gate::Held;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Child;
 
@@ -108,8 +120,10 @@ const KEPT: [&str; 24] = [
 ];
 
 /// Runs hook commands as processes.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ProcessHookRunner {
+    /// What starts the guard each hook starts behind.
+    guard: Arc<Guard>,
     /// How long one hook may run before it is stopped: SIGTERM to its
     /// process group, then SIGKILL after [`KILL_GRACE`].
     timeout: Duration,
@@ -223,14 +237,11 @@ fn resolve(program: &str, path: Option<&OsStr>) -> std::io::Result<PathBuf> {
 
 impl ProcessHookRunner {
     /// A runner with the default timeout, giving hooks the allow-list of
-    /// this process's environment.
-    pub fn new() -> Self {
-        Self {
-            timeout: HOOK_TIMEOUT,
-            gate_limit: HOOK_TIMEOUT,
-            environment: None,
-            priority: None,
-        }
+    /// this process's environment, each started behind a guard `guard`
+    /// starts.
+    pub fn new(guard: Guard) -> Self {
+        let _ = guard;
+        todo!("#2252")
     }
 
     /// Starts each hook at the priority `current` says, through `port`, as
@@ -247,11 +258,10 @@ impl ProcessHookRunner {
     }
 
     /// A runner with a timeout of its own, for tests.
-    pub fn with_timeout(timeout: Duration) -> Self {
-        Self {
-            timeout,
-            ..Self::new()
-        }
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// A runner whose hooks wait for the spawn gate for at most `limit`
@@ -351,6 +361,15 @@ impl ProcessHookRunner {
         stop: &Stop<'_>,
     ) -> (HookStatus, Captured) {
         let environment = self.environment(context);
+        // The guard's start and its ready count against the gate limit.
+        let begun = Instant::now();
+        let starter = Arc::clone(&self.guard);
+        let spawn = move |held: &Held<'_>| starter.spawn(held, KILL_GRACE);
+        let (guarded, group) = match guard(spawn, self.gate_limit).await {
+            Ok(Some(ready)) => ready,
+            Ok(None) => return (HookStatus::TimedOut, Captured::default()),
+            Err(error) => return not_started(&error),
+        };
         let (program, args) = (
             entry.command.program().to_owned(),
             entry.command.args().to_vec(),
@@ -380,22 +399,14 @@ impl ProcessHookRunner {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true)
-                .process_group(0);
+                .process_group(group.as_raw());
             Ok(command)
         };
-        let mut running = match start(build, self.gate_limit, &Stop::REAL).await {
+        let left = self.gate_limit.saturating_sub(begun.elapsed());
+        let mut running = match start(build, left, guarded, group, &Stop::REAL).await {
             Ok(Some(running)) => running,
             Ok(None) => return (HookStatus::TimedOut, Captured::default()),
-            // The platform's message names the reason; the command line
-            // itself may hold a secret and never appears.
-            Err(error) => {
-                return (
-                    HookStatus::NotStarted {
-                        detail: error.to_string(),
-                    },
-                    Captured::default(),
-                );
-            }
+            Err(error) => return not_started(&error),
         };
         // From here on, whatever ends this call early (the timeout, the
         // caller giving up) kills the hook, and its group while the hook is
@@ -418,9 +429,7 @@ impl ProcessHookRunner {
             started: true,
             ..Captured::default()
         };
-        let outcome = captured
-            .read(&mut running.child, &mut pipes, self.timeout)
-            .await;
+        let outcome = captured.read(&mut running, &mut pipes, self.timeout).await;
         let status = match outcome {
             // The hook ran to its end and was reaped: what it left running
             // is its business, and the group is not signalled any more.
@@ -448,6 +457,75 @@ impl ProcessHookRunner {
     }
 }
 
+/// A hook that wasn't started, for `error`: the platform's message names
+/// the reason; the command line itself may hold a secret and never appears.
+fn not_started(error: &impl std::fmt::Display) -> (HookStatus, Captured) {
+    (
+        HookStatus::NotStarted {
+            detail: error.to_string(),
+        },
+        Captured::default(),
+    )
+}
+
+/// Starts a guard with `spawn`, under the spawn gate on the blocking pool
+/// (decision 58), and waits for it to say it is ready, outside the gate,
+/// all within `limit`; with it, the group it leads. `None` is a guard not
+/// ready by then: one whose start had not happened is never made, and one
+/// that started is killed at once, and reaped, as it is when the call is
+/// dropped meanwhile (#968).
+async fn guard(
+    spawn: impl FnOnce(&Held<'_>) -> std::io::Result<Starting> + Send + 'static,
+    limit: Duration,
+) -> std::io::Result<Option<(Guarded, Pid)>> {
+    let _ = (spawn, limit);
+    todo!("#2252")
+}
+
+/// Hands a guard that started to the call that waits for it. One the call
+/// has given up on is dropped, and so killed, here, inside the gate.
+fn hand_over_guard(
+    started: std::io::Result<Starting>,
+    to: tokio::sync::oneshot::Sender<std::io::Result<Starting>>,
+) {
+    let _ = (started, to);
+    todo!("#2252")
+}
+
+/// How much longer than the call a guard's own wait for its ready line
+/// may take: the call's limit ends it first, by killing the guard.
+const READY_SLACK: Duration = Duration::from_secs(1);
+
+/// A guard's wait for its ready line, on the blocking pool, and the group
+/// it leads, which is killed when this is dropped before the wait is over:
+/// the guard is still unreaped then, so its ID names its group, and the
+/// wait, at the end of its stderr, is over at once.
+struct Readying {
+    group: Option<Pid>,
+    ready: tokio::task::JoinHandle<std::io::Result<Guarded>>,
+}
+
+impl Readying {
+    /// The guard, once it said it was ready within `limit`; `None` if it
+    /// hadn't by then, as a pool with no thread free leaves it waiting.
+    async fn within(mut self, limit: Duration) -> std::io::Result<Option<Guarded>> {
+        let Ok(joined) = tokio::time::timeout(limit, &mut self.ready).await else {
+            return Ok(None);
+        };
+        // Over: the guard is the call's, or is dropped and reaped.
+        self.group = None;
+        joined.map_err(std::io::Error::other)?.map(Some)
+    }
+}
+
+impl Drop for Readying {
+    fn drop(&mut self) {
+        if let Some(group) = self.group {
+            signal_group(group, Signal::SIGKILL);
+        }
+    }
+}
+
 /// Builds the command with `build` and starts it through the spawn gate, so
 /// no other start inherits the hook's pipes and the hook inherits none of
 /// theirs, waiting for both on the blocking pool, as either may stall on a
@@ -460,32 +538,21 @@ impl ProcessHookRunner {
 /// hook given up on doesn't run, nor stall the gate a second time. One made
 /// in the moment the call gave up is killed with `stop`, inside the gate
 /// (see [`hand_over`]).
+///
+/// The hook starts in `group`, which `guarded` leads. The start takes the
+/// guard once it has the gate; a guard it hasn't taken by the time the
+/// call gives up, or is dropped, is killed then, and reaped, not once the
+/// gate comes free. A start that isn't made, or fails, drops the guard it
+/// took, which kills it too.
 async fn start(
     build: impl FnOnce() -> std::io::Result<tokio::process::Command> + Send + 'static,
     limit: Duration,
+    guarded: Guarded,
+    group: Pid,
     stop: &'static Stop<'static>,
 ) -> std::io::Result<Option<Running<'static>>> {
-    let (handed, mut taken) = tokio::sync::oneshot::channel();
-    let gate = spawn_gate::hold_blocking(move || {
-        if handed.is_closed() {
-            return;
-        }
-        let built = build();
-        if !handed.is_closed() {
-            hand_over(built.and_then(|mut command| command.spawn()), handed, stop);
-        }
-    });
-    let waited = tokio::time::timeout(limit, gate).await;
-    // A start handed over before this is the caller's, however late; one
-    // handed over after it is the gate's to kill.
-    taken.close();
-    if let Ok(started) = taken.try_recv() {
-        return started.map(Some);
-    }
-    // Nothing handed over: the limit passed first, or the runtime shut down
-    // before the start ran.
-    waited.unwrap_or(Ok(()))?;
-    Ok(None)
+    let _ = (build, limit, guarded, group, stop);
+    todo!("#2252")
 }
 
 /// Hands a start to the call that waits for it, as a hook that is killed
@@ -496,11 +563,31 @@ async fn start(
 /// killed where it is dropped.
 fn hand_over(
     started: std::io::Result<Child>,
+    guarded: Guarded,
+    group: Pid,
     to: tokio::sync::oneshot::Sender<std::io::Result<Running<'static>>>,
     stop: &'static Stop<'static>,
 ) {
-    // A start that bounces is dropped, and so killed, right here.
-    let _ = to.send(started.map(|child| Running::new(child, stop)));
+    let _ = (started, guarded, group, to, stop);
+    todo!("#2252")
+}
+
+/// The guard of a start the gate has not taken yet, shared by the start
+/// and the call. Whichever drops it last with the guard still in it kills
+/// the guard: a call given up on, or dropped, kills it at once.
+struct GuardSlot(Arc<Mutex<Option<Guarded>>>);
+
+impl GuardSlot {
+    /// The guard, unless the other side took it.
+    fn take(&self) -> Option<Guarded> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl Drop for GuardSlot {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
 }
 
 #[async_trait]
@@ -557,9 +644,12 @@ impl Captured {
     /// timed out. A pipe that can't be read after the exit has nothing more
     /// in it. `None` is a hook still running at `limit`; the pipes are then
     /// still the caller's to read.
+    ///
+    /// A hook that ended lets its guard go as soon as it is reaped, before
+    /// its pipes are read on (decision 34).
     async fn read(
         &mut self,
-        child: &mut Child,
+        running: &mut Running<'_>,
         pipes: &mut Pipes,
         limit: Duration,
     ) -> std::io::Result<Option<ExitStatus>> {
@@ -580,7 +670,8 @@ impl Captured {
         ));
         let mut out_done = false;
         let mut err_done = false;
-        let running = async {
+        let child = &mut running.child;
+        let ended = async {
             loop {
                 tokio::select! {
                     result = &mut read_out, if !out_done => {
@@ -595,10 +686,11 @@ impl Captured {
                 }
             }
         };
-        let Ok(status) = tokio::time::timeout(limit, running).await else {
+        let Ok(status) = tokio::time::timeout(limit, ended).await else {
             return Ok(None);
         };
         let status = status?;
+        running.release();
         // What is left in the pipes, and what their other writers still say:
         // a pipe that can't be read any more has nothing more in it.
         let drained = async {
@@ -729,34 +821,33 @@ async fn discard(mut reader: impl AsyncRead + Unpin) {
     while matches!(reader.read(&mut chunk).await, Ok(read) if read > 0) {}
 }
 
-/// The hook and its process group, which is killed when this is dropped
-/// while the hook is still unreaped: a future that is dropped mid-run must
-/// not leave a command behind, and `kill_on_drop` reaches only the command
-/// itself.
+/// The hook, its process group and the guard that leads it. The group is
+/// killed when this is dropped while the hook is still unreaped: a future
+/// that is dropped mid-run must not leave a command behind, and
+/// `kill_on_drop` reaches only the command itself.
 ///
-/// A group is named by the process id of its leader, and a leader that has
-/// been reaped no longer holds that id: once the group has no live member
-/// either, the id is free for an unrelated process, and a signal to it would
-/// reach that one. What is left of the group after the leader is gone can't
-/// be told from here, so the group is signalled only while the leader is
-/// not reaped, the SIGTERM once and the SIGKILL at most once.
+/// The group is signalled only while the hook is unreaped, the SIGTERM once
+/// and the SIGKILL at most once: a hook that ended leaves what it started
+/// running (decision 34), and lets its guard go as soon as it is reaped, so
+/// the guard signals nothing either. A guard still here when this is
+/// dropped is a killed hook's, and is dropped with it, which kills its
+/// group once more and hands it to the reaper.
 struct Running<'a> {
     child: Child,
-    group: Option<Pid>,
+    group: Pid,
+    guarded: Option<Guarded>,
     stop: &'a Stop<'a>,
     killed: bool,
 }
 
 impl<'a> Running<'a> {
-    /// The hook `child`, which was started in a group of its own.
-    fn new(child: Child, stop: &'a Stop<'a>) -> Self {
-        let group = child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .map(Pid::from_raw);
+    /// The hook `child`, which was started in `group`, the one `guarded`
+    /// leads.
+    fn new(child: Child, guarded: Guarded, group: Pid, stop: &'a Stop<'a>) -> Self {
         Self {
             child,
             group,
+            guarded: Some(guarded),
             stop,
             killed: false,
         }
@@ -765,7 +856,14 @@ impl<'a> Running<'a> {
     /// The group of the hook while the hook is unreaped: tokio gives no id
     /// once the child has been waited for.
     fn live_group(&self) -> Option<Pid> {
-        self.child.id().and(self.group)
+        self.child.id().map(|_| self.group)
+    }
+
+    /// Lets the guard go, once the hook was reaped with no SIGKILL sent.
+    fn release(&mut self) {
+        if let Some(guarded) = self.guarded.take() {
+            guarded.release();
+        }
     }
 
     fn kill(&mut self) {
@@ -788,10 +886,10 @@ impl<'a> Running<'a> {
     /// Stops a hook that outlived its timeout: SIGTERM to its process
     /// group, then SIGKILL once the grace has passed with the hook still
     /// running. Whatever the hook writes meanwhile is read and dropped. A
-    /// hook that ended on the SIGTERM is reaped and nothing more is sent:
-    /// what it started and left running, if it ignored the SIGTERM, is not
-    /// signalled, as the group may have no live member by now. The whole
-    /// call takes at most the grace and the reap limit.
+    /// hook that ended on the SIGTERM is reaped, nothing more is sent, and
+    /// its guard is let go: what it started and left running, if it
+    /// ignored the SIGTERM, runs on (decision 34). The whole call takes at
+    /// most the grace and the reap limit.
     async fn terminate_and_reap(&mut self, pipes: &mut Pipes) {
         if let Some(group) = self.live_group() {
             (self.stop.signal)(group, Signal::SIGTERM);
@@ -799,6 +897,8 @@ impl<'a> Running<'a> {
         let ended = wait_draining(&mut self.child, pipes);
         if tokio::time::timeout(self.stop.grace, ended).await.is_err() {
             self.kill_and_reap().await;
+        } else {
+            self.release();
         }
     }
 }
