@@ -350,6 +350,7 @@ async fn reads_that_are_no_operation_tell_the_pages_nothing() {
     let log = Arc::clone(&runner.store);
     let mut heard = listen(&mut runner, TellsThenEmpty(Arc::clone(&asked)), log).await;
     let catalog = ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config: Arc::clone(&runner.config),
         engine: Arc::clone(&runner.engine),
         operations: Arc::new(app::fakes::InMemoryOperationStore::new()),

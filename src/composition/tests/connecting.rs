@@ -46,6 +46,7 @@ async fn a_connection_saves_the_settings_as_written() {
         config.clone(),
         Arc::new(app::fakes::InMemoryOperationStore::new()),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     )
     .connect(connect("demo", settings))
     .await;

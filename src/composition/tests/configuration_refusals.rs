@@ -39,6 +39,7 @@ async fn a_configuration_that_cannot_be_used_is_unavailable_with_its_code() {
 async fn the_lists_refuse_a_configuration_that_cannot_be_used_as_a_save_does() {
     for (error, code, args, detail) in unusable_configurations() {
         let catalog = ConfigCatalog {
+            secrets: Arc::new(crate::composition::system_secrets()),
             config: Arc::new(Broken(error.clone())),
             engine: engine(),
             operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -78,6 +79,7 @@ async fn a_listing_and_a_backup_refuse_a_configuration_that_cannot_be_used_as_a_
     for (error, code, args, detail) in unusable_configurations() {
         let (scripted, config) = (engine(), Arc::new(Broken(error.clone())));
         let catalog = ConfigCatalog {
+            secrets: Arc::new(crate::composition::system_secrets()),
             config: config.clone(),
             engine: scripted.clone(),
             operations: Arc::new(app::fakes::InMemoryOperationStore::new()),
@@ -92,6 +94,7 @@ async fn a_listing_and_a_backup_refuse_a_configuration_that_cannot_be_used_as_a_
             )),
         };
         let runner = PlanRunner {
+            secrets: Arc::new(crate::composition::system_secrets()),
             config,
             resolve: Arc::new(ResolveRepository::new(Arc::new(
                 crate::composition::system_secrets(),
@@ -154,6 +157,7 @@ async fn a_scheduled_run_over_a_configuration_that_cannot_be_used_queues_nothing
         let scripted = engine();
         let store = Arc::new(app::fakes::InMemoryOperationStore::new());
         let runner = PlanRunner {
+            secrets: Arc::new(crate::composition::system_secrets()),
             config: Arc::new(Broken(error.clone())),
             resolve: Arc::new(ResolveRepository::new(Arc::new(
                 crate::composition::system_secrets(),

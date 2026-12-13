@@ -681,7 +681,7 @@ pub(super) async fn daemon_guarded_by(
     config_dir: Option<std::path::PathBuf>,
     data_dir: Option<std::path::PathBuf>,
     cache_dir: Option<std::path::PathBuf>,
-    _guard: Option<lifeline::Guard>,
+    guard: Option<lifeline::Guard>,
 ) -> Result<Daemon, Refused> {
     let config_dir = config_dir.ok_or_else(|| plain(msg::CLI_NO_CONFIG_DIR))?;
     let data_dir = data_dir.ok_or_else(|| plain(msg::CLI_NO_DATA_DIR))?;
@@ -735,6 +735,7 @@ pub(super) async fn daemon_guarded_by(
         recorded,
         &log,
         RunConditions::system(),
+        guard,
     )
     .await
     {
@@ -757,6 +758,10 @@ pub(super) async fn daemon_guarded_by(
 /// does with no request and its workers, once it has ended what an earlier
 /// run left running, or why the daemon cannot serve. The workers' cache folder is
 /// tidied first, keeping the caches of the repositories `recorded` names.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the daemon's start hands in each part once"
+)]
 async fn state_over(
     config: Arc<dyn ConfigStore>,
     config_file: std::path::PathBuf,
@@ -765,10 +770,23 @@ async fn state_over(
     recorded: Recorded,
     log: &OperationLog,
     conditions: RunConditions,
+    guard: Option<lifeline::Guard>,
 ) -> Result<(AppState, Background, engine::Workers), Refused> {
     // When the daemon started, in monotonic time, as far as a run that waits
     // for the session's keyring service counts it (§5, decision 116).
     let started = SystemClock.monotonic();
+    // Workers are this program: `ladderback worker` (§4.1).
+    let program = std::env::current_exe().map_err(|detail| Refused {
+        message: msg::CLI_CANNOT_FIND_OWN_PATH,
+        args: vec![("detail", text(detail))],
+    })?;
+    // So are the guards that stop what a retention read, a hook or a
+    // password command starts if the daemon dies: `ladderback guard` (§16,
+    // decision 221), looked up once, here.
+    let guard = guard.unwrap_or_else(|| super::own_guard(&program));
+    // Every resolver of the daemon reads through these, so each password
+    // command starts behind that guard.
+    let secrets = Arc::new(SystemSecrets::new(guard.clone()));
     let store: Arc<dyn OperationStore> = Arc::<SqliteStore>::clone(&log.store);
     let schedules: Arc<dyn ScheduleStore> = Arc::<SqliteStore>::clone(&log.store);
     // The bus and the notification rules come first, so that recovery can
@@ -799,6 +817,7 @@ async fn state_over(
         Arc::clone(&config),
         Arc::clone(&store),
         Arc::clone(&held),
+        Arc::clone(&secrets),
     )
     .await;
     // Nothing has run yet, so an operation the log still shows as running was
@@ -850,14 +869,6 @@ async fn state_over(
     let standing = Arc::new(app::machine::MachineStanding::new(machine_checked(
         this_machine.as_ref(),
     )));
-    // Workers are this program: `ladderback worker` (§4.1).
-    let program = std::env::current_exe().map_err(|detail| Refused {
-        message: msg::CLI_CANNOT_FIND_OWN_PATH,
-        args: vec![("detail", text(detail))],
-    })?;
-    // So are the guards that stop what a retention read or a hook starts if
-    // the daemon dies: `ladderback guard` (§16, decision 221).
-    let guard = lifeline::Guard::new(&program, ["guard"]);
     // Before serving: a missing grant is said in the log once, at the start.
     let (full_disk_access, full_disk_access_route) = full_disk_access_over(&program).await;
     // Background work runs at the agent's priority, read at each start
@@ -911,7 +922,7 @@ async fn state_over(
         Arc::clone(&writes),
     ));
     let resolve = Arc::new(daemon_resolve(
-        Arc::new(SystemSecrets::new(guard.clone())),
+        Arc::<SystemSecrets>::clone(&secrets),
         Arc::new(SystemClock),
         started,
     ));
@@ -951,6 +962,7 @@ async fn state_over(
         config: Arc::clone(&config),
         writes: Arc::clone(&writes),
         resolve: Arc::clone(&resolve),
+        secrets: Arc::clone(&secrets),
         agent_id,
         left_out: KeyFilesLeftOut::of(data_dir),
         // Every backup that walks the data folder takes a fresh copy of the
@@ -1022,6 +1034,7 @@ async fn state_over(
             Arc::clone(&config),
             Arc::clone(&store),
             Arc::clone(&writes),
+            Arc::clone(&secrets),
         )
         .with_leases(leases.clone()),
     );
@@ -1053,6 +1066,7 @@ async fn state_over(
         )),
         store: Arc::<SqliteStore>::clone(&log.store),
         config: Arc::clone(&config),
+        secrets: Arc::clone(&secrets),
         writes: Arc::clone(&writes),
         changed: changed.another(),
         events: Arc::clone(&bus),
@@ -1121,6 +1135,7 @@ async fn state_over(
     let heard = Arc::new(app::pairing::HeardFromHub::default());
     let catalog: Arc<dyn Catalog> = Arc::new(ConfigCatalog {
         config: Arc::clone(&config),
+        secrets,
         engine,
         operations: Arc::clone(&store),
         schedules: Arc::clone(&schedules),
@@ -1342,6 +1357,7 @@ async fn notify_over(
     config: Arc<dyn ConfigStore>,
     store: Arc<dyn OperationStore>,
     leases: Arc<app::leases::MaintenanceLeases>,
+    secrets: Arc<SystemSecrets>,
 ) -> Option<Arc<Notify>> {
     let localizer = || l10n::Localizer::new(&l10n::PosixEnv::from_process().preferences());
     let notifier = match HttpNotifier::new(localizer(), DELIVERY_TIMEOUT) {
@@ -1352,13 +1368,8 @@ async fn notify_over(
         }
     };
     let notify = Arc::new(
-        Notify::new(
-            Arc::clone(&config),
-            store,
-            Arc::new(super::system_secrets()),
-            Arc::new(notifier),
-        )
-        .telling(Arc::new(log_secret_warning)),
+        Notify::new(Arc::clone(&config), store, secrets, Arc::new(notifier))
+            .telling(Arc::new(log_secret_warning)),
     );
     let pauses = app::leases::WatchPauses::new(config, leases, Arc::clone(&notify));
     let watch_localizer = localizer();

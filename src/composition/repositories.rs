@@ -8,7 +8,7 @@ use api::{ErrorCode, MsgArg};
 use app::locations::ChooseLocation;
 use app::ports::{
     Clock, ConfigError, ConfigStore, Engine, EngineError, Keyring, KeyringError, NetworkLink,
-    OperationStore,
+    OperationStore, SecretResolver,
 };
 use app::repositories::{
     ChangeMaintainer, ConfigWrites, ConnectRepository, CreateOffers, InitRepository,
@@ -21,6 +21,7 @@ use domain::execution::FailureReason;
 use domain::planning::{Maintenance, RepositoryField, RepositorySettings};
 use domain::secrets::{FileRead, KeyringEntry, SecretRef, SecretValue};
 use http_adapter::{Repositories, RepositoriesError, SecretRefusal};
+use secrets::SystemSecrets;
 
 use super::startup::log_location;
 use super::{
@@ -50,6 +51,9 @@ pub(super) struct RepositoryService {
     /// Where a typed password is kept when the person chose the system
     /// keyring (§10.2): the OS keyring the resolver reads.
     keyring: Arc<dyn Keyring>,
+    /// What a refusal reads the repository's secrets again through, to
+    /// mask them: the daemon's, behind the guard it built at its start.
+    secrets: Arc<SystemSecrets>,
     /// The leases a paired machine maintains under, whose pause of a
     /// repository begins or ends when maintenance of it is turned on or off
     /// (#1671).
@@ -57,6 +61,10 @@ pub(super) struct RepositoryService {
 }
 
 impl RepositoryService {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the composition root hands in each port and setting once, at start-up"
+    )]
     pub(super) fn new(
         clock: Arc<dyn Clock>,
         engine: Arc<dyn Engine>,
@@ -65,6 +73,7 @@ impl RepositoryService {
         config: Arc<dyn ConfigStore>,
         operations: Arc<dyn OperationStore>,
         writes: Arc<ConfigWrites>,
+        secrets: Arc<SystemSecrets>,
     ) -> Self {
         Self {
             clock,
@@ -74,7 +83,8 @@ impl RepositoryService {
             config,
             operations,
             writes,
-            keyring: Arc::new(super::system_secrets()),
+            keyring: Arc::<SystemSecrets>::clone(&secrets),
+            secrets,
             leases: None,
         }
     }
@@ -110,7 +120,7 @@ impl Repositories for RepositoryService {
         .await
         {
             Ok(value) => value,
-            Err(error) => return Err(refusal_of(error, &settings).await),
+            Err(error) => return Err(refusal_of(error, &settings, self.secrets.as_ref()).await),
         };
         Ok(api::RepositoryIdDto {
             id: id.as_str().to_owned(),
@@ -150,7 +160,7 @@ impl Repositories for RepositoryService {
             .await
         {
             Ok(value) => value,
-            Err(error) => return Err(refusal_of(error, &settings).await),
+            Err(error) => return Err(refusal_of(error, &settings, self.secrets.as_ref()).await),
         };
         Ok(api::RepositoryIdDto {
             id: id.as_str().to_owned(),
@@ -189,7 +199,7 @@ impl Repositories for RepositoryService {
         };
         let initialized = match initializing.init(new_operation(), &settings, alias).await {
             Ok(value) => value,
-            Err(error) => return Err(refusal_of(error, &settings).await),
+            Err(error) => return Err(refusal_of(error, &settings, self.secrets.as_ref()).await),
         };
         Ok(api::RepositoryInitDto {
             id: initialized.id.as_str().to_owned(),
@@ -242,7 +252,7 @@ impl Repositories for RepositoryService {
             Ok(id) => Ok(api::RepositoryIdDto {
                 id: id.as_str().to_owned(),
             }),
-            Err(error) => Err(refusal_of(error, &saved.settings).await),
+            Err(error) => Err(refusal_of(error, &saved.settings, self.secrets.as_ref()).await),
         }
     }
 
@@ -274,7 +284,9 @@ impl Repositories for RepositoryService {
             Ok(record) => Ok(api::LocationsTestDto {
                 locations: locations_tried(&record),
             }),
-            Err(error) => Err(refusal_of(error, &saved.entry.settings).await),
+            Err(error) => {
+                Err(refusal_of(error, &saved.entry.settings, self.secrets.as_ref()).await)
+            }
         }
     }
 
@@ -399,7 +411,11 @@ fn path_relative(field: Field) -> RepositoriesError {
 /// Why a repository use case failed, as the typed refusal the route answers
 /// with. `settings` are the request's: a location the refusal names is shown
 /// redacted.
-async fn refusal_of(error: RepositoryError, settings: &RepositorySettings) -> RepositoriesError {
+async fn refusal_of(
+    error: RepositoryError,
+    settings: &RepositorySettings,
+    secrets: &dyn SecretResolver,
+) -> RepositoriesError {
     match error {
         RepositoryError::Exists => exists(settings),
         RepositoryError::CreateNotOffered => RepositoriesError::CreateNotOffered,
@@ -409,9 +425,9 @@ async fn refusal_of(error: RepositoryError, settings: &RepositorySettings) -> Re
         RepositoryError::AlreadyConfigured(alias) => RepositoriesError::AlreadyConfigured {
             alias: alias.as_str().to_owned(),
         },
-        RepositoryError::Resolve(error) => RepositoriesError::SecretRefused(
-            secret_refusal(&error, settings, &super::system_secrets()).await,
-        ),
+        RepositoryError::Resolve(error) => {
+            RepositoriesError::SecretRefused(secret_refusal(&error, settings, secrets).await)
+        }
         RepositoryError::Engine(EngineError::Unavailable { detail }) => {
             unavailable(ErrorCode::EngineUnavailable, Vec::new(), Some(detail))
         }
@@ -423,9 +439,9 @@ async fn refusal_of(error: RepositoryError, settings: &RepositorySettings) -> Re
         }
         RepositoryError::Failed(reason) => failed_refusal(reason, settings),
         RepositoryError::Config(error) => config_refusal(error),
-        RepositoryError::Keyring { entry, error } => {
-            RepositoriesError::SecretRefused(keyring_refusal(&entry, error, settings).await)
-        }
+        RepositoryError::Keyring { entry, error } => RepositoriesError::SecretRefused(
+            keyring_refusal(&entry, error, settings, secrets).await,
+        ),
         RepositoryError::TimedOut => unavailable(ErrorCode::RepositoryTimedOut, Vec::new(), None),
     }
 }
@@ -459,6 +475,7 @@ async fn keyring_refusal(
     entry: &KeyringEntry,
     error: KeyringError,
     settings: &RepositorySettings,
+    secrets: &dyn SecretResolver,
 ) -> SecretRefusal {
     let (code, said) = match error {
         KeyringError::Taken => (ErrorCode::KeyringEntryTaken, None),
@@ -468,11 +485,7 @@ async fn keyring_refusal(
         KeyringError::TimedOut { .. } => (ErrorCode::KeyringUnwritable, None),
     };
     let detail = match said.filter(|said| !said.is_empty()) {
-        Some(said) => Some(
-            failure_redactor(settings, &super::system_secrets())
-                .await
-                .redact(&said),
-        ),
+        Some(said) => Some(failure_redactor(settings, secrets).await.redact(&said)),
         None => None,
     };
     SecretRefusal {

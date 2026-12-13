@@ -313,6 +313,26 @@ async fn is_gone_soon(pid: i32) -> bool {
 /// binary three times its usual time.
 const SLACK: Duration = Duration::from_secs(2);
 
+/// The spawn gate is the process's own, and `cargo test` (as `cargo mutants`
+/// runs it) runs this file's tests on threads of one process: a test that
+/// holds the gate a long while, with a stalled start, would hold up the
+/// starts of the others, guards' and commands' alike, and time them out at
+/// their limits. Such a test runs [`alone`]; every other one runs
+/// [`beside_others`]. (nextest runs each test in a process of its own.)
+static GATE_HOLDERS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// Waits until no other test runs, and keeps them waiting until the guard
+/// is dropped.
+async fn alone() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+    GATE_HOLDERS.write().await
+}
+
+/// Waits while a test runs [`alone`], and keeps the next one from starting
+/// until the guard is dropped.
+async fn beside_others() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    GATE_HOLDERS.read().await
+}
+
 /// Awaits `call` for at most `bound` and fails the test when it is still
 /// running then.
 async fn within<T>(bound: Duration, call: impl Future<Output = T>) -> T {
@@ -325,6 +345,7 @@ async fn within<T>(bound: Duration, call: impl Future<Output = T>) -> T {
 
 #[tokio::test]
 async fn the_system_resolver_meets_the_secrets_contract() {
+    let _beside = beside_others().await;
     // The harness's commands have half a second, and the contract times one
     // out; the slack is for that call and the many quick ones.
     within(
@@ -338,6 +359,7 @@ async fn the_system_resolver_meets_the_secrets_contract() {
 
 #[tokio::test]
 async fn a_timed_out_command_takes_a_helper_of_its_group_with_it() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = sh(
@@ -360,6 +382,7 @@ async fn a_timed_out_command_takes_a_helper_of_its_group_with_it() {
 
 #[tokio::test]
 async fn the_time_limit_is_reported_in_whole_seconds_rounded_up() {
+    let _beside = beside_others().await;
     for (limit, seconds) in [
         (Duration::from_millis(300), 1),
         (Duration::from_millis(1_100), 2),
@@ -382,6 +405,7 @@ async fn the_time_limit_is_reported_in_whole_seconds_rounded_up() {
 
 #[tokio::test]
 async fn a_command_that_prints_without_end_is_stopped_at_the_limit_and_killed() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = sh(
@@ -410,6 +434,7 @@ async fn a_command_that_prints_without_end_is_stopped_at_the_limit_and_killed() 
 
 #[tokio::test]
 async fn a_helper_that_leaves_a_daemon_holding_its_output_still_gives_its_secret() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     // Like gpg-agent: the helper is done, and something it started keeps the
@@ -442,6 +467,7 @@ async fn a_helper_that_leaves_a_daemon_holding_its_output_still_gives_its_secret
 /// process's.
 #[tokio::test]
 async fn a_command_that_exited_in_time_is_not_timed_out_by_a_daemon_of_its() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let signalled = Mutex::new(0_u32);
@@ -457,7 +483,8 @@ async fn a_command_that_exited_in_time_is_not_timed_out_by_a_daemon_of_its() {
     );
     let result = within(
         Duration::from_secs(5),
-        run_with(&script, Duration::from_millis(300), &guard(), &stop),
+        // Under the pipes' 1 s grace, with room for the guard's start.
+        run_with(&script, Duration::from_millis(900), &guard(), &stop),
     )
     .await;
     let pid = recorded_pid(&pidfile).await;
@@ -468,6 +495,7 @@ async fn a_command_that_exited_in_time_is_not_timed_out_by_a_daemon_of_its() {
 
 #[tokio::test]
 async fn dropping_the_resolve_future_kills_the_command_s_group() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = command(sh(
@@ -490,6 +518,7 @@ async fn dropping_the_resolve_future_kills_the_command_s_group() {
 
 #[tokio::test]
 async fn arguments_are_text_and_no_shell_reads_them() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let marker = directory.path().join("pwned");
     let marker_text = marker.display().to_string();
@@ -514,6 +543,7 @@ async fn arguments_are_text_and_no_shell_reads_them() {
 
 #[tokio::test]
 async fn a_command_gets_no_input() {
+    let _beside = beside_others().await;
     let started = Instant::now();
     // `cat` with no arguments copies its input until it ends.
     let result = within(
@@ -535,6 +565,7 @@ async fn a_command_gets_no_input() {
 /// it is sent, secrets and all, or keep it from the end of its input.
 #[tokio::test]
 async fn a_command_inherits_no_pipe_another_start_has_open() {
+    let _beside = beside_others().await;
     let pipe = testkit::inheritable::InheritablePipe::open();
     let found = sh(
         &format!("{}\necho none", testkit::inheritable::INHERITED),
@@ -558,6 +589,7 @@ async fn a_command_inherits_no_pipe_another_start_has_open() {
 /// runtime, so it can be only while the resolve waits elsewhere.
 #[tokio::test]
 async fn a_command_waits_for_the_gate_off_the_runtime() {
+    let _alone = alone().await;
     let (release, stalled) = testkit::inheritable::stalled_start(Duration::from_secs(2));
     let resolver = resolver(Duration::from_secs(30));
     let found = command(sh("echo found", Vec::<String>::new()));
@@ -578,6 +610,7 @@ async fn a_command_waits_for_the_gate_off_the_runtime() {
 
 #[tokio::test]
 async fn a_command_that_is_killed_by_a_signal_has_no_status() {
+    let _beside = beside_others().await;
     let result = within(
         Duration::from_secs(5),
         resolver(Duration::from_secs(30)).resolve(&command(sh("kill -9 $$", Vec::<String>::new()))),
@@ -597,6 +630,7 @@ async fn a_command_that_is_killed_by_a_signal_has_no_status() {
 
 #[tokio::test]
 async fn a_command_that_complains_at_length_is_cut_short_and_not_waited_for_in_vain() {
+    let _beside = beside_others().await;
     // More than a pipe holds: nobody reading stderr would block it forever.
     let result = within(
         Duration::from_secs(10),
@@ -623,6 +657,7 @@ async fn a_command_that_complains_at_length_is_cut_short_and_not_waited_for_in_v
 /// that starts within them is found, and one that starts after them is not.
 #[tokio::test]
 async fn the_detail_is_looked_for_in_the_first_8_kib_of_stderr() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let stderr_file = directory.path().join("stderr");
     for (blank_lines, detail) in [(4 * 1024, "access denied"), (9 * 1024, "")] {
@@ -655,6 +690,7 @@ async fn the_detail_is_looked_for_in_the_first_8_kib_of_stderr() {
 /// whole of it, and nothing of it reaches the detail (I4).
 #[tokio::test]
 async fn a_secret_quoted_past_the_kept_stderr_leaves_nothing_of_itself_in_the_error() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let long: String = ('a'..='z').cycle().take(10_000).collect();
     let short: String = ('a'..='z').rev().cycle().take(600).collect();
@@ -703,6 +739,7 @@ async fn a_secret_quoted_past_the_kept_stderr_leaves_nothing_of_itself_in_the_er
 /// the reader). Nothing of it reaches the detail (I4).
 #[tokio::test]
 async fn a_secret_cut_off_in_stderr_a_daemon_holds_open_leaves_nothing_of_itself_in_the_error() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = sh(
@@ -738,6 +775,7 @@ async fn a_secret_cut_off_in_stderr_a_daemon_holds_open_leaves_nothing_of_itself
 /// nowhere near the secret is kept as it was said.
 #[tokio::test]
 async fn stderr_a_helper_cut_short_itself_leaves_nothing_of_the_secret_in_the_error() {
+    let _beside = beside_others().await;
     for (said, detail) in [
         ("rejected hello", "rejected hello"),
         ("rejected hunter2-", "rejected ***"),
@@ -770,6 +808,7 @@ async fn stderr_a_helper_cut_short_itself_leaves_nothing_of_the_secret_in_the_er
 /// (I4, #233).
 #[tokio::test]
 async fn a_secret_cut_off_in_stdout_a_daemon_holds_open_leaves_nothing_of_itself_in_the_error() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = sh(
@@ -803,6 +842,7 @@ async fn a_secret_cut_off_in_stdout_a_daemon_holds_open_leaves_nothing_of_itself
 /// it as for any failed helper, not left empty (#233).
 #[tokio::test]
 async fn stdout_a_daemon_lets_go_of_within_the_grace_is_read_whole_for_the_error() {
+    let _beside = beside_others().await;
     let script = sh(
         concat!(
             "sleep 0.3 2>/dev/null & ",
@@ -832,6 +872,7 @@ async fn stdout_a_daemon_lets_go_of_within_the_grace_is_read_whole_for_the_error
 /// that is the error, which quotes nothing it said (I4, #233).
 #[tokio::test]
 async fn a_secret_cut_off_at_the_stdout_cap_leaves_nothing_of_itself_in_the_error() {
+    let _beside = beside_others().await;
     let script = sh(
         concat!(
             "printf '%65530s' ''; printf hunter2-canary; ",
@@ -862,6 +903,7 @@ async fn a_secret_cut_off_at_the_stdout_cap_leaves_nothing_of_itself_in_the_erro
 /// its status (I4, #237).
 #[tokio::test]
 async fn a_helper_that_ends_partway_through_printing_its_secret_quotes_nothing_it_said() {
+    let _beside = beside_others().await;
     for (end, status) in [("kill -9 $$", None), ("exit 1", Some(1))] {
         let script = sh(
             &format!("printf hunter2-ca; echo 'rejected hunter2-canary' >&2; {end}"),
@@ -892,6 +934,7 @@ async fn a_helper_that_ends_partway_through_printing_its_secret_quotes_nothing_i
 /// than used (#237).
 #[tokio::test]
 async fn a_helper_whose_daemon_holds_its_output_before_its_secret_s_line_ended_gives_none() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let pidfile = directory.path().join("pid");
     let script = sh(
@@ -918,6 +961,7 @@ async fn a_helper_whose_daemon_holds_its_output_before_its_secret_s_line_ended_g
 /// printed nor what it said (I4, #237).
 #[tokio::test]
 async fn a_helper_timed_out_after_printing_part_of_its_secret_gives_none_of_it() {
+    let _beside = beside_others().await;
     let script = sh(
         "printf hunter2-ca; echo 'rejected hunter2-canary' >&2; sleep 60",
         Vec::<String>::new(),
@@ -938,6 +982,7 @@ async fn a_helper_timed_out_after_printing_part_of_its_secret_gives_none_of_it()
 
 #[tokio::test]
 async fn the_error_of_a_failed_command_holds_nothing_it_printed_as_its_secret() {
+    let _beside = beside_others().await;
     let echo_both = CommandLine::new(
         "sh",
         [
@@ -1025,6 +1070,7 @@ fn a_fifo_is_not_read_and_does_not_block() {
 
 #[tokio::test]
 async fn a_device_is_not_read_to_its_end() {
+    let _beside = beside_others().await;
     let result = tokio::time::timeout(
         Duration::from_secs(5),
         resolver(Duration::from_secs(1)).resolve(&file("/dev/zero")),
@@ -1042,6 +1088,7 @@ async fn a_device_is_not_read_to_its_end() {
 
 #[tokio::test]
 async fn a_path_through_a_file_is_missing() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let plain = directory.path().join("plain");
     fs::write(&plain, "x").unwrap();
@@ -1058,6 +1105,7 @@ async fn a_path_through_a_file_is_missing() {
 
 #[tokio::test]
 async fn a_file_that_may_not_be_read_is_unreachable() {
+    let _beside = beside_others().await;
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("locked");
     fs::write(&path, "hunter2").unwrap();
@@ -1076,6 +1124,7 @@ async fn a_file_that_may_not_be_read_is_unreachable() {
 
 #[tokio::test]
 async fn the_given_environment_replaces_the_process_environment() {
+    let _beside = beside_others().await;
     // PATH is set in any process a test runs in.
     assert!(std::env::var_os("PATH").is_some());
     let injected = SystemSecrets::new(lifeline_guard()).with_environment([("DEMO_ONLY_HERE", "1")]);
@@ -1095,6 +1144,7 @@ async fn the_given_environment_replaces_the_process_environment() {
 
 #[tokio::test]
 async fn the_process_environment_is_read_when_none_is_given() {
+    let _beside = beside_others().await;
     let secrets = SystemSecrets::new(lifeline_guard());
     let expected = std::env::var("PATH").unwrap();
     assert_eq!(
@@ -1113,6 +1163,7 @@ async fn the_process_environment_is_read_when_none_is_given() {
 
 #[tokio::test]
 async fn a_name_no_variable_can_have_is_missing() {
+    let _beside = beside_others().await;
     let injected = SystemSecrets::new(lifeline_guard()).with_environment([("A=B", "1"), ("", "2")]);
     for secrets in [SystemSecrets::new(lifeline_guard()), injected] {
         for name in ["", "A=B", "A\0B", "="] {
@@ -1157,6 +1208,7 @@ impl KeyringStore for Locked {
 
 #[tokio::test]
 async fn a_keyring_that_cannot_be_reached_is_unreachable_and_says_why() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let result = resolver(Duration::from_secs(1))
         .with_keyring(Arc::new(Locked))
@@ -1278,6 +1330,7 @@ impl KeyringStore for LocksOnWrite {
 /// person can unlock it (#993).
 #[tokio::test]
 async fn a_locked_keyring_says_so_and_why() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let result = resolver(Duration::from_secs(1))
         .with_keyring(Arc::new(LockedSecretService))
@@ -1302,6 +1355,7 @@ async fn a_locked_keyring_says_so_and_why() {
 /// and the person can unlock it and try again (#993).
 #[tokio::test]
 async fn a_dismissed_unlock_prompt_says_the_keyring_stays_locked_and_why() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let result = resolver(Duration::from_secs(1))
         .with_keyring(Arc::new(DismissedPrompt))
@@ -1326,6 +1380,7 @@ async fn a_dismissed_unlock_prompt_says_the_keyring_stays_locked_and_why() {
 /// unlock it and save again (#993).
 #[tokio::test]
 async fn a_dismissed_unlock_prompt_keeps_nothing_and_says_the_keyring_is_locked() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let dismissed = resolver(Duration::from_secs(1)).with_keyring(Arc::new(DismissedPrompt));
     let locked = KeyringError::Locked {
@@ -1343,6 +1398,7 @@ async fn a_dismissed_unlock_prompt_keeps_nothing_and_says_the_keyring_is_locked(
 
 #[tokio::test]
 async fn a_keyring_with_no_service_to_ask_says_so_and_why() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let result = resolver(Duration::from_secs(1))
         .with_keyring(Arc::new(NoService))
@@ -1385,6 +1441,7 @@ impl KeyringStore for Stuck {
 
 #[tokio::test]
 async fn a_keyring_that_does_not_answer_in_time_is_timed_out() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let started = Instant::now();
     let result = resolver(Duration::from_millis(300))
@@ -1410,6 +1467,7 @@ async fn a_keyring_that_does_not_answer_in_time_is_timed_out() {
 /// A keyring call that outlives the limit is timed out, and so is a removal.
 #[tokio::test]
 async fn keeping_a_password_in_a_keyring_that_does_not_answer_in_time_is_timed_out() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let started = Instant::now();
     let secrets =
@@ -1433,6 +1491,7 @@ async fn keeping_a_password_in_a_keyring_that_does_not_answer_in_time_is_timed_o
 /// words say why; a store that refuses for any other reason couldn't write.
 #[tokio::test]
 async fn a_keyring_that_cannot_keep_a_password_says_why() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let password = SecretValue::new("hunter2");
     let no_service = resolver(Duration::from_secs(1)).with_keyring(Arc::new(NoService));
@@ -1460,6 +1519,7 @@ async fn a_keyring_that_cannot_keep_a_password_says_why() {
 /// keyring service: the person can unlock it and save again (#993).
 #[tokio::test]
 async fn a_locked_secret_service_keeps_nothing_and_says_it_is_locked() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let locked_service =
         resolver(Duration::from_secs(1)).with_keyring(Arc::new(LockedSecretService));
@@ -1511,6 +1571,7 @@ impl KeyringStore for Unconfirmed {
 /// read still finds it missing.
 #[tokio::test]
 async fn an_entry_that_may_be_there_unseen_is_never_written_over() {
+    let _beside = beside_others().await;
     let entry = KeyringEntry::parse("ladderback-demo/nas").unwrap();
     let store = Arc::new(Unconfirmed::default());
     let secrets = resolver(Duration::from_secs(1)).with_keyring(store.clone());
@@ -1535,6 +1596,7 @@ async fn an_entry_that_may_be_there_unseen_is_never_written_over() {
 /// is refused and left as it is.
 #[tokio::test]
 async fn an_entry_that_holds_what_is_not_text_is_never_overwritten() {
+    let _beside = beside_others().await;
     let memory = Arc::new(Memory::default());
     memory.set("ladderback-demo", "binary", &[b'a', 0xff]);
     let secrets = resolver(Duration::from_secs(1)).with_keyring(memory.clone());
@@ -1551,6 +1613,7 @@ async fn an_entry_that_holds_what_is_not_text_is_never_overwritten() {
 
 #[tokio::test]
 async fn a_keyring_secret_is_text_and_within_the_limit() {
+    let _beside = beside_others().await;
     let memory = Arc::new(Memory::default());
     memory.set("ladderback-demo", "binary", &[b'a', 0xff]);
     memory.set(
@@ -1885,6 +1948,7 @@ fn a_bus_error_names_a_missing_service_or_a_locked_keyring() {
 /// platform answers: the Repositories page waits on it.
 #[tokio::test]
 async fn a_keyring_that_does_not_say_in_time_how_it_is_started_is_unknown() {
+    let _beside = beside_others().await;
     let (answer, answered) = std::sync::mpsc::channel::<()>();
     let answered = Mutex::new(answered);
     let keyring = resolver(Duration::from_secs(1)).with_activation(move || {
@@ -1907,6 +1971,7 @@ async fn a_keyring_that_does_not_say_in_time_how_it_is_started_is_unknown() {
 /// panic of the page's request.
 #[tokio::test]
 async fn a_keyring_question_that_was_lost_is_unknown() {
+    let _beside = beside_others().await;
     let keyring = resolver(Duration::from_secs(1))
         .with_activation(|| panic!("the platform's question was lost"));
     assert_eq!(
@@ -1934,6 +1999,7 @@ mod secret_service;
 /// touches nothing before that is checked.
 #[tokio::test]
 async fn the_os_keyring_keeps_and_gives_back_a_secret() {
+    let _beside = beside_others().await;
     if !os_keyring_enabled(std::env::var_os("LADDERBACK_TEST_OS_KEYRING").as_deref()) {
         testkit::skip!("LADDERBACK_TEST_OS_KEYRING is not 1");
     }
@@ -1977,6 +2043,7 @@ async fn the_os_keyring_keeps_and_gives_back_a_secret() {
 
 #[tokio::test]
 async fn a_file_that_cannot_be_read_in_time_is_timed_out() {
+    let _beside = beside_others().await;
     let (release, waiting) = std::sync::mpsc::channel::<()>();
     let waiting = Mutex::new(waiting);
     // A mount that has hung: the read doesn't come back until it is let go.
@@ -2011,6 +2078,7 @@ async fn a_file_that_cannot_be_read_in_time_is_timed_out() {
 /// the call, and what the call waits for after it is bounded too.
 #[tokio::test]
 async fn a_command_that_will_not_die_does_not_hold_the_resolver_up() {
+    let _beside = beside_others().await;
     let lost = |_: Pid, _: Signal| {};
     let stop = Stop {
         grace: Duration::from_millis(300),
@@ -2020,7 +2088,10 @@ async fn a_command_that_will_not_die_does_not_hold_the_resolver_up() {
     let sleeping = sh("exec sleep 60", Vec::<String>::new());
     let result = within(
         Duration::from_secs(5),
-        run_with(&sleeping, Duration::from_millis(300), &guard(), &stop),
+        // The limit of a command meant to outlive it, and the guard's start
+        // counts against it: room for that start on a busy machine, still
+        // one second as the error says it.
+        run_with(&sleeping, Duration::from_millis(900), &guard(), &stop),
     )
     .await;
     assert_eq!(
@@ -2125,6 +2196,7 @@ fn timed_out() -> Result<SecretValue, SecretError> {
 /// leader was there, and no other went after it.
 #[tokio::test]
 async fn a_timed_out_command_gets_sigterm_before_anything_else() {
+    let _beside = beside_others().await;
     let limit = Duration::from_secs(1);
     let trapped = run_trapping(
         concat!(
@@ -2154,6 +2226,7 @@ async fn a_timed_out_command_gets_sigterm_before_anything_else() {
 /// find the pipes open, or the SIGPIPE ends it before it is done.
 #[tokio::test]
 async fn a_command_can_still_write_to_its_output_when_it_gets_sigterm() {
+    let _beside = beside_others().await;
     let trapped = run_trapping(
         concat!(
             r#"trap 'echo closing; echo closing >&2; echo done >> "$1"; exit 0' TERM"#,
@@ -2183,6 +2256,7 @@ async fn a_command_can_still_write_to_its_output_when_it_gets_sigterm() {
 /// between coreutils, and the test must not depend on it.
 #[tokio::test]
 async fn a_command_can_say_more_than_a_pipe_holds_when_it_gets_sigterm() {
+    let _beside = beside_others().await;
     let trapped = run_trapping(
         concat!(
             r#"trap 'n=0; while [ $n -lt 300 ]; do printf "%1000s" ""; printf "%1000s" "" >&2; n=$((n+1)); done; echo done >> "$1"; exit 0' TERM"#,
@@ -2210,6 +2284,7 @@ async fn a_command_can_say_more_than_a_pipe_holds_when_it_gets_sigterm() {
 /// call is bounded. Each signal went once, while the leader was there.
 #[tokio::test]
 async fn a_command_that_ignores_sigterm_is_killed_when_the_grace_is_over() {
+    let _beside = beside_others().await;
     let limit = Duration::from_secs(1);
     let grace = Duration::from_secs(1);
     let trapped = run_trapping(
@@ -2280,6 +2355,7 @@ async fn logged(log: &Path, line: &str, bound: Duration) {
 /// before it had trapped anything proves nothing and is tried again.
 #[tokio::test]
 async fn dropping_the_call_during_the_grace_kills_the_command() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let command = sh(
@@ -2334,6 +2410,7 @@ async fn dropping_the_call_during_the_grace_kills_the_command() {
 /// wrong.
 #[tokio::test]
 async fn a_command_that_prints_without_end_gets_no_grace() {
+    let _beside = beside_others().await;
     let signals = Signals::default();
     let stop = Stop {
         grace: Duration::from_secs(60),
@@ -2368,6 +2445,7 @@ async fn a_command_that_prints_without_end_gets_no_grace() {
 /// by then. A descendant that ignores the SIGTERM too is left running.
 #[tokio::test]
 async fn a_descendant_that_ignores_sigterm_outlives_a_command_that_ended_on_it() {
+    let _beside = beside_others().await;
     let trapped = run_trapping(
         concat!(
             "trap '' TERM\n",
@@ -2394,7 +2472,8 @@ async fn a_descendant_that_ignores_sigterm_outlives_a_command_that_ended_on_it()
     assert_eq!(trapped.result, timed_out());
     assert!(trapped.wrote("term"), "{:?}", trapped.lines);
     assert_eq!(trapped.sent, [(Signal::SIGTERM, true)]);
-    assert!(is_running(descendant), "{descendant} was killed");
+    // A moment later: a guard that was not let go kills it at the drop.
+    assert!(still_runs(descendant).await, "{descendant} was killed");
 }
 
 /// The call returns once the killed command is reaped, not when the SIGKILL
@@ -2404,6 +2483,7 @@ async fn a_descendant_that_ignores_sigterm_outlives_a_command_that_ended_on_it()
 /// grace is over.)
 #[tokio::test]
 async fn the_call_waits_for_a_killed_command_to_be_reaped() {
+    let _beside = beside_others().await;
     let delay = Duration::from_millis(400);
     let (limit, grace) = (Duration::from_millis(300), Duration::from_millis(300));
     let late = |group: Pid, signal: Signal| {
@@ -2442,6 +2522,7 @@ async fn the_call_waits_for_a_killed_command_to_be_reaped() {
 /// process id of its group may be another process's by now.
 #[tokio::test]
 async fn a_command_that_ends_by_itself_is_never_signalled() {
+    let _beside = beside_others().await;
     let signalled = Mutex::new(0_u32);
     let signal = |_: Pid, _: Signal| *signalled.lock().unwrap() += 1;
     let stop = Stop {
@@ -2568,6 +2649,7 @@ fn resolver_behind(guard: lifeline::Guard, limit: Duration) -> SystemSecrets {
 /// 221).
 #[tokio::test]
 async fn a_command_starts_in_the_group_its_guard_leads() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let script = sh(
@@ -2594,6 +2676,7 @@ async fn a_command_starts_in_the_group_its_guard_leads() {
 /// what the command left running, here a program that holds its stdout.
 #[tokio::test]
 async fn a_command_that_ended_lets_its_guard_go_before_its_pipes_are_let_go() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let script = sh(
@@ -2627,6 +2710,7 @@ async fn a_command_that_ended_lets_its_guard_go_before_its_pipes_are_let_go() {
 /// same.
 #[tokio::test]
 async fn a_command_whose_guard_was_killed_alone_is_still_stopped_at_its_limit() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let script = sh(
@@ -2662,6 +2746,7 @@ async fn a_command_whose_guard_was_killed_alone_is_still_stopped_at_its_limit() 
 /// that died.
 #[tokio::test]
 async fn a_command_whose_guard_fails_is_never_run_and_its_secret_is_unreachable() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let script = command(sh(
@@ -2705,11 +2790,13 @@ fn guard_not_ready(seconds: u64) -> Result<Resolved, SecretError> {
 /// runs.
 #[tokio::test]
 async fn a_command_whose_guard_is_not_ready_within_the_limit_is_never_started() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let pid = scratch.path().join("guard");
     let script = command(sh(r#"echo ran >> "$1""#, [log.display().to_string()]));
-    let limit = Duration::from_millis(500);
+    // Room for the guard to write its pid on a busy machine.
+    let limit = Duration::from_secs(1);
     let secrets = resolver_behind(a_guard_that_writes_its_pid(&pid, "exec sleep 30"), limit);
     let begun = Instant::now();
     let result = within(Duration::from_secs(5), secrets.resolve(&script)).await;
@@ -2731,6 +2818,7 @@ async fn a_command_whose_guard_is_not_ready_within_the_limit_is_never_started() 
 /// at once, rather than leaving it to the end of the limit.
 #[tokio::test]
 async fn a_call_dropped_before_its_guard_is_ready_leaves_no_guard() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let pid = scratch.path().join("guard");
     let script = command(sh("echo hunter2", Vec::<String>::new()));
@@ -2758,6 +2846,7 @@ async fn a_call_dropped_before_its_guard_is_ready_leaves_no_guard() {
 /// a second time (#968).
 #[tokio::test]
 async fn a_guard_given_up_on_before_the_gate_came_free_is_never_started() {
+    let _alone = alone().await;
     let scratch = TempDir::new().unwrap();
     let spawned = scratch.path().join("spawned");
     let spawn = {
@@ -2788,6 +2877,7 @@ async fn a_guard_given_up_on_before_the_gate_came_free_is_never_started() {
 /// `exec` stalled does, is killed and reaped in the gate.
 #[tokio::test]
 async fn a_guard_handed_over_too_late_is_killed() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let pid = scratch.path().join("guard");
     let late = a_guard_that_writes_its_pid(&pid, "exec sleep 30");
@@ -2806,6 +2896,7 @@ async fn a_guard_handed_over_too_late_is_killed() {
 /// to say it is ready.
 #[tokio::test]
 async fn a_guard_that_waited_for_the_gate_has_only_the_rest_of_the_limit_to_be_ready() {
+    let _alone = alone().await;
     let scratch = TempDir::new().unwrap();
     let pid = scratch.path().join("guard");
     let limit = Duration::from_secs(2);
@@ -2830,6 +2921,7 @@ async fn a_guard_that_waited_for_the_gate_has_only_the_rest_of_the_limit_to_be_r
 /// counted from the call.
 #[tokio::test]
 async fn a_slow_guard_leaves_the_command_only_the_rest_of_the_limit_to_run() {
+    let _beside = beside_others().await;
     let limit = Duration::from_secs(3);
     let secrets = resolver_behind(a_slow_guard(), limit);
     let script = command(sh("sleep 2.5; echo hunter2", Vec::<String>::new()));
@@ -2854,6 +2946,7 @@ async fn a_slow_guard_leaves_the_command_only_the_rest_of_the_limit_to_run() {
 /// from the call, and is never made once the gate comes free.
 #[tokio::test]
 async fn a_slow_guard_leaves_the_command_s_start_only_the_rest_of_the_limit() {
+    let _alone = alone().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let limit = Duration::from_secs(3);
@@ -2909,6 +3002,7 @@ fn a_guard_that_says_its_pid(pid: &Path) -> lifeline::Guard {
 /// its guard with it: a guard left behind would stop nothing, and wait.
 #[tokio::test]
 async fn a_command_that_cannot_be_started_leaves_no_guard() {
+    let _beside = beside_others().await;
     let scratch = TempDir::new().unwrap();
     let pid = scratch.path().join("guard");
     let secrets = resolver_behind(a_guard_that_says_its_pid(&pid), Duration::from_secs(10));
@@ -2981,6 +3075,7 @@ fn a_guard_the_runtime_shut_down_before_it_ran_cannot_start() {
 /// its guard is killed at once, not when the gate comes free (#968).
 #[tokio::test]
 async fn a_start_given_up_on_before_the_gate_came_free_is_never_made_and_its_guard_is_killed() {
+    let _alone = alone().await;
     let scratch = TempDir::new().unwrap();
     let log = scratch.path().join("log");
     let guarded =
@@ -3028,6 +3123,7 @@ async fn a_start_given_up_on_before_the_gate_came_free_is_never_made_and_its_gua
 
 #[tokio::test]
 async fn a_link_out_of_the_credentials_directory_is_warned_about() {
+    let _beside = beside_others().await;
     use std::os::unix::fs::symlink;
     let scratch = TempDir::new().unwrap();
     let credentials = scratch.path().join("credentials");
@@ -3059,6 +3155,7 @@ async fn a_link_out_of_the_credentials_directory_is_warned_about() {
 /// the keyring is asked again.
 #[tokio::test]
 async fn a_lock_question_still_out_answers_a_second_ask_as_unknown() {
+    let _beside = beside_others().await;
     let (asked, heard) = std::sync::mpsc::channel::<()>();
     let (release, released) = std::sync::mpsc::channel::<()>();
     let asked = Mutex::new(asked);
@@ -3106,6 +3203,7 @@ async fn a_lock_question_still_out_answers_a_second_ask_as_unknown() {
 /// one unknown until the daemon restarts (#1221).
 #[tokio::test]
 async fn a_lock_question_that_panicked_lets_the_next_ask_ask() {
+    let _beside = beside_others().await;
     let asks = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&asks);
     let secrets = SystemSecrets::new(lifeline_guard()).with_lock_probe(move || {

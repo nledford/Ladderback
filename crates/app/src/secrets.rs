@@ -222,11 +222,13 @@ pub fn unresolved_refusal(secret: &SecretError, redactor: &Redactor) -> SettingR
         // nothing it printed is shown. Not a failure of the command, which
         // exited as it should.
         Problem::OutputCut => SettingRefusal::SecretCommandOutputOpen { source },
-        #[expect(
-            clippy::todo,
-            reason = "red-first stub: the mapping lands with the fix"
-        )]
-        Problem::GuardNotReady { .. } => todo!(),
+        // The command never started: not unreadable, whose advice (check
+        // that it is there, that it may be read) is wrong here, and not a
+        // time-out, as nothing ran (decision 221).
+        Problem::GuardNotReady { seconds } => SettingRefusal::SecretCommandGuardNotReady {
+            source,
+            seconds: *seconds,
+        },
     }
 }
 

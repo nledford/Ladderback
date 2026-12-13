@@ -11,7 +11,7 @@ use app::browse::{BrowseError, BrowseSnapshot};
 use app::conditions::NameWatch;
 use app::ports::{
     ConfigError, ConfigStore, Engine, EngineError, NormalizeSources, OperationStore, ScheduleStore,
-    SnapshotSummary, config_unusable,
+    SecretResolver, SnapshotSummary, config_unusable,
 };
 use app::reads::ReadTurns;
 use app::repositories::CreateOffers;
@@ -31,6 +31,7 @@ use domain::secrets::SecretRef;
 use domain::{PlanId, SnapshotId};
 use http_adapter::{Catalog, CatalogError, FolderError, SecretRefusal, SnapshotsError};
 use platform::SystemClock;
+use secrets::SystemSecrets;
 
 use super::{
     exposed_args, failure_redactor, inline_secret_warning, inline_secret_warnings,
@@ -45,6 +46,9 @@ use super::{
 /// the operation log (decision 53).
 pub(super) struct ConfigCatalog {
     pub(super) config: Arc<dyn ConfigStore>,
+    /// What reads the repositories' secrets: the daemon's, whose password
+    /// commands start behind the guard it built at its start.
+    pub(super) secrets: Arc<SystemSecrets>,
     pub(super) engine: Arc<dyn Engine>,
     pub(super) operations: Arc<dyn OperationStore>,
     pub(super) schedules: Arc<dyn ScheduleStore>,
@@ -265,7 +269,7 @@ impl Catalog for ConfigCatalog {
         let listing = ListSnapshots::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(super::system_secrets()))
+            ResolveRepository::new(Arc::<SystemSecrets>::clone(&self.secrets))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.listings),
         )
@@ -273,7 +277,15 @@ impl Catalog for ConfigCatalog {
         .await;
         let listed = match listing {
             Ok(listed) => listed,
-            Err(error) => return Err(listing_refusal(&alias, &repository.settings, error).await),
+            Err(error) => {
+                return Err(listing_refusal(
+                    &alias,
+                    &repository.settings,
+                    error,
+                    self.secrets.as_ref(),
+                )
+                .await);
+            }
         };
         let snapshots = listed
             .iter()
@@ -312,7 +324,7 @@ impl Catalog for ConfigCatalog {
         let read = BrowseSnapshot::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(super::system_secrets()))
+            ResolveRepository::new(Arc::<SystemSecrets>::clone(&self.secrets))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.reads),
         )
@@ -334,6 +346,7 @@ impl Catalog for ConfigCatalog {
                     &alias,
                     &repository.settings,
                     error,
+                    self.secrets.as_ref(),
                 )
                 .await);
             }
@@ -366,7 +379,7 @@ impl Catalog for ConfigCatalog {
         let found = BrowseSnapshot::new(
             Arc::clone(&self.engine),
             Arc::new(SystemClock),
-            ResolveRepository::new(Arc::new(super::system_secrets()))
+            ResolveRepository::new(Arc::<SystemSecrets>::clone(&self.secrets))
                 .telling(Arc::new(log_secret_warning)),
             Arc::clone(&self.reads),
         )
@@ -381,7 +394,12 @@ impl Catalog for ConfigCatalog {
         .await;
         match found {
             Ok(answer) => Ok(find_dto(&pattern, answer)),
-            Err(error) => Err(search_refusal(&alias, &repository.settings, error).await),
+            Err(error) => {
+                Err(
+                    search_refusal(&alias, &repository.settings, error, self.secrets.as_ref())
+                        .await,
+                )
+            }
         }
     }
 }
@@ -392,8 +410,9 @@ pub(super) async fn search_refusal(
     alias: &RepositoryAlias,
     settings: &RepositorySettings,
     error: BrowseError,
+    secrets: &dyn SecretResolver,
 ) -> SnapshotsError {
-    match folder_refusal("a search of the snapshots", alias, settings, error).await {
+    match folder_refusal("a search of the snapshots", alias, settings, error, secrets).await {
         FolderError::Repository(error) => error,
         // A search names no snapshot or folder, so it is never told either.
         FolderError::SnapshotUnknown | FolderError::FolderUnknown => SnapshotsError::Unavailable {
@@ -537,6 +556,7 @@ pub(super) async fn folder_refusal(
     alias: &RepositoryAlias,
     settings: &RepositorySettings,
     error: BrowseError,
+    secrets: &dyn SecretResolver,
 ) -> FolderError {
     use app::maintenance::MaintenanceError;
     let refused = |refusal: SecretRefusal| {
@@ -554,9 +574,7 @@ pub(super) async fn folder_refusal(
     match error {
         BrowseError::SnapshotUnknown => FolderError::SnapshotUnknown,
         BrowseError::FolderUnknown => FolderError::FolderUnknown,
-        BrowseError::Resolve(error) => {
-            refused(secret_refusal(&error, settings, &super::system_secrets()).await)
-        }
+        BrowseError::Resolve(error) => refused(secret_refusal(&error, settings, secrets).await),
         BrowseError::Read(MaintenanceError::Failed(FailureReason::SecretsTooLargeToMask {
             field,
             limit,
@@ -572,7 +590,7 @@ pub(super) async fn folder_refusal(
                 log::warn!("{what} of {} could not be read: {told:?}", alias.as_str());
                 return FolderError::Repository(told);
             }
-            let said = failure_redactor(settings, &super::system_secrets())
+            let said = failure_redactor(settings, secrets)
                 .await
                 .redact(&format!("{error:?}"));
             log::warn!("{what} of {} could not be read: {said}", alias.as_str());
@@ -595,6 +613,7 @@ pub(super) async fn listing_refusal(
     alias: &RepositoryAlias,
     settings: &RepositorySettings,
     error: SnapshotError,
+    secrets: &dyn SecretResolver,
 ) -> SnapshotsError {
     let refused = |refusal: SecretRefusal| {
         log::warn!(
@@ -609,9 +628,7 @@ pub(super) async fn listing_refusal(
         SnapshotsError::SecretRefused(refusal)
     };
     match error {
-        SnapshotError::Resolve(error) => {
-            refused(secret_refusal(&error, settings, &super::system_secrets()).await)
-        }
+        SnapshotError::Resolve(error) => refused(secret_refusal(&error, settings, secrets).await),
         SnapshotError::Engine(EngineError::SecretsTooLargeToMask { field, limit }) => {
             refused(too_much_to_mask(field, limit))
         }
@@ -632,7 +649,7 @@ pub(super) async fn listing_refusal(
                 );
                 return told;
             }
-            let said = failure_redactor(settings, &super::system_secrets())
+            let said = failure_redactor(settings, secrets)
                 .await
                 .redact(&format!("{error:?}"));
             log::warn!(

@@ -36,6 +36,10 @@ pub(crate) fn check_keyring(plain: bool) -> ExitCode {
 }
 
 fn run(localizer: &Localizer) -> io::Result<ExitCode> {
+    // This program, looked up once at the start: a password command would
+    // start behind `ladderback guard` (§16, decision 221). One that can't
+    // be found starts no guard, and so no command.
+    let program = std::env::current_exe().unwrap_or_default();
     let Some(folder) = dirs::config_dir() else {
         say(localizer, msg::CLI_NO_CONFIG_DIR, &[])?;
         return Ok(ExitCode::FAILURE);
@@ -71,7 +75,8 @@ fn run(localizer: &Localizer) -> io::Result<ExitCode> {
         runtime,
         check_keyring_entries(
             &config,
-            &crate::composition::system_secrets().with_command_timeout(wait),
+            &secrets::SystemSecrets::new(crate::composition::own_guard(&program))
+                .with_command_timeout(wait),
             |entry| {
                 if told.is_ok() {
                     told = notice(

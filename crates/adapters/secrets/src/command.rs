@@ -1,17 +1,30 @@
-//! A secret from a command: started without a shell, in a process group of
-//! its own, under a time limit and a size limit.
+//! A secret from a command: started without a shell, under a time limit and
+//! a size limit, in the process group of a lifeline guard, which stops that
+//! group (SIGTERM, then SIGKILL after the 5 s grace) once the daemon is gone,
+//! however it went (§16, decision 221).
+//!
+//! The guard starts first, and its start and its ready line count against
+//! the limit. One that can't start or ends first leaves the secret
+//! unreachable, and one not ready within it is `GuardNotReady`, not a
+//! time-out, as the command never ran: never read by a command started
+//! unguarded. A command that ends by itself, or on its
+//! timeout's SIGTERM within the grace, lets its guard go as soon as it is
+//! reaped, which signals nothing; one killed takes its guard with it.
 
 use std::io;
 use std::pin::pin;
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use domain::secrets::{
     CommandLine, MAX_SECRET_BYTES, Problem, SecretError, SecretValue, SourceName, Stdout,
     command_failure, command_secret,
 };
+use lifeline::{Guard, Guarded, Starting};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
+use spawn_gate::Held;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::time::timeout;
@@ -60,11 +73,12 @@ impl Stop<'static> {
     };
 }
 
-/// Runs `command` and gives the first line of its output.
+/// Runs `command` behind a guard `guard` starts and gives the first line of
+/// its output.
 pub(crate) async fn run(
     command: &CommandLine,
     limit: Duration,
-    guard: &std::sync::Arc<lifeline::Guard>,
+    guard: &Arc<Guard>,
 ) -> Result<SecretValue, SecretError> {
     run_with(command, limit, guard, &Stop::REAL).await
 }
@@ -72,10 +86,9 @@ pub(crate) async fn run(
 pub(crate) async fn run_with(
     command: &CommandLine,
     limit: Duration,
-    guard: &std::sync::Arc<lifeline::Guard>,
+    guard: &Arc<Guard>,
     stop: &Stop<'_>,
 ) -> Result<SecretValue, SecretError> {
-    let _ = guard;
     // The program only: the arguments may hold the secret itself.
     let source = SourceName::Command {
         program: command.program().to_owned(),
@@ -85,7 +98,26 @@ pub(crate) async fn run_with(
         problem,
     };
     let unreachable = |detail: String| fail(Problem::Unreachable { detail });
+    let timed_out = || {
+        fail(Problem::TimedOut {
+            seconds: whole_seconds_up(limit),
+        })
+    };
 
+    // The guard's start and its ready count against the limit.
+    let begun = Instant::now();
+    let starter = Arc::clone(guard);
+    let spawn = move |held: &Held<'_>| starter.spawn(held, KILL_GRACE);
+    let (guarded, group) = match start_guard(spawn, limit).await {
+        Ok(Some(ready)) => ready,
+        // The command never ran, so it is not one that took too long.
+        Ok(None) => {
+            return Err(fail(Problem::GuardNotReady {
+                seconds: whole_seconds_up(limit),
+            }));
+        }
+        Err(error) => return Err(unreachable(error.to_string())),
+    };
     let mut start = Command::new(command.program());
     start
         .args(command.args())
@@ -93,17 +125,16 @@ pub(crate) async fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
-    // Through the spawn gate: no other start inherits the pipe the secret
-    // comes through, and the command inherits none of theirs. Waited for on
-    // the blocking pool: a start in flight may stall (decision 58).
-    let child = spawn_gate::hold_blocking(move || start.spawn())
-        .await
-        .and_then(std::convert::identity)
-        .map_err(|error| unreachable(error.to_string()))?;
+        .process_group(group.as_raw());
+    let left = limit.saturating_sub(begun.elapsed());
+    let (child, guarded) = match start_in(start, left, guarded).await {
+        Ok(Some(started)) => started,
+        Ok(None) => return Err(timed_out()),
+        Err(error) => return Err(unreachable(error.to_string())),
+    };
     // From here on, whatever ends this call early (a limit, a size, the
     // caller giving up) takes the group with it.
-    let mut running = Running::new(child, stop);
+    let mut running = Running::new(child, guarded, group, stop);
     // Held until the command is reaped: a handler that writes to them when
     // it gets SIGTERM must find them open, or the SIGPIPE ends it before it
     // is done, and while it is being stopped they are read and dropped, so
@@ -119,10 +150,10 @@ pub(crate) async fn run_with(
     let mut out = Zeroizing::new(Vec::with_capacity(STDOUT_KEPT));
     let mut err = Vec::new();
     let outcome = collect(
-        &mut running.child,
+        &mut running,
         &mut stdout,
         &mut stderr,
-        limit,
+        limit.saturating_sub(begun.elapsed()),
         &mut out,
         &mut err,
     )
@@ -144,13 +175,11 @@ pub(crate) async fn run_with(
         }
         Ok(Outcome::TimedOut) => {
             running.terminate_and_reap(&mut stdout, &mut stderr).await;
-            return Err(fail(Problem::TimedOut {
-                seconds: whole_seconds_up(limit),
-            }));
+            return Err(timed_out());
         }
     };
-    // It ran to its end and was reaped: what it left running is its own
-    // business, and the group is not signalled any more.
+    // It ran to its end and was reaped, and its guard let go: what it left
+    // running is its own business, and the group is not signalled any more.
     let stdout = if stdout_ended {
         Stdout::ReadToEnd(&out)
     } else {
@@ -163,35 +192,147 @@ pub(crate) async fn run_with(
     }
 }
 
-/// Starts a guard with `spawn` and waits for it to be ready, within `limit`.
-#[allow(dead_code, clippy::todo, clippy::unused_async)]
+/// Starts a guard with `spawn`, under the spawn gate on the blocking pool
+/// (decision 58), and waits for it to say it is ready, outside the gate,
+/// all within `limit`; with it, the group it leads. `None` is a guard not
+/// ready by then: one whose start had not happened is never made, and one
+/// that started is killed at once, and reaped, as it is when the call is
+/// dropped meanwhile (#968).
 pub(crate) async fn start_guard(
-    spawn: impl FnOnce(&spawn_gate::Held<'_>) -> io::Result<lifeline::Starting> + Send + 'static,
+    spawn: impl FnOnce(&Held<'_>) -> io::Result<Starting> + Send + 'static,
     limit: Duration,
-) -> io::Result<Option<(lifeline::Guarded, Pid)>> {
-    let _ = (spawn, limit);
-    todo!("#2253")
+) -> io::Result<Option<(Guarded, Pid)>> {
+    let begun = Instant::now();
+    let (handed, mut taken) = tokio::sync::oneshot::channel();
+    let gate = tokio::task::spawn_blocking(move || {
+        spawn_gate::hold_with(|held| {
+            if !handed.is_closed() {
+                hand_over_guard(spawn(held), handed);
+            }
+        });
+    });
+    let waited = timeout(limit, gate).await;
+    taken.close();
+    let Ok(starting) = taken.try_recv() else {
+        // The limit passed first, or the runtime shut down first.
+        waited.map_or(Ok(()), |gate| gate.map_err(io::Error::other))?;
+        return Ok(None);
+    };
+    let starting = starting?;
+    // Dropped, as the `?` does, a guard is killed.
+    let group = i32::try_from(starting.group())
+        .map(Pid::from_raw)
+        .map_err(io::Error::other)?;
+    let left = limit.saturating_sub(begun.elapsed());
+    // Its own deadline is later than the call's, whose kill ends the read.
+    let within = left.saturating_add(READY_SLACK);
+    let readying = Readying {
+        group: Some(group),
+        ready: tokio::task::spawn_blocking(move || starting.ready(within)),
+    };
+    Ok(readying.within(left).await?.map(|guarded| (guarded, group)))
 }
 
-/// Hands a guard that started to the call that waits for it.
-#[allow(dead_code, clippy::todo)]
+/// Hands a guard that started to the call that waits for it. One the call
+/// has given up on is dropped, and so killed, here, inside the gate.
 pub(crate) fn hand_over_guard(
-    started: io::Result<lifeline::Starting>,
-    to: tokio::sync::oneshot::Sender<io::Result<lifeline::Starting>>,
+    started: io::Result<Starting>,
+    to: tokio::sync::oneshot::Sender<io::Result<Starting>>,
 ) {
-    let _ = (started, to);
-    todo!("#2253")
+    let _ = to.send(started);
 }
 
-/// Starts `command` in the group `guarded` leads, within `limit`.
-#[allow(dead_code, clippy::todo, clippy::unused_async)]
+/// How much longer than the call a guard's own wait for its ready line
+/// may take: the call's limit ends it first, by killing the guard.
+const READY_SLACK: Duration = Duration::from_secs(1);
+
+/// A guard's wait for its ready line, on the blocking pool, and the group
+/// it leads, which is killed when this is dropped before the wait is over:
+/// the guard is still unreaped then, so its ID names its group, and the
+/// wait, at the end of its stderr, is over at once.
+struct Readying {
+    group: Option<Pid>,
+    ready: tokio::task::JoinHandle<io::Result<Guarded>>,
+}
+
+impl Readying {
+    /// The guard, once it said it was ready within `limit`; `None` if it
+    /// hadn't by then, as a pool with no thread free leaves it waiting.
+    async fn within(mut self, limit: Duration) -> io::Result<Option<Guarded>> {
+        let Ok(joined) = timeout(limit, &mut self.ready).await else {
+            return Ok(None);
+        };
+        // Over: the guard is the call's, or is dropped and reaped.
+        self.group = None;
+        joined.map_err(io::Error::other)?.map(Some)
+    }
+}
+
+impl Drop for Readying {
+    fn drop(&mut self) {
+        if let Some(group) = self.group {
+            signal_group(group, Signal::SIGKILL);
+        }
+    }
+}
+
+/// Starts `command` in the group `guarded` leads, through the spawn gate:
+/// no other start inherits the pipe the secret comes through, and the
+/// command inherits none of theirs. Waited for on the blocking pool, as a
+/// start in flight may stall (decision 58), for at most `limit`; `None` is
+/// a start not made by then, which is never made later.
+///
+/// The start takes the guard once it has the gate; a guard it hasn't taken
+/// by the time the call gives up, or is dropped, is killed then, not once
+/// the gate comes free. A command handed over to a call that gave up on it
+/// is dropped with its guard, which kills its group.
 pub(crate) async fn start_in(
-    command: Command,
+    mut command: Command,
     limit: Duration,
-    guarded: lifeline::Guarded,
-) -> io::Result<Option<(Child, lifeline::Guarded)>> {
-    let _ = (command, limit, guarded);
-    todo!("#2253")
+    guarded: Guarded,
+) -> io::Result<Option<(Child, Guarded)>> {
+    let guarded = GuardSlot(Arc::new(Mutex::new(Some(guarded))));
+    let taken_by_start = GuardSlot(Arc::clone(&guarded.0));
+    let (handed, mut taken) = tokio::sync::oneshot::channel();
+    let gate = spawn_gate::hold_blocking(move || {
+        // A call that gave up has taken the guard back, and killed it.
+        let Some(guarded) = taken_by_start.take() else {
+            return;
+        };
+        // One that bounces is dropped, and so killed, right here.
+        let _ = handed.send(command.spawn().map(|child| (child, guarded)));
+    });
+    let waited = timeout(limit, gate).await;
+    // A start handed over before this is the caller's; one handed over
+    // after it is the gate's to kill.
+    taken.close();
+    // Not taken yet, the guard is killed now.
+    drop(guarded);
+    if let Ok(started) = taken.try_recv() {
+        return started.map(Some);
+    }
+    // Nothing handed over: the limit passed first, or the runtime shut down
+    // before the start ran.
+    waited.unwrap_or(Ok(()))?;
+    Ok(None)
+}
+
+/// The guard of a start the gate has not taken yet, shared by the start
+/// and the call. Whichever drops it last with the guard still in it kills
+/// the guard: a call given up on, or dropped, kills it at once.
+struct GuardSlot(Arc<Mutex<Option<Guarded>>>);
+
+impl GuardSlot {
+    /// The guard, unless the other side took it.
+    fn take(&self) -> Option<Guarded> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl Drop for GuardSlot {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
 }
 
 /// The limit in whole seconds, rounded up, and at least one.
@@ -202,37 +343,44 @@ pub(crate) fn whole_seconds_up(limit: Duration) -> u64 {
         .max(1)
 }
 
-/// The command and its process group, which is killed when this is dropped
-/// while the command is still unreaped: a future that is dropped mid-run must
-/// not leave a command behind, and `kill_on_drop` reaches only the command
-/// itself.
+/// The command, its process group and the guard that leads it. The group is
+/// killed when this is dropped while the command is still unreaped: a future
+/// that is dropped mid-run must not leave a command behind, and
+/// `kill_on_drop` reaches only the command itself.
 ///
-/// A group is named by the process id of its leader, and a leader that has
-/// been reaped no longer holds that id: once the group has no live member
-/// either, the id is free for an unrelated process, and a signal to it would
-/// reach that one. What is left of the group after the leader is gone can't
-/// be told from here, so the group is signalled only while the leader is
-/// not reaped, and each signal at most once.
+/// The group is signalled only while the command is unreaped, and each
+/// signal at most once: a command that ended leaves what it started running,
+/// and lets its guard go as soon as it is reaped, so the guard signals
+/// nothing either. A guard still here when this is dropped is a killed
+/// command's, and is dropped with it, which kills its group once more and
+/// hands it to the reaper.
 struct Running<'a> {
     child: Child,
-    group: Option<Pid>,
+    group: Pid,
+    guarded: Option<Guarded>,
     stop: &'a Stop<'a>,
     terminated: bool,
     killed: bool,
 }
 
 impl<'a> Running<'a> {
-    fn new(child: Child, stop: &'a Stop<'a>) -> Self {
-        let group = child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .map(Pid::from_raw);
+    /// The command `child`, which was started in `group`, the one `guarded`
+    /// leads.
+    fn new(child: Child, guarded: Guarded, group: Pid, stop: &'a Stop<'a>) -> Self {
         Self {
             child,
             group,
+            guarded: Some(guarded),
             stop,
             terminated: false,
             killed: false,
+        }
+    }
+
+    /// Lets the guard go, once the command was reaped with no SIGKILL sent.
+    fn release(&mut self) {
+        if let Some(guarded) = self.guarded.take() {
+            guarded.release();
         }
     }
 
@@ -245,10 +393,8 @@ impl<'a> Running<'a> {
         if *sent || self.child.id().is_none() {
             return;
         }
-        if let Some(group) = self.group {
-            *sent = true;
-            (self.stop.signal)(group, signal);
-        }
+        *sent = true;
+        (self.stop.signal)(self.group, signal);
     }
 
     /// Signals the group and waits for the command, for as long as the stop
@@ -260,16 +406,17 @@ impl<'a> Running<'a> {
 
     /// SIGTERM to the group, and SIGKILL once the grace has passed with the
     /// command still running. Whatever the command writes meanwhile is read
-    /// and dropped. A command that ended on the SIGTERM is reaped
-    /// and nothing more is sent: what it started and left running, if it
-    /// ignored the SIGTERM, is not signalled, as the group may have no live
-    /// member by now. The whole call takes at most the grace and the reap
-    /// limit.
+    /// and dropped. A command that ended on the SIGTERM is reaped, nothing
+    /// more is sent, and its guard is let go: what it started and left
+    /// running, if it ignored the SIGTERM, runs on. The whole call takes at
+    /// most the grace and the reap limit.
     async fn terminate_and_reap(&mut self, stdout: &mut ChildStdout, stderr: &mut ChildStderr) {
         self.send(Signal::SIGTERM);
         let ended = wait_draining(&mut self.child, stdout, stderr);
         if timeout(self.stop.grace, ended).await.is_err() {
             self.kill_and_reap().await;
+        } else {
+            self.release();
         }
     }
 }
@@ -336,11 +483,12 @@ enum End {
 /// the pipes [`PIPE_GRACE`] to end. The limit is the command's: once it has
 /// exited and been reaped, what is left is a pipe a daemon may hold open,
 /// which the grace bounds, so a command that ended in time is never timed
-/// out, and the group is signalled only while its leader is not reaped.
+/// out, and the group is signalled only while the command is not reaped.
 /// Stdout was read to its end when its read gave the end before the grace
-/// was over.
+/// was over. A command that ended lets its guard go as soon as it is
+/// reaped, before its pipes are given the grace.
 async fn collect(
-    child: &mut Child,
+    running: &mut Running<'_>,
     stdout: &mut ChildStdout,
     stderr: &mut ChildStderr,
     limit: Duration,
@@ -352,7 +500,8 @@ async fn collect(
     // Set once stdout was read to its end, and only then.
     let mut out_done = false;
     let mut err_done = false;
-    let running = async {
+    let child = &mut running.child;
+    let ended = async {
         loop {
             tokio::select! {
                 result = &mut out_read, if !out_done => match result? {
@@ -365,12 +514,13 @@ async fn collect(
             }
         }
     };
-    let status = match timeout(limit, running).await {
+    let status = match timeout(limit, ended).await {
         Err(_elapsed) => return Ok(Outcome::TimedOut),
         Ok(Err(error)) => return Err(error),
         Ok(Ok(None)) => return Ok(Outcome::TooLarge),
         Ok(Ok(Some(status))) => status,
     };
+    running.release();
 
     let drained = async {
         let (out_end, ()) = tokio::join!(

@@ -19,6 +19,7 @@ fn service_keeping(
         config,
         Arc::new(app::fakes::InMemoryOperationStore::new()),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     )
     .with_keyring(secrets)
 }
@@ -283,6 +284,7 @@ async fn the_other_password_sources_become_their_references() {
             config.clone(),
             Arc::new(app::fakes::InMemoryOperationStore::new()),
             Arc::default(),
+            Arc::new(crate::composition::system_secrets()),
         );
         service
             .connect(connect("demo", settings))

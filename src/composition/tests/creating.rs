@@ -134,6 +134,7 @@ async fn creating_while_the_operation_log_cannot_be_read_is_refused_and_nothing_
         config.clone(),
         Arc::new(NoLog),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     );
     service
         .connect(connect("demo", settings_dto()))
@@ -184,6 +185,7 @@ async fn maintenance_of_a_saved_repository_is_turned_on_and_off_unless_its_maint
         config.clone(),
         operations.clone(),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     );
     service
         .connect(connect("demo", settings_dto()))
@@ -303,6 +305,7 @@ async fn a_saved_repository_whose_password_cannot_be_read_is_refused_with_the_se
         config.clone(),
         Arc::new(app::fakes::InMemoryOperationStore::new()),
         Arc::default(),
+        Arc::new(crate::composition::system_secrets()),
     )
     .connect(connect("demo", settings))
     .await
@@ -483,6 +486,7 @@ async fn demo_catalog(
         .await
         .expect("the configuration saves");
     ConfigCatalog {
+        secrets: Arc::new(crate::composition::system_secrets()),
         config,
         engine: engine(),
         operations,

@@ -7,11 +7,12 @@ use std::sync::{Arc, Weak};
 
 use app::download::{Download, DownloadAsk, DownloadError, Downloads};
 use app::maintenance::MaintenanceError;
-use app::ports::{Clock, ConfigStore, Random};
+use app::ports::{Clock, ConfigStore, Random, SecretResolver};
 use async_trait::async_trait;
 use domain::restore::download::DownloadTicket;
 use domain::{RepositoryAlias, SignedDuration};
 use http_adapter::{DownloadRefusal, DownloadStart, HandOff, MaintenanceRefusal, SignIn};
+use secrets::SystemSecrets;
 
 use super::plan_runner::PlanRunner;
 use super::{maintenance, new_operation, runs};
@@ -25,6 +26,8 @@ const SWEEP_EVERY: SignedDuration = SignedDuration::from_secs(10);
 pub(super) struct DownloadService {
     downloads: Arc<Downloads>,
     config: Arc<dyn ConfigStore>,
+    /// What a refusal reads the repository's secrets again through.
+    secrets: Arc<SystemSecrets>,
     runs: runs::Runs,
 }
 
@@ -56,6 +59,7 @@ impl DownloadService {
         Self {
             downloads,
             config: Arc::clone(&runner.config),
+            secrets: Arc::clone(&runner.secrets),
             runs: runner.runs.clone(),
         }
     }
@@ -78,6 +82,7 @@ async fn sweep(downloads: Weak<Downloads>, clock: Arc<dyn Clock>) {
 /// as the maintenance reads tell it.
 async fn refusal(
     config: &dyn ConfigStore,
+    secrets: &dyn SecretResolver,
     alias: &RepositoryAlias,
     error: DownloadError,
 ) -> DownloadRefusal {
@@ -103,7 +108,7 @@ async fn refusal(
         DownloadError::Resolve(error) => MaintenanceError::Resolve(error),
         DownloadError::Read(error) => error,
     };
-    DownloadRefusal::Repository(maintenance::refusal(config, alias, read).await)
+    DownloadRefusal::Repository(maintenance::refusal(config, secrets, alias, read).await)
 }
 
 #[async_trait]
@@ -148,10 +153,11 @@ impl http_adapter::Downloads for DownloadService {
         let operation = new_operation();
         let downloads = Arc::clone(&self.downloads);
         let config = Arc::clone(&self.config);
+        let secrets = Arc::clone(&self.secrets);
         let started = tokio::spawn(async move {
             match downloads.start(operation, ask).await {
                 Ok(ticket) => Ok(ticket),
-                Err(error) => Err(refusal(config.as_ref(), &alias, error).await),
+                Err(error) => Err(refusal(config.as_ref(), secrets.as_ref(), &alias, error).await),
             }
         });
         started.await.unwrap_or_else(|_| {

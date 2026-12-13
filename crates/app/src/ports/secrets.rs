@@ -12,8 +12,11 @@ use domain::secrets::{SecretError, SecretRef, SecretValue, SecretWarning};
 ///   minus one trailing newline, as the reference says. A file that isn't
 ///   there is `Missing`; one that can't be read, `Unreachable`; one that
 ///   isn't UTF-8, `NotUnicode`.
-/// - A command is started without a shell, with no input and in a process
-///   group of its own. The secret is the first line of its output; a command
+/// - A command is started without a shell, with no input and, on Unix, in
+///   the process group of a guard that stops it once the daemon is gone
+///   (decision 221): a guard that can't start leaves the secret
+///   `Unreachable`, and one not ready within the resolver's limit is
+///   `GuardNotReady`; never read unguarded. The secret is the first line of its output; a command
 ///   that printed nothing, or a first line of only white space, is `Missing`,
 ///   not an empty secret. It fails as
 ///   `CommandFailed` with the exit status and a short, one-line `detail` from

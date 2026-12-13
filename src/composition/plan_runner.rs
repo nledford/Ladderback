@@ -29,6 +29,7 @@ use domain::secrets::SecretWarning;
 use domain::{AgentId, OperationId, PlanId};
 use http_adapter::{MaintenanceRefusal, Operations, SecretRefusal, StartError};
 use platform::SystemClock;
+use secrets::SystemSecrets;
 use uuid::Uuid;
 
 use super::key_files::{KeyFilesLeftOut, left_out_of};
@@ -48,6 +49,9 @@ pub(super) struct PlanRunner {
     /// maintains the repository (I1).
     pub(super) writes: Arc<ConfigWrites>,
     pub(super) resolve: Arc<ResolveRepository>,
+    /// What `resolve` reads through, which a refusal reads the
+    /// repository's other secrets again through, to mask them.
+    pub(super) secrets: Arc<SystemSecrets>,
     pub(super) agent_id: AgentId,
     pub(super) engine: Arc<dyn Engine>,
     /// Chooses the location retention opens in-process for a repository
@@ -175,7 +179,7 @@ impl PlanRunner {
             Ok(resolved) => resolved,
             Err(error) => {
                 let redactor =
-                    refusal_redactor(&error, &repository.settings, &super::system_secrets()).await;
+                    refusal_redactor(&error, &repository.settings, self.secrets.as_ref()).await;
                 return Err(Unbuilt::Secret(Box::new(SecretUnbuilt {
                     refusal: refusal_with(&error, &redactor),
                     failure: error.failure(&redactor),
