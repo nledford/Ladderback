@@ -122,6 +122,7 @@ impl OperationStatus {
                 | Why::RestoreTargetUnwritable
                 | Why::IndexIncomplete { .. }
                 | Why::DataAwaitingRecovery { .. }
+                | Why::PruneRefusedDamaged { .. }
                 | Why::LeaseLapsed
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
@@ -267,6 +268,11 @@ pub enum FailureReason {
     /// judged, so other data of the snapshot may still be missing. `detail`
     /// is rustic's words, naming the data by its short ID.
     DataAwaitingRecovery { detail: String },
+    /// A prune, or its preview, was refused before it wrote anything: a
+    /// snapshot uses data that none of the repository's index files lists,
+    /// the same files before and after the plan (decision 223; #2230).
+    /// `detail` is rustic's words, naming the data.
+    PruneRefusedDamaged { detail: String },
     /// No location's rule held when the job started (decision 80): each
     /// rule wasn't met on the machine's network link, or couldn't be
     /// evaluated. The operation's locations say which, by position.
@@ -432,6 +438,7 @@ impl FailureReason {
             Self::RestoreTargetUnwritable => "restore-target-unwritable",
             Self::IndexIncomplete { .. } => "repository-index-incomplete",
             Self::DataAwaitingRecovery { .. } => "repository-data-awaiting-recovery",
+            Self::PruneRefusedDamaged { .. } => "prune-refused-repository-damaged",
             Self::NoLocationRuleHolds => "no-location-rule-holds",
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),

@@ -675,6 +675,13 @@ pub enum ErrorCode {
     /// missing, so a read that fails again after that prune calls for a
     /// check (§16, decision 223; #2229).
     RepositoryDataAwaitingRecovery,
+    /// A prune, or its preview, was refused before it wrote anything: a
+    /// snapshot uses data that none of the repository's index files lists,
+    /// and the repository held the same index files before the plan was
+    /// worked out and after it stopped, so the repository is damaged and a
+    /// prune could lose more of it (§16, decision 223; #2230). Nothing was
+    /// marked, rewritten or deleted.
+    PruneRefusedRepositoryDamaged,
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.
     RestoreRunning,
@@ -2061,6 +2068,7 @@ impl ErrorCode {
             | Self::MaintenanceLeaseLapsed
             | Self::RepositoryIndexIncomplete
             | Self::RepositoryDataAwaitingRecovery
+            | Self::PruneRefusedRepositoryDamaged
             | Self::MaintenanceHubLeaseLapsed
             | Self::MaintenanceDeletionUnanswered
             | Self::MachineNotCopied

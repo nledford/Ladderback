@@ -475,7 +475,10 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
             code: ErrorCode::EngineUnavailable,
             ..
         } => None,
+        // Only a prune's plan is refused so, and a read here runs none: it
+        // would still be a 422 failure in the engine's words.
         M::OperationFailed { detail } => Some(SnapshotsError::OperationFailed { detail }),
+        M::Unprocessable { .. } => todo!(),
         M::Unavailable { code, args, detail } => {
             Some(SnapshotsError::Unavailable { code, args, detail })
         }

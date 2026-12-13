@@ -862,3 +862,79 @@ async fn a_browse_that_meets_a_tree_no_index_file_lists_fails_in_rustics_words()
     };
     assert!(detail.contains("not found in index"), "{detail}");
 }
+
+/// Every file under `root`, by its path, with its bytes: a prune that wrote
+/// nothing leaves this as it was (I2).
+fn every_file(root: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn walk(dir: &Path, files: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, files);
+            } else {
+                files.push((path.clone(), fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    files
+}
+
+/// A repository whose newest snapshot's trees are all listed but a file's
+/// data isn't: the first backup's index file is gone, and its snapshot.
+async fn lost_only_a_files_data(scratch: &Scratch, location: &Location) {
+    location.init();
+    write_file(scratch.source().join("c.bin"), &Rng(2).bytes(4096));
+    back_up(location, scratch).await;
+    let first = index_files(&scratch.repo_dir());
+    let oldest = location.snapshots();
+    write_file(scratch.source().join("b.bin"), &Rng(3).bytes(4096));
+    back_up(location, scratch).await;
+    let ids: Vec<_> = oldest.iter().map(|snapshot| snapshot.id).collect();
+    location.open().delete_snapshots(&ids).unwrap();
+    for file in first {
+        fs::remove_file(scratch.repo_dir().join("index").join(file)).unwrap();
+    }
+}
+
+/// A prune and its preview over a lost tree, and over a file's lost data,
+/// each fail `prune-refused-repository-damaged` through rustic's own error
+/// for it, and leave every file of the repository as it was (I11 clause
+/// "a prune over it refuses", I2); data only a marked pack lists is not.
+#[tokio::test]
+async fn a_prune_and_its_preview_over_data_no_index_lists_are_refused_and_write_nothing() {
+    for (lost, said) in [(true, "Tree ID"), (false, "is missing in index files")] {
+        for job in [prune_job, prune_plan_job] {
+            let scratch = Scratch::new();
+            let location = scratch.local();
+            if lost {
+                lost_a_tree_and_a_files_data(&scratch, &location).await;
+            } else {
+                lost_only_a_files_data(&scratch, &location).await;
+            }
+            let before = every_file(&scratch.repo_dir());
+
+            let reason = failure(job(&location)).await;
+
+            let FailureReason::PruneRefusedDamaged { detail } = &reason else {
+                panic!("not refused as damaged: {reason:?}");
+            };
+            assert!(detail.contains(said), "{detail}");
+            assert_eq!(reason.code(), "prune-refused-repository-damaged");
+            assert!(
+                every_file(&scratch.repo_dir()) == before,
+                "the refused prune changed the repository"
+            );
+        }
+    }
+    // Data only a marked pack lists is no damage: a prune over it is not
+    // refused, as a healthy repository's never is (decision 223).
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+
+    succeeded(&run_to_end(&engine(), prune_plan_job(&location)).await);
+    succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+}

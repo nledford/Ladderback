@@ -102,6 +102,12 @@ fn every_reason() -> Vec<(FailureReason, FailureReport)> {
             },
             Failed,
         ),
+        (
+            Why::PruneRefusedDamaged {
+                detail: String::new(),
+            },
+            Failed,
+        ),
         (Why::NoLocationRuleHolds, Failed),
         (Why::PasswordNotAccepted, Failed),
         (

@@ -194,3 +194,12 @@ error-invalid-arguments = { $problem ->
    *[invalid] The tool does not take the value given for its argument { $field }, so it did not run. Give a value that its description and input schema allow, then call the tool again.
   }
 
+# A prune, or its preview, was refused before it wrote anything: a snapshot
+# uses data that none of the repository's index files lists, and the
+# repository held the same index files before and after the prune worked out
+# its plan, so no backup that ended meanwhile explains it: the repository is
+# damaged. Nothing was marked, rewritten or deleted. The guide's page on a
+# check that finds damage says what to do; a guarded repair is planned.
+# $detail (text): rustic's words naming the data. It is shown as it came, in English.
+error-prune-refused-repository-damaged = The prune was refused, and nothing in the { -repository } was changed: a { -snapshot } uses data that no { -index } of the { -repository } lists, both before and after the prune worked out what to do, so the { -repository } is damaged and a prune could lose more of it. Check the { -repository }, then follow the guide's page on a check that finds damage. Don't repair, prune or forget it with another program; until it is repaired, keep its files as they are.
+    .with-detail = The prune was refused, and nothing in the { -repository } was changed: a { -snapshot } uses data that no { -index } of the { -repository } lists, both before and after the prune worked out what to do, so the { -repository } is damaged and a prune could lose more of it. Check the { -repository }, then follow the guide's page on a check that finds damage. Don't repair, prune or forget it with another program; until it is repaired, keep its files as they are. The data: { $detail }

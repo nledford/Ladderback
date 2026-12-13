@@ -883,3 +883,34 @@ async fn check_says_the_walk_stopped(agent: &mut Agent) {
         detail.warnings
     );
 }
+
+#[when("the owner prunes the repository and the prune ends")]
+async fn prunes_until_the_end(agent: &mut Agent) {
+    start_run(agent, r#"{"kind":"prune"}"#).await;
+    wait_ended(agent, &started(agent)).await;
+}
+
+#[then(expr = "the prune fails with the code {string}")]
+async fn prune_fails_with(agent: &mut Agent, code: String) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    assert_eq!(detail.operation.status, "failed", "{:?}", detail.operation);
+    assert_eq!(
+        detail
+            .operation
+            .failure_code
+            .map(|failed| serde_json::to_value(failed).expect("a code")),
+        Some(serde_json::Value::String(code)),
+        "{:?}",
+        detail.operation
+    );
+}
+
+#[then(expr = "the preview is refused with status {int} and the code {string}")]
+fn preview_refused_with(agent: &mut Agent, status: u16, code: String) {
+    let (answered, json) = super::repositories_steps::api_answer(agent);
+    assert_eq!(
+        (answered, &json["code"]),
+        (status, &serde_json::Value::String(code)),
+        "the answer: {json}"
+    );
+}

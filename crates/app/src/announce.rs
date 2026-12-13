@@ -264,6 +264,7 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::DataAwaitingRecovery { detail } => {
             ErrorDto::new(ErrorCode::RepositoryDataAwaitingRecovery, [], said(detail))
         }
+        F::PruneRefusedDamaged { .. } => todo!(),
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),
@@ -1035,6 +1036,13 @@ mod tests {
                 C::RepositoryDataAwaitingRecovery,
                 vec![text("Tree ID `0ddba11a` not found in index")],
             ),
+            (
+                F::PruneRefusedDamaged {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                C::PruneRefusedRepositoryDamaged,
+                vec![text("Tree ID `5ca1ab1e` not found in index")],
+            ),
             (F::EngineStartTimedOut, C::EngineStartTimedOut, vec![]),
             (F::EngineExitTimedOut, C::EngineExitTimedOut, vec![]),
             (F::RepositoryExists, C::RepositoryExists, vec![]),
@@ -1234,6 +1242,16 @@ mod tests {
                     C::RepositoryDataAwaitingRecovery,
                     [],
                     said("Tree ID `0ddba11a` not found in index"),
+                ),
+            ),
+            (
+                F::PruneRefusedDamaged {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                ErrorDto::new(
+                    C::PruneRefusedRepositoryDamaged,
+                    [],
+                    said("Tree ID `5ca1ab1e` not found in index"),
                 ),
             ),
             (

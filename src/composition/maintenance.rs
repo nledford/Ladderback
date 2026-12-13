@@ -809,6 +809,7 @@ pub(super) fn failed(reason: FailureReason) -> MaintenanceRefusal {
             MaintenanceRefusal::RepositoryConfigNotFound { detail }
         }
         FailureRefusal::SecretRefused(refusal) => MaintenanceRefusal::SecretRefused(refusal),
+        FailureRefusal::Unprocessable { .. } => todo!(),
         FailureRefusal::Unavailable { code, args, detail } => unavailable(code, args, detail),
     }
 }
@@ -1672,6 +1673,15 @@ mod tests {
                     Vec::new(),
                     Some("Tree ID `0ddba11a` not found in index"),
                 ),
+            ),
+            (
+                FailureReason::PruneRefusedDamaged {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                MaintenanceRefusal::Unprocessable {
+                    code: ErrorCode::PruneRefusedRepositoryDamaged,
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
             ),
             (
                 FailureReason::NoLocationUsable,
