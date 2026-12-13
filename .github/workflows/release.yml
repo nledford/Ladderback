@@ -77,6 +77,14 @@ jobs:
           persist-credentials: false
       - if: steps.green.outputs.ok != 'false'
         run: rustup toolchain install
+      # release-plz.toml's postprocessor runs scripts/release-credits.ts,
+      # which credits outside contributors in the entry and asks GitHub
+      # through gh, with the GITHUB_TOKEN the step below sets (#2293).
+      - if: steps.green.outputs.ok != 'false'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui-tests/.nvmrc
+          package-manager-cache: false
       - if: steps.green.outputs.ok != 'false'
         uses: release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b # v0.5.148
         with:
