@@ -525,6 +525,57 @@ impl crate::ports::Outbox for UnreadablePositionOutbox {
     }
 }
 
+/// A handshake that passed ends a told streak of refusals of the machine's
+/// build even when the session then fails to start the new epoch, so the
+/// hub's next refusal is told again (#2031).
+#[tokio::test]
+async fn a_handshake_that_passed_ends_a_refusal_streak_though_the_new_epoch_cant_start() {
+    use crate::ports::{Outbox as _, ReportInbox as _};
+    use crate::sync::{SyncFailure, SyncWithHub};
+
+    let inbox = Arc::new(crate::fakes::InMemoryReportInbox::default());
+    let hub = hub_with(1, |pairing| pairing.with_inbox(inbox.clone()));
+    let identity = approved(&hub).await;
+    let hub_key = identity.pin().await.unwrap().unwrap().hub_key;
+    let epoch = domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe1));
+    let report = |n: u128| domain::fleet::AgentReport {
+        op_id: domain::OperationId::from_uuid(Uuid::from_u128(n)),
+        happening: domain::fleet::Happening::Succeeded,
+        at: EpochSeconds::from_seconds(1_800_000_000),
+        warnings: domain::fleet::WarningCounts::none(),
+    };
+    let now = Timestamp::from_second(1_800_000_030).unwrap();
+    for n in 1..=3 {
+        let entry = crate::ports::OutboxEntry {
+            epoch,
+            seq: domain::fleet::ReportSeq::new(n).unwrap(),
+            report: report(u128::from(n)),
+        };
+        inbox.ingest(agent_id(1), &entry, now).await.unwrap();
+    }
+    let restored = crate::fakes::InMemoryOutbox::new(epoch);
+    restored.append(&report(0x10)).await.unwrap();
+    let sync = SyncWithHub::new(
+        connecting(
+            identity,
+            Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+        ),
+        Arc::new(StuckEpochOutbox(restored)),
+        Arc::new(FakeClock::new(now)),
+        agent_id(1),
+        hostname(1),
+        None,
+    );
+    let since = Timestamp::from_second(1_799_999_000).unwrap();
+    let (opened, due) = sync.refusal_due_after_open(hub_key, since, now).await;
+    assert!(matches!(opened, Err(SyncFailure::Store(_))), "{opened:?}");
+    assert_eq!(
+        due,
+        Some(now),
+        "the refusal after the passed handshake is told"
+    );
+}
+
 /// A restored machine whose outbox position can't be read ends the session
 /// as a store failure with nothing sent, rather than connecting as a 0.6.0
 /// machine whose reports at places the hub took are acknowledged and let

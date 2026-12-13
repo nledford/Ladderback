@@ -2,6 +2,8 @@
 
 **Each side names its build in the handshake's first frame, as an optional unsigned field of at most 64 bytes: `machine_version` in `Connect`, the pairing's included, and `hub_version` in `Challenge`, the names `Hello` and `Welcome` use ([decision 163](163-the-wire-and-stored-names-say-machine.md)). When a machine's frame doesn't read as one of the hub's build, the hub's transport closes the connection `version-mismatch <hub release>` if the machine named another build or none, and `protocol-error` if it named the hub's own. While the handshake goes on, the hub keeps the refusal of a machine it registered, waiting or approved, and its pages show it with both builds and which side to upgrade, until one of that machine's connections gets past the handshake** (recorded 2026-12-12; #2031, part 1).
 
+**Amended 2026-12-13 (#2031, part 2):** the machine now says it too. Its page and `hub-status` show a refusal of its build with both builds and the side to upgrade, and it tells its own rules `hub.refused` once a streak ([operations.md §11, "As built: refused-build alerts"](../operations.md)).
+
 ## Why
 
 - **A silent refusal looked like an outage.** A machine on one release and a hub on another (#2024) closed `protocol-error` in the transport, before the hub's pairing saw the frame: neither side said that an upgrade would fix it.
@@ -21,4 +23,3 @@
 ## Known limits
 
 - **Any device on the network can mark a registered machine Refused while it is offline,** by sending a frame that doesn't read under its ID, until that machine's next connection clears it. The builds the page names are that device's word, unauthenticated, so the upgrade it says may be wrong. It unlocks, grants and hides nothing.
-- **The machine says nothing yet:** its side, `hub-status` and `hub.refused`, is #2031's part 2.

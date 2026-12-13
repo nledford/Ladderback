@@ -100,6 +100,11 @@ notify-hub-unreachable = The { -machine } { $machine } hasn't reached its { -hub
 # $at (instant): when the machine reached its hub again, read in UTC; the zone's name follows it.
 notify-hub-reachable = The { -machine } { $machine } reached its { -hub } again at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }.
 
+# This machine's hub refuses its build: one of the two can't read the other's frames; the machine sends this itself, through its own rules, once per streak of refused connections (technical design §7.2, §11; #2031).
+# $machine (text): this machine's hostname, such as laptop.
+# $since (instant): when the hub first refused the machine's build in this streak, read in UTC; the zone's name follows it.
+notify-hub-refused = The { -hub } of the { -machine } { $machine } has refused this { -machine }'s build since { DATETIME($since) } { DATETIME($since, timeZoneName: "short") }: one of them needs upgrading, and the { -machine }'s page says which.
+
 # This machine saw two hubs recovered from one Recovery Kit, a forked recovery; the machine sends this itself, through its own rules, once (technical design §7.2, §11; decision 212).
 # $machine (text): this machine's hostname, such as laptop.
 # $since (instant): when the machine first saw the two hubs, read in UTC; the zone's name follows it.
@@ -185,6 +190,9 @@ notify-title-hub-reachable = Hub reachable again
 
 # The title of a notification that this machine saw two hubs recovered from one Recovery Kit.
 notify-title-hub-forked = Two hubs recovered from one Recovery Kit
+
+# The title of a notification that this machine's hub refuses its build.
+notify-title-hub-refused = Hub refuses this machine's build
 
 # The title of a notification that the hub's Recovery Kit was viewed.
 notify-title-hub-recovery-kit-viewed = Recovery Kit viewed

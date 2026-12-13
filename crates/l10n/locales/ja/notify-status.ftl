@@ -26,6 +26,10 @@ notify-hub-unreachable = { -machine } { $machine } は { DATETIME($since) } { DA
 # $at: when it reached the hub again, in UTC; the zone's name follows it.
 notify-hub-reachable = { -machine } { $machine } は { DATETIME($at) } { DATETIME($at, timeZoneName: "short") } に{ -hub }に再び接続しました。
 
+# $machine: this machine's hostname.
+# $since: when the hub first refused its build in this streak, in UTC; the zone's name follows it.
+notify-hub-refused = { -machine } { $machine } の{ -hub }は { DATETIME($since) } { DATETIME($since, timeZoneName: "short") } からこのマシンのビルドを拒否しています。どちらかをアップグレードする必要があります。どちらをアップグレードするかは{ -machine }のページに表示されます。
+
 ### Short titles of those notifications.
 
 notify-title-backup-retrying = バックアップを再試行します
@@ -34,3 +38,4 @@ notify-title-machine-offline = マシンがオフラインです
 notify-title-machine-online = マシンがオンラインに戻りました
 notify-title-hub-unreachable = ハブに接続できません
 notify-title-hub-reachable = ハブに再び接続しました
+notify-title-hub-refused = ハブがこのマシンのビルドを拒否しています

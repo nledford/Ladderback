@@ -39,6 +39,7 @@ mod fork;
 mod held;
 mod leases;
 mod live;
+mod refused;
 mod reports;
 
 use held::Holding;
@@ -316,7 +317,7 @@ impl SyncWithHub {
         if let Some(listings) = &self.listings {
             listings.list().await;
         }
-        let (connected, Some(mut channel)) = self.open().await? else {
+        let (connected, Some(mut channel)) = self.open(&mut Holding::default()).await? else {
             return Ok(Synced::Pending);
         };
         let sent = self.tell(&connected, &mut channel, true).await?;
@@ -330,8 +331,13 @@ impl SyncWithHub {
     /// from an older database, the outbox starts a new epoch before
     /// anything is sent (§16, decision 177). Each session forgets the plans
     /// it told, so its first look tells them whatever they hold, as a hub
-    /// may have dropped or lost what it was told (§7.2, #1699).
-    async fn open(&self) -> Result<(Connected, Option<AgentChannel>), SyncFailure> {
+    /// may have dropped or lost what it was told (§7.2, #1699). What the
+    /// handshake said of a streak of refusals of the machine's build goes
+    /// to `holding`, before the outbox can fail the session (#2031).
+    async fn open(
+        &self,
+        holding: &mut Holding,
+    ) -> Result<(Connected, Option<AgentChannel>), SyncFailure> {
         // An outbox whose position can't be read ends the session with
         // nothing sent, as a new epoch that can't be started does: stated as
         // none, its reports at places the hub took would be let go of.
@@ -393,6 +399,8 @@ impl SyncWithHub {
                 _ => {}
             }
         }
+        // A streak of refusals of this build, told once (#2031).
+        holding.opened(connected.as_ref().map(|_| ()), self.clock.now());
         let (connected, channel) = connected.map_err(SyncFailure::Connect)?;
         if let Some(heard) = &self.heard {
             heard.connected(&connected);
@@ -454,7 +462,9 @@ impl SyncWithHub {
     /// After each session, given the machine's rules, it tells them
     /// `hub.forked` of a fork its pin keeps and hasn't marked told, whether
     /// the hub approved the machine, holds it pending or refused it
-    /// (decision 215).
+    /// (decision 215), and `hub.refused` once for a streak of sessions the
+    /// pinned hub refused for the machine's build, again only after a
+    /// handshake passes (#2031).
     ///
     /// [`HEARTBEAT_EVERY`]: domain::fleet::HEARTBEAT_EVERY
     pub async fn run(&self) {
@@ -470,7 +480,7 @@ impl SyncWithHub {
                 continue;
             }
             let mut fresh = false;
-            let failure = match self.open().await {
+            let failure = match self.open(&mut holding).await {
                 Ok((connected, Some(channel))) => {
                     let ended = self.hold(&connected, channel, &mut holding).await;
                     let answered = std::mem::take(&mut holding.answered);

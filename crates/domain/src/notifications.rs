@@ -83,6 +83,11 @@ pub enum EventKind {
     /// recovery, told through its own rules (§7.2; §16, decision 212):
     /// told once per fork it keeps.
     HubForked,
+    /// The machine's hub, once its `Challenge` proved it the pinned hub,
+    /// refused the machine's build, told through the machine's own rules
+    /// (§7.2; #2031): told once per streak of refused sessions, and again
+    /// only after a handshake passes.
+    HubRefused,
     /// The hub's Recovery Kit was viewed: on its page, as a download or by
     /// `ladderback recovery-kit` (decision 120, "The recovery key"). Told
     /// once per view, never with the seed.
@@ -112,7 +117,7 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
@@ -130,6 +135,7 @@ impl EventKind {
         Self::HubUnreachable,
         Self::HubReachable,
         Self::HubForked,
+        Self::HubRefused,
         Self::HubRecoveryKitViewed,
         Self::HubRecoveryKitConfirmed,
     ];
@@ -155,6 +161,7 @@ impl EventKind {
             Self::HubUnreachable => "hub.unreachable",
             Self::HubReachable => "hub.reachable",
             Self::HubForked => "hub.forked",
+            Self::HubRefused => "hub.refused",
             Self::HubRecoveryKitViewed => "hub.recovery_kit_viewed",
             Self::HubRecoveryKitConfirmed => "hub.recovery_kit_confirmed",
         }
@@ -189,6 +196,7 @@ impl EventKind {
             | Self::MachineOffline
             | Self::HubUnreachable
             | Self::HubForked
+            | Self::HubRefused
             | Self::HubRecoveryKitViewed => Ping::Fail,
         }
     }
@@ -467,6 +475,15 @@ impl Event {
                 other_number: hubs.other_number,
             }),
             ..Self::of_machine(EventKind::HubForked, machine, hubs.seen_at)
+        }
+    }
+
+    /// The event of the machine `machine`, whose pinned hub has refused its
+    /// build since `since`, with the code `hub-version-mismatch`.
+    pub fn hub_refused(machine: Hostname, since: Timestamp) -> Self {
+        Self {
+            codes: vec!["hub-version-mismatch"],
+            ..Self::of_machine(EventKind::HubRefused, machine, since)
         }
     }
 
