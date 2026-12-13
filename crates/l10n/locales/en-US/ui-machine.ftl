@@ -104,8 +104,8 @@ ui-machine-warnings-check-pack-time-unset = { $count ->
 }
 # $count (number): how many warnings of this kind.
 ui-machine-warnings-repository-index-incomplete = { $count ->
-    [one] { $count } note of data no index lists, found by the check
-   *[other] { $count } notes of data no index lists, found by the check
+    [one] { $count } note of data no index lists
+   *[other] { $count } notes of data no index lists
 }
 # $count (number): how many warnings of this kind.
 ui-machine-warnings-repository-data-awaiting-recovery = { $count ->

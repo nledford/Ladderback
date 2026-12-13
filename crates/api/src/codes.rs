@@ -1195,11 +1195,13 @@ pub enum WarningCode {
     /// short form; the warning's detail carries it
     /// ([`PackFinding`](crate::PackFinding)).
     CheckPackTimeUnset,
-    /// A check found data that snapshots use and that no index file lists,
-    /// so those snapshots may not restore whole (#2165; §16, decision 51): a
-    /// check-error, one per check, however many. The argument `count` is how
-    /// many pieces of data (trees and file data) it found; the warning's
-    /// detail is `<count>: <the first, in rustic's words>`
+    /// Data that snapshots use and that no index file lists, so those
+    /// snapshots may not restore whole (#2165; §16, decisions 51 and 223).
+    /// A check sends it as a check-error, one per check, however many, its
+    /// argument `count` the pieces of data (trees and file data) it found. A
+    /// backup sends one, during `backup`, when trees of its parent snapshot
+    /// are listed nowhere, `count` those trees. The warning's detail is
+    /// `<count>: <the first, in rustic's words>`
     /// ([`IndexFinding`](crate::IndexFinding)).
     RepositoryIndexIncomplete,
     /// A check found data that snapshots use and that the index lists only in

@@ -11,6 +11,7 @@ mod support;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use app::ports::{CheckSummary, EngineEvent, EngineResult, IndexFindings};
 use domain::SignedDuration;
@@ -20,6 +21,61 @@ use rustic_core::repofile::IndexFile;
 use support::*;
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
+
+/// Everything the daemon logged for `ladderback::worker`, rustic's records
+/// that the worker forwards among them.
+static WORKER_LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct CapturingLogger;
+
+impl log::Log for CapturingLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target() == "ladderback::worker"
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            WORKER_LOG
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+fn capture_the_worker_log() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        log::set_logger(&CapturingLogger)
+            .expect("another logger was installed first, so the worker's log can't be captured");
+        log::set_max_level(log::LevelFilter::Debug);
+    });
+}
+
+/// Whether rustic logged that it couldn't load the parent tree `tree`, a
+/// snapshot's root, which it names by its whole ID.
+fn rustic_skipped_parent_tree(tree: rustic_core::TreeId) -> bool {
+    let line = format!(
+        "rustic_core::archiver::parent: ignoring error when loading parent tree {tree:?}: "
+    );
+    WORKER_LOG
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|logged| logged.starts_with(&line))
+}
+
+/// The root tree of `location`'s newest snapshot.
+fn newest_root(location: &Location) -> rustic_core::TreeId {
+    location
+        .snapshots()
+        .into_iter()
+        .max_by_key(|snapshot| snapshot.time.clone())
+        .unwrap()
+        .tree
+}
 
 /// The names of the index files under `root`.
 fn index_files(root: &Path) -> BTreeSet<String> {
@@ -143,14 +199,155 @@ async fn a_backup_that_reads_a_file_again_for_data_no_index_lists_ends_with_one_
             _ => None,
         })
         .collect();
+    let (reread, tree) = (warnings.first().unwrap(), warnings.get(1).unwrap());
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert_eq!(
-        warnings,
-        [Warning {
+        reread,
+        &Warning {
             kind: WarningKind::ParentDataReread,
             item: None,
             during: "backup".to_owned(),
             detail: "1".to_owned(),
-        }]
+        }
+    );
+    // The parent folder whose tree no index file lists: rustic's line for
+    // it, word for word, makes the backup warn the index is incomplete.
+    assert_eq!(
+        tree.kind,
+        WarningKind::RepositoryIndexIncomplete,
+        "{tree:?}"
+    );
+    assert!(
+        tree.detail.starts_with("1: Tree ID `") && tree.detail.ends_with("` not found in index"),
+        "{tree:?}"
+    );
+}
+
+/// The warnings of a backup of `location`, which succeeds.
+async fn backup_warnings(scratch: &Scratch, location: &Location) -> Vec<Warning> {
+    let events = run_to_end(
+        &engine(),
+        backup_job(location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
+    backed_up(&events);
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            EngineEvent::Warning(warning) => Some(warning),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A backup whose parent's root tree no index file lists warns the index is
+/// incomplete, by rustic's line that gives the tree's whole ID (I11).
+#[tokio::test]
+async fn a_backup_whose_parent_root_tree_no_index_lists_warns_the_index_is_incomplete() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.bin"), &Rng(4).bytes(4096));
+    back_up(&location, &scratch).await;
+    for file in index_files(&scratch.repo_dir()) {
+        fs::remove_file(scratch.repo_dir().join("index").join(file)).unwrap();
+    }
+    let parent = newest_root(&location);
+
+    let warnings = backup_warnings(&scratch, &location).await;
+
+    assert_eq!(
+        warnings.iter().map(|w| w.kind).collect::<Vec<_>>(),
+        [WarningKind::RepositoryIndexIncomplete],
+        "{warnings:?}"
+    );
+    // The backup saved the same tree again, in an index file of its own:
+    // the trees are judged against the index files there were before
+    // rustic read the index, so that copy doesn't hide the loss.
+    assert_eq!(newest_root(&location), parent);
+}
+
+/// A parent tree only marked packs list, which the storage no longer holds,
+/// has no copy anywhere: the backup warns the index is incomplete, as a
+/// check does (review M1).
+#[tokio::test]
+async fn a_backup_whose_parent_tree_only_marked_packs_gone_from_storage_list_warns() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+    for pack in marked_packs(&location) {
+        fs::remove_file(
+            scratch
+                .repo_dir()
+                .join("data")
+                .join(pack.get(..2).unwrap())
+                .join(&pack),
+        )
+        .unwrap();
+    }
+
+    let warnings = backup_warnings(&scratch, &location).await;
+
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == WarningKind::RepositoryIndexIncomplete),
+        "{warnings:?}"
+    );
+}
+
+/// A parent tree only a pack a prune marked holds waits for the next prune
+/// to bring it back: a backup over it warns of no incomplete index.
+#[tokio::test]
+async fn a_backup_whose_parent_tree_a_prune_marked_warns_of_no_incomplete_index() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+    capture_the_worker_log();
+    let parent = newest_root(&location);
+
+    let warnings = backup_warnings(&scratch, &location).await;
+
+    assert!(
+        rustic_skipped_parent_tree(parent),
+        "rustic loaded the parent tree"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning.kind == WarningKind::RepositoryIndexIncomplete),
+        "{warnings:?}"
+    );
+}
+
+/// A parent tree the index lists but whose pack the storage lost fails to
+/// load for the backend, not the index: no index finding (review H1).
+#[tokio::test]
+async fn a_backup_whose_parent_tree_the_storage_lost_warns_of_no_incomplete_index() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.bin"), &Rng(9).bytes(4096));
+    back_up(&location, &scratch).await;
+    for folder in fs::read_dir(scratch.repo_dir().join("data")).unwrap() {
+        for pack in fs::read_dir(folder.unwrap().path()).unwrap() {
+            fs::remove_file(pack.unwrap().path()).unwrap();
+        }
+    }
+    capture_the_worker_log();
+    let parent = newest_root(&location);
+
+    let warnings = backup_warnings(&scratch, &location).await;
+
+    assert!(
+        rustic_skipped_parent_tree(parent),
+        "rustic loaded the parent tree"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|warning| warning.kind == WarningKind::RepositoryIndexIncomplete),
+        "{warnings:?}"
     );
 }
 
@@ -205,6 +402,22 @@ async fn saved_after_a_prune_marked_its_packs(scratch: &Scratch, location: &Loca
         .unwrap();
 }
 
+/// The packs the index files mark, by their full IDs; at least one.
+fn marked_packs(location: &Location) -> Vec<String> {
+    let mut marked = Vec::new();
+    for file in location.open().stream_files::<IndexFile>().unwrap() {
+        let file = file.unwrap().1;
+        marked.extend(
+            file.packs_to_delete
+                .iter()
+                .chain(&file.packs_to_recover)
+                .map(|pack| pack.id.to_hex().to_string()),
+        );
+    }
+    assert!(!marked.is_empty(), "the prune marked packs");
+    marked
+}
+
 /// A backup that read the index before a prune marked a pack, and saved its
 /// snapshot after, uses data only that marked pack holds. Nothing is lost:
 /// the check counts it as waiting for a prune to bring it back, never as an
@@ -240,18 +453,7 @@ async fn data_only_marked_packs_gone_from_storage_hold_is_an_incomplete_index() 
     let scratch = Scratch::new();
     let location = scratch.local();
     saved_after_a_prune_marked_its_packs(&scratch, &location).await;
-    let mut marked = Vec::new();
-    for file in location.open().stream_files::<IndexFile>().unwrap() {
-        let file = file.unwrap().1;
-        marked.extend(
-            file.packs_to_delete
-                .iter()
-                .chain(&file.packs_to_recover)
-                .map(|pack| pack.id.to_hex().to_string()),
-        );
-    }
-    assert!(!marked.is_empty(), "the prune marked packs");
-    for pack in &marked {
+    for pack in &marked_packs(&location) {
         fs::remove_file(
             scratch
                 .repo_dir()

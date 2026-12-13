@@ -761,6 +761,31 @@ fn each_finding_ladderback_words_renders_its_own_sentence_with_exact_sizes() {
     );
 }
 
+/// `repository-index-incomplete` is said by a backup as well as a check, so
+/// neither its message nor its count on the hub names a check (#2228): a
+/// backup's warning never reads as a check that didn't run.
+#[test]
+fn an_incomplete_index_reads_the_same_for_a_backup_as_for_a_check() {
+    let localizer = english();
+    let code = WarningCode::RepositoryIndexIncomplete;
+    for count in [1, 2] {
+        let args = [("count", MsgArg::Count(count))];
+        for detail in [None, Some("Tree ID `5ca1ab1e` not found in index")] {
+            let shown = localizer.warning(code, &args, detail);
+            assert!(shown.problems().is_empty(), "{:?}", shown.problems());
+            let text = shown.text();
+            assert!(text.contains(&count.to_string()), "{text}");
+            assert!(!text.to_lowercase().contains("check"), "{text}");
+            if let Some(detail) = detail {
+                assert!(text.contains(detail), "{text}");
+            }
+        }
+        let summary = localizer.message(l10n::code::warning_count_message(code), &args);
+        assert!(summary.problems().is_empty(), "{:?}", summary.problems());
+        assert!(!summary.text().contains("check"), "{}", summary.text());
+    }
+}
+
 /// `hub-version-mismatch` says which side to upgrade by its `older`
 /// argument alone: a hub whose build reads `none` is never told as one
 /// that named none, and a hub whose build is unknown is never told as the

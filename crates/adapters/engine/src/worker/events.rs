@@ -6,6 +6,7 @@
 //! where the stream is closed for good.
 
 use api::MsgArg;
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, TryLockError};
@@ -13,7 +14,13 @@ use std::time::{Duration, Instant};
 
 use domain::secrets::Redactor;
 
+use super::logging::ParentTree;
 use crate::job::{TRUNCATED, WorkerEvent};
+
+/// The most parent trees [`Events::record_parent_tree`] keeps, each a few
+/// dozen bytes: a parent snapshot whose index lost more trees than this
+/// still warns, its count this many.
+const MAX_PARENT_TREES: usize = 100_000;
 
 /// What [`Events::end`] found when it closed the stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +47,9 @@ struct Shared {
     backend_at_debug: AtomicBool,
     /// See [`Events::count_parent_data_reread`].
     parent_data_rereads: AtomicU64,
+    /// See [`Events::record_parent_tree`]: each tree's whole ID, where
+    /// rustic gave it, by its short ID.
+    parent_trees: Mutex<BTreeMap<String, Option<rustic_core::Id>>>,
     /// What a caller with nobody to tell does when it finds the stream
     /// broken: see [`Events::report`].
     on_broken: Option<Box<dyn Fn() + Send + Sync>>,
@@ -80,6 +90,7 @@ impl Events {
             started: AtomicBool::new(false),
             backend_at_debug: AtomicBool::new(false),
             parent_data_rereads: AtomicU64::new(0),
+            parent_trees: Mutex::new(BTreeMap::new()),
             on_broken,
         }))
     }
@@ -130,6 +141,35 @@ impl Events {
     /// How many files [`Events::count_parent_data_reread`] counted.
     pub(crate) fn parent_data_rereads(&self) -> u64 {
         self.0.parent_data_rereads.load(Ordering::SeqCst)
+    }
+
+    /// Keeps a tree of a backup's parent snapshot that rustic couldn't load
+    /// because the index doesn't list it (#2165), each tree once.
+    pub(crate) fn record_parent_tree(&self, tree: ParentTree) {
+        let mut trees = self
+            .0
+            .parent_trees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A backup has one parent, and a root tree it can't load ends its
+        // walk, so a short ID comes with its whole ID or never does.
+        if trees.len() < MAX_PARENT_TREES {
+            trees.entry(tree.short).or_insert(tree.full);
+        }
+    }
+
+    /// The trees [`Events::record_parent_tree`] kept, by short ID.
+    pub(crate) fn parent_trees(&self) -> Vec<ParentTree> {
+        self.0
+            .parent_trees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(short, full)| ParentTree {
+                short: short.clone(),
+                full: *full,
+            })
+            .collect()
     }
 
     /// Whether [`WorkerEvent::Started`] was written. Progress that begins
@@ -415,6 +455,31 @@ mod tests {
             level: Level::Info,
             message: message.to_owned(),
         }
+    }
+
+    /// The parent trees kept stop at the cap, the last one fitting, and a
+    /// tree named again is kept once with what it first came with.
+    #[test]
+    fn parent_trees_are_kept_once_each_up_to_the_cap() {
+        let (events, _capture) = capture();
+        let tree = |n: usize| ParentTree {
+            short: format!("{n:08x}"),
+            full: None,
+        };
+        let full = ParentTree {
+            short: format!("{:08x}", 0),
+            full: Some(rustic_core::Id::random()),
+        };
+        events.record_parent_tree(full.clone());
+        for n in 0..MAX_PARENT_TREES {
+            events.record_parent_tree(tree(n));
+        }
+        let kept = events.parent_trees();
+        assert_eq!(kept.len(), MAX_PARENT_TREES);
+        assert_eq!(kept.first(), Some(&full));
+        assert_eq!(kept.last(), Some(&tree(MAX_PARENT_TREES - 1)));
+        events.record_parent_tree(tree(MAX_PARENT_TREES));
+        assert_eq!(events.parent_trees().len(), MAX_PARENT_TREES);
     }
 
     fn failed(detail: &str) -> WorkerEvent {

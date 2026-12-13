@@ -84,6 +84,33 @@ fn last_warning_counts_files(agent: &mut Agent, code: String, count: u64) {
     );
 }
 
+/// The last warning the operation kept is of the kind named `code`, and its
+/// message counts `count` trees no index file lists (I11, decision 223).
+#[then(
+    expr = "the operation's last warning is {string}, counting {int} tree(s) no index file lists"
+)]
+fn last_warning_counts_trees(agent: &mut Agent, code: String, count: u64) {
+    let warnings = agent.operation().warnings();
+    let Some(warning) = warnings.last() else {
+        panic!("the operation kept no warning");
+    };
+    assert_eq!(warning.kind.code(), code, "{warnings:?}");
+    assert_eq!(
+        app::announce::warning_args(warning),
+        [api::MsgArg::Count(count)]
+    );
+}
+
+/// The operation kept no warning of the kind named `code`.
+#[then(expr = "the operation names no {string} warning")]
+fn names_no_warning(agent: &mut Agent, code: String) {
+    let warnings = agent.operation().warnings();
+    assert!(
+        warnings.iter().all(|warning| warning.kind.code() != code),
+        "{warnings:?}"
+    );
+}
+
 /// An unreadable file's warning with `length` characters of text in `field`
 /// (`item`, `during` or `detail`), and the usual short text in the others.
 fn unreadable_file_with_long(field: &str, length: usize) -> Warning {

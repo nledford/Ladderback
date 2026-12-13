@@ -26,6 +26,7 @@ use super::findings::check_report;
 use super::index_scan::IndexScan;
 use super::listing;
 use super::logging::parent_data_reread;
+use super::parent_trees::{index_files, parent_trees_unlisted};
 use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
@@ -444,6 +445,10 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
 
     // The deadline counts from here: the index read is what comes next.
     ctx.start(Some(job.deadline_budget), Some(&id))?;
+    // The index files rustic may read, listed before it reads them: the
+    // parent trees it can't load are judged against these alone, never the
+    // backup's own, and only when one of these is still there (#2165).
+    let start = index_files(&repository)?;
     let repository = repository.to_indexed_ids()?;
     let Some(snapshot) = ctx
         .cancel()
@@ -460,6 +465,23 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
     // as in use mean it lost data older snapshots use, or a prune marked
     // it: never green either way (I11, #2165).
     if let Some(warning) = parent_data_reread(ctx.events.parent_data_rereads()) {
+        ctx.events.emit(&warning)?;
+    }
+    // A parent tree the index doesn't list is damage only where no marked
+    // pack the storage holds lists it either (I11, #2165). On a repository
+    // that is already damaged this reads the index files after the
+    // snapshot is saved, which no deadline or cancel cuts short.
+    let mut logs = Vec::new();
+    let warning = parent_trees_unlisted(
+        &ctx.events.parent_trees(),
+        &start,
+        &repository,
+        &mut |level, message| logs.push((level, message)),
+    );
+    for (level, message) in logs {
+        ctx.log(level, message)?;
+    }
+    if let Some(warning) = warning {
         ctx.events.emit(&warning)?;
     }
     ctx.report(OpResult::Backup(backup_result(id, &snapshot)?))?;

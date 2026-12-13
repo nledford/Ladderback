@@ -371,6 +371,29 @@ async fn last_snapshot_data_unlisted(agent: &mut Agent, count: usize) {
     }
 }
 
+/// The plan's last snapshot's root tree is in no index file: the plan was
+/// backed up, and every index file is gone since.
+#[given("the plan's last snapshot's root tree is one the repository's index no longer lists")]
+async fn last_snapshot_root_unlisted(agent: &mut Agent) {
+    backed_up(agent).await;
+    for file in fs::read_dir(agent.repository().cold.join("index")).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+}
+
+/// The plan's last snapshot is listed in the index, but its packs are gone
+/// from the repository's storage: reading its root tree fails at the
+/// server, not at the index.
+#[given("the plan's last snapshot's packs are gone from the repository's storage")]
+async fn last_snapshot_packs_gone(agent: &mut Agent) {
+    backed_up(agent).await;
+    for folder in fs::read_dir(agent.repository().cold.join("data")).unwrap() {
+        for pack in fs::read_dir(folder.unwrap().path()).unwrap() {
+            fs::remove_file(pack.unwrap().path()).unwrap();
+        }
+    }
+}
+
 #[given("the plan's folder has moved")]
 fn folder_moved(agent: &mut Agent) {
     let from = agent.source();

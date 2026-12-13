@@ -24,6 +24,7 @@ mod jobs;
 mod listing;
 mod logging;
 mod panic_hook;
+mod parent_trees;
 mod progress;
 mod repository;
 mod restore;
