@@ -39,7 +39,7 @@ Ladderback backs up your computers on a schedule, shows your backups in one web 
     <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard: a card for each of three machines, demo-hub, marked This hub, then demo-server and demo-laptop, each online now, with its latest run's result, its last good backup, its next run, its plans and its version.">
   </picture>
 
-- **Keeps rustic as your way out.** Import your rustic profiles and export any plan back to one, so the `rustic` program always works on the same repositories.
+- **Keeps rustic as your way out.** Import your rustic profiles and export any plan back to one, so the `rustic` program can always back up, list and restore on the same repositories. While Ladderback maintains a repository, only Ladderback forgets, prunes or repairs it.
 
 ## Install
 
@@ -69,20 +69,20 @@ Ladderback borrows Backrest's user-facing model: repositories, plans, schedules,
 
 **Ladderback may suit you better if you:**
 
-- back up **several machines into one shared repository**. In Backrest, each plan runs `restic forget` after its backup, which takes an exclusive lock and blocks other hosts' backups ([backrest#244](https://github.com/garethgeorge/backrest/issues/244)). In Ladderback, backups never wait for a lock, and with the hub at most one machine maintains each repository, the one holding the hub's lease on it. For now the hub leases a repository only to a machine that is alone in using it, so a shared repository is maintained by none until M9 lets you choose its owner on the hub;
+- back up **several machines into one shared repository**. In Backrest, each plan runs `restic forget` after its backup, which takes an exclusive lock and blocks other hosts' backups ([backrest#244](https://github.com/garethgeorge/backrest/issues/244)). In Ladderback, backups never wait for a lock, and with the hub at most one machine maintains each repository, the one holding the hub's lease on it. For now the hub leases a repository only to a machine that is alone in using it, so a shared repository is maintained by none until M12 lets you choose its owner on the hub;
 - don't want repository **passwords and backend keys copied to other machines**. Backrest's multi-host sync pushes shared repositories to clients, credentials included. With Ladderback's hub (since 0.6.0), the hub keeps its own secrets, and paired machines never send theirs. From 0.7.0 a machine takes only two commands from its hub, to run or cancel one of its own plans' backups, and `allow-hub-commands = false` turns even those off ([The hub's commands](docs/guide/hub-commands.md));
 - back up **laptops**. Missed runs catch up by default, and the scheduler notices sleep and wake;
 - want an **AI agent** to check on and run backups. Ladderback has an MCP server built in, `ladderback mcp`, which takes a token scoped to reading, running or previewing, and can't restore or delete. An AI agent can also propose plans, over the API or through MCP, which change nothing until a person approves them in the web UI;
 - want **secrets out of the config file**: a password command, the system keyring, a file or an environment variable. A missing secret fails the job instead of silently becoming an empty string;
 - want **time-based retention** (`keep-within-*`), not just counts;
-- already use **rustic profiles** and want to keep using the CLI on the same repositories;
+- already use **rustic profiles** and want to keep backing up and restoring with the CLI on the same repositories;
 - want **restores that don't overwrite by accident**. A restore goes into a new folder by default, and one over the original files is offered only from the machine's own web UI, behind a dry-run summary and a confirmation.
 
 **Backrest is the better choice if you:**
 
 - want the **most proven restores**. Backrest is mature. Ladderback's web UI restores a file or folder, and downloads one as a file, a tar or a zip, but these arrived only in 0.4.0 (M3), and some cases are still open, such as an in-place restore over a path that has since become a folder or a symlink;
 - use **Windows**;
-- use **restic** and want to keep restic maintaining your repositories. Restic must never prune a repository Ladderback manages;
+- use **restic** and want to keep restic maintaining your repositories. Neither restic nor the rustic CLI may forget, prune, rewrite or repair a repository Ladderback maintains;
 - need **multiple user accounts** or a way to run **arbitrary repository commands** from the UI. Ladderback has neither;
 - prefer restic's longer track record over rustic, which is the younger project.
 

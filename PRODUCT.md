@@ -66,8 +66,8 @@ Calm and exact.
 
 - Linux and macOS only. Windows is out of scope; WSL2 runs it as a Linux install for files inside WSL, never as a way to back up Windows ([decision 4](docs/design/decisions/04-windows.md)).
 - One owner and their machines: no multiple users, no multi-tenant SaaS.
-- Not a general rustic GUI. `copy`, `merge`, `rewrite`, `repair`, `webdav` and `mount` stay CLI-only in v1.
-- Not a manager for restic repositories that restic also maintains. Restic must never prune a repository Ladderback manages.
+- Not a general rustic GUI. `copy`, `merge`, `rewrite`, `repair`, `webdav` and `mount` stay CLI-only in v1, and `rewrite` and `repair` only on repositories Ladderback doesn't maintain.
+- Not a manager for repositories that another program also maintains. Neither restic nor the rustic CLI may forget, prune, rewrite or repair a repository Ladderback maintains (I5).
 - No mobile app. The web UI is responsive.
 - English (`en-US`) only in v1. Every user-facing string is localizable, so a language can be added without touching application code.
 
