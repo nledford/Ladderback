@@ -800,6 +800,63 @@ ui-machines-approved = { $hostname } is approved.
 # $hostname (text): the machine's hostname.
 ui-machines-approving = Approving { $hostname }…
 
+# The button above the waiting machines' table, shown while two or more machines wait after the hub's recovery, that opens the review approving several of them in one list.
+ui-machines-approve-several = Approve several machines
+
+# The title of the review that approves several machines waiting after the hub's recovery in one list.
+ui-machines-several-title = Approve machines back after the recovery
+
+# What that review says first, its description. "Pair with a hub" is the name of the machine's tab; "ladderback hub-status" is a command, not translated.
+ui-machines-several-body = These { -machine(form: "other") } came back by themselves after this { -hub } was rebuilt from its Recovery Kit, with no pairing token, so nothing vouches for them. Choose only those whose key fingerprint is the one the { -machine } shows on its Settings, in its Pair with a { -hub } tab, or the one { "ladderback hub-status" } prints there. The ones you choose are approved together, or none is.
+
+# The legend of the group of checkboxes in that review, one for each machine.
+ui-machines-several-legend = Machines to approve
+
+# The hint under that legend.
+ui-machines-several-hint = Approving a { -machine } drops every other { -machine } waiting under its name or its machine ID.
+
+# The review's button that approves the machines chosen.
+ui-machines-several-confirm = Approve the chosen machines
+
+# Said in the review while the hub approves the machines chosen, which holds the review still.
+ui-machines-several-approving = Approving the chosen machines…
+
+# Said once the hub approved the machines chosen in the list.
+# $count (number): how many machines were approved.
+ui-machines-several-approved = { $count ->
+    [one] One { -machine } approved.
+   *[other] { $count } { -machine(form: "other") } approved.
+}
+
+# A machine's checkbox in that review: its name.
+# $hostname (text): the machine's hostname.
+ui-machines-choose = { $hostname }
+
+# The checkbox of a machine whose name or machine ID another waiting machine shares, told apart by the first group of its key fingerprint, as its Approve button is.
+# $hostname (text): the machine's hostname.
+# $key (text): the first four characters of its key fingerprint, as "7K3Q".
+ui-machines-choose-keyed = { $hostname }, key { $key }
+
+# The checkbox of a machine waiting under the very key fingerprint another machine of its name has, told apart by the first groups of its machine ID.
+# $hostname (text): the machine's hostname.
+# $key (text): its key fingerprint, as "7K3Q-PX2M-9ABC".
+# $id (text): the first groups of its machine ID, as "0192ab34-5c6d".
+ui-machines-choose-keyed-id = { $hostname }, key { $key }, machine ID { $id }
+
+# The first sentence under a machine's checkbox in that review, before its warnings.
+# $id (text): the machine's ID, a UUID.
+ui-machines-choose-id = Machine ID { $id }.
+
+# Said under the legend of the list's boxes when the person confirms with no box ticked: nothing is sent to the hub.
+ui-machines-choose-none = Choose at least one machine to approve.
+
+# Said under the legend of the list's boxes, and under the later box, when two boxes ticked are machines under one machine ID: only one of them can be approved, so nothing is sent to the hub.
+# $hostname (text): the hostname of the later of the two machines.
+ui-machines-choose-shared-id = Choose at most one machine under the machine ID of { $hostname }.
+
+# Said in the list's review when the step-up is wrong or empty: none of the machines chosen was approved.
+ui-machines-several-step-up-failed = That isn't right, so no { -machine } was approved. Try again.
+
 # Said in the review when the step-up is wrong: the machine wasn't approved.
 ui-machines-step-up-failed = That isn't right, so the { -machine } wasn't approved. Try again.
 

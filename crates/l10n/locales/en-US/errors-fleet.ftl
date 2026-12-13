@@ -39,9 +39,9 @@ error-waiting-name-taken = Nothing was approved: the { -hub } already has a { -m
 # them no longer waits: it was approved, rejected or removed, or it lapsed
 # while the list was open. The list is approved whole or not at all, so
 # nothing was approved. Shown in the list's review on the Machines tab,
-# whose box for that machine says it no longer waits.
+# where each box says its machine's ID under its name.
 # $machine_id (text): the machine ID (a UUID) of the machine that no longer waits.
-error-approval-not-waiting = Nothing was approved: one of the { -machine(form: "other") } chosen no longer waits for approval. It was approved, rejected or removed, or it lapsed, and its box says so. Clear its box and approve the others. (Its machine ID is { $machine_id }.)
+error-approval-not-waiting = Nothing was approved: one of the { -machine(form: "other") } chosen no longer waits for approval. It was approved, rejected or removed, or it lapsed. Clear the box of the { -machine } with the machine ID { $machine_id } and approve the others.
 
 # A person approved several machines waiting after the hub's recovery in one
 # list, but two of those chosen share a name, and only one of them can ever

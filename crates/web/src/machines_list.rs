@@ -19,10 +19,15 @@ use crate::components::State;
 use crate::wording::Words;
 
 mod rows;
+mod several;
 
 pub(crate) use rows::{
-    RowAction, WaysBack, action_words, held_after_leaving, in_viewer_zone, old_hub_gone,
-    reject_body, review_body, review_warnings, row_control_id, row_notes, ways_back,
+    RowAction, WaysBack, action_words, choice_description, choice_words, held_after_leaving,
+    in_viewer_zone, old_hub_gone, reject_body, review_body, review_warnings, row_control_id,
+    row_notes, ways_back,
+};
+pub(crate) use several::{
+    ChoiceProblem, approved_many, choice_problem, choosable, several_shown, ticked,
 };
 
 /// The lists as they were when the reader paused them.

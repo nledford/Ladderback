@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use l10n::Localizer;
 
 use super::rows::*;
+use super::several::SeveralShown;
 use super::*;
 use crate::routes::text_with;
 
@@ -1680,5 +1681,181 @@ fn an_approval_on_the_page_drops_the_rows_lookalike() {
     assert!(
         matches!(shown.as_slice(), [row] if row.looks_like.is_none()),
         "{shown:?}"
+    );
+}
+
+/// The list's button shows only while two or more machines wait after the
+/// recovery; one keeps its room, and none, or only machines paired with a
+/// token, keep nothing.
+#[test]
+fn the_list_is_offered_at_two_machines_back_after_the_recovery() {
+    let paired = agent("nas", AgentStatusDto::Pending, 5);
+    assert_eq!(several_shown(&[]), SeveralShown::Hidden);
+    assert_eq!(
+        several_shown(std::slice::from_ref(&paired)),
+        SeveralShown::Hidden
+    );
+    assert_eq!(
+        several_shown(&[paired.clone(), back("laptop")]),
+        SeveralShown::KeptRoom
+    );
+    assert_eq!(
+        several_shown(&[back("laptop"), paired, back("desktop")]),
+        SeveralShown::Offered
+    );
+}
+
+/// The review lists the machines back after the recovery, in the table's
+/// order, and no machine paired with a token.
+#[test]
+fn the_list_holds_the_machines_back_after_the_recovery_in_order() {
+    let paired = agent("nas", AgentStatusDto::Pending, 5);
+    let chosen = choosable(&[back("laptop"), paired, back("desktop")]);
+    let names: Vec<&str> = chosen.iter().map(|row| row.hostname.as_str()).collect();
+    assert_eq!(names, ["laptop", "desktop"]);
+}
+
+/// A box is named by its hostname, or told apart by its key's first
+/// groups, and its machine ID's when the key is another's too, as the
+/// row's Approve button is beside every waiting row, one paired with a
+/// token included.
+#[test]
+fn a_box_is_named_as_its_rows_approve_button_is_told_apart() {
+    let plain = back("laptop");
+    assert_eq!(
+        choice_words(&plain, std::slice::from_ref(&plain)),
+        words(msg::UI_MACHINES_CHOOSE, &[("hostname", "laptop")])
+    );
+    let mut waiting = back("laptop");
+    waiting.shares_name = true;
+    let mut paired = agent("laptop", AgentStatusDto::Pending, 5);
+    paired.machine_id = "agent-paired".to_owned();
+    paired.key = "key-paired".to_owned();
+    paired.fingerprint = "7K3Q-PX2N-9ABC".to_owned();
+    let rows = [waiting.clone(), paired];
+    assert_eq!(
+        choice_words(&waiting, &rows),
+        words(
+            msg::UI_MACHINES_CHOOSE_KEYED,
+            &[("hostname", "laptop"), ("key", "7K3Q-PX2M")]
+        )
+    );
+    let twin = |machine_id: &str| {
+        let mut row = back("laptop");
+        row.machine_id = machine_id.to_owned();
+        row.shares_name = true;
+        row
+    };
+    let (one, copy) = (twin("0192ab34-5c6d"), twin("0192ab34-ffff"));
+    assert_eq!(
+        choice_words(&one, &[one.clone(), copy]),
+        words(
+            msg::UI_MACHINES_CHOOSE_KEYED_ID,
+            &[
+                ("hostname", "laptop"),
+                ("key", "7K3Q-PX2M-9ABC"),
+                ("id", "0192ab34-5c6d")
+            ]
+        )
+    );
+}
+
+/// What a box says under its name: its machine ID, then each warning the
+/// single review gives, in its order, and no note that it came back after
+/// the recovery, which every box would carry.
+#[test]
+fn a_box_says_its_machine_id_then_the_reviews_warnings() {
+    let id = |row: &HubAgentDto| {
+        words(
+            msg::UI_MACHINES_CHOOSE_ID,
+            &[("id", row.machine_id.as_str())],
+        )
+    };
+    let plain = back("laptop");
+    assert_eq!(choice_description(&plain), [id(&plain)]);
+    let mut flagged = back("laptop");
+    flagged.shares_id = true;
+    flagged.looks_like = Some(lookalike("lapt0p"));
+    let mut said = vec![id(&flagged)];
+    said.extend(review_warnings(&flagged));
+    assert_eq!(said.len(), 3);
+    assert_eq!(choice_description(&flagged), said);
+}
+
+/// The done line counts the machines approved.
+#[test]
+fn the_done_line_counts_the_machines_approved() {
+    assert_eq!(
+        approved_many(2),
+        Words {
+            id: msg::UI_MACHINES_SEVERAL_APPROVED,
+            args: vec![("count", MsgArg::Count(2))],
+        }
+    );
+}
+
+/// The line draws nothing with no machine back after the recovery, keeps
+/// its room with the button out of reach with one, and offers it with two.
+#[test]
+fn the_line_keeps_room_only_while_one_machine_is_back() {
+    assert_eq!(SeveralShown::Hidden.reachable(), None);
+    assert_eq!(SeveralShown::KeptRoom.reachable(), Some(false));
+    assert_eq!(SeveralShown::Offered.reachable(), Some(true));
+}
+
+/// Only the ticked boxes are sent, in the review's order: an unticked
+/// machine's fingerprint wasn't compared.
+#[test]
+fn only_the_ticked_machines_are_sent_in_order() {
+    let rows = [back("laptop"), back("desktop"), back("nas")];
+    let sent = ticked(rows.iter().zip([true, false, true]));
+    let names: Vec<&str> = sent.iter().map(|row| row.hostname.as_str()).collect();
+    assert_eq!(names, ["laptop", "nas"]);
+    assert_eq!(ticked(rows.iter().zip([false; 3])), []);
+}
+
+/// Nothing ticked keeps the list from being sent, focus going to the first
+/// box; so do two ticked under one machine ID, naming the later one, whose
+/// box takes focus. Two ticked under two machine IDs, or one under a
+/// shared ID left unticked, can be sent.
+#[test]
+fn none_ticked_or_two_under_one_machine_id_keep_the_list_from_being_sent() {
+    let twin = |key: &str| {
+        let mut row = back("laptop");
+        row.machine_id = "agent-twin".to_owned();
+        row.key = key.to_owned();
+        row
+    };
+    let rows = [back("desktop"), twin("key-1"), back("nas"), twin("key-2")];
+    let empty = choice_problem(rows.iter().zip([false; 4]));
+    assert_eq!(empty, Some(ChoiceProblem::Empty));
+    assert_eq!(empty.as_ref().map(ChoiceProblem::focused), Some(0));
+    assert_eq!(
+        empty.map(|problem| problem.words()),
+        Some(words(msg::UI_MACHINES_CHOOSE_NONE, &[]))
+    );
+    let shared = choice_problem(rows.iter().zip([true, true, true, true]));
+    assert_eq!(
+        shared,
+        Some(ChoiceProblem::SharedId {
+            later: 3,
+            hostname: "laptop".to_owned(),
+        })
+    );
+    assert_eq!(shared.as_ref().map(ChoiceProblem::focused), Some(3));
+    assert_eq!(
+        shared.map(|problem| problem.words()),
+        Some(words(
+            msg::UI_MACHINES_CHOOSE_SHARED_ID,
+            &[("hostname", "laptop")]
+        ))
+    );
+    assert_eq!(
+        choice_problem(rows.iter().zip([true, true, true, false])),
+        None
+    );
+    assert_eq!(
+        choice_problem(rows.iter().zip([false, false, true, true])),
+        None
     );
 }
