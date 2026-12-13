@@ -91,6 +91,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 WarningCode::LocationSkipped => WarningKind::LocationSkipped,
                 WarningCode::SecretFileReadable => WarningKind::SecretFileReadable,
                 WarningCode::SecretFileWritable => WarningKind::SecretFileWritable,
+                WarningCode::ParentDataReread => WarningKind::ParentDataReread,
                 WarningCode::PriorityNotLowered => WarningKind::PriorityNotLowered,
                 // The profile codes belong to the import and export, which
                 // run in the CLI; a worker that sent one is reported as the
@@ -1011,6 +1012,43 @@ mod tests {
                 "{code:?}"
             );
         }
+    }
+
+    /// A backup's warning that it read files again keeps its kind only with
+    /// a count its message can read. A count a secret's mask changed, as a
+    /// repository password `3` changes the count of three files read again,
+    /// or a detail that isn't a count, comes back as a warning this version
+    /// can't describe, in the masked words: no event or record of it lacks
+    /// its message's `count`, and the backup still isn't green (invariant
+    /// I11, decision 223).
+    #[test]
+    fn a_parent_data_reread_keeps_its_kind_only_with_a_count_it_can_read() {
+        let found = |detail: &str| WorkerEvent::Warning {
+            item: None,
+            during: "backup".to_owned(),
+            code: WarningCode::ParentDataReread,
+            detail: detail.to_owned(),
+        };
+        let kept = |kind, detail: &str| {
+            Some(EngineEvent::Warning(Warning {
+                kind,
+                item: None,
+                during: "backup".to_owned(),
+                detail: detail.to_owned(),
+            }))
+        };
+        assert_eq!(
+            translate(found("3"), &redactor_of(&["hunter2-demo"])),
+            kept(WarningKind::ParentDataReread, "3")
+        );
+        assert_eq!(
+            translate(found("3"), &redactor_of(&["3"])),
+            kept(WarningKind::Other, "***")
+        );
+        assert_eq!(
+            translate(found("many"), &redactor_of(&["hunter2-demo"])),
+            kept(WarningKind::Other, "many")
+        );
     }
 
     /// A progress bar's text is rustic's, and what leaves the adapter is the

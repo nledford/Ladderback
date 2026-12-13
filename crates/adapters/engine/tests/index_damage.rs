@@ -2,8 +2,9 @@
 //! later prune brings back, against rustic itself (#2165; §16, decision 220).
 //! rustic reports both as missing from the index, in the same words; the
 //! worker scans the index files to tell them apart, and counts each piece
-//! of data once. The repositories are made by the worker and `rustic_core`
-//! in scratch folders.
+//! of data once. A backup that reads unchanged files again because the
+//! index lost their data says so too (#2227). The repositories are made by
+//! the worker and `rustic_core` in scratch folders.
 
 mod support;
 
@@ -113,6 +114,43 @@ async fn a_check_counts_a_tree_and_a_files_data_no_index_file_lists_once_each() 
             .any(|warning| warning.kind == WarningKind::CheckError
                 && warning.detail.starts_with("error checking trees")),
         "{warnings:?}"
+    );
+}
+
+/// A backup whose parent snapshot uses a file's data that no index file
+/// lists reads the file again, which rustic only logs, and ends with one
+/// `parent-data-reread` warning counting it, sent before its result, so it
+/// is never shown as healthy (invariant I11, decision 223). It runs on
+/// rustic itself, so a rustic that rewords its line fails here. The parent
+/// folder whose tree is gone too is read whole as new, and isn't counted.
+#[tokio::test]
+async fn a_backup_that_reads_a_file_again_for_data_no_index_lists_ends_with_one_counted_warning() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    lost_a_tree_and_a_files_data(&scratch, &location).await;
+
+    let events = run_to_end(
+        &engine(),
+        backup_job(&location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
+
+    backed_up(&events);
+    let warnings: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Warning(warning) => Some(warning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [Warning {
+            kind: WarningKind::ParentDataReread,
+            item: None,
+            during: "backup".to_owned(),
+            detail: "1".to_owned(),
+        }]
     );
 }
 

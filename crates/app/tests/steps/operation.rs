@@ -54,6 +54,36 @@ fn unreadable_check_unreadable(agent: &mut Agent) {
     ];
 }
 
+#[given(
+    expr = "the engine will report {int} unreadable files, then that the backup read {int} unchanged files again for data missing from the index, then another unreadable file and another such backup warning"
+)]
+fn unreadable_then_parent_data_reread(agent: &mut Agent, unreadable: usize, count: u64) {
+    unreadable_files(agent, unreadable + 1);
+    let last = agent.job.warnings.pop().expect("an unreadable file");
+    let reread = Warning {
+        kind: WarningKind::ParentDataReread,
+        item: None,
+        during: "backup".to_owned(),
+        detail: count.to_string(),
+    };
+    agent.job.warnings.extend([reread.clone(), last, reread]);
+}
+
+/// The last warning the operation kept is of the kind named `code`, and its
+/// message counts `count` files (I11, decision 223).
+#[then(expr = "the operation's last warning is {string}, counting {int} files read again")]
+fn last_warning_counts_files(agent: &mut Agent, code: String, count: u64) {
+    let warnings = agent.operation().warnings();
+    let Some(warning) = warnings.last() else {
+        panic!("the operation kept no warning");
+    };
+    assert_eq!(warning.kind.code(), code, "{warnings:?}");
+    assert_eq!(
+        app::announce::warning_args(warning),
+        [api::MsgArg::Count(count)]
+    );
+}
+
 /// An unreadable file's warning with `length` characters of text in `field`
 /// (`item`, `during` or `detail`), and the usual short text in the others.
 fn unreadable_file_with_long(field: &str, length: usize) -> Warning {
@@ -234,6 +264,7 @@ pub(crate) fn kind_named(code: &str) -> WarningKind {
         "check-warning" => WarningKind::CheckWarning,
         "hook-warning" => WarningKind::Hook,
         "full-disk-access-missing" => WarningKind::FullDiskAccessMissing,
+        "parent-data-reread" => WarningKind::ParentDataReread,
         other => panic!("no warning kind is named {other}"),
     }
 }

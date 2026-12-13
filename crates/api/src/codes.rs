@@ -1115,6 +1115,15 @@ pub enum WarningCode {
     /// last daily copy, if there is one. The detail is the database's or
     /// the operating system's own words. No arguments.
     DatabaseCopyNotTaken,
+    /// A backup read unchanged files again because the repository's index
+    /// doesn't list the data its parent snapshot holds of them where a
+    /// backup can use it (#2165; invariant I11, decision 223). The new
+    /// snapshot is whole. Either no index file lists that data, and older
+    /// snapshots that use it may not restore whole, or a prune marked the
+    /// packs that hold it, and a later prune brings it back; a check tells
+    /// which. Said once per backup. The argument `count` is how many files
+    /// it read again.
+    ParentDataReread,
     /// A worker or a hook ran on at the priority it started with for one
     /// part of the agent's priority, which the system didn't lower (§16,
     /// decision 209; #2064). The arguments are `part`, `cpu` or `disk`, and
@@ -2265,6 +2274,11 @@ impl WarningCode {
                     optional: false,
                 },
             ],
+            Self::ParentDataReread => &[ArgSpec {
+                name: "count",
+                kind: ArgKind::Count,
+                optional: false,
+            }],
             Self::PriorityNotLowered => &[
                 ArgSpec {
                     name: "part",

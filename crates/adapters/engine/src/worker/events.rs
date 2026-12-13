@@ -114,6 +114,17 @@ impl Events {
         self.0.backend_at_debug.load(Ordering::SeqCst)
     }
 
+    /// Counts one file a backup reads again because no index file lists the
+    /// data its parent snapshot holds of it (#2165).
+    pub(crate) fn count_parent_data_reread(&self) {
+        todo!()
+    }
+
+    /// How many files [`Events::count_parent_data_reread`] counted.
+    pub(crate) fn parent_data_rereads(&self) -> u64 {
+        todo!()
+    }
+
     /// Whether [`WorkerEvent::Started`] was written. Progress that begins
     /// before it never reports: the daemon accepts progress only from a
     /// started job.

@@ -629,6 +629,13 @@ pub enum WarningKind {
     /// last daily copy, if there is one. No `item`; `during` is `copy` and
     /// `detail` the database's or the operating system's own words.
     DatabaseCopyNotTaken,
+    /// A backup read unchanged files again because the repository's index
+    /// doesn't list the data its parent snapshot holds of them where a
+    /// backup can use it: no index file lists it, or a prune marked the
+    /// packs that hold it, which a check tells apart (#2165). It is never
+    /// shown as healthy (invariant I11, decision 223). One per backup; no
+    /// `item`, `during` is `backup` and `detail` how many files it read.
+    ParentDataReread,
     /// A worker or a hook ran on at the priority it started with for one
     /// part of the agent's priority, which the system didn't lower (§16,
     /// decision 209; #2064). `item` is the part, `cpu` or `disk`; `during`
@@ -662,6 +669,7 @@ impl WarningKind {
             Self::SecretFileWritable => "secret-file-writable",
             Self::FullDiskAccessMissing => "full-disk-access-missing",
             Self::DatabaseCopyNotTaken => "database-copy-not-taken",
+            Self::ParentDataReread => todo!(),
             Self::PriorityNotLowered => "priority-not-lowered",
             Self::Other => "unknown",
         }

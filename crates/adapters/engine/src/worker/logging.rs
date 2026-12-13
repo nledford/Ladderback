@@ -64,6 +64,26 @@ pub(crate) fn install(events: Events) -> Result<(), SetLoggerError> {
     Ok(())
 }
 
+/// The target of rustic's archiver records about a backup's parent
+/// snapshot.
+const ARCHIVER_PARENT: &str = "rustic_core::archiver::parent";
+
+/// Whether `message`, a record of `target`, is rustic's warning that a
+/// backup reads an unchanged file again because no index file lists the
+/// data its parent snapshot holds of it (#2165).
+fn is_parent_data_reread(target: &str, message: &str) -> bool {
+    let _ = (target, message, ARCHIVER_PARENT);
+    todo!()
+}
+
+/// The warning a backup ends with when it read `count` unchanged files
+/// again because no index file lists their data, none when it read none
+/// (#2165; invariant I11, decision 223).
+pub(crate) fn parent_data_reread(count: u64) -> Option<WorkerEvent> {
+    let _ = count;
+    todo!()
+}
+
 /// The target of rustic's local backend, which runs a repository's
 /// `post-create-command` after it writes a file and its
 /// `post-delete-command` after it deletes one.
@@ -323,6 +343,119 @@ mod tests {
         );
         assert!(!message.contains("CANARY-new"), "{message}");
         assert!(message.contains("post-delete-command"), "{message}");
+    }
+
+    /// rustic's warning, word for word as `rustic_core`'s archiver writes it
+    /// (`archiver/parent.rs`), for an unchanged file whose data its parent
+    /// snapshot holds and the index it read doesn't list as in use. The
+    /// engine's `index_damage` tests pin it against rustic itself.
+    fn reread_line(path: &str) -> String {
+        format!("missing blobs in index for unchanged file {path}; re-reading file")
+    }
+
+    /// rustic's line is what a backup counts toward the warning that keeps
+    /// it from ending green (invariant I11, decision 223).
+    #[test]
+    fn rustic_s_reread_line_is_a_parent_data_reread() {
+        assert!(is_parent_data_reread(
+            ARCHIVER_PARENT,
+            &reread_line("/home/demo/notes.txt")
+        ));
+        assert_eq!(ARCHIVER_PARENT, "rustic_core::archiver::parent");
+    }
+
+    /// A backup counts every file rustic reads again, each line once, and
+    /// still forwards the lines as log records (I11).
+    #[test]
+    fn a_backup_counts_each_file_it_reads_again() {
+        let (events, capture) = capture();
+        let logger = EventLogger::new(events.clone());
+        for path in ["/home/demo/a", "/home/demo/b", "/home/demo/c"] {
+            record_of(&logger, Level::Warn, ARCHIVER_PARENT, &reread_line(path));
+        }
+        assert_eq!(events.parent_data_rereads(), 3);
+        assert_eq!(capture.parsed().len(), 3);
+    }
+
+    /// Only that line of that target counts: another record of the archiver,
+    /// the same words from elsewhere, or a line cut short does not (I11: a
+    /// backup is never made to look damaged by a line that isn't rustic's).
+    #[test]
+    fn a_line_that_is_not_rustic_s_reread_line_is_not_counted() {
+        let (events, _capture) = capture();
+        let logger = EventLogger::new(events.clone());
+        let line = reread_line("/home/demo/a");
+        for (target, message) in [
+            ("rustic_core::archiver::tree", line.as_str()),
+            (ARCHIVER_PARENT, "parent tree not found; starting fresh"),
+            (
+                ARCHIVER_PARENT,
+                "missing blobs in index for unchanged file /x",
+            ),
+            (ARCHIVER_PARENT, "re-reading file"),
+            (ARCHIVER_PARENT, ""),
+        ] {
+            assert!(!is_parent_data_reread(target, message), "{message:?}");
+            record_of(&logger, Level::Warn, target, message);
+        }
+        assert_eq!(events.parent_data_rereads(), 0);
+    }
+
+    /// A path is outside text: one that holds the line's own words, or is
+    /// far longer than any text the stream carries, still counts once
+    /// (I11), and each record that crosses is cut to the stream's cap on a
+    /// text.
+    #[test]
+    fn a_hostile_path_counts_once_and_crosses_cut() {
+        let (events, capture) = capture();
+        let logger = EventLogger::new(events.clone());
+        let long = format!("/home/{}", "é".repeat(1 << 20));
+        for path in [
+            "/home/demo/x; re-reading file",
+            "/home/missing blobs in index for unchanged file y",
+            long.as_str(),
+        ] {
+            record_of(&logger, Level::Warn, ARCHIVER_PARENT, &reread_line(path));
+        }
+        assert_eq!(events.parent_data_rereads(), 3);
+        let messages: Vec<_> = capture
+            .parsed()
+            .into_iter()
+            .map(|event| match event {
+                WorkerEvent::Log { message, .. } => message,
+                other => panic!("not a log event: {other:?}"),
+            })
+            .collect();
+        assert_eq!(messages.len(), 3);
+        assert!(
+            messages
+                .last()
+                .is_some_and(|message| message.ends_with(crate::job::TRUNCATED)),
+            "the long record wasn't cut"
+        );
+        for message in messages {
+            assert!(
+                message.len() <= crate::worker::events::MAX_TEXT_BYTES,
+                "a record crossed uncut: {} bytes",
+                message.len()
+            );
+        }
+    }
+
+    /// The backup ends with one warning carrying the count, and with none
+    /// when it read nothing again (I11).
+    #[test]
+    fn a_backup_that_read_files_again_ends_with_one_counted_warning() {
+        assert_eq!(parent_data_reread(0), None);
+        assert_eq!(
+            parent_data_reread(3),
+            Some(WorkerEvent::Warning {
+                item: None,
+                during: "backup".to_owned(),
+                code: api::WarningCode::ParentDataReread,
+                detail: "3".to_owned(),
+            })
+        );
     }
 
     /// Only the local backend's warnings of a post command are rewritten.
