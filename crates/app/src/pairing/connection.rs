@@ -15,6 +15,7 @@ use futures::future::{self, Either};
 use super::agent::{ChallengeRefused, check_challenge, refusal_holds};
 use super::channel::{AgentChannel, Bound};
 use super::proven::{BuildMismatch, HubBuild, ProvenBuilds};
+use super::session::CloseReason;
 use super::wire::{
     self, HubMessage, agent_envelope_frame, connect_frame, hello_payload, hub_message, proof_frame,
     read_welcome,
@@ -624,17 +625,21 @@ impl ConnectToHub {
                 signature,
             }))
             .await;
-        let answer = match link.receive().await {
+        let read = match link.receive().await {
             Ok(frame) => hub_message(&frame).map_err(|_| {
                 builds
                     .unreadable()
                     .map_or(ConnectFailure::OutOfTurn, ConnectFailure::VersionMismatch)
-            })?,
+            }),
             // The hub's close with its reason says more than a send that
             // failed on the closed connection, which the transport gives
-            // none.
+            // none; the hub closed, so there is nothing to tell it.
             Err(error @ LinkError::Closed { reason: Some(_) }) => return Err(lost(&builds, error)),
-            Err(error) => return Err(lost(&builds, sent.err().unwrap_or(error))),
+            Err(error) => Err(lost(&builds, sent.err().unwrap_or(error))),
+        };
+        let answer = match read {
+            Ok(answer) => answer,
+            Err(failure) => return Err(told(link.as_mut(), failure).await),
         };
         let welcome = match answer {
             HubMessage::Signed(envelope) => envelope,
@@ -677,9 +682,13 @@ impl ConnectToHub {
             return Err(ConnectFailure::Unsigned);
         }
         let waited = self.clock.monotonic().saturating_sub(hello_sent);
-        let (connected, welcomed_at) = self
+        let (connected, welcomed_at) = match self
             .take_welcome(pin, agent_key, &welcome, waited, changed, &builds)
-            .await?;
+            .await
+        {
+            Ok(taken) => taken,
+            Err(failure) => return Err(told(link.as_mut(), failure).await),
+        };
         drop(attempt);
         let bound = Bound {
             hub_key: connected.pin.hub_key,
@@ -958,6 +967,20 @@ fn retry_failure(failure: &ConnectFailure) -> &'static str {
 
 fn read(frame: api::sync::HubFrame) -> Result<HubMessage, ConnectFailure> {
     hub_message(&frame).map_err(|_| ConnectFailure::OutOfTurn)
+}
+
+/// `failure`, told to the hub when it is a mismatch: the machine closes
+/// `link` `version-mismatch` naming its own build, which the hub keeps as
+/// refused (#2210). Only a frame of a hub whose `Challenge` proved it
+/// makes a mismatch, so no build goes to a hub that proved nothing.
+async fn told(link: &mut dyn HubLink, failure: ConnectFailure) -> ConnectFailure {
+    if let ConnectFailure::VersionMismatch(mismatch) = &failure {
+        let reason = CloseReason::version_mismatch(Some(&mismatch.machine));
+        // The connection ends either way: a close the hub doesn't hear,
+        // as on a link it already closed, changes nothing here.
+        let _ = link.close(reason.as_str()).await;
+    }
+    failure
 }
 
 /// `error` on a connection whose hub proved itself with `builds`: a

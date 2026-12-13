@@ -353,6 +353,8 @@ mod served {
         Frame(AgentFrame, Utf8Bytes),
         /// Text that doesn't read as a frame of this build.
         Unreadable(Utf8Bytes),
+        /// The agent's close, with the reason it gave (#2210).
+        Closed(Utf8Bytes),
         Gone,
     }
 
@@ -580,6 +582,10 @@ mod served {
                         self.pairing.unreadable(session, text.as_str()).await,
                     ));
                 }
+                Next::Closed(reason) => {
+                    self.pairing.machine_closed(session, reason.as_str()).await;
+                    return Some(End::Dropped);
+                }
                 Next::Gone => return Some(End::Dropped),
             };
             match self.pairing.step(session, &frame).await {
@@ -617,7 +623,8 @@ mod served {
                 },
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 Some(Ok(Message::Binary(_))) => Next::Unreadable(Utf8Bytes::default()),
-                Some(Ok(Message::Close(_)) | Err(_)) | None => Next::Gone,
+                Some(Ok(Message::Close(Some(close)))) => Next::Closed(close.reason),
+                Some(Ok(Message::Close(None)) | Err(_)) | None => Next::Gone,
             };
         }
     }

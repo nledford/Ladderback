@@ -342,10 +342,30 @@ impl HubPairing {
     /// machine that can't read a frame of the hub's closes
     /// `version-mismatch` naming its own build, which the hub keeps as the
     /// refusal of a machine it registered, as when it can't read the
-    /// machine's, unless the machine's connection is live (#2210).
+    /// machine's, unless the machine's connection is live (#2210). Only a
+    /// session past its `Welcome`, whose machine proved itself, takes it:
+    /// a machine closes only once its `Hello` is answered, and a close in
+    /// the handshake could come from any device naming a machine's ID.
     pub async fn machine_closed(&self, session: &mut HubSession, reason: &str) {
-        let _ = (session, reason);
-        todo!()
+        let Some(agent) = session.syncing_agent() else {
+            return;
+        };
+        let Some(rest) = reason.strip_prefix(VERSION_MISMATCH) else {
+            return;
+        };
+        // A build the close doesn't name, or names unreadably, is the
+        // `Connect`'s.
+        let named = match rest {
+            "" => None,
+            rest => match rest.strip_prefix(' ') {
+                Some(build) => MachineVersion::parse(build).ok(),
+                None => return,
+            },
+        };
+        let machine = named.or_else(|| session.machine_version.clone());
+        if let Some(mismatch) = VersionMismatch::between(self.own_version(), machine) {
+            self.refused(agent, mismatch).await;
+        }
     }
 
     /// The hub's command of `kind` holding `payload` to the agent it syncs

@@ -34,6 +34,14 @@ Feature: The hub says when it refuses a machine's connection, and why
     And the hub shows the agent's connection refused, its build "0.7.0" older than the hub's "0.8.0"
     And the hub's browsers were told the agent's refused connection changed
 
+  Scenario: A machine sends no build to a hub whose Challenge it can't read, and the hub keeps nothing
+    Given a hub running Ladderback "0.8.0"
+    And an agent paired with a hub
+    And a person approved the agent on the hub
+    When the agent, running Ladderback "0.7.0", checks its link to a hub whose Challenge it can't read
+    Then the agent gives its hub no close reason
+    And the hub shows no refused connection of the agent
+
   Scenario: A machine that names no build is shown as older than the check
     Given a hub running Ladderback "0.7.0"
     And an agent paired with a hub

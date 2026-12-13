@@ -729,6 +729,22 @@ async fn a_machines_close_naming_no_build_it_reads_is_kept_with_its_connects() {
     }
 }
 
+/// A close for any other reason, or one naming the hub's own build, keeps
+/// nothing: the builds read each other, or the machine said nothing of
+/// them (#2210).
+#[tokio::test]
+async fn a_close_not_naming_another_build_keeps_nothing() {
+    for reason in [
+        "",
+        "protocol-error",
+        "version-mismatch0.7.1",
+        "version-mismatched 0.7.1",
+        "version-mismatch 0.5.0-hub",
+    ] {
+        assert_eq!(closed_with(reason).await, None, "{reason:?}");
+    }
+}
+
 /// A `Welcome` signed by the hub its `Challenge` proved, whose payload this
 /// build can't read, makes the machine close the connection
 /// `version-mismatch` naming its own build, which the hub keeps (#2210).
@@ -761,4 +777,42 @@ async fn a_signed_welcome_the_machine_cant_read_closes_naming_its_build() {
         machine_build(hub.pairing.refused_connection(agent_id(1))).as_deref(),
         Some("0.5.0-agent")
     );
+}
+
+/// A machine sends no build to a hub whose `Challenge` it couldn't read,
+/// as nothing proved the hub (#2210).
+#[tokio::test]
+async fn a_machine_sends_no_build_to_a_hub_it_hasnt_proven() {
+    let hub = keeping_reports(1);
+    let closes = closes_through(&hub, |connector| {
+        connector.garble_answers_from(1, Garbled::NotAFrame);
+    })
+    .await;
+    assert_eq!(closes, Vec::<String>::new());
+}
+
+/// A proven hub's answer that doesn't read is a fault, not a skew, when
+/// the hub is of this machine's very build: the machine sends it no close
+/// naming an upgrade (#2210).
+#[tokio::test]
+async fn a_machine_sends_no_close_for_a_fault_of_its_own_build() {
+    let hub = keeping_reports(1);
+    let identity = approved(&hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    connector.garble_answers_from(2, Garbled::FieldUnread);
+    let outcome = ConnectToHub::new(
+        identity,
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(77)),
+        Arc::new(FakeClock::new(
+            Timestamp::from_second(1_800_000_030).unwrap(),
+        )),
+        connector.clone(),
+        "0.5.0-hub".to_owned(),
+        None,
+    )
+    .connect(agent_id(1), hostname(1), None)
+    .await;
+    assert_eq!(outcome, Err(ConnectFailure::OutOfTurn));
+    assert_eq!(connector.closes(), Vec::<String>::new());
 }
