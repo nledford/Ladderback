@@ -971,7 +971,9 @@ fn standing_dto(
                 until: until.to_string(),
             }
         }
-        MaintenanceStanding::NotOurs => api::MaintenanceStandingDto::NotOurs,
+        MaintenanceStanding::NotOurs { left_out } => api::MaintenanceStandingDto::NotOurs {
+            left_out: *left_out,
+        },
         MaintenanceStanding::Paused { reason, since } => {
             let mut until = None;
             let (reason, held_by, failing_since) = match reason {

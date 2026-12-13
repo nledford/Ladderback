@@ -73,11 +73,11 @@ fn a_repository_not_asked_of_this_machine_is_not_its_own_whatever_else_holds() {
         };
         assert_eq!(
             MaintenanceStanding::of(&leased_until(60), Some(&repository()), &facts, at(0)),
-            MaintenanceStanding::NotOurs
+            MaintenanceStanding::NotOurs { left_out: false }
         );
         assert_eq!(
             MaintenanceStanding::of(&HeldLeases::default(), None, &facts, at(0)),
-            MaintenanceStanding::NotOurs
+            MaintenanceStanding::NotOurs { left_out: false }
         );
     }
 }
@@ -258,7 +258,7 @@ fn a_hold_after_leaving_doesnt_make_a_repository_not_asked_of_this_machine_its_o
     };
     assert_eq!(
         MaintenanceStanding::of(&leased_until(60), Some(&repository()), &facts, at(0)),
-        MaintenanceStanding::NotOurs
+        MaintenanceStanding::NotOurs { left_out: false }
     );
 }
 
@@ -314,7 +314,7 @@ fn a_hold_that_cant_be_read_comes_before_a_live_lease_on_repositories_asked_of_t
     };
     assert_eq!(
         MaintenanceStanding::of(&leased_until(60), Some(&repository()), &theirs, at(0)),
-        MaintenanceStanding::NotOurs
+        MaintenanceStanding::NotOurs { left_out: false }
     );
 }
 
@@ -347,7 +347,7 @@ fn a_forked_recovery_pauses_maintenance_before_any_reason_but_the_hold_after_lea
     };
     assert_eq!(
         MaintenanceStanding::of(&leased_until(60), Some(&repository()), &not_ours, at(0)),
-        MaintenanceStanding::NotOurs
+        MaintenanceStanding::NotOurs { left_out: false }
     );
     let forked_and_left = StandingFacts {
         forked_since: Some(at(-30)),
@@ -395,4 +395,24 @@ fn a_forked_recovery_pauses_maintenance_before_any_reason_but_the_hold_after_lea
             since: Some(at(-30)),
         }
     );
+}
+
+/// A `hub` or `none` repository the report leaves out says so, whatever
+/// else holds, so its row can tell that the hub doesn't know this machine
+/// uses it (#2211).
+#[test]
+fn a_repository_not_asked_of_this_machine_and_left_out_says_so() {
+    for request in [Maintenance::Hub, Maintenance::None] {
+        let facts = StandingFacts {
+            request,
+            left_out: true,
+            hold_unreadable: true,
+            ..asked()
+        };
+        assert_eq!(
+            MaintenanceStanding::of(&leased_until(60), Some(&repository()), &facts, at(0)),
+            MaintenanceStanding::NotOurs { left_out: true },
+            "{request:?}"
+        );
+    }
 }

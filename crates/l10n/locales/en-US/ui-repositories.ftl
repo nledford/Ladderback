@@ -88,6 +88,9 @@ ui-repository-maintained-here-hub-forked = Maintained from this { -machine }, bu
 # What a repository's row says in its Maintenance column when its entry leaves it to the hub to maintain (`maintenance = "hub"`), so this machine doesn't. It says what the entry asks, not that the hub maintains it: the hub may not have taken it on.
 ui-repository-maintained-by-hub = Left to the { -hub } to maintain.
 
+# The muted note under a repository's Maintenance column when its entry leaves it to the hub or to nobody, and this paired machine keeps more repositories than one report to its hub names, so the report leaves this one out: the hub doesn't know this machine uses it, and won't refuse another machine's claim on it for this one (#2211, decision 156).
+ui-repository-left-out-of-report = Not in the report to the { -hub }, so the { -hub } doesn't know this { -machine } uses it.
+
 # What a repository's row says in its Maintenance column when its entry asks nobody to maintain it (`maintenance = "none"`, or no setting), so neither this machine nor the hub forgets, prunes or checks it. Another machine or a program outside Ladderback may still do it.
 ui-repository-maintained-by-nobody = No one maintains it from here.
 

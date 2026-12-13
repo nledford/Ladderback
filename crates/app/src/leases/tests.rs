@@ -1028,7 +1028,7 @@ async fn a_paired_machine_says_where_it_stands_on_each_repository() {
     assert_eq!(standings.len(), 12);
     assert_eq!(
         standings.get(&alias("kept")),
-        Some(&MaintenanceStanding::NotOurs)
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
     );
     assert_eq!(
         standings.get(&alias("unopened")),
@@ -1308,7 +1308,7 @@ async fn i1_a_machine_whose_cache_cant_be_read_maintains_nothing_and_says_so() {
     assert_eq!(standings.get(&alias("unopened")), Some(&unreadable));
     assert_eq!(
         standings.get(&alias("kept")),
-        Some(&MaintenanceStanding::NotOurs)
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
     );
 }
 
@@ -1337,7 +1337,7 @@ async fn a_machine_that_left_its_hub_says_its_repositories_are_held() {
         assert_eq!(standings.get(&alias("unopened")), Some(&held(hold)));
         assert_eq!(
             standings.get(&alias("kept")),
-            Some(&MaintenanceStanding::NotOurs)
+            Some(&MaintenanceStanding::NotOurs { left_out: false })
         );
     }
     let machine = machine(Arc::new(InMemoryIdentity::default()));
@@ -1666,7 +1666,7 @@ async fn a_machine_that_saw_a_forked_recovery_says_its_maintenance_is_paused_for
     assert_eq!(standings.get(&alias("repo-1")), Some(&paused));
     assert_eq!(
         standings.get(&alias("kept")),
-        Some(&MaintenanceStanding::NotOurs)
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
     );
 }
 
@@ -1975,7 +1975,7 @@ async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintain
     assert_eq!(reason("local-12"), PauseReason::LeftOutOfReport);
     assert_eq!(
         standings.get(&alias("hub-0")),
-        Some(&MaintenanceStanding::NotOurs)
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
     );
 }
 

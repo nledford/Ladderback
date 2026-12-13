@@ -75,6 +75,15 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
     Then "laptop" maintains the first 9 repositories it asks to maintain, by ID
     And the maintenance standing of the repository "laptop" asks to maintain 10th by ID is left out of its report
 
+  # Claims come first, so a repository given to the hub is the one left
+  # out; the hub doesn't know the machine uses it, and the standing says so
+  # (#2211, decision 156).
+  Scenario: A repository given to the hub past the most a report names is left out, and its standing says so
+    Given "laptop" asks to maintain 9 repositories and gives 3 others, of lower IDs, to the hub
+    When "laptop" reports its repositories and hears the hub's grants
+    Then "laptop" maintains the first 9 repositories it asks to maintain, by ID
+    And the maintenance standing of the first repository by ID that "laptop" gives the hub is not its own, and left out of its report
+
   Scenario: A refusal is told once, naming the machine that holds the lease
     Given "nas" claims the repository "photos" and hears the hub's grants
     And "laptop" asks to maintain "photos", with a rule that sends "repo.claim_rejected" to the webhook channel "ops"

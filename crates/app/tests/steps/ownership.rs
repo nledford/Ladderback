@@ -2591,7 +2591,7 @@ async fn standing_maintaining(world: &mut Agent, repository: String, machine: St
 async fn standing_not_ours(world: &mut Agent, repository: String, machine: String) {
     assert_eq!(
         standing(world, &machine, &repository).await,
-        MaintenanceStanding::NotOurs
+        MaintenanceStanding::NotOurs { left_out: false }
     );
 }
 
@@ -2975,5 +2975,18 @@ async fn left_out_of_report(world: &mut Agent, machine: String, nth: usize) {
     assert_eq!(
         pause_reason(world, &machine, &repository).await,
         PauseReason::LeftOutOfReport
+    );
+}
+
+/// The first repository, by ID, that `machine` gives to the hub is past
+/// what its report names: the standing says so though it isn't a claim
+/// (#2211).
+#[then(
+    expr = "the maintenance standing of the first repository by ID that {string} gives the hub is not its own, and left out of its report"
+)]
+async fn hubs_left_out_of_report(world: &mut Agent, machine: String) {
+    assert_eq!(
+        standing(world, &machine, "hub-0").await,
+        MaintenanceStanding::NotOurs { left_out: true }
     );
 }

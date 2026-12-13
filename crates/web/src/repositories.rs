@@ -570,7 +570,7 @@ pub(crate) fn maintainer_note(
         Some(MaintenanceStandingDto::Paused { reason, until, .. }) => {
             (Some(*reason), until.as_deref())
         }
-        Some(MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs)
+        Some(MaintenanceStandingDto::Maintaining { .. } | MaintenanceStandingDto::NotOurs { .. })
         | None => (None, None),
     };
     match maintenance {
@@ -620,6 +620,15 @@ pub(crate) fn maintainer_note(
         RepositoryMaintenanceDto::Hub => (msg::UI_REPOSITORY_MAINTAINED_BY_HUB, vec![]),
         RepositoryMaintenanceDto::None => (msg::UI_REPOSITORY_MAINTAINED_BY_NOBODY, vec![]),
     }
+}
+
+/// The muted note a repository's row adds when its entry doesn't ask
+/// this machine to maintain it, and its report to the hub leaves it out, so
+/// the hub doesn't know this machine uses it (#2211, decision 156). A
+/// claim left out says so in its pause instead.
+pub(crate) fn left_out_note(standing: Option<&MaintenanceStandingDto>) -> Option<MessageId> {
+    let _ = standing;
+    todo!()
 }
 
 /// What a repository's page says to keep restic and the rustic command line
@@ -1439,7 +1448,7 @@ mod tests {
             ),
             (
                 RepositoryMaintenanceDto::Local,
-                Some(MaintenanceStandingDto::NotOurs),
+                Some(MaintenanceStandingDto::NotOurs { left_out: false }),
                 msg::UI_REPOSITORY_MAINTAINED_HERE,
             ),
             (
@@ -1508,6 +1517,31 @@ mod tests {
                 id,
                 "{maintenance:?} {standing:?}"
             );
+        }
+    }
+
+    /// Only a `hub` or `none` repository the report leaves out has the
+    /// note; a claim left out says so in its pause (#2211).
+    #[test]
+    fn only_a_repository_not_ours_and_left_out_has_the_left_out_note() {
+        for (standing, note) in [
+            (
+                Some(MaintenanceStandingDto::NotOurs { left_out: true }),
+                Some(msg::UI_REPOSITORY_LEFT_OUT_OF_REPORT),
+            ),
+            (Some(MaintenanceStandingDto::NotOurs { left_out: false }), None),
+            (
+                Some(MaintenanceStandingDto::Paused {
+                    reason: PauseReasonDto::LeftOutOfReport,
+                    held_by: None,
+                    since: None,
+                    until: None,
+                }),
+                None,
+            ),
+            (None, None),
+        ] {
+            assert_eq!(left_out_note(standing.as_ref()), note, "{standing:?}");
         }
     }
 

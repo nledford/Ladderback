@@ -68,7 +68,7 @@ fn remembering_a_switch_changes_only_that_repository_and_keeps_its_standing() {
         (
             "nas".to_owned(),
             false,
-            Some(StandingDto::NotOurs),
+            Some(StandingDto::NotOurs { left_out: false }),
             Owner::Hub,
         ),
         ("usb".to_owned(), true, None, Owner::Local),
@@ -79,7 +79,7 @@ fn remembering_a_switch_changes_only_that_repository_and_keeps_its_standing() {
         (
             "nas".to_owned(),
             true,
-            Some(StandingDto::NotOurs),
+            Some(StandingDto::NotOurs { left_out: false }),
             Owner::Local
         )
     );
@@ -93,7 +93,7 @@ fn remembering_a_switch_changes_only_that_repository_and_keeps_its_standing() {
         (
             "nas".to_owned(),
             false,
-            Some(StandingDto::NotOurs),
+            Some(StandingDto::NotOurs { left_out: false }),
             Owner::None
         )
     );

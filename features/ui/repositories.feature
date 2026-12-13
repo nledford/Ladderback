@@ -170,6 +170,22 @@ Feature: Repositories page
     And the row "photos" of the table "Repositories" doesn't say "it holds no lease on this repository from its hub" in its "Maintenance" column to a screen reader
     And the page has no accessibility violations
 
+  # A repository given to the hub or to no one, past what one report to the
+  # hub names, is one the hub doesn't know this machine uses; its row says
+  # so as information, and a reported one says nothing more (#2211).
+  Scenario: A repository left out of the report to the hub says so on its row
+    Given a daemon with these repositories:
+      | repository | maintained by |
+      | music      | the hub       |
+      | notes      | no one        |
+      | photos     | the hub       |
+    And the daemon says this machine's report to its hub leaves out "music" and "notes"
+    When I open the address "/repositories"
+    Then the row "music" of the table "Repositories" says "Not in the report to the hub, so the hub doesn't know this machine uses it." in its "Maintenance" column to a screen reader
+    And the row "notes" of the table "Repositories" says "Not in the report to the hub, so the hub doesn't know this machine uses it." in its "Maintenance" column to a screen reader
+    And the row "photos" of the table "Repositories" doesn't say "Not in the report to the hub" in its "Maintenance" column to a screen reader
+    And the page has no accessibility violations
+
   # The Maintenance column stands right after the name, and the Columns
   # panel doesn't list it (decision 140), so no choice of columns hides it:
   # hiding Password, where the note once was, leaves it (#1625).

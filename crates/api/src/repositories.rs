@@ -77,7 +77,8 @@ pub struct RepositoryDto {
 /// 3339 time; `paused`, for `reason`, since `since` when the machine noted
 /// when, naming in `held-by` the machine whose lease refuses the claim when
 /// the hub named one; or `not-ours` when the entry doesn't ask this machine
-/// to maintain it.
+/// to maintain it, with `left-out` true when its report to the hub leaves
+/// the repository out, so the hub doesn't know the machine uses it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(
@@ -100,7 +101,10 @@ pub enum MaintenanceStandingDto {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<String>,
     },
-    NotOurs,
+    NotOurs {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        left_out: bool,
+    },
 }
 
 /// Why a paired machine's maintenance of a repository is paused (decision
