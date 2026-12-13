@@ -1,5 +1,6 @@
 mod agents_page;
 mod approval;
+mod approvals;
 mod commands;
 mod reads;
 mod recovery_kit;
@@ -85,6 +86,8 @@ struct Daemon {
     identity: Arc<InMemoryIdentity>,
     /// Where the hub records each view of its Recovery Kit.
     kit_views: Arc<app::fakes::InMemoryKitViews>,
+    /// What the hub tells its browsers.
+    told: Arc<app::event_bus::BroadcastEventBus>,
 }
 
 impl Daemon {
@@ -132,9 +135,11 @@ impl Daemon {
         );
         let inbox = Arc::new(InMemoryReportInbox::default());
         let kit_views = Arc::new(app::fakes::InMemoryKitViews::default());
+        let told = Arc::new(app::event_bus::BroadcastEventBus::new());
         let pairing = pairing
             .with_inbox(Arc::clone(&inbox) as _)
-            .with_kit_views(Arc::clone(&kit_views) as _);
+            .with_kit_views(Arc::clone(&kit_views) as _)
+            .with_events(Arc::clone(&told) as _);
         let owners = Arc::new(InMemoryOwnershipRegistry::new());
         let held = RepositoryOwners::new(
             Arc::clone(&registry) as _,
@@ -162,6 +167,7 @@ impl Daemon {
             clock: hub_clock,
             identity,
             kit_views,
+            told,
         }
     }
 
@@ -184,6 +190,7 @@ impl Daemon {
             clock: clock(),
             identity: Arc::default(),
             kit_views: Arc::default(),
+            told: Arc::new(app::event_bus::BroadcastEventBus::new()),
         }
     }
 

@@ -13,8 +13,9 @@ use std::net::IpAddr;
 use domain::access::Token;
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{
-    AgentRecord, ApprovalRefused, Fingerprint, HubAddress, Leaving, ListedAgent, PairingToken,
-    PublicKey, RemovalRefused, TokenId, TokenRecord, TokenTls, needs_sign_in,
+    AgentRecord, ApprovalRefused, ApprovalSelection, ApprovalsRefused, Fingerprint, HubAddress,
+    Leaving, ListedAgent, PairingToken, PublicKey, RemovalRefused, TokenId, TokenRecord, TokenTls,
+    needs_sign_in,
 };
 use domain::{AgentId, SignedDuration, Timestamp};
 
@@ -120,6 +121,28 @@ impl fmt::Debug for ApprovalAsk {
             .field("peer", &self.peer)
             .field("beyond_loopback", &self.beyond_loopback)
             .finish_non_exhaustive()
+    }
+}
+
+/// What the page asks for: the machines waiting after the hub's recovery
+/// from its Recovery Kit that a person chose, each under the key they
+/// compared, approved together or not at all, confirmed by one step-up
+/// (decision 185, item 4). No token was made for any of them, so no
+/// sitting stands for it: the step-up is always asked.
+pub struct ApprovalsAsk {
+    pub chosen: ApprovalSelection,
+    /// The connection's address, whose sign-in waits a wrong password
+    /// counts against.
+    pub peer: IpAddr,
+    /// Whether the request came from beyond loopback.
+    pub beyond_loopback: bool,
+    /// As [`TokenAsk::confirmation`]. Never shown (I4).
+    pub confirmation: Option<StepUpConfirmation>,
+}
+
+impl fmt::Debug for ApprovalsAsk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!("{f:p}")
     }
 }
 
@@ -229,6 +252,19 @@ impl HubPairing {
             self.in_same_sitting(&ask)?;
         }
         Ok(self.approve_now(ask.agent_id, ask.agent_key).await?)
+    }
+
+    /// The machines `ask` chose approved together, or none, once its
+    /// step-up is confirmed as a token's is: nothing about them is read
+    /// before it holds. Each machine approved is logged and told as a
+    /// single approval is; a refusal names the first machine that blocks
+    /// the list (decision 185, item 4).
+    pub async fn approve_list_asked(
+        &self,
+        ask: ApprovalsAsk,
+    ) -> Result<Result<Vec<AgentRecord>, ApprovalsRefused>, TokenAskRefused> {
+        drop(ask);
+        todo!()
     }
 
     /// Whether the admin password that made a token in the session `ask`

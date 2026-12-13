@@ -722,6 +722,22 @@ pub enum ErrorCode {
     /// `last_seen`: nothing was approved, and it stays waiting (decision
     /// 185).
     WaitingNameTaken,
+    /// A person approved, in one list, machines waiting after the hub's
+    /// recovery from its Recovery Kit, and the one under the machine ID
+    /// `machine_id` no longer waits: it was approved, rejected or removed,
+    /// or it lapsed. Nothing was approved (decision 185, item 4).
+    ApprovalNotWaiting,
+    /// A person approved, in one list, two machines waiting after the
+    /// hub's recovery under one name, of which only one can be approved:
+    /// the later one is named by `hostname`. Nothing was approved
+    /// (decision 185, item 4).
+    ApprovalSelectionShared,
+    /// A person approved, in one list, a machine waiting after the hub's
+    /// recovery, under the machine ID `machine_id` and named `hostname`,
+    /// whose name a machine the hub registered holds, named by `holder`,
+    /// last heard from at the instant `last_seen`. Nothing was approved
+    /// (decision 185, item 4).
+    ApprovalNameTaken,
     /// The hub has another key under this agent's ID.
     MachineKeyMismatch,
     /// The hub's key isn't the one the agent trusts, or the one its token
@@ -1488,6 +1504,38 @@ impl ErrorCode {
                 },
             ],
             Self::WaitingNameTaken => &[
+                ArgSpec {
+                    name: "holder",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "last_seen",
+                    kind: ArgKind::Timestamp,
+                    optional: false,
+                },
+            ],
+            Self::ApprovalNotWaiting => &[ArgSpec {
+                name: "machine_id",
+                kind: ArgKind::Text,
+                optional: false,
+            }],
+            Self::ApprovalSelectionShared => &[ArgSpec {
+                name: "hostname",
+                kind: ArgKind::Text,
+                optional: false,
+            }],
+            Self::ApprovalNameTaken => &[
+                ArgSpec {
+                    name: "machine_id",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "hostname",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
                 ArgSpec {
                     name: "holder",
                     kind: ArgKind::Text,

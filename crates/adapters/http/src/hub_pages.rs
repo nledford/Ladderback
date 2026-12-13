@@ -34,7 +34,7 @@ use axum::response::Response;
 
 use crate::AppState;
 
-use agents::{agents, approve, reject, remove};
+use agents::{agents, approve, approve_list, reject, remove};
 #[cfg(test)]
 use commands::read_refused;
 use commands::{cancel_operation, operation_log, run_plan};
@@ -86,6 +86,10 @@ pub(crate) fn routes(routes: Router<AppState>) -> Router<AppState> {
         .route(api::HUB_MACHINES_PATH, axum::routing::get(agents))
         .route(api::HUB_DASHBOARD_PATH, axum::routing::get(machines))
         .route(MACHINE_APPROVAL_PATH, axum::routing::post(approve))
+        .route(
+            api::MACHINE_APPROVALS_PATH,
+            axum::routing::post(approve_list),
+        )
         .route(MACHINE_REMOVAL_PATH, axum::routing::post(remove))
         .route(MACHINE_REJECTION_PATH, axum::routing::post(reject))
         .route(MACHINE_RUNS_PATH, axum::routing::post(run_plan))

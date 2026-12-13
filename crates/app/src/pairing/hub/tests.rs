@@ -24,6 +24,7 @@ use crate::ports::{
     AgentRegistry as _, EventBus, EventSubscription, OutboxEntry, ReportInbox as _, Signing as _,
 };
 
+mod approvals;
 mod claims;
 
 /// The events the hub told, in order.

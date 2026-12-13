@@ -45,8 +45,8 @@ mod welcome;
 pub use approval::NamedForApproval;
 pub use commands::{CommandAsk, CommandAskRefused};
 pub use dialog::{
-    AgentsListed, ApprovalAsk, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk, TokenAskRefused,
-    UnusedTokens,
+    AgentsListed, ApprovalAsk, ApprovalsAsk, MadeToken, RecoveryAsk, RemovalAsk, TokenAsk,
+    TokenAskRefused, UnusedTokens,
 };
 pub use fleet::Machine;
 pub use kit::{

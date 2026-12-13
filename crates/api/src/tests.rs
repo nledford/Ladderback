@@ -1104,6 +1104,23 @@ fn the_hubs_machines_go_by_machine_on_the_wire() {
     assert_eq!(serde_json::to_value(read).unwrap(), dashboard);
 }
 
+/// An approval of several machines in one list shows the machines chosen
+/// in `Debug`, and hides the step-up's confirmation (I4).
+#[test]
+fn a_list_approval_shows_the_machines_chosen_and_hides_its_confirmation_in_debug() {
+    let approve = ApproveAgentsDto {
+        machines: vec![ChosenMachineDto {
+            machine_id: "m1".to_owned(),
+            key: "k1".to_owned(),
+        }],
+        confirmation: "canary-admin-password".to_owned(),
+    };
+    assert_eq!(
+        format!("{approve:?}"),
+        r#"ApproveAgentsDto { machines: [ChosenMachineDto { machine_id: "m1", key: "k1" }], .. }"#
+    );
+}
+
 /// The hub's pairing and step-up DTOs name themselves and what a person may
 /// read in `Debug`, and hide the token and the confirmation (I4).
 #[test]

@@ -378,7 +378,7 @@ async fn approving_a_held_machine_answers_it_with_its_hold() {
 /// Machine `n` waiting after a recovery from the Recovery Kit under the
 /// name `hostname`, taken in at `at`, as the record a person sees in its
 /// row: its machine ID and key.
-async fn waiting_after_recovery(
+pub(super) async fn waiting_after_recovery(
     daemon: &Daemon,
     n: u8,
     hostname: &str,

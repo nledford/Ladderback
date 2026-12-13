@@ -129,6 +129,14 @@ pub(super) async fn approve(
     }
 }
 
+/// The machines waiting after a recovery that the [`api::ApproveAgentsDto`]
+/// chose, each under the key the person compared, approved together with
+/// one step-up, or none (decision 185, item 4). Answered with a
+/// [`api::HubAgentsDto`] of the machines approved, in the order chosen.
+pub(super) async fn approve_list(State(_state): State<AppState>, _request: Request) -> Response {
+    todo!()
+}
+
 /// The agent the path names removed, waiting or approved, under the key the
 /// [`api::RemoveAgentDto`] holds: the one the person saw, or the machine
 /// waiting after a recovery under them, dropped with no tombstone. Answered
