@@ -21,3 +21,5 @@ Why:
 - **The macOS system proxy isn't read.** The HTTP library reads it only with its `system-proxy` feature, which needs the `system-configuration` crate, not otherwise in the dependency graph. The workers, which use the same variables, don't read it either; a Mac behind a proxy sets the variables for the daemon as it does for a worker.
 
 Cost: a notification lost to a channel that was briefly down is gone, and only the daemon's log says so. An operation the daemon finds cut short when it starts is ended as failed before the notifier subscribes, and is not told. Gotify, Discord/Slack and SMTP, and the events of the scheduler, retries and the hub, arrive with the work that needs them.
+
+**Amended 2026-12-13 by [decision 225](225-notifications-set-up-in-settings.md):** Settings will list, test, add, change and remove channels and rules, each change one save of these tables, read back by the same parser. A secret typed there is kept in a file or a keyring entry Ladderback names anew on each save, and named by its `-file` or `-keyring` key; a secret is still never text in the file.
