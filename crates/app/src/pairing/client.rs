@@ -4,7 +4,8 @@ use domain::AgentId;
 use domain::fleet::{Hostname, HubRoute, MachineVersion, MachineZone, PairingToken, RouteRefused};
 
 use super::agent::{AgentPairing, AgentPairingError, PairedHub};
-use super::wire::{HubMessage, connect_frame, hub_message, pair_frame};
+use super::proven::{BuildMismatch, ProvenBuilds};
+use super::wire::{HubMessage, connect_frame, hub_message, hub_version, pair_frame};
 use crate::ports::{HubConnector, LinkError};
 
 /// `ladderback pair`'s use case (§16, decision 121): it checks the token's
@@ -28,6 +29,10 @@ pub enum PairFailure {
     /// The hub sent a message out of turn, or one that doesn't read: the
     /// connection is treated as dropped, and nothing in it is acted on.
     OutOfTurn,
+    /// Once the hub's `Challenge` proved the token's hub, the hub closed
+    /// the connection `version-mismatch`, or sent a frame this build can't
+    /// read: the two builds don't read each other's frames (#2031).
+    VersionMismatch(BuildMismatch),
     Pairing(AgentPairingError),
 }
 
@@ -88,15 +93,33 @@ impl PairWithHub {
         let mut link = self.connector.connect(&route).await?;
         link.send(&connect_frame(&connect, self.version.as_ref()))
             .await?;
-        let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
+        let frame = link.receive().await?;
+        let builds = ProvenBuilds {
+            hub: hub_version(&frame),
+            machine: self.version.clone(),
+        };
+        let HubMessage::Challenge(challenge) = read(frame)? else {
             return Err(PairFailure::OutOfTurn);
         };
         let (pair, awaiting) = self
             .pairing
             .answer_challenge(handshake, &challenge, link.exporter())
             .await?;
+        // The `Challenge` proved the token's hub: on a bound connection what
+        // follows is the hub's; on an unbound one it rests on TLS or
+        // loopback, and the builds are only shown (`proven`).
         link.send(&pair_frame(&pair)).await?;
-        let HubMessage::Answer(answer) = read(link.receive().await?)? else {
+        let frame = link.receive().await.map_err(|error| {
+            builds
+                .refused(&error)
+                .map_or(PairFailure::Link(error), PairFailure::VersionMismatch)
+        })?;
+        let HubMessage::Answer(answer) = hub_message(&frame).map_err(|_| {
+            builds
+                .unreadable()
+                .map_or(PairFailure::OutOfTurn, PairFailure::VersionMismatch)
+        })?
+        else {
             return Err(PairFailure::OutOfTurn);
         };
         Ok(self.pairing.take_answer(awaiting, &answer).await?)

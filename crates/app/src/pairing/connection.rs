@@ -3,10 +3,10 @@ use std::sync::Arc;
 use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
     FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
-    HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineZone, Nonce,
-    OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof, PublicKey, Recovery,
-    Refused, RouteRefused, RouteSession, SeedFile, SignedMessage, SigningSeed, WelcomeRefused,
-    follow_recoveries, fork_between, hello_kind, welcome_kind,
+    HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineVersion,
+    MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof,
+    PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, SignedMessage, SigningSeed,
+    WelcomeRefused, follow_recoveries, fork_between, hello_kind, welcome_kind,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, SignedDuration};
@@ -14,8 +14,9 @@ use futures::future::{self, Either};
 
 use super::agent::{ChallengeRefused, check_challenge, refusal_holds};
 use super::channel::{AgentChannel, Bound};
+use super::proven::{BuildMismatch, HubBuild, ProvenBuilds};
 use super::wire::{
-    HubMessage, agent_envelope_frame, connect_frame, hello_payload, hub_message, proof_frame,
+    self, HubMessage, agent_envelope_frame, connect_frame, hello_payload, hub_message, proof_frame,
     read_welcome,
 };
 use crate::ports::{
@@ -102,6 +103,10 @@ pub enum ConnectFailure {
     /// the machine proved itself to neither of them here, and its pin keeps
     /// the other recovery (decision 212).
     Forked(Box<Forked>),
+    /// Once the hub's `Challenge` proved the pinned hub, the hub closed the
+    /// connection `version-mismatch`, or sent a frame this build can't
+    /// read: the two builds don't read each other's frames (#2031).
+    VersionMismatch(BuildMismatch),
     Identity(IdentityError),
     Signing(SigningError),
     Random(RandomUnavailable),
@@ -171,6 +176,8 @@ struct Opened {
     /// when it was opened to any key: pinned before the agent's proof
     /// (§16, decision 186).
     presented: Option<(HubAddress, Fingerprint)>,
+    /// The build the hub's `Challenge` named (#2031).
+    hub_version: HubBuild,
 }
 
 /// What a machine's `Hello` tells its hub of the hub it left (#2078).
@@ -474,10 +481,12 @@ impl ConnectToHub {
         connect: Connect,
         presented: Option<(HubAddress, Fingerprint)>,
     ) -> Result<Opened, ConnectFailure> {
-        let version = domain::fleet::MachineVersion::parse(&self.version).ok();
+        let version = MachineVersion::parse(&self.version).ok();
         link.send(&connect_frame(&connect, version.as_ref()))
             .await?;
-        let HubMessage::Challenge(challenge) = read(link.receive().await?)? else {
+        let frame = link.receive().await?;
+        let hub_version = wire::hub_version(&frame);
+        let HubMessage::Challenge(challenge) = read(frame)? else {
             return Err(ConnectFailure::OutOfTurn);
         };
         let verifies =
@@ -515,6 +524,7 @@ impl ConnectToHub {
             binding,
             followed,
             presented,
+            hub_version,
         })
     }
 
@@ -539,7 +549,15 @@ impl ConnectToHub {
             binding,
             followed,
             presented,
+            hub_version,
         } = opened;
+        // The `Challenge` proved the hub: on a bound connection what follows
+        // is the hub's; on an unbound one it rests on TLS or loopback, and
+        // the builds are only shown (`proven`).
+        let builds = ProvenBuilds {
+            hub: hub_version,
+            machine: MachineVersion::parse(&self.version).ok(),
+        };
         let agent_key = self.signing.public_key(seed)?;
         // The counter is held until the hub has answered the proof, and the
         // pin written after it: one attempt at a time, in every process on
@@ -606,8 +624,16 @@ impl ConnectToHub {
             }))
             .await;
         let answer = match link.receive().await {
-            Ok(frame) => read(frame)?,
-            Err(error) => return Err(sent.err().unwrap_or(error).into()),
+            Ok(frame) => hub_message(&frame).map_err(|_| {
+                builds
+                    .unreadable()
+                    .map_or(ConnectFailure::OutOfTurn, ConnectFailure::VersionMismatch)
+            })?,
+            // The hub's close with its reason says more than a send that
+            // failed on the closed connection, which the transport gives
+            // none.
+            Err(error @ LinkError::Closed { reason: Some(_) }) => return Err(lost(&builds, error)),
+            Err(error) => return Err(lost(&builds, sent.err().unwrap_or(error))),
         };
         let welcome = match answer {
             HubMessage::Signed(envelope) => envelope,
@@ -651,7 +677,7 @@ impl ConnectToHub {
         }
         let waited = self.clock.monotonic().saturating_sub(hello_sent);
         let (connected, welcomed_at) = self
-            .take_welcome(pin, agent_key, &welcome, waited, changed)
+            .take_welcome(pin, agent_key, &welcome, waited, changed, &builds)
             .await?;
         drop(attempt);
         let bound = Bound {
@@ -735,7 +761,8 @@ impl ConnectToHub {
     /// only once the welcome holds, with when the hub signed it. The
     /// welcome is checked against `pin`'s generation floor, and the pin is
     /// written when the hub's generation raises it or it `changed` on this
-    /// connection.
+    /// connection. `builds` are the connection's, which a payload that
+    /// doesn't read tells apart.
     async fn take_welcome(
         &self,
         mut pin: HubPin,
@@ -743,11 +770,18 @@ impl ConnectToHub {
         welcome: &HubEnvelope,
         waited: SignedDuration,
         changed: bool,
+        builds: &ProvenBuilds,
     ) -> Result<(Connected, EpochSeconds), ConnectFailure> {
         if welcome.kind != welcome_kind() {
             return Err(ConnectFailure::OutOfTurn);
         }
-        let read = read_welcome(&welcome.payload).map_err(|_| ConnectFailure::Unsigned)?;
+        // Signed by the hub, so a payload this build can't read is the
+        // hub's other build.
+        let read = read_welcome(&welcome.payload).map_err(|_| {
+            builds
+                .unreadable()
+                .map_or(ConnectFailure::Unsigned, ConnectFailure::VersionMismatch)
+        })?;
         read.check(welcome.expires_at, waited, PROTOCOLS, pin.generation)
             .map_err(ConnectFailure::Welcome)?;
         let raised = read.generation > pin.generation;
@@ -914,6 +948,7 @@ fn retry_failure(failure: &ConnectFailure) -> &'static str {
         ConnectFailure::PinFull => "pin-full",
         ConnectFailure::PinChanged => "pin-changed",
         ConnectFailure::Forked(_) => "hub-forked",
+        ConnectFailure::VersionMismatch(_) => "version-mismatch",
         ConnectFailure::Identity(_) => "identity",
         ConnectFailure::Signing(_) => "signing",
         ConnectFailure::Random(_) => "random",
@@ -922,6 +957,14 @@ fn retry_failure(failure: &ConnectFailure) -> &'static str {
 
 fn read(frame: api::sync::HubFrame) -> Result<HubMessage, ConnectFailure> {
     hub_message(&frame).map_err(|_| ConnectFailure::OutOfTurn)
+}
+
+/// `error` on a connection whose hub proved itself with `builds`: a
+/// version mismatch when it shows one, the link's failure otherwise.
+fn lost(builds: &ProvenBuilds, error: LinkError) -> ConnectFailure {
+    builds
+        .refused(&error)
+        .map_or(ConnectFailure::Link(error), ConnectFailure::VersionMismatch)
 }
 
 #[cfg(test)]

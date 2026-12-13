@@ -760,3 +760,95 @@ fn other_recovery() -> domain::fleet::Recovery {
         rotation_signature: Signature::from_bytes([0; 64]).unwrap(),
     }
 }
+
+/// The builds `hub` and `machine`.
+fn mismatch(hub: HubBuild, machine: &str) -> BuildMismatch {
+    BuildMismatch {
+        hub,
+        machine: domain::fleet::MachineVersion::parse(machine).unwrap(),
+    }
+}
+
+/// The hub's build `text`.
+fn named(text: &str) -> HubBuild {
+    HubBuild::Named(domain::fleet::MachineVersion::parse(text).unwrap())
+}
+
+/// The refusal `hub-version-mismatch` with `older` the older side, the
+/// hub's build `hub`, when it named one, and the machine's `machine`.
+fn upgrade(older: &str, hub: Option<&str>, machine: &str) -> Refusal {
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let mut args = vec![("older", text(older))];
+    if let Some(hub) = hub {
+        args.push(("hub", text(hub)));
+    }
+    args.push(("machine", text(machine)));
+    Refusal {
+        code: ErrorCode::HubVersionMismatch,
+        args,
+        detail: None,
+    }
+}
+
+/// Builds that don't read each other's frames are said the same by
+/// `hub-status`, `pair` and the page: the older side by release, the
+/// machine's when the hub is newer, the hub's when it is older, neither
+/// for two builds of one release or a version that isn't a release
+/// number, a hub that named no build as one older than this check, and a
+/// hub whose build doesn't read as unknown, never as older (#2031).
+#[test]
+fn builds_that_dont_read_each_other_say_which_side_to_upgrade() {
+    for (hub, machine, said) in [
+        (
+            named("0.7.0"),
+            "0.6.0",
+            upgrade("machine", Some("0.7.0"), "0.6.0"),
+        ),
+        (
+            named("0.7.0"),
+            "0.8.0",
+            upgrade("hub", Some("0.7.0"), "0.8.0"),
+        ),
+        (
+            HubBuild::Unnamed,
+            "0.8.0",
+            upgrade("unnamed-hub", None, "0.8.0"),
+        ),
+        (
+            HubBuild::Unknown,
+            "0.8.0",
+            upgrade("unknown", None, "0.8.0"),
+        ),
+        (
+            named("0.8.0"),
+            "0.8.0+3f937cf",
+            upgrade("another-build", Some("0.8.0"), "0.8.0+3f937cf"),
+        ),
+        (
+            named("nightly"),
+            "0.8.0",
+            upgrade("another-build", Some("nightly"), "0.8.0"),
+        ),
+    ] {
+        let mismatch = mismatch(hub, machine);
+        assert_eq!(
+            ConnectFailure::VersionMismatch(mismatch.clone()).refusal(ADDRESS),
+            said,
+            "{mismatch:?}"
+        );
+        assert_eq!(
+            PairFailure::VersionMismatch(mismatch.clone()).said(ADDRESS),
+            Unpaired::Refused(said),
+            "{mismatch:?}"
+        );
+    }
+}
+
+/// A failure to follow the hub to an address that found the builds don't
+/// read each other's frames leaves the pin as it was: pairing again
+/// wouldn't help, so the person is told which side to upgrade (#2031).
+#[test]
+fn a_follow_refused_for_its_build_doesnt_pair_again() {
+    let failure = ConnectFailure::VersionMismatch(mismatch(named("0.7.0"), "0.6.0"));
+    assert_eq!(followed(Err(failure.clone())), Followed::NotKept(failure));
+}
