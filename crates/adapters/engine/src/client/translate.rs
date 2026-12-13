@@ -442,6 +442,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::PlainAddress
                 | ErrorCode::HubConnectionLost
                 | ErrorCode::HubLinkLost
+                | ErrorCode::HubVersionMismatch
                 | ErrorCode::GenerationLower
                 | ErrorCode::ProtocolOutOfDate
                 | ErrorCode::PairingNeedsSignIn
