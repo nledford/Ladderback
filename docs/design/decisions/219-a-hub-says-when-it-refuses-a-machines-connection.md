@@ -4,6 +4,8 @@
 
 **Amended 2026-12-13 (#2031, part 2):** the machine now says it too. Its page and `hub-status` show a refusal of its build with both builds and the side to upgrade, and it tells its own rules `hub.refused` once a streak ([operations.md §11, "As built: refused-build alerts"](../operations.md)).
 
+**Amended 2026-12-13 (#2210):** a machine that can't read a frame from the hub whose `Challenge` proved it closes the connection `version-mismatch <its build>` through `HubLink::close`, and the hub keeps that close as it keeps its own refusals, so a hub newer than its machine shows it Refused too. No build goes to a hub whose `Challenge` didn't prove it. The hub takes the close only on a connection past its `Welcome`, whose machine proved itself, and before it goes live: the machine closes only once its `Hello` is answered, and a close in the handshake could come from any device naming a machine's ID.
+
 ## Why
 
 - **A silent refusal looked like an outage.** A machine on one release and a hub on another (#2024) closed `protocol-error` in the transport, before the hub's pairing saw the frame: neither side said that an upgrade would fix it.
@@ -22,4 +24,5 @@
 
 ## Known limits
 
+- **A waiting machine's close comes too late.** The hub ends a waiting machine's connection with its `Welcome`, so the close of a machine that can't read that `Welcome` reaches no session and the hub keeps nothing. Once approved, its next connection is refused and shown.
 - **Any device on the network can mark a registered machine Refused while it is offline,** by sending a frame that doesn't read under its ID, until that machine's next connection clears it. The builds the page names are that device's word, unauthenticated, so the upgrade it says may be wrong. It unlocks, grants and hides nothing.
