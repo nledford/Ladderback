@@ -852,6 +852,15 @@ red-first base='origin/main':
 check-pr-title title:
     node scripts/check-pr-title.ts {{ quote(title) }}
 
+# Count the branch's changed production lines against `base`, the size signal
+# of development.md §13.8: tests, scenarios, docs, catalogs, fixtures and inline
+# test modules don't count. Over 600 it says the body must say why the change
+# can't be split; it informs and always exits 0 (2 on a base that doesn't resolve).
+[doc('Count the changed production lines against base (default origin/main), the §13.8 size signal.')]
+[group('quality')]
+pr-size base='origin/main':
+    node scripts/pr-size.ts {{ quote(base) }}
+
 # `deny` also checks what CI checks, but it needs the network, so it is left
 # out, as are mutation testing and the red-first check.
 [doc('Run every check CI runs, except mutation testing, red-first and deny (needs the network).')]
