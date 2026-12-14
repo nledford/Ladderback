@@ -35,8 +35,9 @@ impl Shape {
     /// The shape a name in a `reads` list stands for; none for one this
     /// build doesn't know.
     pub fn from_wire_name(name: &str) -> Option<Self> {
-        let _ = name;
-        todo!()
+        Self::ALL
+            .into_iter()
+            .find(|shape| shape.wire_name() == name)
     }
 }
 
@@ -72,19 +73,23 @@ impl ShapesRead {
 
     /// The shapes `shapes` names.
     pub fn of(shapes: impl IntoIterator<Item = Shape>) -> Self {
-        let _ = shapes;
-        todo!()
+        let mut reads = Self::NONE;
+        for shape in shapes {
+            *reads.slot(shape) = true;
+        }
+        reads
     }
 
     /// Whether the peer reads `shape`.
-    pub fn reads(self, shape: Shape) -> bool {
-        let _ = shape;
-        todo!()
+    pub const fn reads(self, shape: Shape) -> bool {
+        match shape {
+            Shape::PagedReports => self.paged_reports,
+        }
     }
 
     /// Whether it reads none of the later shapes.
     pub fn is_empty(self) -> bool {
-        todo!()
+        self == Self::NONE
     }
 
     /// Where it keeps whether the peer reads `shape`.
@@ -96,8 +101,10 @@ impl ShapesRead {
 
     /// Its names in a `reads` list, in a fixed order.
     pub fn names(self) -> impl Iterator<Item = &'static str> {
-        let _ = self;
-        std::iter::from_fn(|| todo!())
+        Shape::ALL
+            .into_iter()
+            .filter(move |shape| self.reads(*shape))
+            .map(Shape::wire_name)
     }
 
     /// The shapes `names` stand for: a name this build doesn't know, as one
@@ -106,8 +113,13 @@ impl ShapesRead {
     /// shape. None refuses the list: a later build that lists more is read
     /// as listing fewer, which only falls back to today's shapes.
     pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let _ = names;
-        todo!()
+        let mut reads = Self::NONE;
+        for name in names.into_iter().take(MAX_READS) {
+            if let Some(shape) = Shape::from_wire_name(name) {
+                *reads.slot(shape) = true;
+            }
+        }
+        reads
     }
 }
 

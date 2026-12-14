@@ -4,6 +4,8 @@
 
 **Amended 2026-12-12 ([decision 219](219-a-hub-says-when-it-refuses-a-machines-connection.md), #2031):** a frame the hub can't read closes `version-mismatch` and the hub's release unless the machine's `Connect` named the hub's own build.
 
+**Amended 2026-12-14 (#2212):** `Connect`, `Challenge`, `Hello` and `Welcome` gain an optional `reads` list, the message shapes each side reads ([§7.2.3](../multi-machine/versions.md), "Reads lists"). A side sends a new shape only when its peer listed it, and every new field is optional with a stated meaning when absent; this answers "Optional fields for compatibility" below for later shapes, not for this decision's two fields. A list is never refused: a reader takes its first 16 names, passes over longer and unknown ones, and so downgrades a later build that lists more rather than refusing it; the frame's bound bounds what it reads.
+
 ## Why
 
 - **Recovery has to reach a machine.** A machine follows a recovery from its pinned recovery key ([decision 120](120-agent-hub-connection-security.md), "Rotation, recovery and the handover chain"), so it needs the hub's recovery statements before it checks the hub key. The `Challenge` that shipped in 0.6.0 carries none. A hub recovered onto an empty disk needs a machine's key to hold it pending ([decision 185](185-a-hub-recovered-onto-an-empty-disk-takes-its-machines-back-pending.md)), and the `Proof` that shipped carries none either.

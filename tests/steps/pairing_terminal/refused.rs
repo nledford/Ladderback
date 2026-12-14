@@ -34,6 +34,7 @@ async fn sends_unreadable_proof(agent: &mut Agent, hostname: String, version: St
         .await
         .expect("the hub's sync route upgrades");
     let connect = AgentFrame::Connect {
+        reads: None,
         machine_id: machine,
         machine_nonce: "A".repeat(43),
         binding_kind: 0,

@@ -12,6 +12,7 @@ use super::keys::Signature;
 use super::machine::MachineFingerprint;
 use super::outbox::OutboxPosition;
 use super::registry::AgentStatus;
+use super::shapes::ShapesRead;
 use super::signed::{EpochSeconds, Handshakes, WireName};
 use super::zone::MachineZone;
 use crate::maintenance::{OldHubGone, ReportedHold};
@@ -151,6 +152,9 @@ pub struct Hello {
     /// (#2078): how long it still runs and the hub it names; none when
     /// there is none, from a build before it, or for 0 seconds.
     pub held_after_leaving: Option<ReportedHold>,
+    /// The session's shapes the agent reads; none from a build before the
+    /// lists (#2212).
+    pub reads: ShapesRead,
 }
 
 /// The hub's answer to `Hello`.
@@ -171,6 +175,9 @@ pub struct Welcome {
     /// The hub took the place the agent's outbox gives next, of the epoch
     /// its `Hello` named: the agent starts a new epoch (§16, decision 177).
     pub new_epoch: bool,
+    /// The session's shapes the hub reads; none from a build before the
+    /// lists (#2212).
+    pub reads: ShapesRead,
 }
 
 /// Why an agent acts on no `Welcome`.
@@ -208,6 +215,7 @@ impl Welcome {
             signed_at,
             approval,
             new_epoch: false,
+            reads: ShapesRead::OWN_SESSION,
         }
     }
 

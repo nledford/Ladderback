@@ -47,13 +47,17 @@ pub enum AgentFrame {
     /// signs under (0 none, 1 `tls-exporter`). `machine_version` is its build, as
     /// `--version` names it, at most 64 bytes; a build before #2031 sends
     /// none. It isn't signed: the hub only names it when a frame doesn't
-    /// read.
+    /// read. `reads` names the handshake's message shapes the agent reads
+    /// beyond every build's, at most 16 names of at most 32 bytes, unsigned
+    /// (#2212); absent, from a build before it, it reads none.
     Connect {
         machine_id: String,
         machine_nonce: String,
         binding_kind: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reads: Option<Vec<String>>,
     },
     /// The pairing, in place of `Proof`. `zone` is the agent's IANA time
     /// zone name, absent when its zone has no such name.
@@ -99,7 +103,8 @@ pub enum HubFrame {
     /// domain): empty on a hub never recovered. Both are always sent (§16,
     /// decision 203), and a frame without either doesn't read. `hub_version` is
     /// the hub's build, as `Connect`'s is the agent's (#2031): unsigned, and
-    /// none from a hub before it.
+    /// none from a hub before it. `reads` is the hub's list as `Connect`'s
+    /// is the agent's (#2212).
     Challenge {
         hub_nonce: String,
         hub_key: String,
@@ -109,6 +114,8 @@ pub enum HubFrame {
         recoveries: Vec<RecoveryFrame>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hub_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reads: Option<Vec<String>>,
     },
     /// The pairing was accepted: the hub's recovery key, signed. `hostname`
     /// is the hostname the hub holds the agent under, which may not be the
@@ -211,6 +218,11 @@ pub struct HelloPayload {
     /// which an older hub reads past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_after_leaving: Option<HeldAfterLeavingPayload>,
+    /// The session's message shapes the agent reads beyond every build's,
+    /// at most 16 names of at most 32 bytes (#2212); absent from a build
+    /// before it, which reads none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// The person's statement that the hub a machine left is gone, in its
@@ -266,6 +278,10 @@ pub struct WelcomePayload {
     /// decision 177.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new_epoch: bool,
+    /// The session's message shapes the hub reads, as `Hello`'s `reads`
+    /// says the agent's (#2212).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
 }
 
 /// The payload of the agent's `OpEvent`: one report from its outbox (§7.2).

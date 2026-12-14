@@ -1247,6 +1247,7 @@ async fn a_hub_that_speaks_no_common_handshake_is_named() {
         handshakes,
     };
     let challenge = Challenge {
+        reads: domain::fleet::ShapesRead::NONE,
         hub_nonce,
         hub_key: *keys.key(),
         hub_handshakes: handshakes,

@@ -114,6 +114,7 @@ async fn forge_refusal(hub: &Hub) {
         .await
         .unwrap();
     let connect = AgentFrame::Connect {
+        reads: None,
         machine_id: agent_id(1).as_uuid().hyphenated().to_string(),
         machine_nonce: "A".repeat(43),
         binding_kind: 0,
@@ -157,6 +158,7 @@ async fn a_forged_refusal_of_an_online_machine_is_not_kept() {
         .await
         .unwrap();
     let connect = AgentFrame::Connect {
+        reads: None,
         machine_id: agent_id(1).as_uuid().hyphenated().to_string(),
         machine_nonce: "A".repeat(43),
         binding_kind: 0,

@@ -1,8 +1,8 @@
-use api::sync::{AgentFrame, HolderFrame, HubFrame};
+use api::sync::{AgentFrame, HelloPayload, HolderFrame, HubFrame, WelcomePayload};
 use domain::fleet::{
     BindingKind, Challenge, Connect, EpochSeconds, Handshakes, Holder, Hostname, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, Paired, PublicKey, Refused, SIGNATURE_BYTES, Signature,
-    WireName,
+    MAX_READS, MAX_READS_NAME_BYTES, MachineZone, Nonce, Pair, PairAnswer, Paired, PublicKey,
+    Refused, SIGNATURE_BYTES, Shape, ShapesRead, Signature, WireName,
 };
 use domain::{AgentId, Uuid};
 
@@ -21,6 +21,7 @@ fn signature(byte: u8) -> Signature {
 
 fn connect() -> Connect {
     Connect {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_id: AgentId::from_uuid(Uuid::from_u128(0x0123_4567_89ab_4def_8123_4567_89ab_cdef)),
         agent_nonce: Nonce::from_bytes([0x21; KEY_BYTES]),
         binding_kind: BindingKind::from_byte(1).unwrap(),
@@ -41,6 +42,7 @@ fn pair() -> Pair {
 
 fn challenge() -> Challenge {
     Challenge {
+        reads: domain::fleet::ShapesRead::NONE,
         hub_nonce: Nonce::from_bytes([0x55; KEY_BYTES]),
         hub_key: key(0x66),
         hub_handshakes: Handshakes::from_bits(1),
@@ -141,6 +143,7 @@ fn a_challenges_recoveries_are_read_strictly() {
         let mut bad = good.clone();
         spoil(&mut bad, &small_order, &padded, &malleated);
         let frame = HubFrame::Challenge {
+            reads: None,
             hub_nonce: encoded(&[0x55; KEY_BYTES]),
             hub_key: encoded(key(0x66).as_bytes()),
             hub_handshakes: 1,
@@ -173,6 +176,7 @@ fn a_challenges_handovers_are_read_strictly() {
     };
     assert_eq!(handovers, Vec::new());
     let with = |handovers: Vec<HandoverFrame>| HubFrame::Challenge {
+        reads: None,
         hub_nonce: hub_nonce.clone(),
         hub_key: hub_key.clone(),
         hub_handshakes,
@@ -452,6 +456,7 @@ fn a_refusal_with_a_field_out_of_shape_is_refused() {
             signature: signature.clone(),
         },
         HubFrame::Challenge {
+            reads: None,
             hub_nonce: "short".to_owned(),
             hub_key: String::new(),
             hub_handshakes: 1,
@@ -467,6 +472,7 @@ fn a_refusal_with_a_field_out_of_shape_is_refused() {
 
 fn welcome() -> Welcome {
     Welcome {
+        reads: domain::fleet::ShapesRead::NONE,
         protocol: Some(1),
         hub_protocols: domain::fleet::PROTOCOLS,
         agent_protocols: domain::fleet::Protocols::new(1, 3).unwrap(),
@@ -481,6 +487,7 @@ fn welcome() -> Welcome {
 
 fn hello() -> Hello {
     Hello {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_version: "0.5.0+abc1234".to_owned(),
         hostname: Hostname::parse("Nick's NAS").unwrap(),
         protocols: domain::fleet::PROTOCOLS,
@@ -940,7 +947,8 @@ fn a_statement_made_after_its_hello_reads_as_no_statement() {
 
 /// The largest `Hello` this build sends, a statement with a hub and both
 /// times at the last second there is, and the longest hold after leaving
-/// naming a hub, included, fits a frame, signed and encoded (#2078).
+/// naming a hub, included, and every shape listed in `reads` (#2212),
+/// fits a frame, signed and encoded (#2078).
 #[test]
 fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
     use domain::fleet::{
@@ -951,6 +959,7 @@ fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
 
     let last = domain::Timestamp::from_second(domain::Timestamp::MAX.as_second()).unwrap();
     let largest = Hello {
+        reads: domain::fleet::ShapesRead::of(domain::fleet::Shape::ALL),
         agent_version: "9".repeat(domain::fleet::MAX_VERSION_BYTES),
         hostname: Hostname::parse(&"a".repeat(MAX_HOSTNAME_BYTES)).unwrap(),
         protocols: domain::fleet::PROTOCOLS,
@@ -1887,5 +1896,100 @@ fn a_challenges_build_is_read_up_to_64_bytes() {
     assert_eq!(
         hub_version(&challenge_frame(&challenge(), None)),
         HubBuild::Unnamed
+    );
+}
+
+/// Each side's `reads` list travels in its `Connect`, `Challenge`, `Hello`
+/// and `Welcome` and reads back as the same shapes (#2212).
+#[test]
+fn a_reads_list_travels_in_each_handshake_message() {
+    let reads = ShapesRead::of([Shape::PagedReports]);
+    let connect = Connect { reads, ..connect() };
+    let frame = AgentFrame::from_text(&connect_frame(&connect, None).to_text()).unwrap();
+    assert_eq!(agent_message(&frame), Ok(AgentMessage::Connect(connect)));
+    let challenge = Challenge {
+        reads,
+        ..challenge()
+    };
+    let frame = HubFrame::from_text(&challenge_frame(&challenge, None).to_text()).unwrap();
+    assert_eq!(hub_message(&frame), Ok(HubMessage::Challenge(challenge)));
+    let hello = Hello { reads, ..hello() };
+    assert_eq!(read_hello(&hello_payload(&hello)), Ok(hello));
+    let welcome = Welcome { reads, ..welcome() };
+    assert_eq!(read_welcome(&welcome_payload(&welcome)), Ok(welcome));
+}
+
+/// A list that names no shape is left out of each message, which then
+/// reads as one from a build before the lists: reading none.
+#[test]
+fn a_message_without_a_reads_list_reads_none() {
+    let texts = [
+        connect_frame(&connect(), None).to_text(),
+        challenge_frame(&challenge(), None).to_text(),
+        String::from_utf8(hello_payload(&hello())).unwrap(),
+        String::from_utf8(welcome_payload(&welcome())).unwrap(),
+    ];
+    for text in texts {
+        assert!(!text.contains("reads"), "{text}");
+    }
+    assert_eq!(read_as_each(None), [Ok(ShapesRead::NONE); 4]);
+}
+
+/// The shapes each message reads as when it carries `names` as its
+/// `reads`: its `Connect`, `Challenge`, `Hello` and `Welcome`, in order.
+fn read_as_each(names: Option<&[&str]>) -> [Result<ShapesRead, WireRefused>; 4] {
+    let names: Option<Vec<String>> =
+        names.map(|names| names.iter().map(|name| (*name).to_owned()).collect());
+    let mut connect = connect_frame(&connect(), None);
+    if let AgentFrame::Connect { reads, .. } = &mut connect {
+        reads.clone_from(&names);
+    }
+    let mut challenge = challenge_frame(&challenge(), None);
+    if let HubFrame::Challenge { reads, .. } = &mut challenge {
+        reads.clone_from(&names);
+    }
+    let mut hello = HelloPayload::from_bytes(&hello_payload(&hello())).unwrap();
+    hello.reads.clone_from(&names);
+    let mut welcome = WelcomePayload::from_bytes(&welcome_payload(&welcome())).unwrap();
+    welcome.reads = names;
+    [
+        agent_message(&connect).and_then(|message| match message {
+            AgentMessage::Connect(connect) => Ok(connect.reads),
+            _ => Err(WireRefused),
+        }),
+        hub_message(&challenge).and_then(|message| match message {
+            HubMessage::Challenge(challenge) => Ok(challenge.reads),
+            _ => Err(WireRefused),
+        }),
+        read_hello(&hello.to_bytes()).map(|hello| hello.reads),
+        read_welcome(&welcome.to_bytes()).map(|welcome| welcome.reads),
+    ]
+}
+
+/// An empty list reads none; a name this build doesn't know, as one a
+/// newer peer reads, is passed over in each message.
+#[test]
+fn an_empty_list_reads_none_and_an_unknown_name_is_passed_over() {
+    assert_eq!(read_as_each(Some(&[])), [Ok(ShapesRead::NONE); 4]);
+    assert_eq!(
+        read_as_each(Some(&["consent", "paged-reports", "op-history"])),
+        [Ok(ShapesRead::of([Shape::PagedReports])); 4]
+    );
+}
+
+/// A list over its bounds never refuses the message, as a later build's
+/// longer list would be: names past the 16th, and longer ones, are passed
+/// over in each message.
+#[test]
+fn a_reads_list_over_its_bounds_reads_its_first_names() {
+    let mut over = vec!["consent"; MAX_READS];
+    over.push("paged-reports");
+    assert_eq!(read_as_each(Some(&over)), [Ok(ShapesRead::NONE); 4]);
+    over[0] = "paged-reports";
+    let longer = "x".repeat(MAX_READS_NAME_BYTES + 1);
+    over[1] = longer.as_str();
+    assert_eq!(
+        read_as_each(Some(&over)),
+        [Ok(ShapesRead::of([Shape::PagedReports])); 4]
     );
 }

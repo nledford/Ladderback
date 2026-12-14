@@ -6,10 +6,10 @@ use api::sync::HubFrame;
 use domain::fleet::{
     Ack, AgentEnvelope, Binding, CommandId, EpochSeconds, FIRST_SEQUENCE, HubEnvelope,
     MAX_COMMANDS_IN_FLIGHT, Nonce, PayloadDigest, PlansReport, PublicKey, ReadId, ReadRequest,
-    ReportedProgress, SignedMessage, SigningSeed, WireName, ack_kind, command_result_kind,
-    fresh_on_hub_time, grants_kind, heartbeat_ack_kind, heartbeat_kind, plans_ack_kind, plans_kind,
-    progress_kind, read_result_kind, release_kind, released_kind, report_kind, repos_kind,
-    withheld_kind,
+    ReportedProgress, ShapesRead, SignedMessage, SigningSeed, Welcome, WireName, ack_kind,
+    command_result_kind, fresh_on_hub_time, grants_kind, heartbeat_ack_kind, heartbeat_kind,
+    plans_ack_kind, plans_kind, progress_kind, read_result_kind, release_kind, released_kind,
+    report_kind, repos_kind, withheld_kind,
 };
 use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReports, RunningBackup};
 use domain::{AgentId, RepositoryId, SignedDuration};
@@ -86,6 +86,9 @@ pub struct AgentChannel {
     next_received: u64,
     /// When the hub signed its `Welcome`, on its clock.
     welcomed_at: EpochSeconds,
+    /// The session's shapes the hub reads, as its signed `Welcome` listed
+    /// them (#2212).
+    hub_shapes: ShapesRead,
     /// When the agent sent `Hello`, on its monotonic clock.
     hello_sent: SignedDuration,
     /// The hub's commands taken while the agent waited for another message,
@@ -125,15 +128,14 @@ impl std::fmt::Debug for AgentChannel {
 
 impl AgentChannel {
     /// The connection whose `Hello`, sent at `hello_sent`, the hub answered
-    /// with a `Welcome` signed at `welcomed_at`; both carried sequence
-    /// number 1.
+    /// with `welcome`; both carried sequence number 1.
     pub(super) fn after_welcome(
         link: Box<dyn HubLink>,
         signing: Arc<dyn Signing>,
         clock: Arc<dyn Clock>,
         seed: SigningSeed,
         bound: Bound,
-        welcomed_at: EpochSeconds,
+        welcome: &Welcome,
         hello_sent: SignedDuration,
     ) -> Self {
         let next = FIRST_SEQUENCE.saturating_add(1);
@@ -145,13 +147,20 @@ impl AgentChannel {
             bound,
             next_sent: next,
             next_received: next,
-            welcomed_at,
+            welcomed_at: welcome.signed_at,
+            hub_shapes: welcome.reads,
             hello_sent,
             commands: VecDeque::new(),
             dropped: VecDeque::new(),
             reads: VecDeque::new(),
             busy: VecDeque::new(),
         }
+    }
+
+    /// The session's shapes the hub reads: none from a hub before the
+    /// lists (#2212).
+    pub const fn hub_shapes(&self) -> ShapesRead {
+        self.hub_shapes
     }
 
     /// Sends the report `entry`, signed with the next sequence number.

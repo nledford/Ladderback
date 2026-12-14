@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn a_connect_is_json_named_by_its_type() {
     let frame = AgentFrame::Connect {
+        reads: None,
         machine_id: "0194f6a2-0000-7000-8000-000000000001".into(),
         machine_nonce: "AAAA".into(),
         binding_kind: 1,
@@ -85,6 +86,7 @@ fn every_frame_reads_back_as_written() {
     }
     let hub = [
         HubFrame::Challenge {
+            reads: None,
             hub_nonce: "n".into(),
             hub_key: "k".into(),
             hub_handshakes: 1,
@@ -94,6 +96,7 @@ fn every_frame_reads_back_as_written() {
             hub_version: None,
         },
         HubFrame::Challenge {
+            reads: None,
             hub_nonce: "n".into(),
             hub_key: "k".into(),
             hub_handshakes: 1,
@@ -154,6 +157,7 @@ fn a_field_this_build_does_not_know_is_ignored() {
             r#"{"type":"challenge","hub_nonce":"n","hub_key":"k","hub_handshakes":3,"hub_proof":"p","handovers":[],"recoveries":[],"a_later_field":1}"#
         ),
         Ok(HubFrame::Challenge {
+            reads: None,
             hub_nonce: "n".into(),
             hub_key: "k".into(),
             hub_handshakes: 3,
@@ -401,13 +405,15 @@ fn a_plans_overdue_tells_null_from_absent_and_a_moment() {
 /// "Bounds before the proofs"), every field at its longest: 8 recoveries,
 /// each its number and time at their most, three keys and two signatures,
 /// and 8 handovers, each the old and the new hub key, its time at its most
-/// and a signature.
+/// and a signature, a 64-byte build, and a `reads` list of 16 names of 32
+/// bytes (#2212).
 #[test]
 fn the_largest_challenge_fits_a_frame() {
     let key = "k".repeat(43);
     let signature = "s".repeat(86);
     let latest = u64::MAX;
     let challenge = HubFrame::Challenge {
+        reads: Some(vec!["r".repeat(32); 16]),
         hub_nonce: key.clone(),
         hub_key: key.clone(),
         hub_handshakes: u64::MAX,
@@ -433,7 +439,7 @@ fn the_largest_challenge_fits_a_frame() {
             };
             8
         ],
-        hub_version: None,
+        hub_version: Some("9".repeat(64)),
     };
     let bytes = challenge.to_text().len();
     assert!(bytes <= MAX_HANDSHAKE_FRAME_BYTES, "{bytes} bytes");

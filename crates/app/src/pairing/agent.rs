@@ -5,7 +5,7 @@ use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
     MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Recovery, Refused,
-    SeedFile, SignedMessage, SigningSeed, decide_one_hub,
+    SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
@@ -278,6 +278,7 @@ impl AgentHandshake {
             agent_id: self.agent_id,
             agent_nonce: self.agent_nonce,
             binding_kind: self.kind,
+            reads: ShapesRead::OWN_HANDSHAKE,
         }
     }
 }

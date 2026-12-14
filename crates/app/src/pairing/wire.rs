@@ -22,7 +22,8 @@ use domain::fleet::{
     EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
     HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineVersion, MachineZone, Nonce,
     OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery,
-    Refused, ReportSeq, SIGNATURE_BYTES, Signature, WarningCount, WarningCounts, Welcome, WireName,
+    Refused, ReportSeq, SIGNATURE_BYTES, ShapesRead, Signature, WarningCount, WarningCounts,
+    Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
@@ -82,6 +83,7 @@ pub fn connect_frame(connect: &Connect, version: Option<&MachineVersion>) -> Age
         machine_nonce: encoded(connect.agent_nonce.as_bytes()),
         binding_kind: connect.binding_kind.byte(),
         machine_version: version.map(|version| version.as_str().to_owned()),
+        reads: reads_names(connect.reads),
     }
 }
 
@@ -108,7 +110,23 @@ pub fn challenge_frame(challenge: &Challenge, version: Option<&MachineVersion>) 
         handovers: Vec::new(),
         recoveries: recovery_frames(&challenge.recoveries),
         hub_version: version.map(|version| version.as_str().to_owned()),
+        reads: reads_names(challenge.reads),
     }
+}
+
+/// A `reads` list on the wire: absent when it names no shape, as a build
+/// before the lists sends none (#2212).
+fn reads_names(reads: ShapesRead) -> Option<Vec<String>> {
+    (!reads.is_empty()).then(|| reads.names().map(str::to_owned).collect())
+}
+
+/// The shapes a `reads` list names, read where it enters (#2212): none
+/// when it is absent, and a name this build doesn't know, or past the
+/// list's bounds, passed over, never refusing the frame.
+fn reads_of(names: Option<&Vec<String>>) -> ShapesRead {
+    names.map_or(ShapesRead::NONE, |names| {
+        ShapesRead::from_names(names.iter().map(String::as_str))
+    })
 }
 
 /// Each recovery's frame, oldest first.
@@ -238,6 +256,7 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
             .held_after_leaving
             .as_ref()
             .map(held_after_leaving_payload),
+        reads: reads_names(hello.reads),
     }
     .to_bytes()
 }
@@ -290,6 +309,7 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
             .held_after_leaving
             .as_ref()
             .and_then(held_after_leaving),
+        reads: reads_of(payload.reads.as_ref()),
     })
 }
 
@@ -355,6 +375,7 @@ pub fn welcome_payload(welcome: &Welcome) -> Vec<u8> {
         signed_at: welcome.signed_at.seconds(),
         status: status_of(welcome.approval),
         new_epoch: welcome.new_epoch,
+        reads: reads_names(welcome.reads),
     }
     .to_bytes()
 }
@@ -372,6 +393,7 @@ pub fn read_welcome(bytes: &[u8]) -> Result<Welcome, WireRefused> {
         signed_at: EpochSeconds::from_seconds(payload.signed_at),
         approval: approval_of(payload.status),
         new_epoch: payload.new_epoch,
+        reads: reads_of(payload.reads.as_ref()),
     })
 }
 
@@ -867,11 +889,13 @@ pub fn agent_message(frame: &AgentFrame) -> Result<AgentMessage, WireRefused> {
             machine_id: agent_id,
             machine_nonce: agent_nonce,
             binding_kind,
+            reads,
             ..
         } => Ok(AgentMessage::Connect(Connect {
             agent_id: AgentId::from_uuid(Uuid::try_parse(agent_id).map_err(|_| WireRefused)?),
             agent_nonce: Nonce::from_bytes(decoded(agent_nonce)?),
             binding_kind: BindingKind::from_byte(*binding_kind).ok_or(WireRefused)?,
+            reads: reads_of(reads.as_ref()),
         })),
         AgentFrame::Pair {
             pairing_key,
@@ -937,6 +961,7 @@ pub fn hub_message(frame: &HubFrame) -> Result<HubMessage, WireRefused> {
             hub_proof,
             handovers,
             recoveries,
+            reads,
             ..
         } => {
             handovers_read(handovers)?;
@@ -946,6 +971,7 @@ pub fn hub_message(frame: &HubFrame) -> Result<HubMessage, WireRefused> {
                 hub_handshakes: Handshakes::from_bits(*hub_handshakes),
                 hub_proof: signature(hub_proof)?,
                 recoveries: recoveries_of(recoveries)?,
+                reads: reads_of(reads.as_ref()),
             }))
         }
         HubFrame::Paired {

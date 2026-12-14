@@ -17,6 +17,7 @@ fn closes(step: &HubStep, reason: &str) -> bool {
 fn connect_of(kind: u8) -> AgentFrame {
     connect_frame(
         &Connect {
+            reads: domain::fleet::ShapesRead::NONE,
             agent_id: agent_id(),
             agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
             binding_kind: BindingKind::from_byte(kind).unwrap(),
@@ -113,6 +114,7 @@ async fn a_message_out_of_turn_closes_the_connection() {
         panic!("a Connect frame")
     };
     let unreadable = AgentFrame::Connect {
+        reads: None,
         machine_id: "not-a-uuid".to_owned(),
         machine_nonce: agent_nonce,
         binding_kind,
@@ -290,6 +292,7 @@ async fn refused_as(hub: &Hub, version: &str) {
         .await
         .unwrap();
     let connect = Connect {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_id: agent_id(),
         agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
         binding_kind: BindingKind::from_byte(0).unwrap(),
@@ -396,6 +399,7 @@ async fn closed_as(
         .await
         .unwrap();
     let connect = Connect {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_id: agent_id(),
         agent_nonce: Nonce::from_bytes([3; KEY_BYTES]),
         binding_kind: BindingKind::from_byte(0).unwrap(),

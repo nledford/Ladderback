@@ -53,6 +53,7 @@ async fn send_unreadable(
         pairing.unreadable(&mut session, &text).await
     } else {
         let connect = AgentFrame::Connect {
+            reads: None,
             machine_id,
             machine_nonce: "A".repeat(43),
             binding_kind: 0,
