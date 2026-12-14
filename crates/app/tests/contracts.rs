@@ -1045,6 +1045,21 @@ impl contract::service::ServiceHarness for FakeService {
     }
 }
 
+struct FakeKeyringReaches;
+
+impl contract::keyring_reach::KeyringReachHarness for FakeKeyringReaches {
+    fn platform(&self) -> Arc<dyn app::ports::KeyringPlatform> {
+        Arc::new(app::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        ))
+    }
+}
+
+#[test]
+fn the_fake_keyring_platform_meets_the_keyring_reach_contract() {
+    contract::keyring_reach::run(&FakeKeyringReaches);
+}
+
 #[tokio::test]
 async fn the_fake_power_supply_meets_the_power_contract() {
     contract::power::run(&FakePowerHarness).await;

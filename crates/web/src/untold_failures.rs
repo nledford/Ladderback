@@ -39,9 +39,11 @@ pub(crate) fn sentence(
                 msg::UI_UNTOLD_FAILURES_COUNT,
             )
         }
-        UntoldFailuresDto::KeyringWhileLoggedOut { .. } => {
-            todo!("the sentence of plans told only through the keyring")
-        }
+        UntoldFailuresDto::KeyringWhileLoggedOut { plans } => (
+            plans,
+            msg::UI_UNTOLD_FAILURES_KEYRING_PLANS,
+            msg::UI_UNTOLD_FAILURES_KEYRING_COUNT,
+        ),
         UntoldFailuresDto::NoScheduledPlan
         | UntoldFailuresDto::Covered
         | UntoldFailuresDto::Unknown => return None,

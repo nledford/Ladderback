@@ -302,18 +302,6 @@ impl UserService {
         !lingers
     }
 
-    /// Whether the service may run before its user has logged in, and so
-    /// before a `password-keyring` password can be read (#479). A systemd
-    /// user service of a user who lingers starts at boot, and the Secret
-    /// Service starts only with the user's desktop session; a launchd agent
-    /// runs only while its user is logged in.
-    pub fn keyring_waits_for_login(&self) -> bool {
-        match self.kind {
-            Kind::Systemd => true,
-            Kind::Launchd { .. } => false,
-        }
-    }
-
     /// Whether the person must grant the installed program Full Disk Access
     /// for its backups to read everything (§16, decision 115): a launchd
     /// agent on macOS, where nothing can ask for the grant; never a systemd

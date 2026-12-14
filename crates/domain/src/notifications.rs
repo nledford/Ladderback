@@ -735,7 +735,13 @@ impl Channel {
     /// is read from the keyring, so the channel can send nothing while the
     /// keyring can't be read (decision 225, point 11).
     pub fn reads_keyring(&self) -> bool {
-        todo!("whether a secret of the channel is in the keyring")
+        let auth = self.auth.as_ref().map(|auth| match auth {
+            Auth::Bearer(token) => token,
+            Auth::Basic { password, .. } => password,
+        });
+        std::iter::once(&self.url)
+            .chain(auth)
+            .any(|secret| matches!(secret, SecretRef::Keyring(_)))
     }
 }
 

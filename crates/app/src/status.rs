@@ -650,7 +650,9 @@ pub fn untold_failures_dto(untold: &Untold) -> api::UntoldFailuresDto {
             plans: plans.iter().map(|plan| plan.as_str().to_owned()).collect(),
             every: *every,
         },
-        Untold::KeyringWhileLoggedOut { .. } => todo!("the keyring state on the wire"),
+        Untold::KeyringWhileLoggedOut { plans } => api::UntoldFailuresDto::KeyringWhileLoggedOut {
+            plans: plans.iter().map(|plan| plan.as_str().to_owned()).collect(),
+        },
     }
 }
 

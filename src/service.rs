@@ -8,11 +8,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use api::MsgArg;
-use app::ports::{Installed, Removed, ServiceError, ServiceManager, ServiceProblem};
+use app::ports::{
+    Installed, KeyringPlatform, Removed, ServiceError, ServiceManager, ServiceProblem,
+};
+use domain::secrets::KeyringReach;
 use domain::service::{ServicePath, ServicePathProblem};
 use l10n::{Localizer, MessageId, PosixEnv, msg};
 use platform::data_dir_lock::{DataDirLock, LockError};
 use platform::dirs;
+use platform::keyring_reach::OsKeyringReach;
 use platform::service::{Unavailable, UserService, program_path};
 
 use crate::output::{to_stderr, to_stdout};
@@ -55,7 +59,11 @@ fn install(localizer: &Localizer) -> io::Result<ExitCode> {
             if runtime.block_on(service.should_hint_lingering()) {
                 told.push_str(&line(localizer, msg::CLI_SERVICE_LINGER, &[]));
             }
-            told.push_str(&keyring_said(localizer, &service, keyring));
+            told.push_str(&keyring_said(
+                localizer,
+                OsKeyringReach::system().reach(),
+                keyring,
+            ));
             told.push_str(&full_disk_access_said(
                 localizer,
                 service.needs_full_disk_access(),
@@ -190,10 +198,10 @@ fn keyring_passwords() -> usize {
 
 /// The line that says a lingering service can't read the `keyring`
 /// repositories' passwords before login, with a password file instead, or
-/// nothing where the service runs only after login or no password is in the
-/// keyring (#479).
-fn keyring_said(localizer: &Localizer, service: &UserService, keyring: usize) -> String {
-    if keyring == 0 || !service.keyring_waits_for_login() {
+/// nothing where the service reaches the keyring whenever it runs (a launchd
+/// agent runs only after login) or no password is in the keyring (#479).
+fn keyring_said(localizer: &Localizer, reach: KeyringReach, keyring: usize) -> String {
+    if keyring == 0 || reach == KeyringReach::WheneverRunning {
         return String::new();
     }
     let count = u64::try_from(keyring).unwrap_or(u64::MAX);

@@ -31,8 +31,11 @@ impl OsKeyringReach {
 
 impl KeyringPlatform for OsKeyringReach {
     fn reach(&self) -> KeyringReach {
-        let _ = self.macos;
-        todo!("the keyring's reach on this system")
+        if self.macos {
+            KeyringReach::WheneverRunning
+        } else {
+            KeyringReach::WhileLoggedIn
+        }
     }
 }
 
@@ -45,25 +48,42 @@ mod tests {
 
     use super::*;
 
-    struct Systems;
+    struct ThisSystem;
 
-    impl KeyringReachHarness for Systems {
-        fn on_macos(&self) -> Arc<dyn KeyringPlatform> {
-            Arc::new(OsKeyringReach::on("macos"))
-        }
-
-        fn on_linux(&self) -> Arc<dyn KeyringPlatform> {
-            Arc::new(OsKeyringReach::on("linux"))
-        }
-
-        fn elsewhere(&self) -> Arc<dyn KeyringPlatform> {
-            Arc::new(OsKeyringReach::on("freebsd"))
+    impl KeyringReachHarness for ThisSystem {
+        fn platform(&self) -> Arc<dyn KeyringPlatform> {
+            Arc::new(OsKeyringReach::system())
         }
     }
 
     #[test]
     fn the_os_keyring_reach_meets_the_keyring_reach_contract() {
-        contract::keyring_reach::run(&Systems);
+        contract::keyring_reach::run(&ThisSystem);
+    }
+
+    #[test]
+    fn on_macos_the_keyring_is_reached_whenever_the_service_runs() {
+        assert_eq!(
+            OsKeyringReach::on("macos").reach(),
+            KeyringReach::WheneverRunning
+        );
+    }
+
+    #[test]
+    fn on_linux_the_keyring_is_reached_only_while_logged_in() {
+        assert_eq!(
+            OsKeyringReach::on("linux").reach(),
+            KeyringReach::WhileLoggedIn
+        );
+    }
+
+    /// A system nobody vouched for is judged the cautious way.
+    #[test]
+    fn elsewhere_the_keyring_is_reached_only_while_logged_in() {
+        assert_eq!(
+            OsKeyringReach::on("freebsd").reach(),
+            KeyringReach::WhileLoggedIn
+        );
     }
 
     /// The daemon judges by the system it was built for, which CI runs on

@@ -99,12 +99,35 @@ impl Notifications {
     /// How a failed backup of `plan` is told: by the channels a rule sends
     /// `backup.failed` for it to, and by each healthchecks check that goes
     /// down for it alone. `only` is the configuration's plan when it has one
-    /// alone. A channel with a secret in the keyring tells only while the
-    /// person is logged in, unless the service reaches the `keyring`
-    /// whenever it runs.
+    /// alone. A channel a rule sends failures to with a secret in the
+    /// keyring tells only while the person is logged in, unless the service
+    /// reaches the `keyring` whenever it runs. A check tells always: while
+    /// its secret can't be read no ping is sent, and its silence is the
+    /// alarm.
     fn told(&self, plan: &PlanId, only: Option<&PlanId>, keyring: KeyringReach) -> Told {
-        let _ = (plan, only, keyring);
-        todo!("how a failed backup of a plan is told")
+        let by_rules = self
+            .rules
+            .values()
+            .filter(|rule| rule.events().contains(&EventKind::BackupFailed) && is_for(rule, plan))
+            .filter_map(|rule| self.channels.get(rule.channel()));
+        let mut by_checks = self
+            .channels
+            .iter()
+            .filter(|(name, channel)| {
+                channel.kind() == ChannelKind::Healthchecks && self.checks_alone(name, plan, only)
+            })
+            .map(|(_, channel)| channel);
+        if by_checks.next().is_some() {
+            return Told::Always;
+        }
+        let mut told = Told::Not;
+        for channel in by_rules {
+            if keyring == KeyringReach::WheneverRunning || !channel.reads_keyring() {
+                return Told::Always;
+            }
+            told = Told::WhileLoggedIn;
+        }
+        told
     }
 
     /// Whether the check `channel` hears `plan`'s successes and nothing
