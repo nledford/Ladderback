@@ -77,7 +77,7 @@ fn laptop() -> PairingAs {
 fn named(hostname: fn() -> String, agent_id: fn() -> Result<AgentId, String>) -> PairingAs {
     PairingAs {
         agent_id: Box::new(agent_id),
-        hostname: Box::new(hostname),
+        hostname: Box::new(move || app::pairing::own_name(None, hostname)),
         zone: None,
     }
 }

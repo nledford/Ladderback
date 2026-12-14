@@ -752,7 +752,7 @@ async fn opens_pairing(agent: &mut Agent) {
         PairWithHub::new(machine.pairing(), connector),
         PairingAs {
             agent_id: Box::new(move || Ok(machine.agent_id)),
-            hostname: Box::new(|| "laptop".to_owned()),
+            hostname: Box::new(|| app::pairing::own_name(None, || "laptop".to_owned())),
             zone: None,
         },
         Arc::new(|| {}),

@@ -118,7 +118,7 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
         PairWithHub::new(agent, Arc::new(LoopbackHubConnector::unanswered())),
         PairingAs {
             agent_id: Box::new(|| Err("none".to_owned())),
-            hostname: Box::new(|| "laptop".to_owned()),
+            hostname: Box::new(|| crate::pairing::own_name(None, || "laptop".to_owned())),
             zone: None,
         },
         Arc::new(|| {}),
@@ -150,7 +150,7 @@ fn page_on(
             PairWithHub::new(agent, Arc::new(LoopbackHubConnector::unanswered())),
             PairingAs {
                 agent_id: Box::new(|| Err("none".to_owned())),
-                hostname: Box::new(|| "laptop".to_owned()),
+                hostname: Box::new(|| crate::pairing::own_name(None, || "laptop".to_owned())),
                 zone: None,
             },
             Arc::new(|| {}),

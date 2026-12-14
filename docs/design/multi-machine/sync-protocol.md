@@ -2,6 +2,8 @@
 
 Agent → hub:
 - `Hello { machine_version, hostname, protocols: [min, max], clock: Timestamp, zone?, machine?, outbox?, accepts?, old_hub_gone?, held_after_leaving? }`, signed by the agent. `machine_version` is the agent's build as `--version` names it (`BuildDto::display`, `0.3.0+3f937cf` between releases; decision 90). The hub records the clock offset and warns above 5 min. `protocols` is the range of sync protocols the agent speaks (no hub has shipped, so it replaces the single `protocol: 1`); the hub answers `Welcome`. `zone` is the machine zone, so a machine that moved tells its hub at its next connection (#114); how the hub reads and keeps it is [decision 120](../decisions/120-agent-hub-connection-security.md) ("Signed messages after the handshake"). `machine` is the machine fingerprint (§7.1), absent when the computer's identifier can't be read; one other than the hub took under the ID is refused `identity-conflict` ([decision 150](../decisions/150-the-hub-takes-one-computer-per-machine-id.md)).
+
+  `hostname` is the name the machine asked for in its signed `Pair` when a token paired it, kept in `hub-pin` (`paired-as`): never the `Paired` answer's, which the hub doesn't sign. Pairing the same hub again under the computer's own name keeps it; a name given with `--hostname` or configured replaces it. For a pin kept before it was, it is the configured `[agent] hostname`, else the computer's own name (#2179).
   - `outbox` is where the outbox stands, `{ epoch, next }` ("The bounds", below).
   - `accepts` names the hub's commands the machine takes (below).
   - `old_hub_gone` is the person's statement that the hub the machine left is gone ([decision 217](../decisions/217-a-person-ends-the-hold-after-leaving-at-the-machines-terminal.md), §7.3).

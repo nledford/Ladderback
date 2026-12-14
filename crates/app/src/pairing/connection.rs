@@ -587,7 +587,9 @@ impl ConnectToHub {
         .await?;
         let hello = Hello {
             agent_version: self.version.clone(),
-            hostname: introduction.hostname,
+            // The name the machine paired under; the computer's own for a
+            // pin kept before it was (#2179).
+            hostname: pin.paired_as().cloned().unwrap_or(introduction.hostname),
             protocols: PROTOCOLS,
             clock: EpochSeconds::from_timestamp(self.clock.now())
                 .unwrap_or(EpochSeconds::from_seconds(0)),

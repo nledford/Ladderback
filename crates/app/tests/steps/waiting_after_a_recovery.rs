@@ -195,17 +195,18 @@ impl PairingWorld {
     }
 
     /// A machine numbered `n` named `name` that holds the laptop's pin, the
-    /// dead hub's, and an agent key of its own: one that will follow the
-    /// recovery handover.
+    /// dead hub's, kept under its own name, and an agent key of its own:
+    /// one that will follow the recovery handover.
     async fn following(&self, n: u64, name: &str) -> Machine {
         let machine = Machine::new(n, name);
-        let pin = self
+        let mut pin = self
             .first()
             .identity
             .pin()
             .await
             .unwrap()
             .expect("the laptop's pin");
+        pin.pair_as(machine.hostname.clone()).unwrap();
         machine.identity.write_pin(&pin).await.unwrap();
         machine
             .identity

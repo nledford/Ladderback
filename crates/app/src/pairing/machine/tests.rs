@@ -499,7 +499,13 @@ async fn follow(
 ) -> Followed {
     let own = own.to_owned();
     connecting(identity)
-        .follow(agent_id, address, asked.map(str::to_owned), || own, None)
+        .follow(
+            agent_id,
+            address,
+            asked.map(str::to_owned),
+            || own_name(None, || own),
+            None,
+        )
         .await
 }
 
@@ -567,13 +573,147 @@ async fn a_paired_machine_checks_the_address_and_its_name_before_it_connects() {
 #[test]
 fn a_machine_pairs_under_the_name_asked_or_else_its_own() {
     let named = |asked: Option<&str>, own: &str| {
-        hostname_or_own(asked.map(str::to_owned), || own.to_owned())
-            .map(|hostname| hostname.as_str().to_owned())
+        let own = own.to_owned();
+        hostname_or_own(asked.map(str::to_owned), || own_name(None, || own))
     };
-    assert_eq!(named(Some("desk"), "laptop"), Ok("desk".to_owned()));
-    assert_eq!(named(None, "laptop"), Ok("laptop".to_owned()));
+    let name = |text: &str| Hostname::parse(text).unwrap();
+    assert_eq!(
+        named(Some("desk"), "laptop"),
+        Ok(AskedName::Chosen(name("desk")))
+    );
+    assert_eq!(
+        named(None, "laptop"),
+        Ok(AskedName::Computers(name("laptop")))
+    );
     assert_eq!(named(Some(""), "laptop"), Err(NotAHostname(String::new())));
     assert_eq!(named(None, ""), Err(NotAHostname(String::new())));
+}
+
+/// With no name given, a machine goes by its configured `[agent] hostname`,
+/// a name its person chose, and by its computer's name only when none is
+/// configured (#2179).
+#[test]
+fn a_machine_named_by_nobody_goes_by_its_configured_name_or_else_its_computers() {
+    let desk = domain::planning::Hostname::parse("desk").unwrap();
+    let name = |text: &str| Hostname::parse(text).unwrap();
+    assert_eq!(
+        own_name(Some(&desk), || "laptop".to_owned()),
+        Ok(AskedName::Chosen(name("desk")))
+    );
+    assert_eq!(
+        own_name(None, || "laptop".to_owned()),
+        Ok(AskedName::Computers(name("laptop")))
+    );
+    assert_eq!(
+        hostname_or_own(Some("asked".to_owned()), || own_name(
+            Some(&desk),
+            String::new
+        )),
+        Ok(AskedName::Chosen(name("asked"))),
+        "a name given goes first"
+    );
+}
+
+/// A configured `[agent] hostname` that config.toml takes but a hub
+/// doesn't, such as one ending in a space or holding an invisible
+/// character, names nothing: the machine goes by its computer's name, and
+/// pairing never fails over it (#2179).
+#[test]
+fn a_configured_name_a_hub_doesnt_take_gives_way_to_the_computers() {
+    let laptop = Hostname::parse("laptop").unwrap();
+    for refused in ["desk ", "de\u{200b}sk"] {
+        let configured = domain::planning::Hostname::parse(refused).unwrap();
+        assert_eq!(
+            own_name(Some(&configured), || "laptop".to_owned()),
+            Ok(AskedName::Computers(laptop.clone())),
+            "{refused:?}"
+        );
+    }
+}
+
+/// A connection's `Hello` carries the name the pin keeps, which goes before
+/// a name the person gave, set aside to be said; the name the machine goes
+/// by is worked out only for a pin that keeps none, so one a hub wouldn't
+/// take stops nothing then. A pin kept before it held a name carries the
+/// configured name, or else the computer's (#2179).
+#[test]
+fn a_hello_carries_the_kept_name_before_any_other() {
+    let name = |text: &str| Hostname::parse(text).unwrap();
+    let paired = name("e2e-laptop");
+    let unusable = || -> Result<AskedName, NotAHostname> { Err(NotAHostname(String::new())) };
+    assert_eq!(
+        hello_name(Some(&paired), None, unusable),
+        Ok(HelloName::Paired {
+            hostname: paired.clone(),
+            set_aside: None
+        })
+    );
+    assert_eq!(
+        hello_name(Some(&paired), Some("desk ".to_owned()), unusable),
+        Ok(HelloName::Paired {
+            hostname: paired.clone(),
+            set_aside: Some("desk ".to_owned())
+        })
+    );
+    let desk = domain::planning::Hostname::parse("desk").unwrap();
+    assert_eq!(
+        hello_name(None, None, || own_name(Some(&desk), || "laptop".to_owned())),
+        Ok(HelloName::Own(name("desk"))),
+        "an old pin goes by the configured name"
+    );
+    assert_eq!(
+        hello_name(None, None, || own_name(None, || "laptop".to_owned())),
+        Ok(HelloName::Own(name("laptop")))
+    );
+    assert_eq!(
+        hello_name(None, Some("asked".to_owned()), unusable),
+        Ok(HelloName::Own(name("asked")))
+    );
+    assert_eq!(
+        hello_name(None, None, unusable),
+        Err(NotAHostname(String::new()))
+    );
+}
+
+/// A name given that is the one the pin keeps isn't set aside: only one
+/// that differs is said to be (#2179).
+#[test]
+fn a_name_given_that_is_the_kept_one_isnt_set_aside() {
+    let desk = Hostname::parse("desk").unwrap();
+    let unusable = || -> Result<AskedName, NotAHostname> { Err(NotAHostname(String::new())) };
+    assert_eq!(
+        hello_name(Some(&desk), Some("desk".to_owned()), unusable),
+        Ok(HelloName::Paired {
+            hostname: desk.clone(),
+            set_aside: None
+        })
+    );
+    assert_eq!(
+        hello_name(Some(&desk), Some("laptop".to_owned()), unusable),
+        Ok(HelloName::Paired {
+            hostname: desk.clone(),
+            set_aside: Some("laptop".to_owned())
+        })
+    );
+}
+
+/// A machine whose pin keeps the name it paired under follows its hub
+/// under it, whatever its computer's name (#2179).
+#[tokio::test]
+async fn a_machine_that_keeps_its_name_follows_under_it() {
+    let identity = InMemoryIdentity::default();
+    let mut pin = HubPin::new(
+        key(7),
+        TokenTls::Ca,
+        key(8),
+        HubAddress::parse(ADDRESS).unwrap(),
+    );
+    pin.pair_as(Hostname::parse("desk").unwrap()).unwrap();
+    identity.write_pin(&pin).await.unwrap();
+    assert_eq!(
+        follow(identity, machine_id(), ADDRESS, None, "").await,
+        Followed::PairsAgain(ConnectFailure::NotPaired)
+    );
 }
 
 /// A key file other users can read or change, which stopped the pairing or

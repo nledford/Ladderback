@@ -442,6 +442,100 @@ fn a_paired_at_that_cant_be_read_or_is_given_twice_is_refused() {
     );
 }
 
+fn name(text: &str) -> Hostname {
+    Hostname::parse(text).unwrap()
+}
+
+/// The name the hub registered the machine under is kept in `hub-pin`,
+/// after when it paired, and read back; a pin kept before it was says none,
+/// and another name replaces it (#2179).
+#[test]
+fn the_name_the_machine_paired_under_is_written_after_when_it_paired_and_read_back() {
+    let mut pin = pin();
+    assert_eq!(pin.paired_as(), None);
+    pin.mark_paired(at("2027-01-15T08:00:00Z")).unwrap();
+    assert_eq!(pin.pair_as(name("Nick's laptop")), Ok(true));
+    assert_eq!(pin.paired_as(), Some(&name("Nick's laptop")));
+    let written = pin.to_text();
+    assert!(
+        written.ends_with(&text(&[
+            "paired-at = 2027-01-15T08:00:00Z",
+            "paired-as = Nick's laptop",
+        ])),
+        "{written}"
+    );
+    assert_eq!(HubPin::parse(&written), Ok(pin.clone()));
+    assert_eq!(pin.pair_as(name("Nick's laptop")), Ok(false));
+    assert_eq!(pin.pair_as(name("e2e-laptop")), Ok(true));
+    assert_eq!(
+        HubPin::parse(&pin.to_text()).unwrap().paired_as(),
+        Some(&name("e2e-laptop"))
+    );
+}
+
+/// A name with `=` in it is read back whole, as only the first `=` of a
+/// line ends its name.
+#[test]
+fn a_name_with_an_equals_sign_is_read_back_whole() {
+    let mut pin = pin();
+    pin.pair_as(name("a = b")).unwrap();
+    assert_eq!(
+        HubPin::parse(&pin.to_text()).unwrap().paired_as(),
+        Some(&name("a = b"))
+    );
+}
+
+#[test]
+fn a_paired_as_given_twice_is_refused() {
+    let good = pin().to_text();
+    for twice in [
+        "paired-as = a\npaired-as = b\n",
+        "paired-as = a\npaired-as = a\u{200b}b\n",
+        "paired-as = a\u{200b}b\npaired-as = a\n",
+    ] {
+        assert_eq!(
+            HubPin::parse(&format!("{good}{twice}")),
+            Err(PinRefused::Repeated { name: "paired-as" }),
+            "{twice:?}"
+        );
+    }
+}
+
+/// A `paired-as` this build doesn't read as a hostname, as a later build's
+/// rules may name one, reads as no name rather than costing the machine
+/// its pin, is said, and is written back as it was until the machine
+/// pairs under another (#2179).
+#[test]
+fn a_paired_as_this_build_cant_read_is_no_name() {
+    let text = format!("{}paired-as = a\u{200b}b\n", pin().to_text());
+    let mut read = HubPin::parse(&text).unwrap();
+    assert_eq!(read.paired_as(), None);
+    assert_eq!(read.paired_as_unread(), Some("a\u{200b}b"));
+    assert_eq!(read.to_text(), text);
+    assert_eq!(read.pair_as(name("laptop")), Ok(true));
+    assert_eq!(read.paired_as_unread(), None);
+    assert_eq!(
+        read.to_text(),
+        format!("{}paired-as = laptop\n", pin().to_text())
+    );
+}
+
+/// A name that would make the pin too long to read again is refused, and
+/// the pin kept as it was.
+#[test]
+fn a_name_that_would_make_the_pin_too_long_is_refused() {
+    let mut text = pin().to_text();
+    let mut n = 0;
+    while text.len() + 14 <= MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let mut full = HubPin::parse(&text).unwrap();
+    assert_eq!(full.pair_as(name("laptop")), Err(PinRefused::TooLong));
+    assert_eq!(full.paired_as(), None);
+    assert_eq!(full.to_text(), text);
+}
+
 /// A pin that when it paired would make too long to read again keeps what
 /// it had, so a machine never writes a pin it can't read.
 #[test]

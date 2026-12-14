@@ -130,7 +130,18 @@ async fn pair_as(
     hub: &Hub,
     agent: &AgentPairing,
     token: PairingToken,
-    hostname: Hostname,
+    hostname: impl Into<AskedName>,
+) -> Result<PairedHub, AgentPairingError> {
+    pair_answered(hub, agent, token, hostname, |_| {}).await
+}
+
+/// [`pair_as`], the hub's answer changed by `edit` on its way.
+async fn pair_answered(
+    hub: &Hub,
+    agent: &AgentPairing,
+    token: PairingToken,
+    hostname: impl Into<AskedName>,
+    edit: impl FnOnce(&mut PairAnswer),
 ) -> Result<PairedHub, AgentPairingError> {
     let keys = hub.pairing.keys().await.unwrap();
     let (connect, handshake) = agent.connect(token, agent_id(), hostname, None).await?;
@@ -141,7 +152,8 @@ async fn pair_as(
     let (pair, awaiting) = agent
         .answer_challenge(handshake, &challenge, Some(EXPORTER))
         .await?;
-    let answer = hub.pairing.pair(&keys, &hub_side, &pair).await.unwrap();
+    let mut answer = hub.pairing.pair(&keys, &hub_side, &pair).await.unwrap();
+    edit(&mut answer);
     agent.take_answer(awaiting, &answer).await
 }
 
@@ -168,6 +180,194 @@ async fn an_agent_pairing_again_under_another_hostname_is_told_the_one_held() {
     let new_token = hub.token(pinned()).await;
     let on_a_new_token = pair_as(&hub, &machine, new_token, desktop).await.unwrap();
     assert_eq!(on_a_new_token.held_as, Some(laptop()));
+}
+
+/// The pin keeps the name the machine asked for in its own signed `Pair`,
+/// and a name its person chose replaces it on pairing the same hub again,
+/// even while the hub still holds the first: the `Paired` answer's name
+/// isn't signed (#2179, decision 120).
+#[tokio::test]
+async fn the_pin_keeps_the_name_the_machine_asked_for() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let machine = agent(identity.clone());
+    let token = hub.token(pinned()).await;
+    pair(&hub, &machine, token.clone()).await.unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&laptop()));
+
+    let desktop = Hostname::parse("desktop").unwrap();
+    let again = pair_as(&hub, &machine, token, desktop.clone())
+        .await
+        .unwrap();
+    assert_eq!(again.held_as, Some(laptop()), "the hub holds the first");
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&desktop), "the name chosen");
+}
+
+/// Pairing the same hub again under the computer's own name, which nobody
+/// chose, keeps the name the pin holds (#2179).
+#[tokio::test]
+async fn pairing_again_under_the_computers_name_keeps_the_name_kept() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let machine = agent(identity.clone());
+    let token = hub.token(pinned()).await;
+    let desktop = Hostname::parse("desktop").unwrap();
+    pair_as(&hub, &machine, token.clone(), desktop.clone())
+        .await
+        .unwrap();
+    pair_as(&hub, &machine, token, AskedName::Computers(laptop()))
+        .await
+        .unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&desktop));
+}
+
+/// A first pairing under the computer's own name keeps it: a pin with no
+/// name takes the one asked for, whoever chose it (#2179).
+#[tokio::test]
+async fn a_first_pairing_under_the_computers_name_keeps_it() {
+    let hub = Hub::new(1);
+    let identity = Arc::new(InMemoryIdentity::default());
+    let token = hub.token(pinned()).await;
+    pair_as(
+        &hub,
+        &agent(identity.clone()),
+        token,
+        AskedName::Computers(laptop()),
+    )
+    .await
+    .unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&laptop()));
+}
+
+/// A `paired-as` this build can't read is kept as it was when the same
+/// hub pairs the machine again under the computer's own name, for a later
+/// release that reads it, and replaced only by a name its person chose
+/// (#2179).
+#[tokio::test]
+async fn pairing_again_keeps_a_name_this_build_cant_read_until_one_is_chosen() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let text = format!(
+        "{}paired-as = a\u{200b}b\n",
+        domain::fleet::HubPin::new(
+            *keys.key(),
+            pinned(),
+            *keys.recovery_key(),
+            HubAddress::parse("https://hub.example:9443").unwrap(),
+        )
+        .to_text()
+    );
+    identity
+        .write_pin(&domain::fleet::HubPin::parse(&text).unwrap())
+        .await
+        .unwrap();
+    let machine = agent(identity.clone());
+    let token = hub.token(pinned()).await;
+    pair_as(
+        &hub,
+        &machine,
+        token.clone(),
+        AskedName::Computers(laptop()),
+    )
+    .await
+    .unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as_unread(), Some("a\u{200b}b"));
+    assert_eq!(kept.paired_as(), None);
+
+    let desktop = Hostname::parse("desktop").unwrap();
+    pair_as(&hub, &machine, token, desktop.clone())
+        .await
+        .unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&desktop), "the name chosen");
+    assert_eq!(kept.paired_as_unread(), None);
+}
+
+/// The name in the hub's `Paired` answer, which its signature doesn't
+/// cover, is never kept: one changed on its way, as a TLS-terminating
+/// proxy could, or one a hub before #1306 leaves out, leaves the pin with
+/// the name the machine asked for (#2179, decision 120).
+#[tokio::test]
+async fn the_name_in_the_hubs_unsigned_answer_is_never_kept() {
+    for (n, said) in [(1, Some(Hostname::parse("nas").unwrap())), (2, None)] {
+        let hub = Hub::new(n);
+        let identity = Arc::new(InMemoryIdentity::default());
+        let token = hub.token(pinned()).await;
+        let said_too = said.clone();
+        let paired = pair_answered(&hub, &agent(identity.clone()), token, laptop(), |answer| {
+            if let PairAnswer::Paired(paired) = answer {
+                paired.hostname = said_too;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(paired.held_as, said, "only shown");
+        let kept = identity.pin().await.unwrap().unwrap();
+        assert_eq!(kept.paired_as(), Some(&laptop()), "{said:?}");
+    }
+}
+
+/// A kept pin with room for the name the machine paired under but not for
+/// when it paired is written with the name, so a restart's `Hello` carries
+/// it (#2179).
+#[tokio::test]
+async fn a_kept_pin_with_room_for_the_name_alone_is_written_with_it() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let mut text = domain::fleet::HubPin::new(
+        *keys.key(),
+        pinned(),
+        *keys.recovery_key(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    )
+    .to_text();
+    let name = format!("paired-as = {}\n", laptop().as_str());
+    let mut n = 0;
+    while text.len() + 14 + name.len() <= domain::fleet::MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    identity
+        .write_pin(&domain::fleet::HubPin::parse(&text).unwrap())
+        .await
+        .unwrap();
+    let token = hub.token(pinned()).await;
+    pair(&hub, &agent(identity.clone()), token).await.unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&laptop()));
+    assert_eq!(kept.paired_at, None, "no room for when it paired");
+}
+
+/// A machine that left its hub and pairs with another under a new name
+/// keeps that name, not the one it left with (#2179).
+#[tokio::test]
+async fn pairing_with_a_new_hub_replaces_the_name_kept() {
+    let identity = Arc::new(InMemoryIdentity::default());
+    let machine = agent(identity.clone());
+    let first = Hub::new(1);
+    pair(&first, &machine, first.token(pinned()).await)
+        .await
+        .unwrap();
+    machine.leave().await.unwrap();
+    let second = Hub::new(2);
+    let desktop = Hostname::parse("desktop").unwrap();
+    pair_as(
+        &second,
+        &machine,
+        second.token(pinned()).await,
+        desktop.clone(),
+    )
+    .await
+    .unwrap();
+    let kept = identity.pin().await.unwrap().unwrap();
+    assert_eq!(kept.paired_as(), Some(&desktop));
 }
 
 /// A machine the hub holds approved that pairs again, under another
@@ -728,7 +928,8 @@ async fn a_pairing_keeps_when_it_paired_with_its_pin() {
 }
 
 /// A pin of the same hub is kept as it is, its generation included, but
-/// for when it paired, which is now: a token paired it again (#1665).
+/// for when it paired, which is now: a token paired it again (#1665), and
+/// the name the hub holds it under (#2179).
 #[tokio::test]
 async fn a_pin_of_the_same_hub_is_kept_with_when_it_paired_again() {
     let hub = Hub::new(1);
@@ -746,6 +947,7 @@ async fn a_pin_of_the_same_hub_is_kept_with_when_it_paired_again() {
     let token = hub.token(pinned()).await;
     let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
     pin.paired_at = Some(paired_at());
+    pin.pair_as(laptop()).unwrap();
     assert_eq!(paired.pin, pin);
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }
@@ -780,7 +982,8 @@ async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
 /// A kept pin too full to say when it paired again, whose forked recovery
 /// a token from the pinned hub ends, is written without the fork: the
 /// person keeps this hub, and a restart doesn't raise the fork again
-/// (decision 212).
+/// (decision 212). The pin keeps the name the machine pairs under already,
+/// so ending the fork is all that changes it (#2179).
 #[tokio::test]
 async fn a_full_pin_whose_fork_a_token_ends_is_written_without_it() {
     let hub = Hub::new(1);
@@ -806,6 +1009,7 @@ async fn a_full_pin_whose_fork_a_token_ends_is_written_without_it() {
         rotation_signature: blank,
     };
     assert_eq!(forked.keep_fork(other, paired_at()), Ok(true));
+    assert_eq!(forked.pair_as(laptop()), Ok(true));
     let mut text = forked.to_text();
     let mut n = 0;
     while text.len() + 14 <= domain::fleet::MAX_PIN_BYTES {
@@ -881,6 +1085,7 @@ async fn pairing_again_at_another_address_keeps_that_address() {
     let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
     pin.given_address = Some(moved);
     pin.paired_at = Some(paired_at());
+    pin.pair_as(laptop()).unwrap();
     assert_eq!(paired.pin, pin);
     assert_eq!(identity.pin().await.unwrap(), Some(pin));
 }

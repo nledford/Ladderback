@@ -70,7 +70,7 @@ fn laptop() -> PairingAs {
 fn named(hostname: &'static str, agent_id: Result<AgentId, String>) -> PairingAs {
     PairingAs {
         agent_id: Box::new(move || agent_id.clone()),
-        hostname: Box::new(move || hostname.to_owned()),
+        hostname: Box::new(move || crate::pairing::own_name(None, || hostname.to_owned())),
         zone: None,
     }
 }

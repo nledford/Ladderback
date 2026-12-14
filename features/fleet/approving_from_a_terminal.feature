@@ -82,3 +82,13 @@ Feature: Approving a machine from the hub's terminal
     Given the hub is serving on loopback
     When the person lists the machines waiting at the hub's terminal
     Then the terminal refuses to list the machines waiting while the daemon runs, and points to the Machines tab
+
+  # With no --hostname, a machine pairs under the [agent] hostname its
+  # config.toml names, and its computer's name only when none is (#2179).
+  @e2e
+  Scenario: A machine paired with no --hostname waits under its configured name
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml names it "e2e-desk"
+    And the machine paired with the token from its terminal with no --hostname
+    Then once the hub stops, it lists "e2e-desk" as waiting for approval
