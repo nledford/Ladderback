@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use api::{PlanSummaryDto, PlansDto};
+use api::{PlanSummaryDto, PlansDto, UntoldFailuresDto};
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -28,6 +28,7 @@ use crate::routes::{PageHeading, next_run_cell, refused_sentence, time_view};
 use crate::settings::agents::hub_known;
 use crate::sign_in::SignInOff;
 use crate::text;
+use crate::untold_failures_notice::UntoldFailures;
 use crate::variants::Rem;
 use crate::ws::{self, Got, Phase};
 
@@ -60,12 +61,18 @@ pub(crate) fn StartRoute(localizer: Arc<Localizer>) -> impl IntoView {
 /// What the start page says first, under its heading, on every daemon: that
 /// sign-in is off, with how to turn it on (security §10.1), the Full Disk
 /// Access steps (decision 115), and a copied data folder or a machine its
-/// hub refused or removed (decision 144).
-pub(crate) fn notices(localizer: &Arc<Localizer>) -> impl IntoView + use<> {
+/// hub refused or removed (decision 144), and scheduled plans whose failed
+/// backups no notification rule would tell (#1730): `untold` as a page that
+/// reads the status again has it, or read once by the warning itself.
+pub(crate) fn notices(
+    localizer: &Arc<Localizer>,
+    untold: Option<RwSignal<Option<UntoldFailuresDto>>>,
+) -> impl IntoView + use<> {
     view! {
         <SignInOff localizer=Arc::clone(localizer) />
         <FullDiskAccessSteps localizer=Arc::clone(localizer) />
         <CopiedDataFolder localizer=Arc::clone(localizer) />
+        <UntoldFailures localizer=Arc::clone(localizer) found=untold />
     }
 }
 
@@ -124,7 +131,7 @@ fn Start(localizer: Arc<Localizer>) -> impl IntoView {
     // Each next run is written in the viewer's own zone, as every instant the
     // page shows is (§8.4).
     let viewer = l10n::viewer_zone();
-    let notices = notices(&localizer);
+    let notices = notices(&localizer, None);
     let links = Arc::clone(&localizer);
     let operations_localizer = Arc::clone(&localizer);
     let (phase, pace) = paced(move || phase.get(), |phase| *phase == Phase::Loading);

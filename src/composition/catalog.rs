@@ -153,6 +153,7 @@ impl Catalog for ConfigCatalog {
             maintained: status.maintained.iter().map(maintained_dto).collect(),
             coverage: Some(app::status::coverage_dto(&status.coverage)),
             read_at: Some(status.read_at.to_string()),
+            untold_failures: Some(app::status::untold_failures_dto(&status.untold_failures)),
         })
     }
 

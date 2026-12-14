@@ -12,7 +12,7 @@ use api::{
     AgainstHubDto, AttentionDto, HubMachineDto, HubMachinesDto, IanaZone, MachineDto,
     MachineOperationDto, MachineOutcomeDto, MachinePlanDto, MachinePlanRunDto, MachinePlansDto,
     MachineProgressDto, MachineVersionDto, MsgArg, RefusedClaimDto, RefusedClaimReasonDto,
-    ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent,
+    ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent, UntoldFailuresDto,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -83,6 +83,10 @@ pub(crate) struct Fleet {
     pub(crate) own: RwSignal<Own>,
     /// The time the cards are read at (ms since the Unix epoch).
     pub(crate) now: RwSignal<i64>,
+    /// Which scheduled plans' failed backups no notification rule on the
+    /// hub would tell (#1730), from its status as last read, so the
+    /// dashboard's warning follows each read again.
+    pub(crate) untold: RwSignal<Option<UntoldFailuresDto>>,
     held: RwSignal<Option<Held>>,
 }
 
@@ -93,6 +97,7 @@ impl Fleet {
             state: RwSignal::new(State::Loading),
             own: RwSignal::new(Own::Waiting),
             now: RwSignal::new(0),
+            untold: RwSignal::new(None),
             held: RwSignal::new(None),
         }
     }
@@ -198,6 +203,7 @@ impl Fleet {
         let _ = self.own.try_set(Own::Waiting);
         let _ = self.held.try_set(None);
         let _ = self.now.try_set(0);
+        let _ = self.untold.try_set(None);
     }
 
     /// How many machines the page shows need attention: held while paused,

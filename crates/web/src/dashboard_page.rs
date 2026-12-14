@@ -134,7 +134,7 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     say_own_unread(&localizer, own_unread, move || state.get() == State::Ready);
     let heading = text(&localizer, msg::UI_DASHBOARD_HEADING);
     let intro = text(&localizer, msg::UI_DASHBOARD_INTRO);
-    let notices = notices(&localizer);
+    let notices = notices(&localizer, Some(fleet.untold));
     let resumed = tell_news(&localizer, fleet, None);
     let pause = pause_control(&localizer, fleet, resumed);
     // The answer first (DESIGN.md's Overview; #1883): the sentence right

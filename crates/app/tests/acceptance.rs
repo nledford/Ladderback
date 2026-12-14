@@ -108,6 +108,8 @@ mod sign_in_steps;
 mod stats_steps;
 #[path = "steps/status.rs"]
 mod status_steps;
+#[path = "steps/untold.rs"]
+mod untold_steps;
 #[path = "steps/updates.rs"]
 mod updates_steps;
 
@@ -158,6 +160,7 @@ struct Agent {
     ownership: ownership_steps::OwnershipWorld,
     prune_guard: prune_guard_steps::PruneGuardWorld,
     coverage: coverage_steps::CoverageWorld,
+    untold: untold_steps::UntoldWorld,
 }
 
 impl std::fmt::Debug for Agent {
@@ -225,6 +228,7 @@ impl Agent {
             coverage: Default::default(),
             status: Default::default(),
             ownership: Default::default(),
+            untold: Default::default(),
         }
     }
 

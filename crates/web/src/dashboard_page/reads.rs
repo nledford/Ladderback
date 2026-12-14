@@ -315,6 +315,7 @@ fn read_status(
                 read_status(fleet, (status, identity), reads, visit);
             });
             if let Some(answer) = answer {
+                let _ = fleet.untold.try_set(answer.untold_failures.clone());
                 let _ = status.try_set(Some(answer));
                 return false;
             }

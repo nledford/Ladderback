@@ -828,7 +828,7 @@ fn demo_repository_id() -> RepositoryId {
     RepositoryId::parse(&"de".repeat(32)).expect("a repository ID")
 }
 
-fn demo_repository() -> RepositoryConfig {
+pub(super) fn demo_repository() -> RepositoryConfig {
     RepositoryConfig {
         locations: Default::default(),
         id: Some(demo_repository_id()),

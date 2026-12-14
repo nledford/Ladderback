@@ -12,6 +12,7 @@
 //! template reads only the facts of an [`Event`].
 
 mod template;
+mod untold;
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::Timestamp;
 
 pub use template::{MAX_TEMPLATE_BYTES, Template};
+pub use untold::Untold;
 
 use crate::execution::owed::FailureReport;
 use crate::execution::{OperationKind, OperationStatus, Target, WarningKind};

@@ -178,3 +178,23 @@ Feature: Start page
     When I open the web UI
     And a script the page doesn't carry is added to it
     Then the script didn't run and the browser said it blocked it
+
+  # A failed backup nobody hears of is what the notice is for (#1730). Until
+  # Settings sets notifications up, its link goes to §11 of the design.
+  Scenario: The start page says no rule would tell anyone of a failed backup
+    Given the plan "home" runs every day and no notification rule
+    When I open the web UI
+    Then a notice says "No notification rule tells anyone when a backup fails."
+    And the link "Set up notifications (goes to another site)" leads to the section "11. Notifications" of "docs/design/operations.md" in this release
+    And the page has no accessibility violations
+
+  Scenario: The notice names the plans whose failures no rule tells, at most three
+    Given the plans "home", "docs", "photos" and "music" run every day, and a notification rule tells of the failures of "music" only
+    When I open the web UI
+    Then a notice says "No notification rule tells anyone when a backup of home, docs, photos fails."
+
+  Scenario: With every plan's failures told, the start page has no such notice
+    Given the plan "home" runs every day and a notification rule tells of its failures
+    When I open the web UI
+    Then the daemon says every scheduled plan's failed backup would be told
+    And no notice says a notification rule tells no one of a failed backup

@@ -20,6 +20,7 @@ use domain::fleet::{
     Attention, Coverage, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, ReportedSkips,
     coverage,
 };
+use domain::notifications::Untold;
 use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
@@ -72,6 +73,9 @@ pub struct Status {
     /// When it was read, on this machine's clock: what `coverage`'s
     /// `review_at` is counted against.
     pub read_at: Timestamp,
+    /// Which scheduled plans no notification rule would tell anyone of a
+    /// failed backup (#1730), judged from the configuration alone.
+    pub untold_failures: Untold,
 }
 
 /// A repository maintained here as the summary shows it: its last check
@@ -246,6 +250,7 @@ impl ReadStatus {
             maintained,
             coverage,
             read_at: now,
+            untold_failures: config.notifications().untold_failures(config.plans()),
         })
     }
 
@@ -536,6 +541,18 @@ pub fn coverage_dto(coverage: &Coverage) -> api::CoverageDto {
                 named: last.named,
             }),
         review_at: coverage.review_at.map(|at| at.to_string()),
+    }
+}
+
+/// `untold_failures` on the wire (#1730): the plans by their IDs.
+pub fn untold_failures_dto(untold: &Untold) -> api::UntoldFailuresDto {
+    match untold {
+        Untold::NoScheduledPlan => api::UntoldFailuresDto::NoScheduledPlan,
+        Untold::Covered => api::UntoldFailuresDto::Covered,
+        Untold::Untold { plans, every } => api::UntoldFailuresDto::Untold {
+            plans: plans.iter().map(|plan| plan.as_str().to_owned()).collect(),
+            every: *every,
+        },
     }
 }
 

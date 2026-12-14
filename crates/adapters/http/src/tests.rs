@@ -362,6 +362,7 @@ impl Catalog for DemoCatalog {
         full_disk_access: api::FullDiskAccessStateDto,
     ) -> Result<api::StatusDto, CatalogError> {
         Ok(api::StatusDto {
+            untold_failures: None,
             read_at: None,
             plans: Vec::new(),
             running: Vec::new(),

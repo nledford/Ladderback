@@ -1317,3 +1317,41 @@ fn each_older_side_names_itself_as_it_travels() {
         );
     }
 }
+
+/// A status answer from a daemon before #2298 leaves out which plans' failed
+/// backups no rule would tell, and reads as not said.
+#[test]
+fn a_status_without_untold_failures_reads_as_not_said() {
+    let status: StatusDto = serde_json::from_value(serde_json::json!({
+        "plans": [],
+        "running": [],
+        "unreadable-repositories": [],
+        "full-disk-access": "not-applicable",
+    }))
+    .unwrap();
+    assert_eq!(status.untold_failures, None);
+}
+
+/// The plans no rule would tell of a failed backup travel by their IDs,
+/// named by `state`; a state a later daemon adds reads as one this release
+/// doesn't know, so the rest of its status still reads.
+#[test]
+fn untold_failures_travel_by_state_and_a_later_state_still_reads() {
+    let untold = UntoldFailuresDto::Untold {
+        plans: vec!["home".to_owned()],
+        every: false,
+    };
+    assert_eq!(
+        serde_json::to_value(&untold).unwrap(),
+        serde_json::json!({"state": "untold", "plans": ["home"], "every": false})
+    );
+    assert_eq!(
+        serde_json::to_value(UntoldFailuresDto::NoScheduledPlan).unwrap(),
+        serde_json::json!({"state": "no-scheduled-plan"})
+    );
+    let later: UntoldFailuresDto = serde_json::from_value(
+        serde_json::json!({"state": "keyring-while-logged-out", "plans": ["home"]}),
+    )
+    .unwrap();
+    assert_eq!(later, UntoldFailuresDto::Unknown);
+}

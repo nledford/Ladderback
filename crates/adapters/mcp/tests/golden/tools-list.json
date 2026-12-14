@@ -976,6 +976,69 @@
           ],
           "type": "object"
         },
+        "UntoldFailuresDto": {
+          "oneOf": [
+            {
+              "properties": {
+                "state": {
+                  "const": "no-scheduled-plan",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "state": {
+                  "const": "covered",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "every": {
+                  "type": "boolean"
+                },
+                "plans": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "state": {
+                  "const": "untold",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "plans",
+                "every"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "state": {
+                  "const": "unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "WarningDto": {
           "properties": {
             "args": {
@@ -1055,6 +1118,16 @@
             "$ref": "#/$defs/UnreadableRepositoryDto"
           },
           "type": "array"
+        },
+        "untold-failures": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UntoldFailuresDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
