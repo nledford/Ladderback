@@ -177,7 +177,19 @@ async fn only_old_temporary_files_are_removed_from_the_hot_half_too() {
     for path in [&old_tmp, &old_config_tmp, &old_other] {
         two_days_old(path);
     }
+    // A job that only reads removes nothing (#2345); one that writes does.
     let events = run_to_end(&engine(), Job::Identify(location.access(PASSWORD))).await;
+    succeeded(&events);
+    assert!(
+        old_tmp.exists() && old_config_tmp.exists(),
+        "a read removed a leftover"
+    );
+    write_file(scratch.source().join("a.txt"), b"hello");
+    let events = run_to_end(
+        &engine(),
+        backup_job(&location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
     succeeded(&events);
     assert!(
         !old_tmp.exists() && !old_config_tmp.exists(),

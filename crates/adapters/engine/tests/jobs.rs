@@ -686,7 +686,7 @@ async fn i1_a_prune_asks_at_its_first_delete_and_told_no_deletes_nothing() {
 }
 
 #[tokio::test]
-async fn only_old_temporary_files_are_removed_before_a_job() {
+async fn only_old_temporary_files_are_removed_by_a_job_that_writes() {
     let scratch = Scratch::new();
     let location = scratch.local();
     location.init();
@@ -703,9 +703,21 @@ async fn only_old_temporary_files_are_removed_before_a_job() {
     for path in [&old_tmp, &old_config_tmp, &old_other] {
         fs::set_times(path, FileTimes::new().set_modified(two_days_ago)).unwrap();
     }
+    // A job that only reads removes nothing (#2345); one that writes does.
     let events = run_to_end(
         &engine(),
         app::ports::Job::Identify(location.access(PASSWORD)),
+    )
+    .await;
+    succeeded(&events);
+    assert!(
+        old_tmp.exists() && old_config_tmp.exists(),
+        "a read removed a leftover"
+    );
+    write_file(scratch.source().join("a.txt"), b"hello");
+    let events = run_to_end(
+        &engine(),
+        backup_job(&location, &scratch.source(), "daily", HOUR),
     )
     .await;
     succeeded(&events);

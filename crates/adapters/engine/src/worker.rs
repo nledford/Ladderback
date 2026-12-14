@@ -1726,6 +1726,8 @@ mod tests {
         };
         let (exit, _) = run_job(JobKind::Forget(forget), Process::real(PROGRAM));
         assert_eq!(exit, Exit::Reported { failed: false });
+        // A prune that may not delete leaves stale temporary files too (#2345).
+        let temporary = stale_temporary_index(&dir.path().join("repo"));
         let before = repository_files(&dir.path().join("repo"));
 
         let prune = crate::job::PruneJobSpec {
@@ -1745,5 +1747,201 @@ mod tests {
         let after = repository_files(&dir.path().join("repo"));
         let gone: Vec<_> = before.iter().filter(|file| !after.contains(file)).collect();
         assert!(gone.is_empty(), "a prune with no answer deleted {gone:?}");
+        assert!(
+            temporary.exists(),
+            "a prune with no answer removed a temporary file"
+        );
+    }
+
+    /// A temporary index file the local backend left two days ago in the
+    /// repository at `repo`.
+    fn stale_temporary_index(repo: &Path) -> PathBuf {
+        let path = repo.join("index").join(format!("{}-tmp-", "cd".repeat(32)));
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 3600))
+            .unwrap();
+        path
+    }
+
+    /// A local repository in `dir` holding one backup of a demo source.
+    fn backed_up_repository(dir: &Path) -> (RepositorySpec, PathBuf) {
+        let source = demo_source(dir);
+        let repo = demo_repository(dir);
+        let (exit, _) = run_job(JobKind::Init(repo.clone()), Process::real(PROGRAM));
+        assert_eq!(exit, Exit::Reported { failed: false });
+        let (exit, events) = run_job(
+            JobKind::Backup(home_backup(repo.clone(), &source)),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        (repo, source)
+    }
+
+    /// The names of the files in the folder `folder` of the repository at `repo`.
+    fn files_in(repo: &Path, folder: &str) -> Vec<PathBuf> {
+        std::fs::read_dir(repo.join(folder))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    /// A prune, and its preview, refused for a damaged repository (#2230)
+    /// leave a stale temporary file where it was: a refused operation leaves
+    /// the repository as it found it (#2345).
+    #[test]
+    fn a_prune_refused_for_damage_leaves_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, source) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let first = (files_in(&root, "index"), files_in(&root, "snapshots"));
+        std::fs::write(source.join("b.bin"), b"the data of b.bin").unwrap();
+        let (exit, _) = run_job(
+            JobKind::Backup(home_backup(repo.clone(), &source)),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false });
+        for file in first.0.iter().chain(&first.1) {
+            std::fs::remove_file(file).unwrap();
+        }
+        let temporary = stale_temporary_index(&root);
+        for job in [JobKind::PrunePlan, JobKind::Prune] {
+            let (_, events) = run_job(
+                job(crate::job::PruneJobSpec {
+                    repo: repo.clone(),
+                    keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
+                }),
+                Process::real(PROGRAM),
+            );
+            assert_matches!(
+                events.last(),
+                Some(WorkerEvent::Failed {
+                    code: ErrorCode::PruneRefusedRepositoryDamaged,
+                    ..
+                }),
+                "{events:?}"
+            );
+            assert!(temporary.exists(), "{events:?}");
+        }
+    }
+
+    /// A job that writes still removes stale temporary files: a backup, and
+    /// a prune once its plan is worked out (#2345).
+    #[test]
+    fn a_backup_and_a_prune_that_pruned_remove_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, source) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let temporary = stale_temporary_index(&root);
+        let (exit, _) = run_job(
+            JobKind::Backup(home_backup(repo.clone(), &source)),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false });
+        assert!(
+            !temporary.exists(),
+            "the backup left a stale temporary file"
+        );
+        let temporary = stale_temporary_index(&root);
+        let (exit, events) = run_job(
+            JobKind::Prune(crate::job::PruneJobSpec {
+                repo,
+                keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
+            }),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(!temporary.exists(), "the prune left a stale temporary file");
+    }
+
+    /// The snapshot of the one backup in the repository `repo`.
+    fn only_snapshot(repo: &Path) -> String {
+        let [file] = files_in(repo, "snapshots").try_into().unwrap();
+        file.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// A rewrite and a forget write to the repository, so each removes a
+    /// stale temporary file (#2345).
+    #[test]
+    fn a_rewrite_and_a_forget_remove_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let temporary = stale_temporary_index(&root);
+        let rewrite = crate::job::RewriteJobSpec {
+            repo: repo.clone(),
+            ids: vec![only_snapshot(&root)],
+            tags: vec!["kept".to_owned()],
+        };
+        let (exit, events) = run_job(JobKind::Rewrite(rewrite), Process::real(PROGRAM));
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(
+            !temporary.exists(),
+            "the rewrite left a stale temporary file"
+        );
+        let temporary = stale_temporary_index(&root);
+        let forget = crate::job::ForgetJobSpec {
+            repo,
+            ids: vec![only_snapshot(&root)],
+        };
+        let (exit, events) = run_job(JobKind::Forget(forget), Process::real(PROGRAM));
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(
+            !temporary.exists(),
+            "the forget left a stale temporary file"
+        );
+    }
+
+    /// A job that only reads removes no stale temporary file (#2345).
+    #[test]
+    fn a_job_that_only_reads_leaves_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let temporary = stale_temporary_index(&root);
+        let snapshot = domain::SnapshotId::parse(&only_snapshot(&root)).unwrap();
+        for job in [
+            JobKind::Identify(repo.clone()),
+            JobKind::Ls(repo.clone()),
+            JobKind::Stats(repo.clone()),
+            JobKind::Check(crate::job::CheckJobSpec {
+                repo: repo.clone(),
+                read: domain::planning::DataRead::Structure,
+            }),
+            JobKind::RestorePlan(crate::job::RestoreJobSpec {
+                repo: repo.clone(),
+                snapshot,
+                entry: Vec::new(),
+                target: crate::job::RestoreTargetSpec::NewFolder {
+                    path: dir.path().join("restored").to_string_lossy().into_owned(),
+                },
+                deadline_budget: SignedDuration::from_hours(1),
+            }),
+        ] {
+            let (exit, events) = run_job(job, Process::real(PROGRAM));
+            assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+            assert!(temporary.exists(), "{events:?}");
+        }
+    }
+
+    /// A prune's preview only reads: it removes no stale temporary file.
+    #[test]
+    fn a_prune_preview_leaves_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = backed_up_repository(dir.path());
+        let temporary = stale_temporary_index(Path::new(&repo.repository));
+        let (exit, events) = run_job(
+            JobKind::PrunePlan(crate::job::PruneJobSpec {
+                repo,
+                keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
+            }),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(temporary.exists(), "the preview removed a temporary file");
     }
 }

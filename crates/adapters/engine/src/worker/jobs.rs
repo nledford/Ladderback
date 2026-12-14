@@ -28,7 +28,10 @@ use super::listing;
 use super::logging::parent_data_reread;
 use super::parent_trees::{ParentIndex as _, index_files, parent_trees_unlisted};
 use super::prune_damage;
-use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
+use super::repository::{
+    self as location, new_repository, open, open_to_prune, open_to_write, remove_leftovers_of,
+    repository_id,
+};
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
 use crate::job::Level;
@@ -244,7 +247,7 @@ pub(crate) fn forget(ctx: &Context, job: &ForgetJobSpec) -> Result<Done, JobErro
                 .map_err(|_| JobError::failed(format!("not a snapshot ID: {}", id.as_str())))
         })
         .collect::<Result<_, _>>()?;
-    let repository = open(ctx, &job.repo)?;
+    let repository = open_to_write(ctx, &job.repo)?;
     let repository_id = repository_id(&repository)?;
     ctx.start(None, Some(&repository_id))?;
     repository.delete_snapshots(&ids)?;
@@ -279,7 +282,7 @@ pub(crate) fn rewrite(ctx: &Context, job: &RewriteJobSpec) -> Result<Done, JobEr
     let new_tags: StringList = job.tags.join(",").parse().map_err(|_| {
         JobError::failed("the adoption's tags are not a list the repository can store")
     })?;
-    let repository = open(ctx, &job.repo)?;
+    let repository = open_to_write(ctx, &job.repo)?;
     let repository_id = repository_id(&repository)?;
     ctx.start(None, Some(&repository_id))?;
     let originals = repository.get_snapshots(&job.ids)?;
@@ -399,7 +402,7 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
     // Checked before the repository is opened, so a host the daemon would
     // refuse touches nothing.
     let host = snapshot_host(job.host.as_deref())?;
-    let repository = open(ctx, &job.repo)?;
+    let repository = open_to_write(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
 
     // The parent is chosen from the plan's own snapshots (§7.3), not by
@@ -494,7 +497,9 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
 /// machine may still maintain the repository, and removes nothing unless
 /// it may: the prune then fails, its new packs and index left as a prune
 /// stopped at that point leaves them, which the next prune takes in (§7.3;
-/// §16, decision 161).
+/// §16, decision 161). It removes the repository's stale temporary files
+/// only once it has pruned, so a prune refused for damage, for its lease or
+/// for want of an answer leaves them (#2345).
 pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError> {
     let options = prune_options(job.keep_delete)?;
     let gate = Arc::new(ctx.delete_gate());
@@ -521,11 +526,12 @@ pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError>
             Some(Some(DeleteAnswer::Delete)) | None => error.into(),
         });
     }
+    remove_leftovers_of(ctx, &job.repo)?;
     Ok(Done::Result(OpResult::Prune(result)))
 }
 
 /// What [`prune`] would do, worked out and not done: the plan's figures, and
-/// nothing deleted or marked.
+/// nothing deleted or marked, not even a stale temporary file.
 pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError> {
     let options = prune_options(job.keep_delete)?;
     let repository = open(ctx, &job.repo)?;
