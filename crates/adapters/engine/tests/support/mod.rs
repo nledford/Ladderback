@@ -21,10 +21,10 @@ use domain::{AgentId, OperationId, PlanId, SignedDuration, Uuid};
 use engine::WorkerEngine;
 use futures::StreamExt;
 use rustic_backend::BackendOptions;
-use rustic_core::repofile::SnapshotFile;
+use rustic_core::repofile::{IndexFile, SnapshotFile};
 use rustic_core::{
-    ConfigOptions, Credentials, KeyOptions, LsOptions, OpenStatus, Repository, RepositoryBackends,
-    RepositoryOptions,
+    ConfigOptions, Credentials, KeyOptions, LsOptions, OpenStatus, PruneOptions,
+    RepairIndexOptions, Repository, RepositoryBackends, RepositoryOptions,
 };
 use tempfile::TempDir;
 
@@ -281,6 +281,44 @@ pub fn check_job(location: &Location, read: domain::planning::DataRead) -> Job {
     Job::Check(CheckJob {
         repository: location.access(PASSWORD),
         read,
+    })
+}
+
+/// Marks every pack no snapshot uses, as a prune that ran once they were
+/// older than any backup's budget did. The worker's own prune leaves packs
+/// that young alone (#2186), so this one is rustic's, without `keep-pack`,
+/// and, like every prune, deleting nothing at once (I2).
+pub fn marked_by_an_earlier_prune(location: &Location) {
+    let options = PruneOptions::default()
+        .instant_delete(false)
+        .early_delete_index(false);
+    let repository = location.open();
+    let plan = off_runtime(|| repository.prune_plan(&options)).unwrap();
+    off_runtime(|| repository.prune(&options, plan)).unwrap();
+}
+
+/// Makes every pack look older than any `keep-pack`: the index files go, and
+/// rustic's `repair index` lists each pack again with no time, which a prune
+/// takes as old enough to mark or repack. rustic stamps a pack with the
+/// clock as it writes it and offers no way to write an index file with
+/// another time, so this stands in for packs a day old (#2186).
+pub fn packs_of_unknown_age(location: &Location, root: &Path) {
+    for file in fs::read_dir(root.join("index")).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    let repository = location.open();
+    off_runtime(|| repository.repair_index(&RepairIndexOptions::default(), false)).unwrap();
+}
+
+/// How many packs the index files mark for deletion.
+pub fn packs_marked_in_index(location: &Location) -> usize {
+    let repository = location.open();
+    off_runtime(|| {
+        repository
+            .stream_files::<IndexFile>()
+            .unwrap()
+            .map(|file| file.unwrap().1.packs_to_delete.len())
+            .sum()
     })
 }
 

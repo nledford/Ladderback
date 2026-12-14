@@ -46,6 +46,8 @@ A backup never uses blobs from packs that are already marked: it loads only the 
 
 Ladderback enforces this with a worker deadline (I3, §7.3). Two rules are absolute: never `instant-delete`, never `early-delete-index` (I2). rustic's FAQ also notes that concurrent forget/prune runs are untested and that `check` can trip over snapshots a concurrent forget just removed, so maintenance on one repo is serialized (I7).
 
+A second race needs no stale index. rustic indexes a running backup's packs every 5 minutes, before the snapshot that uses them exists, so a prune that runs meanwhile finds them unused and marks them; the snapshot then waits for recovery as above. This happens beside a prune started by hand, or a rustic CLI backup, neither of which the prune guard holds. rustic's `keep-pack` keeps an indexed pack younger than it from being marked or repacked, so Ladderback runs every prune and prune preview with `keep-pack` equal to the longest backup budget plus the 1 h margin: 23 h today ([decision 227](decisions/227-a-prune-leaves-packs-younger-than-the-longest-backup.md)). The cost is space: a pack too young to mark is marked by the next prune, a week later on a weekly schedule, and deleted `keep-delete` after that (#2186).
+
 ### 2.3 Leptos
 
 - Stable **0.8.23**. **0.9.0-rc1** is on `main`. Target 0.8, and move to 0.9 once it is stable.

@@ -11,6 +11,8 @@
 //! `keep-pack` raised by twice the first planning's length; finding one
 //! again, it refuses, and nothing is marked or deleted.
 
+use std::time::Duration;
+
 use domain::{SignedDuration, Timestamp};
 
 use super::convert::JobError;
@@ -22,14 +24,36 @@ const PLANS: usize = 2;
 /// after `now()` could use falls short of: `plan` gets the `keep-pack` to
 /// plan with, and `indexed_between(after, until)` says whether the index
 /// lists an unmarked pack written after `after` and no later than `until`.
+/// `since()` reads a clock that never steps back, so a wall clock set back
+/// during planning can't shorten it.
 pub(crate) fn planned<P>(
     keep_pack: SignedDuration,
     now: impl Fn() -> Timestamp,
-    plan: impl FnMut(SignedDuration) -> Result<P, JobError>,
-    indexed_between: impl FnMut(Timestamp, Timestamp) -> Result<bool, JobError>,
+    since: impl Fn() -> Duration,
+    mut plan: impl FnMut(SignedDuration) -> Result<P, JobError>,
+    mut indexed_between: impl FnMut(Timestamp, Timestamp) -> Result<bool, JobError>,
 ) -> Result<P, JobError> {
-    let _ = (keep_pack, now, plan, indexed_between, PLANS);
-    todo!()
+    let mut used = keep_pack;
+    for _ in 0..PLANS {
+        let (started, begun) = (now(), since());
+        let planned = plan(used)?;
+        let elapsed =
+            SignedDuration::try_from(since().saturating_sub(begun)).unwrap_or(SignedDuration::MAX);
+        let ended = now().max(started.saturating_add(elapsed).unwrap_or(Timestamp::MAX));
+        // Younger than `keep_pack` when planning began, and judged against
+        // a plan time no later than `ended`.
+        let after = started.checked_sub(keep_pack).unwrap_or(Timestamp::MIN);
+        let until = ended.checked_sub(used).unwrap_or(Timestamp::MIN);
+        if until <= after || !indexed_between(after, until)? {
+            return Ok(planned);
+        }
+        let took = ended.duration_since(started);
+        used = keep_pack.saturating_add(took.saturating_mul(2));
+    }
+    Err(JobError::failed(
+        "planning the prune took longer each time than its keep-pack allows for, so it could \
+         have marked packs a running backup wrote; nothing was marked or deleted",
+    ))
 }
 
 #[cfg(test)]
@@ -71,9 +95,17 @@ mod tests {
         }
 
         fn run(&self, readings: &[i64]) -> Result<usize, JobError> {
+            self.run_with(readings, readings)
+        }
+
+        /// `readings` from the wall clock, `steady` from the one that never
+        /// steps back.
+        fn run_with(&self, readings: &[i64], steady: &[i64]) -> Result<usize, JobError> {
+            let steady = clock(steady);
             planned(
                 KEEP_PACK,
                 clock(readings),
+                || Duration::from_secs(steady().duration_since(t(0)).as_secs().try_into().unwrap()),
                 |keep_pack| {
                     self.plans.borrow_mut().push(keep_pack);
                     Ok(self.plans.borrow().len())
@@ -129,7 +161,13 @@ mod tests {
 
         let refused = run.run(&[0, HOUR, HOUR, 4 * HOUR]);
 
-        assert_matches!(refused, Err(JobError::Failed { .. }));
+        assert_matches!(
+            refused,
+            Err(JobError::Failed {
+                code: api::ErrorCode::OperationFailed,
+                ..
+            })
+        );
         assert_eq!(run.plans.borrow().len(), 2);
     }
 
@@ -145,5 +183,24 @@ mod tests {
             run.run(&[0, 2 * HOUR, 2 * HOUR, 2 * HOUR]).unwrap();
             assert_eq!(run.plans.borrow().len() == 2, again, "{pack}");
         }
+    }
+
+    /// The wall clock was set back 2 h late in planning, which took 2 h:
+    /// the gap still ends 2 h after planning began, so the pack in it is
+    /// planned again past.
+    #[test]
+    fn a_wall_clock_set_back_during_planning_does_not_shorten_the_gap() {
+        let run = Run::new(&[-22 * HOUR]);
+
+        let used = run.run_with(
+            &[0, 0, 2 * HOUR, 3 * HOUR],
+            &[0, 2 * HOUR, 2 * HOUR, 3 * HOUR],
+        );
+
+        assert_eq!(used.unwrap(), 2);
+        assert_eq!(
+            *run.plans.borrow(),
+            [KEEP_PACK, KEEP_PACK + SignedDuration::from_hours(4)]
+        );
     }
 }

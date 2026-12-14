@@ -5,7 +5,7 @@ use std::io;
 
 use api::{ErrorCode, WarningCode};
 use domain::execution::RepositoryHalf;
-use domain::execution::deadline::KeepDelete;
+use domain::execution::deadline::{KeepDelete, KeepPack};
 use domain::execution::plan_tags::{PlanTags, UserTag};
 use domain::planning::{DataRead, Hostname};
 use domain::snapshot::SnapshotRef;
@@ -123,19 +123,30 @@ pub(crate) fn backup_result(
 /// The job's `keep_delete` is rustic's `keep_marked`: how long a mark, for
 /// deletion or for recovery, stands before a later prune acts on it. One
 /// under rustic's default is refused like the daemon refuses it
-/// ([`KeepDelete`]).
-pub(crate) fn prune_options(keep_delete: SignedDuration) -> Result<PruneOptions, JobError> {
+/// ([`KeepDelete`]). The job's `keep_pack` is rustic's `keep_pack`: an
+/// indexed pack younger than it, as a running backup's are, is neither
+/// marked nor repacked; one under the longest backup budget and its margin
+/// is refused ([`KeepPack`]).
+pub(crate) fn prune_options(
+    keep_delete: SignedDuration,
+    keep_pack: SignedDuration,
+) -> Result<PruneOptions, JobError> {
     let keep_delete = KeepDelete::new(keep_delete).map_err(|error| invalid_spec(&error))?;
-    let duration = keep_delete.get();
-    let keep_marked = Span::try_from(RusticDuration::new(
+    let keep_pack = KeepPack::new(keep_pack).map_err(|error| invalid_spec(&error))?;
+    Ok(PruneOptions::default()
+        .keep_marked(span(keep_delete.get(), "keep_delete")?)
+        .keep_pack(span(keep_pack.get(), "keep_pack")?)
+        .instant_delete(false)
+        .early_delete_index(false))
+}
+
+/// `duration` as rustic's span, in seconds alone, so no calendar unit bends it.
+fn span(duration: SignedDuration, name: &str) -> Result<Span, JobError> {
+    Span::try_from(RusticDuration::new(
         duration.as_secs(),
         duration.subsec_nanos(),
     ))
-    .map_err(|error| JobError::failed(format!("keep_delete is out of range: {error}")))?;
-    Ok(PruneOptions::default()
-        .keep_marked(keep_marked)
-        .instant_delete(false)
-        .early_delete_index(false))
+    .map_err(|error| JobError::failed(format!("{name} is out of range: {error}")))
 }
 
 /// A snapshot's tags: the plan's, then the job's extra tags, one list entry
@@ -226,10 +237,12 @@ fn invalid_spec(error: &dyn std::error::Error) -> JobError {
 
 /// What a prune plan will do, counted in packs.
 ///
-/// - `packs_marked`: unused packs and packs to repack. Neither is deleted by
-///   this run; both are marked, and a later run deletes them once
-///   `keep_delete` has passed. A pack younger than rustic's `keep_pack`
-///   (zero here) is counted although rustic leaves it alone.
+/// - `packs_marked`: the unused packs rustic marks for deletion now, and the
+///   packs it repacks. Neither is deleted by this run; both are marked, and a
+///   later run deletes them once `keep_delete` has passed. An unused pack
+///   younger than `keep_pack`, which rustic leaves alone, isn't counted
+///   (#2186), nor a pack marked for recovery that nothing uses any more,
+///   which rustic marks for deletion again.
 /// - `packs_deleted`: packs marked by an earlier run that rustic deletes now.
 /// - `packs_recovered`: marked packs a snapshot uses again. rustic marks
 ///   each for recovery, and brings it back in the run that finds its
@@ -237,10 +250,31 @@ fn invalid_spec(error: &dyn std::error::Error) -> JobError {
 pub(crate) fn prune_result(repository: RepositoryId, stats: &PruneStats) -> PruneResult {
     PruneResult {
         repository,
-        packs_marked: stats.packs.unused.saturating_add(stats.packs.repack),
+        packs_marked: marked_for_deletion(stats).saturating_add(stats.packs.repack),
         packs_deleted: stats.packs_to_delete.remove,
         packs_recovered: stats.packs_to_delete.recover,
     }
+}
+
+/// The packs no index marked that rustic marks for deletion now. rustic's
+/// `packs.unused` counts every unused pack, the young ones it keeps among
+/// them, so they are counted from its per-pack decisions. Their types aren't
+/// exported, so each is read from its `Debug` form, as [`finding_code`] reads
+/// a level: a name a newer rustic changes counts nothing, which the engine's
+/// prune tests catch.
+fn marked_for_deletion(stats: &PruneStats) -> u64 {
+    stats
+        .debug
+        .0
+        .iter()
+        .filter(|(key, _)| {
+            format!("{:?}", key.todo) == "MarkDelete"
+                && !key
+                    .status
+                    .iter()
+                    .any(|status| format!("{status:?}") == "Marked")
+        })
+        .fold(0, |sum, (_, packs)| sum.saturating_add(packs.packs))
 }
 
 /// What a prune would do, for a read: the figures of [`prune_result`], and the
@@ -419,25 +453,67 @@ mod tests {
 
     #[test]
     fn prune_never_deletes_instantly_and_keeps_what_the_job_says() {
-        let options = prune_options(SignedDuration::from_hours(144)).unwrap();
+        let options = prune_options(SignedDuration::from_hours(144), KEEP_PACK).unwrap();
         assert!(!options.instant_delete);
         assert!(!options.early_delete_index);
         assert_eq!(options.keep_marked.get_seconds(), 144 * 3600);
         // The seconds are the whole span: no calendar units to bend it.
         assert_eq!(options.keep_marked.get_days(), 0);
+        assert_eq!(options.keep_pack.get_seconds(), 23 * 3600);
+        assert_eq!(options.keep_pack.get_days(), 0);
+    }
+
+    const KEEP_PACK: SignedDuration = SignedDuration::from_hours(23);
+
+    #[test]
+    fn a_keep_pack_shorter_than_the_longest_backup_budget_is_refused() {
+        for short in [
+            KEEP_PACK - SignedDuration::from_secs(1),
+            SignedDuration::ZERO,
+            SignedDuration::from_hours(-1),
+        ] {
+            assert_matches!(
+                prune_options(SignedDuration::from_hours(144), short),
+                Err(JobError::Failed {
+                    code: ErrorCode::InvalidJobSpec,
+                    ..
+                }),
+                "{short:?}"
+            );
+        }
+    }
+
+    /// A duration past what rustic's span holds fails the job, naming which.
+    #[test]
+    fn a_keep_pack_or_keep_delete_beyond_rustics_span_fails_the_job() {
+        let beyond = SignedDuration::MAX;
+        for (keep_delete, keep_pack, named) in [
+            (beyond, KEEP_PACK, "keep_delete"),
+            (SignedDuration::from_hours(144), beyond, "keep_pack"),
+        ] {
+            let Err(JobError::Failed { code, detail }) = prune_options(keep_delete, keep_pack)
+            else {
+                panic!("{named} out of range was taken");
+            };
+            assert_eq!(code, ErrorCode::OperationFailed);
+            assert!(detail.starts_with(named), "{detail}");
+        }
     }
 
     #[test]
     fn a_keep_delete_shorter_than_rustics_default_is_refused() {
-        assert!(prune_options(SignedDuration::from_hours(23)).is_ok());
+        assert!(prune_options(SignedDuration::from_hours(23), KEEP_PACK).is_ok());
         for short in [
             SignedDuration::from_hours(23) - SignedDuration::from_secs(1),
             SignedDuration::ZERO,
             SignedDuration::from_hours(-1),
         ] {
             assert_matches!(
-                prune_options(short),
-                Err(JobError::Failed { .. }),
+                prune_options(short, KEEP_PACK),
+                Err(JobError::Failed {
+                    code: ErrorCode::InvalidJobSpec,
+                    ..
+                }),
                 "{short:?}"
             );
         }
@@ -473,6 +549,9 @@ mod tests {
         );
     }
 
+    /// rustic's `unused` counts the young unused packs it leaves too, so the
+    /// marked packs are counted from its per-pack decisions alone: none
+    /// here. The engine's prune tests count the ones it marks.
     #[test]
     fn a_prune_plan_is_counted_in_packs() {
         let mut stats = PruneStats::default();
@@ -487,7 +566,7 @@ mod tests {
             prune_result(repository(), &stats),
             PruneResult {
                 repository: repository(),
-                packs_marked: 5,
+                packs_marked: 2,
                 packs_deleted: 4,
                 packs_recovered: 1,
             }
@@ -506,7 +585,7 @@ mod tests {
             prune_plan_result(repository(), &stats),
             PrunePlanResult {
                 repository: repository(),
-                packs_marked: 5,
+                packs_marked: 2,
                 packs_deleted: 4,
                 packs_recovered: 1,
                 bytes_deleted: 8192,

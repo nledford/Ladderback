@@ -100,7 +100,7 @@ async fn the_packs_a_prune_marked_for_deletion_are_left_out() {
     location.open().delete_snapshots(&[newest.id]).unwrap();
     // A prune never deletes at once (I2): it marks the dropped file's pack
     // for deletion and leaves it in the repository.
-    succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+    marked_by_an_earlier_prune(&location);
 
     let read = stats(&location).await;
 
@@ -123,7 +123,7 @@ async fn a_marked_pack_a_snapshot_uses_again_is_only_marked_for_recovery_by_the_
     let snapshots = location.snapshots();
     let newest = snapshots.iter().max_by_key(|s| s.time.clone()).unwrap();
     location.open().delete_snapshots(&[newest.id]).unwrap();
-    succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+    marked_by_an_earlier_prune(&location);
     // The snapshot is back, as when a backup that read the index before
     // that prune marked the pack saves its snapshot after it (§7.3).
     location

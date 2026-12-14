@@ -403,7 +403,7 @@ async fn saved_after_a_prune_marked_its_packs(scratch: &Scratch, location: &Loca
     let snapshots = location.snapshots();
     let newest = snapshots.iter().max_by_key(|s| s.time.clone()).unwrap();
     location.open().delete_snapshots(&[newest.id]).unwrap();
-    succeeded(&run_to_end(&engine(), prune_job(location)).await);
+    marked_by_an_earlier_prune(location);
     location
         .open()
         .save_snapshots(vec![newest.clone()])

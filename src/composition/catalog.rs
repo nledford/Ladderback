@@ -476,10 +476,8 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
             code: ErrorCode::EngineUnavailable,
             ..
         } => None,
-        // Only a prune's plan and a restore's or a download's read of the
-        // index are refused so, and a listing, a folder read or a search
-        // judges no index: it would still be a 422 failure in the engine's
-        // words.
+        // Only a prune's plan is refused so, and a read here runs none: it
+        // would still be a 422 failure in the engine's words.
         M::OperationFailed { detail } | M::Unprocessable { detail, .. } => {
             Some(SnapshotsError::OperationFailed { detail })
         }

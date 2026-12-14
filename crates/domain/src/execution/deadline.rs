@@ -74,7 +74,7 @@ pub fn backup_budget(
 /// gives it to each backup, and [`KeepPack`] derives from it, so a change to
 /// it (#2185) moves both.
 pub fn every_backup_budget() -> SignedDuration {
-    todo!()
+    backup_budget(None, None)
 }
 
 /// rustic's `keep-pack` for every prune and prune preview: an indexed pack
@@ -91,17 +91,20 @@ impl KeepPack {
     /// The longest budget a backup runs with, [`every_backup_budget`], plus
     /// [`PRUNE_MARGIN_BASE`].
     pub fn longest_backup() -> Self {
-        todo!()
+        Self(every_backup_budget().saturating_add(PRUNE_MARGIN_BASE))
     }
 
     /// `value`, unless it is shorter than [`Self::longest_backup`].
     pub fn new(value: SignedDuration) -> Result<Self, KeepPackTooShort> {
-        let _ = value;
-        todo!()
+        if value < Self::longest_backup().0 {
+            Err(KeepPackTooShort { value })
+        } else {
+            Ok(Self(value))
+        }
     }
 
     pub fn get(self) -> SignedDuration {
-        todo!()
+        self.0
     }
 }
 
@@ -239,6 +242,15 @@ mod tests {
                 "{short:?}"
             );
         }
+    }
+
+    /// The worker's refusal of a prune spec carries this text as its detail.
+    #[test]
+    fn a_keep_pack_too_short_names_itself_and_its_value() {
+        assert_eq!(
+            KeepPackTooShort { value: hours(1) }.to_string(),
+            format!("KeepPackTooShort {{ value: {:?} }}", hours(1))
+        );
     }
 
     #[test]

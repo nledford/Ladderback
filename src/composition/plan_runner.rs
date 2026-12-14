@@ -21,7 +21,7 @@ use app::schedule::{PlanRuns, ScheduleReport};
 use app::secrets::{KeyringWaitsFor, ResolveRepository, UnlockWait};
 use async_trait::async_trait;
 use domain::execution::FailureReason;
-use domain::execution::deadline::backup_budget;
+use domain::execution::deadline::every_backup_budget;
 use domain::execution::plan_tags::PlanTags;
 use domain::execution::queue::RunWaiting;
 use domain::execution::{PlanLost, Target, Trigger};
@@ -207,7 +207,7 @@ impl PlanRunner {
             host: plan.snapshot_host(config.agent()).cloned(),
             filter: plan.filter.clone(),
             left_out,
-            deadline_budget: backup_budget(None, None),
+            deadline_budget: every_backup_budget(),
         });
         // The agent, repository and plan hooks of §6.1 wrap the run.
         let setup = HookSetup {
