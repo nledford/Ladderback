@@ -13,6 +13,7 @@ use app::daily_copy::KeepDailyCopy;
 use app::fakes::FakeClock;
 use app::ports::{Clock, DailyCopy, DailyCopyError, OperationStore};
 use domain::{SignedDuration, Timestamp};
+use sqlx::Connection;
 use store::SqliteStore;
 use support::*;
 
@@ -312,7 +313,9 @@ async fn a_copy_asked_for_after_one_whose_caller_stopped_waiting_is_taken_whole(
     .execute(&mut raw)
     .await
     .expect("the ballast is written");
-    drop(raw);
+    raw.close()
+        .await
+        .expect("our connection closes, its checkpoint written");
 
     {
         let first = store.take();

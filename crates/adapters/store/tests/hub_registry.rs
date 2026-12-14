@@ -11,7 +11,7 @@ use domain::fleet::{
     IntakeRequest, KEY_BYTES, PENDING_LIFE, PublicKey, SMALL_ORDER_KEYS, TokenRecord, TokenUse,
 };
 use domain::{AgentId, Uuid};
-use sqlx::SqliteConnection;
+use sqlx::{Connection, SqliteConnection};
 use store::SqliteStore;
 use support::*;
 
@@ -250,7 +250,9 @@ async fn a_read_only_open_reads_whether_the_registry_was_used_and_writes_nothing
     assert_eq!(store.used().await, Ok(false));
     let mut raw = scratch.raw().await;
     insert_agent(&mut raw, "00000000000000000001").await;
-    drop(raw);
+    raw.close()
+        .await
+        .expect("our connection closes, its checkpoint written");
     store.close().await;
 
     let read = SqliteStore::open_read_only(&scratch.path())
@@ -284,7 +286,9 @@ async fn a_read_only_open_refuses_a_database_a_newer_version_wrote() {
     .execute(&mut raw)
     .await
     .expect("the newer migration is recorded");
-    drop(raw);
+    raw.close()
+        .await
+        .expect("our connection closes, its checkpoint written");
     store.close().await;
     let before = std::fs::read(scratch.path()).expect("the database reads");
 
