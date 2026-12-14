@@ -231,6 +231,27 @@ async fn each_refusal_is_answered_with_its_code_and_status() {
     }
 }
 
+/// Data no index file lists, or data a prune marked, is refused with 422,
+/// its code and rustic's words, never 503 (#2326).
+#[tokio::test]
+async fn a_read_of_data_missing_from_the_index_is_unprocessable() {
+    for code in [
+        api::ErrorCode::RepositoryIndexIncomplete,
+        api::ErrorCode::RepositoryDataAwaitingRecovery,
+    ] {
+        let refusal = RestoreRefusal::Repository(MaintenanceRefusal::Unprocessable {
+            code,
+            detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+        });
+        let restores = Scripted::answering(Err(refusal.clone()));
+        let (answered, response) = send(restores, post(&start_path(&snapshot()), NEW_FOLDER)).await;
+        assert_eq!(answered, StatusCode::UNPROCESSABLE_ENTITY, "{refusal:?}");
+        let body = body_of(response).await;
+        assert_eq!(body["code"], serde_json::to_value(code).expect("a code"));
+        assert_eq!(body["detail"], "Tree ID `5ca1ab1e` not found in index");
+    }
+}
+
 #[tokio::test]
 async fn a_step_up_during_a_wait_is_refused_as_a_sign_in_is() {
     let restores = Scripted::answering(Err(RestoreRefusal::StepUpWait { seconds: 4 }));

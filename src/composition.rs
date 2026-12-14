@@ -751,20 +751,20 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         F::RestoreTargetUnwritable => {
             unavailable(ErrorCode::RestoreTargetUnwritable, Vec::new(), None)
         }
-        F::IndexIncomplete { detail } => unavailable(
-            ErrorCode::RepositoryIndexIncomplete,
-            Vec::new(),
-            Some(detail),
-        ),
+        // No retry fixes a damaged index, nor helps data a prune marked until
+        // a later prune brings it back (#2326): 422, not 503.
+        F::IndexIncomplete { detail } => FailureRefusal::Unprocessable {
+            code: ErrorCode::RepositoryIndexIncomplete,
+            detail,
+        },
         F::PruneRefusedDamaged { detail } => FailureRefusal::Unprocessable {
             code: ErrorCode::PruneRefusedRepositoryDamaged,
             detail,
         },
-        F::DataAwaitingRecovery { detail } => unavailable(
-            ErrorCode::RepositoryDataAwaitingRecovery,
-            Vec::new(),
-            Some(detail),
-        ),
+        F::DataAwaitingRecovery { detail } => FailureRefusal::Unprocessable {
+            code: ErrorCode::RepositoryDataAwaitingRecovery,
+            detail,
+        },
         F::EngineStartTimedOut => unavailable(ErrorCode::EngineStartTimedOut, Vec::new(), None),
         F::EngineExitTimedOut => unavailable(ErrorCode::EngineExitTimedOut, Vec::new(), None),
         // Only a backup's before-hook stops a job this way: a repository job

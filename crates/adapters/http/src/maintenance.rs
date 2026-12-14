@@ -133,7 +133,10 @@ pub enum MaintenanceRefusal {
     OperationFailed { detail: String },
     /// The engine ran the read and refused it for a state of the repository
     /// no retry changes, which `code` names: a prune's preview over a
-    /// damaged repository (#2230). `detail` is the engine's own words.
+    /// damaged repository (#2230), a restore's or a download's read of data
+    /// no index file lists, or of data a prune marked, which no retry helps
+    /// until a later prune brings it back (#2326).
+    /// `detail` is the engine's own words.
     Unprocessable {
         code: api::ErrorCode,
         detail: String,
