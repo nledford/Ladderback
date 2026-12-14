@@ -9,10 +9,11 @@
 //! repository is damaged only when it held the same index files both times
 //! and a snapshot uses data none of them lists.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 
 use api::ErrorCode;
+use domain::execution::PackFault;
 use rustic_core::{Id, RusticError};
 
 use super::convert::JobError;
@@ -26,6 +27,63 @@ const TEMPLATES: [(&str, &str); 2] = [
     // `commands/prune.rs`, `PrunePlan::check`.
     ("Blob ID `{blob_id}` is missing in index files.", "blob_id"),
 ];
+
+/// rustic 0.14's errors in a prune's plan for a pack the prune keeps,
+/// recovers or repacks that the storage doesn't hold as the index lists it
+/// (`commands/prune.rs`, `check_existing_packs`; #2231), by their templates,
+/// each with the keys of its context in rustic's order. rustic raises
+/// neither for a pack only marked for deletion, nor for an unused one older
+/// than `keep-pack`; an unused one younger is kept, and raises them (#2186).
+const PACK_TEMPLATES: [(&str, &[&str]); 2] = [
+    ("Pack `{pack_id}` does not exist.", &["pack_id"]),
+    (
+        "Pack size `{size_in_pack_real}` of id `{pack_id}` does not match the expected size \
+         `{size_in_index_expected}` in the index file. ",
+        &["pack_id", "size_in_index_expected", "size_in_pack_real"],
+    ),
+];
+
+/// A pack a prune's plan needs that the storage doesn't hold as the index
+/// lists it, as rustic 0.14 names it in its error (#2231).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Lost {
+    /// Whether the pack is gone or of another size.
+    what: PackFault,
+    /// The pack's first 8 hex digits, as rustic names it.
+    pack: String,
+    /// The size the index lists, for a pack of another size.
+    expected: Option<u64>,
+}
+
+impl Lost {
+    /// Whether `packs`, the packs the storage holds with their sizes, still
+    /// lack this pack as the index lists it: no pack by its short ID, or,
+    /// for a pack of another size, none of the size the index lists.
+    fn still(&self, packs: &BTreeMap<Id, u32>) -> bool {
+        todo!("#2231: {self:?} {packs:?}")
+    }
+}
+
+/// The pack of one of rustic 0.14's two errors in a prune's plan for a pack
+/// it needs that the storage doesn't hold, or holds at another size, when
+/// `error` is one exactly as rustic raises it: a pack's short ID and sizes
+/// in digits, no cause, no other kind and no other context.
+pub(crate) fn pack_missing(error: &RusticError) -> Option<Lost> {
+    todo!("#2231: {error:?} {PACK_TEMPLATES:?}")
+}
+
+/// The values of `context`, rustic's `Debug` form of a context's pairs
+/// between its first and last quote, when it holds exactly `keys`, in
+/// order: a pack's first 8 hex digits, as rustic names it, and sizes in
+/// decimal digits.
+fn pack_context<'a>(context: &'a str, keys: &[&str]) -> Option<Vec<&'a str>> {
+    todo!("#2231: {context} {keys:?}")
+}
+
+/// Whether `byte` is a lowercase hex digit, as rustic writes an ID.
+fn hex(byte: u8) -> bool {
+    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+}
 
 /// Whether `error` is one of rustic 0.14's two errors in a prune's plan for
 /// data no index file lists, exactly as rustic raises it: an error with a
@@ -41,27 +99,30 @@ pub(crate) fn damaged(error: &RusticError) -> bool {
             .and_then(|after| after.split_once(" context: [(\""))
             .and_then(|(_, context)| context.strip_prefix(key)?.strip_prefix("\", \""))
             .is_some_and(|context| {
-                context.get(..8).is_some_and(|short| {
-                    short
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                }) && context
-                    .get(8..)
-                    .is_some_and(|tail| tail.starts_with("\")], source: None, "))
+                context.get(..8).is_some_and(|short| short.bytes().all(hex))
+                    && context
+                        .get(8..)
+                        .is_some_and(|tail| tail.starts_with("\")], source: None, "))
             })
     })
 }
 
 /// The failure of a prune's plan that stopped on `error`, `start` being the
-/// index files the storage held before rustic read the index and `now`
-/// listing them again: `prune-refused-repository-damaged` in rustic's words
-/// without advice when a snapshot uses data no index file lists and the
-/// storage holds the same index files as before, and rustic's own failure
-/// otherwise.
-pub(crate) fn refused<E: Display>(
+/// index files the storage held before rustic read the index,
+/// `index_files` listing them again and `packs` listing the packs the
+/// storage holds with their sizes:
+/// - `prune-refused-repository-damaged` in rustic's words without advice
+///   when a snapshot uses data no index file lists and the storage holds the
+///   same index files as before;
+/// - `prune-refused-pack-missing` when a pack the prune needs is gone from
+///   storage or of another size, and still is when the packs are listed
+///   again;
+/// - rustic's own failure otherwise.
+pub(crate) fn refused<E: Display, F: Display>(
     error: &RusticError,
     start: &BTreeSet<Id>,
-    now: impl FnOnce() -> Result<BTreeSet<Id>, E>,
+    index_files: impl FnOnce() -> Result<BTreeSet<Id>, E>,
+    _packs: impl FnOnce() -> Result<BTreeMap<Id, u32>, F>,
 ) -> JobError {
     let detail = error.display_log();
     if !damaged(error) {
@@ -73,7 +134,7 @@ pub(crate) fn refused<E: Display>(
     // while the plan was worked out left an index file rustic never read,
     // and the set differs (a file another program removed does too). Only
     // the same set means the data is listed nowhere.
-    match now() {
+    match index_files() {
         Ok(now) if now == *start => JobError::Failed {
             code: ErrorCode::PruneRefusedRepositoryDamaged,
             detail: api::without_advice(&detail),
@@ -155,6 +216,190 @@ mod tests {
         )));
     }
 
+    const GONE: &str = "Pack `{pack_id}` does not exist.";
+    const SIZE: &str = "Pack size `{size_in_pack_real}` of id `{pack_id}` does not match the \
+                        expected size `{size_in_index_expected}` in the index file. ";
+    const PACK: &str = "c0ffee00";
+
+    fn gone(pack: &str) -> Box<RusticError> {
+        RusticError::new(ErrorKind::Internal, GONE)
+            .attach_context("pack_id", pack)
+            .ask_report()
+    }
+
+    fn resized(pack: &str, expected: &str, real: &str) -> Box<RusticError> {
+        RusticError::new(ErrorKind::Internal, SIZE)
+            .attach_context("pack_id", pack)
+            .attach_context("size_in_index_expected", expected)
+            .attach_context("size_in_pack_real", real)
+            .ask_report()
+    }
+
+    /// The refusal of `error` when listing the packs again gives `packs`,
+    /// pack IDs repeated from 8 hex digits with their sizes. The index files
+    /// are never listed again for a pack.
+    fn pack_refused(error: &RusticError, packs: Result<&[(&str, u32)], &str>) -> JobError {
+        refused(
+            error,
+            &ids(&["11"]),
+            || -> Result<BTreeSet<Id>, &str> { panic!("the index files were listed again") },
+            || packs.map(|packs| packs.iter().map(|(hex, size)| (id(hex), *size)).collect()),
+        )
+    }
+
+    /// A pack the second listing still lacks, or still holds at another size
+    /// than the index lists, refuses the prune with its own code, which
+    /// fault, the pack's short ID and rustic's words without advice.
+    #[test]
+    fn a_pack_still_gone_or_of_another_size_refuses_the_prune_with_its_own_code() {
+        let other: &[(&str, u32)] = &[("ba5eba11", 4096)];
+        for (error, what, packs) in [
+            (gone(PACK), PackFault::Missing, other),
+            (
+                resized(PACK, "4096", "4097"),
+                PackFault::Size,
+                &[(PACK, 4097)][..],
+            ),
+            (
+                resized(PACK, "4096", "4097"),
+                PackFault::Size,
+                &[(PACK, 1)][..],
+            ),
+            (resized(PACK, "4096", "4097"), PackFault::Size, other),
+        ] {
+            let refusal = pack_refused(&error, Ok(packs));
+            let JobError::PackMissing {
+                what: refused,
+                pack,
+                detail,
+            } = &refusal
+            else {
+                panic!("not refused for {packs:?}: {refusal:?}");
+            };
+            assert_eq!(*refused, what);
+            assert_eq!(pack, PACK);
+            assert_eq!(*detail, api::without_advice(&error.display_log()));
+        }
+        let JobError::PackMissing { detail, .. } = pack_refused(&gone(PACK), Ok(other)) else {
+            panic!("not refused");
+        };
+        assert_eq!(
+            detail,
+            "Error: Pack `c0ffee00` does not exist. (kind: related to internal operations)"
+        );
+    }
+
+    /// A pack that the second listing holds, at the size the index lists for
+    /// one of another size, was only cut from the first listing, as
+    /// rustic's backends drop a listing's errors: the prune fails in
+    /// rustic's words and says to prune again. A second listing that fails
+    /// judges nothing either and says why.
+    #[test]
+    fn a_pack_the_second_listing_holds_or_a_listing_that_fails_refuses_nothing() {
+        for (error, packs) in [
+            (gone(PACK), &[(PACK, 4096)][..]),
+            (gone(PACK), &[(PACK, 1), ("ba5eba11", 1)][..]),
+            (resized(PACK, "4096", "4097"), &[(PACK, 4096)][..]),
+        ] {
+            let failure = pack_refused(&error, Ok(packs));
+            let JobError::Failed { code, detail } = &failure else {
+                panic!("not a failure: {failure:?}");
+            };
+            assert_eq!(*code, ErrorCode::OperationFailed, "{packs:?}");
+            assert!(detail.contains(PACK), "{detail}");
+            assert!(
+                detail.ends_with("so no pack is judged lost: prune again"),
+                "{detail}"
+            );
+        }
+        for error in [gone(PACK), resized(PACK, "4096", "4097")] {
+            let failure = pack_refused(&error, Ok(&[]));
+            let JobError::Failed { code, detail } = &failure else {
+                panic!("not a failure: {failure:?}");
+            };
+            assert_eq!(*code, ErrorCode::OperationFailed);
+            assert!(detail.contains("listed no packs at all"), "{detail}");
+        }
+        for error in [gone(PACK), resized(PACK, "4096", "4097")] {
+            let failure = pack_refused(&error, Err("offline"));
+            let JobError::Failed { code, detail } = &failure else {
+                panic!("not a failure: {failure:?}");
+            };
+            assert_eq!(*code, ErrorCode::OperationFailed);
+            assert!(detail.contains(PACK), "{detail}");
+            assert!(
+                detail.ends_with("couldn't be listed again, so no pack is judged lost: offline"),
+                "{detail}"
+            );
+        }
+    }
+
+    /// Only rustic's exact pack errors are a pack missing: a cause, another
+    /// kind, a short or uppercase ID, a size not in digits, a missing or
+    /// extra context, or a damage template is not.
+    #[test]
+    fn nothing_but_rustics_exact_pack_errors_is_a_pack_missing() {
+        assert_eq!(
+            pack_missing(&gone(PACK)),
+            Some(Lost {
+                what: PackFault::Missing,
+                pack: PACK.to_owned(),
+                expected: None,
+            })
+        );
+        assert_eq!(
+            pack_missing(&resized(PACK, "1", "22")),
+            Some(Lost {
+                what: PackFault::Size,
+                pack: PACK.to_owned(),
+                expected: Some(1),
+            })
+        );
+        let with_source =
+            RusticError::with_source(ErrorKind::Internal, GONE, std::io::Error::other("backend"))
+                .attach_context("pack_id", PACK);
+        assert_eq!(None, pack_missing(&with_source));
+        assert_eq!(
+            None,
+            pack_missing(
+                &RusticError::new(ErrorKind::Backend, GONE).attach_context("pack_id", PACK)
+            )
+        );
+        for pack in ["c0ffee0", "c0ffee000", "C0FFEE00", "c0ffee0g", ""] {
+            assert_eq!(None, pack_missing(&gone(pack)), "{pack}");
+            assert_eq!(None, pack_missing(&resized(pack, "1", "2")), "{pack}");
+        }
+        for (expected, real) in [("", "2"), ("1", "x"), ("-1", "2")] {
+            assert_eq!(
+                None,
+                pack_missing(&resized(PACK, expected, real)),
+                "{expected} {real}"
+            );
+        }
+        assert_eq!(None, pack_missing(&gone(PACK).attach_context("path", "a")));
+        assert_eq!(
+            None,
+            pack_missing(&RusticError::new(ErrorKind::Internal, GONE).attach_context("id", PACK))
+        );
+        assert_eq!(
+            None,
+            pack_missing(
+                &RusticError::new(ErrorKind::Internal, SIZE)
+                    .attach_context("pack_id", PACK)
+                    .attach_context("size_in_index_expected", "1")
+            )
+        );
+        assert_eq!(
+            None,
+            pack_missing(
+                &RusticError::new(ErrorKind::Internal, "Pack `{pack_id}` does not exist")
+                    .attach_context("pack_id", PACK)
+            )
+        );
+        assert_eq!(None, pack_missing(&tree("5ca1ab1e")));
+        assert_eq!(None, pack_missing(&blob("0ddba11a")));
+    }
+
     fn id(hex: &str) -> Id {
         hex.repeat(64 / hex.len()).parse().unwrap()
     }
@@ -166,7 +411,12 @@ mod tests {
     /// The refusal of `error` with the index files `start` before the plan
     /// and `now` after it.
     fn refused_with(error: &RusticError, start: &[&str], now: Result<&[&str], &str>) -> JobError {
-        refused(error, &ids(start), || now.map(ids))
+        refused(
+            error,
+            &ids(start),
+            || now.map(ids),
+            || -> Result<BTreeMap<Id, u32>, &str> { panic!("the packs were listed again") },
+        )
     }
 
     fn code_of(failure: &JobError) -> ErrorCode {

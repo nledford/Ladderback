@@ -108,6 +108,14 @@ fn every_reason() -> Vec<(FailureReason, FailureReport)> {
             },
             Failed,
         ),
+        (
+            Why::PruneRefusedPackMissing {
+                what: crate::execution::PackFault::Size,
+                pack: String::new(),
+                detail: String::new(),
+            },
+            Failed,
+        ),
         (Why::NoLocationRuleHolds, Failed),
         (Why::PasswordNotAccepted, Failed),
         (

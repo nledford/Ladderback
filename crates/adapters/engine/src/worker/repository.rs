@@ -13,7 +13,7 @@ use reqwest::StatusCode;
 use rustic_backend::util::{BackendLocation, location_to_type_and_path};
 use rustic_backend::{BackendOptions, RestBackend, SupportedBackend};
 use rustic_core::{
-    Credentials, FileType, OpenStatus, ReadBackend, Repository, RepositoryOptions, RusticError,
+    Credentials, FileType, Id, OpenStatus, ReadBackend, Repository, RepositoryOptions, RusticError,
 };
 
 use super::Context;
@@ -142,6 +142,26 @@ pub(crate) fn open_to_prune(
     gate: &Arc<DeleteGate>,
 ) -> Result<Repository<OpenStatus>, JobError> {
     open_asking(ctx, spec, Some(gate))
+}
+
+/// The packs the repository's cold half holds, which every pack's data is
+/// in, with their sizes, as rustic lists them in a prune's plan: the prune's
+/// second look at a pack its plan found missing (#2231). It sets up the
+/// cold half's backend again, so it costs nothing unless a plan failed so.
+/// An error is in rustic's words.
+pub(crate) fn pack_sizes(spec: &RepositorySpec) -> Result<BTreeMap<Id, u32>, String> {
+    let backends = BackendOptions::default()
+        .repository(spec.repository.clone())
+        .options(spec.options.clone())
+        .options_cold(spec.options_cold.clone())
+        .to_backends()
+        .map_err(|error| crate::rclone::without_command(error).display_log())?;
+    Ok(backends
+        .repository()
+        .list_with_size(FileType::Pack)
+        .map_err(|error| error.display_log())?
+        .into_iter()
+        .collect())
 }
 
 fn open_asking(
@@ -668,6 +688,33 @@ mod tests {
         }
     }
 
+    // The second listing of a prune's packs.
+
+    /// A repository whose folder went away before its packs are listed again
+    /// is an error, and no folder is made: an empty listing there would
+    /// judge every pack lost (#2231, decision 53).
+    #[test]
+    fn packs_listed_again_where_the_folder_went_away_are_an_error_and_make_no_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("repo");
+        let spec_of = |dir: &Path| {
+            let mut fs = spec_at("opendal:fs");
+            fs.options
+                .insert("root".to_owned(), dir.to_string_lossy().into_owned());
+            [spec_at(&dir.to_string_lossy()), fs]
+        };
+        init(&dir);
+        for spec in spec_of(&dir) {
+            assert_matches!(pack_sizes(&spec), Ok(_));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        for spec in spec_of(&dir) {
+            let error = pack_sizes(&spec).expect_err("the folder is gone");
+            assert!(error.contains("is not there"), "{error}");
+            assert!(!dir.exists(), "no folder was made");
+        }
+    }
+
     // The cache folder.
 
     #[test]
@@ -884,6 +931,7 @@ mod tests {
             JobError::CredentialsRefused { .. } => api::ErrorCode::CredentialsRefused,
             JobError::Events(_) => panic!("`failure` panics on a broken stream"),
             JobError::IndexMissing { .. } => api::ErrorCode::OperationFailed,
+            JobError::PackMissing { .. } => api::ErrorCode::PruneRefusedPackMissing,
         }
     }
 

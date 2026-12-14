@@ -511,6 +511,18 @@ fn run_events(
             })?;
             Ok(Exit::Reported { failed: true })
         }
+        // Which fault and the pack, as the code's arguments (#2231).
+        Err(JobError::PackMissing { what, pack, detail }) => {
+            events.emit(&WorkerEvent::Failed {
+                code: ErrorCode::PruneRefusedPackMissing,
+                args: vec![
+                    ("what".to_owned(), MsgArg::Text(what.code().to_owned())),
+                    ("pack".to_owned(), MsgArg::Text(pack)),
+                ],
+                detail: Some(detail),
+            })?;
+            Ok(Exit::Reported { failed: true })
+        }
         // The half whose server refused, as the code's optional argument.
         Err(JobError::CredentialsRefused { half, detail }) => {
             events.emit(&WorkerEvent::Failed {

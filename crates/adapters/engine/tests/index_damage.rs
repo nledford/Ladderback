@@ -20,7 +20,7 @@ use app::ports::{
     RestoreTarget,
 };
 use domain::browse::FolderPath;
-use domain::execution::{FailureReason, Warning, WarningKind};
+use domain::execution::{FailureReason, PackFault, Warning, WarningKind};
 use domain::planning::DataRead;
 use domain::restore::download::ArchiveFormat;
 use domain::{SignedDuration, SnapshotId};
@@ -937,4 +937,59 @@ async fn a_prune_and_its_preview_over_data_no_index_lists_are_refused_and_write_
 
     succeeded(&run_to_end(&engine(), prune_plan_job(&location)).await);
     succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+}
+
+/// A prune and its preview that need a pack the storage lost, or holds at
+/// another size, fail `prune-refused-pack-missing` through rustic's own
+/// error for it, and leave every file of the repository as it was (I11,
+/// I2; #2231).
+#[tokio::test]
+async fn a_prune_and_its_preview_needing_a_pack_gone_or_resized_are_refused_and_write_nothing() {
+    for gone in [true, false] {
+        for job in [prune_job, prune_plan_job] {
+            let scratch = Scratch::new();
+            let location = scratch.local();
+            location.init();
+            write_file(scratch.source().join("a.bin"), &Rng(11).bytes(4096));
+            back_up(&location, &scratch).await;
+            let pack = live_data_packs(&location).remove(0);
+            if gone {
+                remove_pack(&scratch, &pack);
+            } else {
+                let path = scratch
+                    .repo_dir()
+                    .join("data")
+                    .join(pack.get(..2).unwrap())
+                    .join(&pack);
+                let mut bytes = fs::read(&path).unwrap();
+                bytes.push(0);
+                fs::write(&path, bytes).unwrap();
+            }
+            let before = every_file(&scratch.repo_dir());
+
+            let reason = failure(job(&location)).await;
+
+            let FailureReason::PruneRefusedPackMissing {
+                what,
+                pack: short,
+                detail,
+            } = &reason
+            else {
+                panic!("not refused for a missing pack: {reason:?}");
+            };
+            let expected = if gone {
+                PackFault::Missing
+            } else {
+                PackFault::Size
+            };
+            assert_eq!(*what, expected);
+            assert_eq!(short, pack.get(..8).unwrap());
+            assert!(detail.contains(short.as_str()), "{detail}");
+            assert_eq!(reason.code(), "prune-refused-pack-missing");
+            assert!(
+                every_file(&scratch.repo_dir()) == before,
+                "the refused prune changed the repository"
+            );
+        }
+    }
 }

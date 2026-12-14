@@ -268,6 +268,9 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::PruneRefusedDamaged { detail } => {
             ErrorDto::new(ErrorCode::PruneRefusedRepositoryDamaged, [], said(detail))
         }
+        F::PruneRefusedPackMissing { what, pack, detail } => {
+            todo!("#2231: {what:?} {pack} {detail}")
+        }
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),
@@ -529,7 +532,7 @@ mod tests {
 
     use domain::execution::{
         FailureReason, HookEnd, HookLevel, HookPlace, Operation, OperationKind, OperationStatus,
-        RepositoryHalf, Target, Transition, Trigger, Warning, WarningKind,
+        PackFault, RepositoryHalf, Target, Transition, Trigger, Warning, WarningKind,
     };
     use domain::{OperationId, Timestamp, Uuid};
 
@@ -1049,6 +1052,19 @@ mod tests {
                 C::PruneRefusedRepositoryDamaged,
                 vec![text("Tree ID `5ca1ab1e` not found in index")],
             ),
+            (
+                F::PruneRefusedPackMissing {
+                    what: PackFault::Missing,
+                    pack: "c0ffee00".to_owned(),
+                    detail: "Pack `c0ffee00` does not exist.".to_owned(),
+                },
+                C::PruneRefusedPackMissing,
+                vec![
+                    text("missing"),
+                    text("c0ffee00"),
+                    text("Pack `c0ffee00` does not exist."),
+                ],
+            ),
             (F::EngineStartTimedOut, C::EngineStartTimedOut, vec![]),
             (F::EngineExitTimedOut, C::EngineExitTimedOut, vec![]),
             (F::RepositoryExists, C::RepositoryExists, vec![]),
@@ -1258,6 +1274,18 @@ mod tests {
                     C::PruneRefusedRepositoryDamaged,
                     [],
                     said("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                F::PruneRefusedPackMissing {
+                    what: PackFault::Size,
+                    pack: "c0ffee00".to_owned(),
+                    detail: "Pack size `4097` of id `c0ffee00` does not match".to_owned(),
+                },
+                ErrorDto::new(
+                    C::PruneRefusedPackMissing,
+                    [("what", text("size")), ("pack", text("c0ffee00"))],
+                    said("Pack size `4097` of id `c0ffee00` does not match"),
                 ),
             ),
             (

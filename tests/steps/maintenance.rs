@@ -1053,3 +1053,55 @@ async fn index_repaired(agent: &mut Agent) {
     })
     .await;
 }
+
+/// A pack of file data the repository's index lists, as [`walk`] names it.
+/// Never a tree pack: rustic reads trees before it lists the packs, and the
+/// worker's cache holds the tree packs a backup wrote, so a missing tree
+/// pack would reach rustic's check of the packs only through that cache.
+async fn a_data_pack(agent: &Agent) -> String {
+    with_repository(agent, |repository| {
+        for file in repository
+            .stream_files::<rustic_core::repofile::IndexFile>()
+            .expect("the index files")
+        {
+            let (_, file) = file.expect("an index file");
+            let data = file.packs.iter().find(|pack| {
+                pack.blobs
+                    .iter()
+                    .any(|blob| blob.tpe == rustic_core::repofile::BlobType::Data)
+            });
+            if let Some(pack) = data {
+                let id = pack.id.to_hex().to_string();
+                return format!("data/{}/{id}", id.get(..2).expect("a hex ID"));
+            }
+        }
+        panic!("the index lists no pack of file data");
+    })
+    .await
+}
+
+/// One backup, then one of the pack files of file data it wrote, which its
+/// snapshot uses, deleted from the repository's storage (#2231).
+#[given("a repository one of whose pack files a snapshot uses was deleted from storage")]
+async fn a_pack_deleted_from_storage(agent: &mut Agent) {
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let root = agent.backup.repository.clone().expect("a repository");
+    let pack = a_data_pack(agent).await;
+    blocking(move || remove_files(&root, &BTreeSet::from([pack]))).await;
+}
+
+/// One backup, then one of the pack files of file data it wrote, which its
+/// snapshot uses, grown by a byte in the repository's storage (#2231).
+#[given("a repository one of whose pack files a snapshot uses isn't the size its index says")]
+async fn a_pack_resized_in_storage(agent: &mut Agent) {
+    finished_backups(agent, 1, "home".to_owned()).await;
+    let root = agent.backup.repository.clone().expect("a repository");
+    let pack = a_data_pack(agent).await;
+    blocking(move || {
+        let path = root.join(pack);
+        let mut bytes = std::fs::read(&path).expect("the pack");
+        bytes.push(0);
+        std::fs::write(&path, bytes).expect("the pack grows by a byte");
+    })
+    .await;
+}

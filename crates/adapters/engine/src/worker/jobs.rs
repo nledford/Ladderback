@@ -32,8 +32,8 @@ use super::parent_trees::{ParentIndex as _, index_files, parent_trees_unlisted};
 use super::prune_age;
 use super::prune_damage;
 use super::repository::{
-    self as location, new_repository, open, open_to_prune, open_to_write, remove_leftovers_of,
-    repository_id,
+    self as location, new_repository, open, open_to_prune, open_to_write, pack_sizes,
+    remove_leftovers_of, repository_id,
 };
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
@@ -563,7 +563,12 @@ fn plan_prune<S: Open>(
         |keep_pack| {
             let options = prune_options(job.keep_delete, keep_pack)?;
             let plan = repository.prune_plan(&options).map_err(|error| {
-                prune_damage::refused(&error, start, || repository.index_files())
+                prune_damage::refused(
+                    &error,
+                    start,
+                    || repository.index_files(),
+                    || pack_sizes(&job.repo),
+                )
             })?;
             Ok((options, plan))
         },
