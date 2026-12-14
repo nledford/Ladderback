@@ -215,6 +215,10 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::RepositoryDataAwaitingRecovery => {
                     FailureReason::DataAwaitingRecovery { detail }
                 }
+                // A prune refused before it wrote anything (#2230).
+                ErrorCode::PruneRefusedRepositoryDamaged => {
+                    FailureReason::PruneRefusedDamaged { detail }
+                }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
                 // (decision 53), are the failures the agent reports as codes
@@ -749,6 +753,24 @@ mod tests {
                 "{said:?}"
             );
         }
+    }
+
+    /// A prune refused for a damaged repository keeps its code and
+    /// rustic's words (#2230).
+    #[test]
+    fn a_prune_refused_for_a_damaged_repository_keeps_its_code_and_rustics_words() {
+        let detail = "Blob ID `0ddba11a` is missing in index files.";
+        let event = WorkerEvent::Failed {
+            code: ErrorCode::PruneRefusedRepositoryDamaged,
+            args: Vec::new(),
+            detail: Some(detail.to_owned()),
+        };
+        assert_eq!(
+            translate(event, &Redactor::default()),
+            Some(EngineEvent::Failed(FailureReason::PruneRefusedDamaged {
+                detail: detail.to_owned()
+            }))
+        );
     }
 
     /// A read that met data the index doesn't list keeps whether no index

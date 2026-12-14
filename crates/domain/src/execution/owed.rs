@@ -62,6 +62,7 @@ impl FailureReason {
             | Self::RestoreTargetUnwritable
             | Self::IndexIncomplete { .. }
             | Self::DataAwaitingRecovery { .. }
+            | Self::PruneRefusedDamaged { .. }
             | Self::NoLocationRuleHolds
             | Self::PasswordNotAccepted
             | Self::SecretRefused { .. }

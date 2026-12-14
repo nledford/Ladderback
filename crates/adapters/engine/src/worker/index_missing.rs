@@ -65,7 +65,7 @@ const TEMPLATES: [(&str, &str, Option<bool>); 4] = [
 ];
 
 /// How rustic's `Debug` form of an error starts, before its template.
-const GUIDANCE: &str = "RusticError { kind: Internal, guidance: \"";
+pub(crate) const GUIDANCE: &str = "RusticError { kind: Internal, guidance: \"";
 
 /// How that form writes the end of the context of the last template, by
 /// what the data is.

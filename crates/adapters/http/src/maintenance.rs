@@ -131,6 +131,13 @@ pub enum MaintenanceRefusal {
     /// The engine ran the read and it failed: the wrong password, no
     /// repository at the location. `detail` is the engine's own words.
     OperationFailed { detail: String },
+    /// The engine ran the read and refused it for a state of the repository
+    /// no retry changes, which `code` names: a prune's preview over a
+    /// damaged repository (#2230). `detail` is the engine's own words.
+    Unprocessable {
+        code: api::ErrorCode,
+        detail: String,
+    },
     /// The repository didn't answer a read in time.
     TimedOut,
     /// The daemon couldn't do it now: the engine, the configuration or the
@@ -506,6 +513,12 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
         MaintenanceRefusal::OperationFailed { detail } => (
             StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::OperationFailed,
+            Vec::new(),
+            Some(detail),
+        ),
+        MaintenanceRefusal::Unprocessable { code, detail } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
             Vec::new(),
             Some(detail),
         ),

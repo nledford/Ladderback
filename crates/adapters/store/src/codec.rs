@@ -264,6 +264,9 @@ pub(crate) fn encode_failure(
             Vec::new(),
             Some(detail),
         ),
+        FailureReason::PruneRefusedDamaged { detail } => {
+            ("prune-refused-repository-damaged", Vec::new(), Some(detail))
+        }
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
@@ -403,6 +406,9 @@ pub(crate) fn decode_failure(
         "repository-index-incomplete" => Ok(FailureReason::IndexIncomplete { detail: detail()? }),
         "repository-data-awaiting-recovery" => {
             Ok(FailureReason::DataAwaitingRecovery { detail: detail()? })
+        }
+        "prune-refused-repository-damaged" => {
+            Ok(FailureReason::PruneRefusedDamaged { detail: detail()? })
         }
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
@@ -1045,6 +1051,26 @@ mod tests {
             Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
         };
         assert_eq!(back, FailureReason::RepositoryReplaced);
+    }
+
+    /// A persisted prune refused for a damaged repository reads back with
+    /// rustic's words (#2230).
+    #[test]
+    fn a_prune_refused_for_a_damaged_repository_round_trips() {
+        let reason = FailureReason::PruneRefusedDamaged {
+            detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+        };
+        let columns = encode_failure(&reason).expect("the failure encodes");
+        assert_eq!(columns.code, "prune-refused-repository-damaged");
+        assert_eq!(
+            columns.detail,
+            Some("Tree ID `5ca1ab1e` not found in index")
+        );
+        let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail) {
+            Ok(reason) => reason,
+            Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+        };
+        assert_eq!(back, reason);
     }
 
     /// A persisted failure of a read that met data the index doesn't list

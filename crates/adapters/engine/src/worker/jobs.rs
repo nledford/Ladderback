@@ -26,7 +26,8 @@ use super::findings::check_report;
 use super::index_scan::IndexScan;
 use super::listing;
 use super::logging::parent_data_reread;
-use super::parent_trees::{index_files, parent_trees_unlisted};
+use super::parent_trees::{ParentIndex as _, index_files, parent_trees_unlisted};
+use super::prune_damage;
 use super::repository::{self as location, new_repository, open, open_to_prune, repository_id};
 use super::{Context, Done};
 use crate::job::DeleteAnswer;
@@ -500,7 +501,10 @@ pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError>
     let repository = open_to_prune(ctx, &job.repo, &gate)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
-    let plan = repository.prune_plan(&options)?;
+    let start = index_files(&repository)?;
+    let plan = repository
+        .prune_plan(&options)
+        .map_err(|error| prune_damage::refused(&error, &start, || repository.index_files()))?;
     let result = prune_result(id, &plan.stats);
     if let Err(error) = repository.prune(&options, plan) {
         return Err(match gate.heard() {
@@ -527,7 +531,10 @@ pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobE
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
-    let plan = repository.prune_plan(&options)?;
+    let start = index_files(&repository)?;
+    let plan = repository
+        .prune_plan(&options)
+        .map_err(|error| prune_damage::refused(&error, &start, || repository.index_files()))?;
     Ok(Done::Result(OpResult::PrunePlan(prune_plan_result(
         id,
         &plan.stats,
