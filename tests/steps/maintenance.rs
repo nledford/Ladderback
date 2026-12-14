@@ -311,6 +311,28 @@ async fn killed_backup_left_packs(agent: &mut Agent, count: u8) {
     .await;
 }
 
+/// A worker killed between writing an index file and renaming it leaves a
+/// temporary file named after it; this one was written two days ago, past
+/// the day after which an opened repository's leftovers are removed (#2345).
+#[given("the repository's index folder holds a temporary file written two days ago")]
+async fn stale_temporary_index(agent: &mut Agent) {
+    let root = agent.backup.repository.clone().expect("a repository");
+    blocking(move || {
+        let path = root.join("index").join(format!("{}-tmp-", "cd".repeat(32)));
+        std::fs::write(&path, "x").expect("the temporary file");
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| {
+                file.set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60),
+                )
+            })
+            .expect("the file's time is set");
+    })
+    .await;
+}
+
 #[given("the names of the files in the repository's index and data folders are noted")]
 async fn notes_files(agent: &mut Agent) {
     let root = agent.backup.repository.clone().expect("a repository");

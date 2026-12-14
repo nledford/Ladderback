@@ -106,6 +106,19 @@ pub(crate) fn open(
     open_asking(ctx, spec, None)
 }
 
+pub(crate) fn open_to_write(
+    ctx: &Context,
+    spec: &RepositorySpec,
+) -> Result<Repository<OpenStatus>, JobError> {
+    let _ = (ctx, spec);
+    todo!()
+}
+
+pub(crate) fn remove_leftovers_of(ctx: &Context, spec: &RepositorySpec) -> Result<(), JobError> {
+    let _ = (ctx, spec);
+    todo!()
+}
+
 /// [`open`] for a prune: the repository removes nothing until `gate` lets
 /// it, and asks it only at its first removal (§16, decision 161).
 pub(crate) fn open_to_prune(
@@ -785,7 +798,7 @@ mod tests {
         let folder = root.path().join("home");
         let lookalike = leftover(&folder);
         let (ctx, capture) = context(None);
-        let opened = open(&ctx, &spec_at(&folder.to_string_lossy()));
+        let opened = open_to_write(&ctx, &spec_at(&folder.to_string_lossy()));
         assert_matches!(opened, Err(JobError::Failed { .. }));
         assert!(lookalike.exists(), "somebody's file was removed");
         assert_eq!(logged(&capture), []);
@@ -1181,9 +1194,9 @@ mod tests {
             panic!("the repository must answer");
         };
         let (ctx, _capture) = context(None);
-        let opened = open(&ctx, &spec_at(&repository.to_string_lossy())).unwrap();
+        let opened = open_to_write(&ctx, &spec_at(&repository.to_string_lossy())).unwrap();
         assert_eq!(id, repository_id(&opened).unwrap());
-        // `open` removed it just now; the probe before it had left it.
+        // `open_to_write` removed it just now; the probe before it had left it.
         assert!(!lookalike.exists());
         let again = leftover(&repository);
         probed(&spec_at(&repository.to_string_lossy())).unwrap();
@@ -1550,7 +1563,7 @@ mod tests {
             id: Some(other.clone()),
             ..spec_at(&repository.to_string_lossy())
         };
-        let Err(JobError::Failed { code, detail }) = open(&ctx, &spec) else {
+        let Err(JobError::Failed { code, detail }) = open_to_write(&ctx, &spec) else {
             panic!("a repository with another ID must be refused");
         };
         assert_eq!(code, ErrorCode::RepositoryReplaced);
@@ -1587,7 +1600,7 @@ mod tests {
         init(&repository);
         let old = leftover(&repository);
         let (ctx, capture) = context(None);
-        drop(open(&ctx, &spec_at(&repository.to_string_lossy())).unwrap());
+        drop(open_to_write(&ctx, &spec_at(&repository.to_string_lossy())).unwrap());
         assert!(!old.exists());
         let [(level, message)] = logged(&capture).try_into().unwrap();
         assert_eq!(level, Level::Info);
@@ -1596,6 +1609,20 @@ mod tests {
                 && message.contains(&old.display().to_string()),
             "{message}"
         );
+    }
+
+    /// A job that only reads the repository opens it and removes nothing,
+    /// a stale temporary file included (#2345).
+    #[test]
+    fn opening_to_read_leaves_leftovers() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        init(&repository);
+        let old = leftover(&repository);
+        let (ctx, capture) = context(None);
+        drop(open(&ctx, &spec_at(&repository.to_string_lossy())).unwrap());
+        assert!(old.exists(), "a read removed a temporary file");
+        assert_eq!(logged(&capture), []);
     }
 
     #[test]
@@ -1622,7 +1649,7 @@ mod tests {
             repo_hot: Some(hot.to_string_lossy().into_owned()),
             ..spec_at(&cold.to_string_lossy())
         };
-        drop(open(&ctx, &spec).unwrap());
+        drop(open_to_write(&ctx, &spec).unwrap());
         assert!(!old_cold.exists() && !old_hot.exists());
         assert_eq!(logged(&capture).len(), 2, "one line for each");
     }
@@ -1661,7 +1688,7 @@ mod tests {
         // Running as root, permissions don't stop a delete.
         let can_write_anyway = File::create(folder.join("probe")).is_ok();
         let (ctx, capture) = context(None);
-        let opened = open(&ctx, &spec_at(&repository.to_string_lossy()));
+        let opened = open_to_write(&ctx, &spec_at(&repository.to_string_lossy()));
         if can_write_anyway {
             testkit::skip!("running as root: permissions don't stop deleting a file");
         }
