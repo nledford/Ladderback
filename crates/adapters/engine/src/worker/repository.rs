@@ -98,7 +98,9 @@ fn repository_asking(
 /// fails with `repository-not-found`. Otherwise no config file found fails
 /// it with `repository-config-not-found` in rustic's words (#525), and any
 /// other error as it always did. A repository that opens costs no extra
-/// look.
+/// look. It removes nothing: a job that only reads (a listing, a browse, a
+/// find, a dump, a restore and its preview, a check, a prune's preview)
+/// leaves even stale temporary files where they are (#2345).
 pub(crate) fn open(
     ctx: &Context,
     spec: &RepositorySpec,
@@ -106,17 +108,30 @@ pub(crate) fn open(
     open_asking(ctx, spec, None)
 }
 
+/// [`open`] for a job that writes to the repository (a backup, a forget, a
+/// rewrite): once the repository opened, its stale temporary files are
+/// removed, as [`remove_leftovers_of`] does. A prune opens with
+/// [`open_to_prune`] and removes them only once it has pruned.
 pub(crate) fn open_to_write(
     ctx: &Context,
     spec: &RepositorySpec,
 ) -> Result<Repository<OpenStatus>, JobError> {
-    let _ = (ctx, spec);
-    todo!()
+    let repository = open(ctx, spec)?;
+    remove_leftovers_of(ctx, spec)?;
+    Ok(repository)
 }
 
+/// Removes the stale temporary files of each half of the repository `spec`
+/// names, as [`remove_leftovers`] does. Call it only once the repository
+/// opened: only a repository that opened is known to be one, and the one
+/// the configuration means, so only then is what looks like its leftovers
+/// ours to remove. Only a job that writes calls it, and a prune only once
+/// it has pruned, so a read or a refusal leaves them (#2345).
 pub(crate) fn remove_leftovers_of(ctx: &Context, spec: &RepositorySpec) -> Result<(), JobError> {
-    let _ = (ctx, spec);
-    todo!()
+    for half in std::iter::once(spec.repository.as_str()).chain(spec.repo_hot.as_deref()) {
+        remove_leftovers(ctx, half)?;
+    }
+    Ok(())
 }
 
 /// [`open`] for a prune: the repository removes nothing until `gate` lets
@@ -180,20 +195,14 @@ fn open_asking(
             });
         }
     }
-    // Only a repository that opened is known to be one, and the one the
-    // configuration means, so only then is what looks like its leftovers ours
-    // to remove.
-    for half in std::iter::once(spec.repository.as_str()).chain(spec.repo_hot.as_deref()) {
-        remove_leftovers(ctx, half)?;
-    }
     Ok(repository)
 }
 
 /// Tries one location (decision 80): builds its backend with its own
 /// settings, reads the repository's `config` through it, opens the
 /// repository with the password and reads its ID. It writes nothing: unlike
-/// [`open`], it removes no leftovers, since nothing has yet said the location
-/// holds the repository the entry means. A location that doesn't answer
+/// [`open_to_write`], it removes no leftovers, since nothing has yet said
+/// the location holds the repository the entry means. A location that doesn't answer
 /// fails the probe with what rustic said; the daemon then calls it silent.
 /// So does one whose listing, asked when no `config` is found, fails other
 /// than by a refusal or a 404 from a REST server not run by rclone

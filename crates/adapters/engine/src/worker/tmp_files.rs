@@ -3,9 +3,10 @@
 //! The local backend writes `<id>-tmp-` next to the file it is saving, and
 //! renames it when it is complete. A worker killed in between (a deadline, a
 //! stop, a crash) leaves the temporary file behind, and nothing cleans it up.
-//! Once a job has opened a local repository, the worker deletes such files
-//! from the folders the backend writes to, as long as they are old enough
-//! that no other writer can still be using them.
+//! Once a job that writes has opened a local repository, or a prune has
+//! pruned it, the worker deletes such files from the folders the backend
+//! writes to, as long as they are old enough that no other writer can still
+//! be using them; a job that only reads, or a refused prune, leaves them.
 
 use std::fs;
 use std::io;

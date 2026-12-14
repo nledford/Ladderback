@@ -1829,10 +1829,71 @@ mod tests {
         }
     }
 
+    /// A job that writes still removes stale temporary files: a backup, and
+    /// a prune once its plan is worked out (#2345).
+    #[test]
+    fn a_backup_and_a_prune_that_pruned_remove_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, source) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let temporary = stale_temporary_index(&root);
+        let (exit, _) = run_job(
+            JobKind::Backup(home_backup(repo.clone(), &source)),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false });
+        assert!(
+            !temporary.exists(),
+            "the backup left a stale temporary file"
+        );
+        let temporary = stale_temporary_index(&root);
+        let (exit, events) = run_job(
+            JobKind::Prune(crate::job::PruneJobSpec {
+                repo,
+                keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
+            }),
+            Process::real(PROGRAM),
+        );
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(!temporary.exists(), "the prune left a stale temporary file");
+    }
+
     /// The snapshot of the one backup in the repository `repo`.
     fn only_snapshot(repo: &Path) -> String {
         let [file] = files_in(repo, "snapshots").try_into().unwrap();
         file.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// A rewrite and a forget write to the repository, so each removes a
+    /// stale temporary file (#2345).
+    #[test]
+    fn a_rewrite_and_a_forget_remove_stale_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = backed_up_repository(dir.path());
+        let root = PathBuf::from(&repo.repository);
+        let temporary = stale_temporary_index(&root);
+        let rewrite = crate::job::RewriteJobSpec {
+            repo: repo.clone(),
+            ids: vec![only_snapshot(&root)],
+            tags: vec!["kept".to_owned()],
+        };
+        let (exit, events) = run_job(JobKind::Rewrite(rewrite), Process::real(PROGRAM));
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(
+            !temporary.exists(),
+            "the rewrite left a stale temporary file"
+        );
+        let temporary = stale_temporary_index(&root);
+        let forget = crate::job::ForgetJobSpec {
+            repo,
+            ids: vec![only_snapshot(&root)],
+        };
+        let (exit, events) = run_job(JobKind::Forget(forget), Process::real(PROGRAM));
+        assert_eq!(exit, Exit::Reported { failed: false }, "{events:?}");
+        assert!(
+            !temporary.exists(),
+            "the forget left a stale temporary file"
+        );
     }
 
     /// A job that only reads removes no stale temporary file (#2345).
