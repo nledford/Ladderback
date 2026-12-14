@@ -42,8 +42,7 @@ pub(crate) struct Progress {
 
 impl Progress {
     /// Whether `next` goes on with the measure `self` is of: the same step
-    /// and total, and a count that hasn't gone back, as a bar's pace reads
-    /// it (`components::progress::rules::Pace`).
+    /// and total, and a count that hasn't gone back.
     fn goes_on_to(&self, next: &Self) -> bool {
         self.step == next.step && self.total == next.total && self.current <= next.current
     }

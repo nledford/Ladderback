@@ -30,6 +30,23 @@ Feature: A running operation's progress bar can be reached by keyboard and never
     And the live regions stay silent
     And the page has no accessibility violations
 
+  # The daemon stamps each report with when it heard it: 2 GiB at 10:00 and
+  # 4 GiB at 10:01 is 2 GiB a minute, 16 GiB to go. The page hears the two
+  # ten seconds apart, as a page that opens late or catches up after a
+  # reconnect does; that doesn't change the pace, so it doesn't change the
+  # time left. A card hearing a reading again is in hub_dashboard.feature.
+  Scenario: The time left is measured by the daemon's clock, so a page that opens late tells the same
+    Given the page's clock can be moved on
+    And the daemon reports a running backup of "demo-home"
+    When I open the address "/operations"
+    And the table "Operations" has a row "demo-home" that shows "Running"
+    And the daemon reports that the backup of "demo-home" is backing up, 2 GiB of 20 GiB done, at "2026-11-09T10:00:00Z"
+    And the page's clock moves on 10 seconds
+    And the daemon reports that the backup of "demo-home" is backing up, 4 GiB of 20 GiB done, at "2026-11-09T10:01:00Z"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Backup progress of demo-home" reads "Backing up… 20%, 4 GiB of 20 GiB, about 8 minutes left"
+    And the live regions stay silent
+
   # 2 of 10 is told; 3 and 4 come within 30 seconds of it, so they are drawn
   # and not told, until the 30 seconds are over and the latest is told.
   Scenario: A bar is drawn at every report and tells a screen reader its value at most every 30 seconds

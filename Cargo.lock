@@ -8208,6 +8208,7 @@ dependencies = [
  "lepticons-data",
  "leptos",
  "leptos_router",
+ "proptest",
  "qrcode",
  "serde",
  "serde_json",

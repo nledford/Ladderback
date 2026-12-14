@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { type DataTable, Given, Then, When } from "@cucumber/cucumber";
-import type { BrowserContext, Locator, WebSocketRoute } from "playwright";
+import type { BrowserContext, Locator, Request, WebSocketRoute } from "playwright";
 
 import { expect } from "../support/expect.ts";
 import { focusComesTo, ISOLATION, journey, namePattern } from "../support/keyboard.ts";
@@ -1119,7 +1119,9 @@ Given("{string} is online on the hub", function (this: BrowserWorld, hostname: s
 });
 
 /** One thing the hub hears of a machine, as a scenario words it: "went
- *  offline", "came online", or "backup of <plan> failed" or "succeeded". */
+ *  offline", "came online", "backup of <plan> failed" or "succeeded", or
+ *  "operation <n> backing up <current> of <total> bytes at <instant>" or
+ *  "operation <n> again". */
 type Heard = { hostname: string; news: string };
 
 /** The hub hears each of `heard` at once, as one machine's report and
@@ -1127,14 +1129,19 @@ type Heard = { hostname: string; news: string };
  *  holds what each says (its database, or its memory of connections), and
  *  then tells the page, over each of its events streams, that a machine
  *  changed, which reads the machines again. The events are numbered in an
- *  epoch of the scenario's own, which no read of the page resumes from. */
-async function hear(world: BrowserWorld, heard: Heard[]): Promise<void> {
+ *  epoch of the scenario's own, which no read of the page resumes from.
+ *  With `untilRead`, it then waits until a read of the machines the page
+ *  asked for after hearing them has come back and the page has drawn it, so
+ *  the steps after it, which may move the page's clock on, find what the
+ *  page made of it. */
+async function hear(world: BrowserWorld, heard: Heard[], untilRead = false): Promise<void> {
   const { online, streams } = relay(world);
   const at = Math.floor(Date.now() / 1000);
   const told: Array<Record<string, unknown>> = [];
   for (const { hostname, news } of heard) {
     const machine = (await listedMachine(world, hostname))["machine-id"];
     const backup = /^backup of (.+) (failed|succeeded)$/.exec(news);
+    const progress = /^operation (\d+) (?:backing up (\d+) of (\d+) bytes at (.+)|again)$/.exec(news);
     if (news === "went offline" || news === "came online") {
       online.set(hostname, news === "came online");
       told.push({
@@ -1156,16 +1163,60 @@ async function hear(world: BrowserWorld, heard: Heard[]): Promise<void> {
         database.close();
       }
       told.push({ type: "machine-plans", machine });
+    } else if (progress !== null) {
+      const [, n, current, total, reportedAt] = progress;
+      const operation = operationId(Number(n));
+      const database = hubDatabase(world);
+      try {
+        if (reportedAt !== undefined) {
+          const changed = database
+            .prepare("UPDATE sync_progress SET current = ?, total = ?, at = ? WHERE machine_id = ? AND op_id = ?")
+            .run(Number(current), Number(total), Math.floor(Date.parse(reportedAt) / 1000), machine, operation);
+          assert.equal(changed.changes, 1, `"${hostname}" reported no progress of operation ${n} to the hub`);
+        }
+        const held = database
+          .prepare("SELECT step, unit, current, total, at FROM sync_progress WHERE machine_id = ? AND op_id = ?")
+          .get(machine, operation) as { step: string; unit: string; current: number; total: number; at: number } | undefined;
+        assert.ok(held, `the hub holds no progress of operation ${n} of "${hostname}"`);
+        told.push({
+          type: "machine-progress",
+          machine,
+          progress: { ...held, operation, at: new Date(held.at * 1000).toISOString() },
+        });
+      } finally {
+        database.close();
+      }
     } else {
       assert.fail(`the hub can't hear that "${hostname}" ${news}`);
     }
   }
   await expect.poll(() => streams.size, { timeout: patienceMs() }).toBeGreaterThan(0);
-  const state = relay(world);
-  for (const event of told) {
-    state.told += 1;
-    const frame = JSON.stringify({ ...event, epoch: "scenario", seq: state.told });
-    for (const stream of streams) stream.send(frame);
+  const { page } = world;
+  const asked = new Set<Request>();
+  const ask = (request: Request) => {
+    if (request.method() === "GET" && new URL(request.url()).pathname === "/api/v1/hub/dashboard") asked.add(request);
+  };
+  const read = untilRead
+    ? page.waitForEvent("requestfinished", { predicate: (request) => asked.has(request), timeout: patienceMs() })
+    : undefined;
+  if (untilRead) page.on("request", ask);
+  try {
+    const state = relay(world);
+    for (const event of told) {
+      state.told += 1;
+      const frame = JSON.stringify({ ...event, epoch: "scenario", seq: state.told });
+      for (const stream of streams) stream.send(frame);
+    }
+    await read;
+  } finally {
+    page.off("request", ask);
+  }
+  if (untilRead) {
+    await page.evaluate(() => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+      return promise;
+    });
   }
 }
 
@@ -1177,6 +1228,26 @@ When(
   "the hub hears that the backup of {string} on {string} {word}",
   async function (this: BrowserWorld, plan: string, hostname: string, outcome: string) {
     await hear(this, [{ hostname, news: `backup of ${plan} ${outcome}` }]);
+  },
+);
+
+// The machine's operation numbered `n` reports progress, which the hub keeps
+// as the operation's latest and tells the page of: a backup's bytes at the
+// instant `at`, by the machine's clock.
+When(
+  "the hub hears that {string} reported operation {int} backing up {int} of {int} bytes at {string}",
+  async function (this: BrowserWorld, hostname: string, n: number, current: number, total: number, at: string) {
+    await hear(this, [{ hostname, news: `operation ${n} backing up ${current} of ${total} bytes at ${at}` }], true);
+  },
+);
+
+// The hub tells the page again of the progress it holds of the machine's
+// operation numbered `n`, unchanged, as it does when the machine sends the
+// same reading again: the page reads the machines again and hears it again.
+When(
+  "the hub hears again the progress of operation {int} on {string}",
+  async function (this: BrowserWorld, n: number, hostname: string) {
+    await hear(this, [{ hostname, news: `operation ${n} again` }], true);
   },
 );
 

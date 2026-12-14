@@ -156,6 +156,31 @@ Feature: The hub's dashboard of its machines
     And the progress bar "Backing up photos" shows the words it is named by
     And the card "demo-desktop" says "running" once in words
 
+  # The machine stamps each report with when it took it: 2 KiB at 10:00 and
+  # 4 KiB at 10:01 is 2 KiB a minute, 16 KiB to go (#2329). The card hears
+  # the same reading again on every read of the fleet, here a minute on;
+  # that doesn't change the pace, so the time left stays, and the bar, never
+  # announced, says nothing.
+  Scenario: A card's time left is measured by its machine's clock, so a reading heard again tells the same
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" is online on the hub
+    And the hub took these reports of "demo-desktop":
+      | operation | happening | minutes ago | code |
+      | 1         | started   | 5           |      |
+    And "demo-desktop" reported operation 1 backing up 2048 of 20480 bytes at "2026-11-09T10:00:00Z"
+    When I open the web UI
+    Then the progress bar "Progress of the operation running on demo-desktop" shows 10 percent
+    When the hub hears that "demo-desktop" reported operation 1 backing up 4096 of 20480 bytes at "2026-11-09T10:01:00Z"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 20%, 4 KiB of 20 KiB, about 8 minutes left"
+    When the page's clock moves on 60 seconds
+    And the hub hears again the progress of operation 1 on "demo-desktop"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 20%, 4 KiB of 20 KiB, about 8 minutes left"
+    And the live regions stay silent
+
   # Monday's backup succeeded, Wednesday's failed, an hour ago (#1726).
   Scenario: A card tells its machine's last good backup beside the failed run after it
     Given a hub with sign-in off

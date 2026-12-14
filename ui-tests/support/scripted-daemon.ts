@@ -890,15 +890,24 @@ export class ScriptedDaemon {
 
   /** The backup of `plan` reports `current` of `total` (`null`: not known
    *  yet) in the step whose code is `step`, as the daemon does for the bar
-   *  the engine began last; `unit` is what the bar counts, left out as a
-   *  daemon older than it leaves it out. */
-  async progressesInStep(plan: string, step: string, current: number, total: number | null, unit?: ProgressUnit): Promise<void> {
-    await this.#tell({ type: "operation-progress", operation: this.#backupOf(plan).id, step, unit, current, total });
+   *  the engine began last, stamped `at` by the daemon's clock (an RFC 3339
+   *  instant), which a report of no total leaves out so its bar says no
+   *  last report; `unit` is what the bar counts, left out as a daemon older
+   *  than it leaves it out. */
+  async progressesInStep(
+    plan: string,
+    step: string,
+    current: number,
+    total: number | null,
+    at?: string,
+    unit?: ProgressUnit,
+  ): Promise<void> {
+    await this.#tell({ type: "operation-progress", operation: this.#backupOf(plan).id, step, unit, current, total, at });
   }
 
   /** The check of `repository` reports `current` of `total` things counted
-   *  in the step whose code is `step`. */
-  async checkProgressesInStep(repository: string, step: string, current: number, total: number): Promise<void> {
+   *  in the step whose code is `step`, stamped `at` by the daemon's clock. */
+  async checkProgressesInStep(repository: string, step: string, current: number, total: number, at: string): Promise<void> {
     await this.#tell({
       type: "operation-progress",
       operation: this.#checkOf(repository).id,
@@ -906,6 +915,7 @@ export class ScriptedDaemon {
       unit: "count",
       current,
       total,
+      at,
     });
   }
 

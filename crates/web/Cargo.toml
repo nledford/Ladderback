@@ -56,6 +56,9 @@ web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "DomParser"
 
 # A host test that needs a formatter skips, visibly, in a build without one.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The property tests of a bar's pace (`components/progress/pace.rs`) run on
+# the host only, as `cargo nextest` does.
+proptest.workspace = true
 testkit.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

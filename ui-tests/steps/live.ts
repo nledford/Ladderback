@@ -647,6 +647,13 @@ When(
   },
 );
 
+// When the daemon stamps a report it is told to send without an instant:
+// now by the page's clock, which a step moves on, so a report a minute of
+// the page's clock after another is stamped a minute after it.
+async function stampedNow(world: BrowserWorld): Promise<string> {
+  return new Date(await pageTime(world.page)).toISOString();
+}
+
 // A step as a person says it, and its code on the wire (decision 82).
 const STEP_CODES: Record<string, string> = {
   "reading the index": "reading-index",
@@ -663,7 +670,7 @@ function stepCode(step: string): string {
 When(
   /^the daemon reports that the backup of "([^"]*)" is (reading the index|backing up), (\d+) of (\d+) done$/,
   async function (this: BrowserWorld, plan: string, step: string, current: string, total: string) {
-    await scripted(this).progressesInStep(plan, stepCode(step), Number(current), Number(total));
+    await scripted(this).progressesInStep(plan, stepCode(step), Number(current), Number(total), await stampedNow(this));
   },
 );
 
@@ -679,14 +686,23 @@ const GIB = 1024 ** 3;
 When(
   "the daemon reports that the backup of {string} is backing up, {int} GiB of {int} GiB done",
   async function (this: BrowserWorld, plan: string, current: number, total: number) {
-    await scripted(this).progressesInStep(plan, "backing-up", current * GIB, total * GIB, "bytes");
+    await scripted(this).progressesInStep(plan, "backing-up", current * GIB, total * GIB, await stampedNow(this), "bytes");
+  },
+);
+
+// As above, stamped by the daemon at `at`, an RFC 3339 instant, whatever
+// the page's clock reads: a report heard again carries the instant it had.
+When(
+  "the daemon reports that the backup of {string} is backing up, {int} GiB of {int} GiB done, at {string}",
+  async function (this: BrowserWorld, plan: string, current: number, total: number, at: string) {
+    await scripted(this).progressesInStep(plan, "backing-up", current * GIB, total * GIB, at, "bytes");
   },
 );
 
 When(
   "the daemon reports that the check of {string} is checking trees, {int} of {int} done",
   async function (this: BrowserWorld, repository: string, current: number, total: number) {
-    await scripted(this).checkProgressesInStep(repository, stepCode("checking trees"), current, total);
+    await scripted(this).checkProgressesInStep(repository, stepCode("checking trees"), current, total, await stampedNow(this));
   },
 );
 
