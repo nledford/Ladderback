@@ -174,7 +174,9 @@ impl Teller {
     /// The report `progress` arrives at `now`.
     pub(crate) fn report(&mut self, progress: Progress, now: Duration) -> Next {
         self.pace.observe(&progress);
-        let value = told_of(&progress, self.pace.left());
+        // A report the daemon didn't stamp measures nothing: no time left
+        // is told with it, though the pace goes on from the stamped ones.
+        let value = told_of(&progress, progress.reported_at.and(self.pace.left()));
         let Some((exposed, since)) = self.told else {
             return self.tell(value, now);
         };

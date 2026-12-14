@@ -51,8 +51,37 @@ impl Pace {
     /// its count, so a reading heard again, or a lower count heard at the
     /// same instant, changes nothing.
     pub(crate) fn observe(&mut self, progress: &Progress) {
-        let _ = progress;
-        todo!("#2329")
+        let Some(at) = progress.reported_at else {
+            return;
+        };
+        let current = match self.measure {
+            Some((_, latest))
+                if latest.at == at
+                    && latest.step == progress.step
+                    && latest.total == progress.total =>
+            {
+                latest.current.max(progress.current)
+            }
+            _ => progress.current,
+        };
+        let sample = Sample {
+            step: progress.step,
+            total: progress.total,
+            current,
+            at,
+        };
+        let first = match self.measure {
+            Some((first, latest))
+                if latest.step == sample.step
+                    && latest.total == sample.total
+                    && latest.current <= sample.current
+                    && latest.at <= sample.at =>
+            {
+                first
+            }
+            _ => sample,
+        };
+        self.measure = Some((first, sample));
     }
 
     /// The time left, once there is a pace to tell it by: the rest of the
@@ -60,8 +89,25 @@ impl Pace {
     /// daemon's clock has moved [`PACE_AFTER`] and a hundredth of the total
     /// has been done since.
     pub(crate) fn left(&self) -> Option<Left> {
-        let _ = self.measure;
-        todo!("#2329")
+        const MINUTE_MS: u128 = 60_000;
+        const HOUR_MS: u128 = 60 * MINUTE_MS;
+        let (first, latest) = self.measure?;
+        let total = latest.total.filter(|total| *total > latest.current)?;
+        let watched = Duration::try_from(latest.at.duration_since(first.at)).ok()?;
+        let done = latest.current.checked_sub(first.current)?;
+        if watched < PACE_AFTER || done == 0 || u128::from(done) * 100 < u128::from(total) {
+            return None;
+        }
+        let rest = u128::from(total - latest.current);
+        let left_ms = rest * watched.as_millis() / u128::from(done);
+        let whole = |unit: u128| u64::try_from((left_ms + unit / 2) / unit).unwrap_or(u64::MAX);
+        Some(if left_ms < MINUTE_MS {
+            Left::Soon
+        } else if left_ms + MINUTE_MS / 2 < HOUR_MS {
+            Left::Minutes(whole(MINUTE_MS))
+        } else {
+            Left::Hours(whole(HOUR_MS))
+        })
     }
 }
 
