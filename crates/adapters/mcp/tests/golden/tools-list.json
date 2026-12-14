@@ -1064,6 +1064,25 @@
             },
             {
               "properties": {
+                "plans": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "state": {
+                  "const": "keyring-while-logged-out",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "plans"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
                 "state": {
                   "const": "unknown",
                   "type": "string"

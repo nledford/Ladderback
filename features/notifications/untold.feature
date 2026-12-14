@@ -53,3 +53,33 @@ Feature: Plans whose failed backups no rule would tell
     And no notification rule
     When the status summary is read
     Then the status summary says nothing of failed backups no rule would tell
+
+  # A service may run while its person is logged out: a systemd user service
+  # of a person who lingers starts at boot, and the keyring opens only with
+  # their desktop session. A failure told only through a channel whose secret
+  # is in the keyring then goes untold through the night, so the summary says
+  # so, judged from the configuration and the platform alone (decision 225,
+  # point 11).
+  Scenario: A plan told only through a channel whose URL is in the keyring is told only while you're logged in
+    Given the plan "home" runs every day
+    And the daemon runs where the keyring can't be read while you're logged out
+    And the rule "failures" sends "backup.failed" to the channel "desk", whose URL is in the keyring
+    When the status summary is read
+    Then a failed backup of "home" is told only while you're logged in
+
+  # A launchd agent runs only while its person is logged in, when the
+  # keychain can be read.
+  Scenario: On macOS, a channel whose URL is in the keyring tells of a failed backup
+    Given the plan "home" runs every day
+    And the daemon runs on macOS, where the keyring can be read whenever the daemon runs
+    And the rule "failures" sends "backup.failed" to the channel "desk", whose URL is in the keyring
+    When the status summary is read
+    Then a failed backup of "home" is told
+
+  Scenario: A second channel whose URL is in a file tells of a failed backup while you're logged out
+    Given the plan "home" runs every day
+    And the daemon runs where the keyring can't be read while you're logged out
+    And the rule "failures" sends "backup.failed" to the channel "desk", whose URL is in the keyring
+    And the rule "phone" sends "backup.failed" to the channel "phone", whose URL is in a file
+    When the status summary is read
+    Then a failed backup of "home" is told

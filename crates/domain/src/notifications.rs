@@ -730,6 +730,13 @@ impl Channel {
     pub fn auth(&self) -> Option<&Auth> {
         self.auth.as_ref()
     }
+
+    /// Whether a secret of the channel (its URL, its token or its password)
+    /// is read from the keyring, so the channel can send nothing while the
+    /// keyring can't be read (decision 225, point 11).
+    pub fn reads_keyring(&self) -> bool {
+        todo!("whether a secret of the channel is in the keyring")
+    }
 }
 
 /// A notification rule: the events it sends, the channel it sends them to,

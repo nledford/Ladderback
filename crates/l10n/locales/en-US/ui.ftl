@@ -96,6 +96,17 @@ ui-untold-failures-count = { $count ->
    *[other] No notification rule tells anyone when a backup of { $count } plans fails.
 }
 
+# The same warning when every scheduled plan's failed backups would be told, but some only through notification channels whose URL, token or password is in the system keyring. On Linux the service can run while the person is logged out, or where no keyring can ever be read (a system service, root, a container), so those failures may go untold then or always. It names those plans.
+# $plans (text): the plans whose failures are told only through the keyring, at most three, such as home, docs.
+ui-untold-failures-keyring-plans = Failures of { $plans } are told only through notification channels whose secrets are in the keyring, which { -brand-name } may not be able to read when you're not logged in. Keep those secrets in a file instead.
+
+# The same warning when more than three plans' failures are told only through the keyring.
+# $count (number): how many scheduled plans' failures are told only through the keyring.
+ui-untold-failures-keyring-count = { $count ->
+    [one] Failures of { $count } plan are told only through notification channels whose secrets are in the keyring, which { -brand-name } may not be able to read when you're not logged in. Keep those secrets in a file instead.
+   *[other] Failures of { $count } plans are told only through notification channels whose secrets are in the keyring, which { -brand-name } may not be able to read when you're not logged in. Keep those secrets in a file instead.
+}
+
 # The warning's link to where setting up notifications in config.toml is described: the project's technical design, on GitHub, outside this app.
 ui-untold-failures-link = Set up notifications
 

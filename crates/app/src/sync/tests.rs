@@ -509,6 +509,9 @@ fn sync_reading(
             Arc::new(crate::fakes::InMemoryScheduleStore::new()),
             clock,
             domain::TimeZone::UTC,
+            Arc::new(crate::fakes::FakeKeyringPlatform::new(
+                domain::secrets::KeyringReach::WhileLoggedIn,
+            )),
         ))),
         None => sync,
     }
@@ -573,6 +576,9 @@ async fn plans_are_told_when_their_planned_runs_cant_be_read() {
         schedules,
         a_clock(),
         domain::TimeZone::UTC,
+        Arc::new(crate::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
     ));
     assert!(plans.read().await.is_ok());
 }

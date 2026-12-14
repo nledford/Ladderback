@@ -5,6 +5,7 @@
 use async_trait::async_trait;
 use domain::execution::conditions::PowerSource;
 use domain::planning::{CurrentNetworkName, Family, Link};
+use domain::secrets::KeyringReach;
 
 /// What powers the machine.
 #[async_trait]
@@ -46,6 +47,17 @@ pub trait NetworkLink: Send + Sync {
         &self,
         family: Option<Family>,
     ) -> Result<Option<CurrentNetworkName>, PlatformError>;
+}
+
+/// When a service of this machine can read the system keyring (decision
+/// 225, points 4 and 11): a fact of the platform, which the status summary
+/// judges a channel's keyring secrets by.
+///
+/// Contract (checked by `contract::keyring_reach`): on macOS, whenever the
+/// service runs; on Linux and every other system, only while its person is
+/// logged in. Asking reads nothing and can't fail.
+pub trait KeyringPlatform: Send + Sync {
+    fn reach(&self) -> KeyringReach;
 }
 
 /// Why the platform couldn't report what was asked. `from` names where the

@@ -198,3 +198,14 @@ Feature: Start page
     When I open the web UI
     Then the daemon says every scheduled plan's failed backup would be told
     And no notice says a notification rule tells no one of a failed backup
+
+  # A lingering Linux service can't read the keyring before login, so a
+  # failure told only through a keyring secret goes untold at night (decision
+  # 225, point 11). The daemon's platform is stood in for, so the scenario
+  # reads the same on a Mac.
+  Scenario: The start page says to keep in a file the secrets a service can't read while you're logged out
+    Given the plan "home" runs every day and its failures are told only through a channel whose URL is in the keyring
+    And the daemon runs where the keyring can't be read while you're logged out
+    When I open the web UI
+    Then a notice says "Failures of home are told only through notification channels whose secrets are in the keyring, which Ladderback may not be able to read when you're not logged in. Keep those secrets in a file instead."
+    And the page has no accessibility violations

@@ -203,6 +203,9 @@ async fn reads(agent: &mut Agent) {
         agent.status.schedules.clone(),
         Arc::new(FakeClock::new(now())),
         TimeZone::UTC,
+        Arc::new(app::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
     );
     agent.status.status = Some(read.read().await.expect("the summary is read"));
 }

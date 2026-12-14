@@ -19,6 +19,7 @@ pub mod dirs;
 pub mod dumps;
 pub mod full_disk_access;
 pub mod identity;
+pub mod keyring_reach;
 pub mod kit_views;
 mod locked_file;
 pub mod network;

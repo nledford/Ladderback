@@ -1349,9 +1349,8 @@ fn untold_failures_travel_by_state_and_a_later_state_still_reads() {
         serde_json::to_value(UntoldFailuresDto::NoScheduledPlan).unwrap(),
         serde_json::json!({"state": "no-scheduled-plan"})
     );
-    let later: UntoldFailuresDto = serde_json::from_value(
-        serde_json::json!({"state": "keyring-while-logged-out", "plans": ["home"]}),
-    )
-    .unwrap();
+    let later: UntoldFailuresDto =
+        serde_json::from_value(serde_json::json!({"state": "a-later-state", "plans": ["home"]}))
+            .unwrap();
     assert_eq!(later, UntoldFailuresDto::Unknown);
 }

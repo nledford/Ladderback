@@ -505,6 +505,9 @@ async fn syncing_plans(
         Arc::new(crate::fakes::InMemoryScheduleStore::new()),
         clock.clone(),
         domain::TimeZone::UTC,
+        Arc::new(crate::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
     );
     let sync = SyncWithHub::new(
         connecting(identity, connector.clone()),

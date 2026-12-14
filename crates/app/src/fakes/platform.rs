@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use domain::execution::conditions::PowerSource;
 use domain::planning::{CurrentNetworkName, Family, Link};
+use domain::secrets::KeyringReach;
 
-use crate::ports::{Network, NetworkLink, PlatformError, PowerSupply};
+use crate::ports::{KeyringPlatform, Network, NetworkLink, PlatformError, PowerSupply};
 
 /// One scripted answer, and how often it was asked for.
 struct Scripted<T> {
@@ -182,5 +183,20 @@ impl NetworkLink for FakeNetworkLink {
         family: Option<Family>,
     ) -> Result<Option<CurrentNetworkName>, PlatformError> {
         self.names(family).ask()
+    }
+}
+
+/// A platform whose service reaches the keyring as it was told.
+pub struct FakeKeyringPlatform(KeyringReach);
+
+impl FakeKeyringPlatform {
+    pub fn new(reach: KeyringReach) -> Self {
+        Self(reach)
+    }
+}
+
+impl KeyringPlatform for FakeKeyringPlatform {
+    fn reach(&self) -> KeyringReach {
+        self.0
     }
 }

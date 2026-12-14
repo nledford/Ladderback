@@ -27,8 +27,8 @@ use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Tim
 
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, IndexNoticed,
-    MAX_PAGE_SIZE, OperationRecord, OperationStore, PageSize, PlannedRun, RepositoryKey, RunsOf,
-    ScheduleStore, StoreError,
+    KeyringPlatform, MAX_PAGE_SIZE, OperationRecord, OperationStore, PageSize, PlannedRun,
+    RepositoryKey, RunsOf, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -54,6 +54,9 @@ pub struct ReadStatus {
     /// The hub's leases a paired machine maintains under, when it may be
     /// paired with one (decision 151).
     leases: Option<Arc<crate::leases::MaintenanceLeases>>,
+    /// When this machine's service can read the keyring, which a channel's
+    /// keyring secrets are judged by (decision 225, point 11).
+    keyring: Arc<dyn KeyringPlatform>,
 }
 
 /// The status summary.
@@ -187,6 +190,7 @@ impl ReadStatus {
         schedules: Arc<dyn ScheduleStore>,
         clock: Arc<dyn Clock>,
         zone: TimeZone,
+        keyring: Arc<dyn KeyringPlatform>,
     ) -> Self {
         Self {
             config,
@@ -195,6 +199,7 @@ impl ReadStatus {
             clock,
             zone,
             leases: None,
+            keyring,
         }
     }
 
@@ -261,7 +266,9 @@ impl ReadStatus {
             repository_attention,
             coverage,
             read_at: now,
-            untold_failures: config.notifications().untold_failures(config.plans()),
+            untold_failures: config
+                .notifications()
+                .untold_failures(config.plans(), self.keyring.reach()),
         })
     }
 
@@ -643,6 +650,7 @@ pub fn untold_failures_dto(untold: &Untold) -> api::UntoldFailuresDto {
             plans: plans.iter().map(|plan| plan.as_str().to_owned()).collect(),
             every: *every,
         },
+        Untold::KeyringWhileLoggedOut { .. } => todo!("the keyring state on the wire"),
     }
 }
 
