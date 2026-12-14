@@ -648,6 +648,9 @@ exclude_re = [
     # function is renamed or gains a second mutant like it.
     'crates/web/src/backend\.rs:\d+:\d+: replace < with <= in HistoryReads::decide$',
 ]
+# Build mutants with the `mutants` profile of Cargo.toml, without debug info
+# (#2259): a mutant's time is mostly its build.
+profile = "mutants"
 # A mutant that makes a test hang is caught, but slowly; fail fast instead.
 timeout_multiplier = 3.0
 # Skip gitignored files when copying the tree (off by default since
