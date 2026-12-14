@@ -35,3 +35,12 @@ Feature: A prune that needs a pack file gone from storage is refused and deletes
     When the owner prunes the repository and the prune ends
     Then the prune fails with the code "prune-refused-pack-missing"
     And the repository's index and data files are as they were noted
+
+  # I11 refuses only a prune that needs the pack: one the index only marks
+  # for deletion holds nothing a snapshot uses.
+  Scenario: A missing pack file only marked for deletion doesn't refuse the prune
+    Given a repository whose pack files a prune only marked for deletion were deleted from storage
+    When the owner previews pruning
+    Then the preview answers with the prune's plan
+    When the owner prunes the repository and the prune ends
+    Then the prune succeeds

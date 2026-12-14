@@ -268,9 +268,14 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::PruneRefusedDamaged { detail } => {
             ErrorDto::new(ErrorCode::PruneRefusedRepositoryDamaged, [], said(detail))
         }
-        F::PruneRefusedPackMissing { what, pack, detail } => {
-            todo!("#2231: {what:?} {pack} {detail}")
-        }
+        F::PruneRefusedPackMissing { what, pack, detail } => ErrorDto::new(
+            ErrorCode::PruneRefusedPackMissing,
+            [
+                ("what", MsgArg::Text(what.code().to_owned())),
+                ("pack", MsgArg::Text(pack.clone())),
+            ],
+            said(detail),
+        ),
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),

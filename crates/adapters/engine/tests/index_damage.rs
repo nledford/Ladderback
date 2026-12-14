@@ -993,3 +993,68 @@ async fn a_prune_and_its_preview_needing_a_pack_gone_or_resized_are_refused_and_
         }
     }
 }
+
+/// A pack the index only marks for deletion that the storage lost refuses
+/// nothing: no snapshot needs it, and the prune that deletes it has
+/// nothing left to lose (I11, I2; #2231).
+#[tokio::test]
+async fn a_missing_pack_only_marked_for_deletion_refuses_no_prune() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.bin"), &Rng(12).bytes(4096));
+    back_up(&location, &scratch).await;
+    let oldest: Vec<_> = location.snapshots().iter().map(|s| s.id).collect();
+    fs::remove_file(scratch.source().join("a.bin")).unwrap();
+    write_file(scratch.source().join("b.bin"), &Rng(13).bytes(4096));
+    back_up(&location, &scratch).await;
+    location.open().delete_snapshots(&oldest).unwrap();
+    marked_by_an_earlier_prune(&location);
+    for pack in marked_packs(&location) {
+        remove_pack(&scratch, &pack);
+    }
+
+    succeeded(&run_to_end(&engine(), prune_plan_job(&location)).await);
+    succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+}
+
+/// A pack the index lists that no snapshot uses, younger than `keep-pack`,
+/// is one a prune keeps, so one the storage lost refuses the prune and its
+/// preview the same way, and they write nothing (I11, I2; #2186, #2231).
+#[tokio::test]
+async fn a_young_unused_pack_gone_from_storage_refuses_the_prune_and_its_preview() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    write_file(scratch.source().join("a.bin"), &Rng(14).bytes(4096));
+    back_up(&location, &scratch).await;
+    let oldest: Vec<_> = location.snapshots().iter().map(|s| s.id).collect();
+    let unused = live_data_packs(&location);
+    fs::remove_file(scratch.source().join("a.bin")).unwrap();
+    write_file(scratch.source().join("b.bin"), &Rng(15).bytes(4096));
+    back_up(&location, &scratch).await;
+    location.open().delete_snapshots(&oldest).unwrap();
+    for pack in &unused {
+        remove_pack(&scratch, pack);
+    }
+    let before = every_file(&scratch.repo_dir());
+
+    for job in [prune_plan_job, prune_job] {
+        let reason = failure(job(&location)).await;
+
+        let FailureReason::PruneRefusedPackMissing { what, pack, .. } = &reason else {
+            panic!("not refused for a missing pack: {reason:?}");
+        };
+        assert_eq!(*what, PackFault::Missing);
+        assert!(
+            unused
+                .iter()
+                .any(|unused| unused.starts_with(pack.as_str())),
+            "{pack} is not one of the unused packs {unused:?}"
+        );
+        assert!(
+            every_file(&scratch.repo_dir()) == before,
+            "the refused prune changed the repository"
+        );
+    }
+}

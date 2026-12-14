@@ -60,7 +60,12 @@ impl Lost {
     /// lack this pack as the index lists it: no pack by its short ID, or,
     /// for a pack of another size, none of the size the index lists.
     fn still(&self, packs: &BTreeMap<Id, u32>) -> bool {
-        todo!("#2231: {self:?} {packs:?}")
+        !packs.iter().any(|(id, size)| {
+            id.to_string() == self.pack
+                && self
+                    .expected
+                    .is_none_or(|expected| u64::from(*size) == expected)
+        })
     }
 }
 
@@ -69,7 +74,29 @@ impl Lost {
 /// `error` is one exactly as rustic raises it: a pack's short ID and sizes
 /// in digits, no cause, no other kind and no other context.
 pub(crate) fn pack_missing(error: &RusticError) -> Option<Lost> {
-    todo!("#2231: {error:?} {PACK_TEMPLATES:?}")
+    let debug = format!("{error:?}");
+    let rest = debug.strip_prefix(GUIDANCE)?;
+    PACK_TEMPLATES.into_iter().find_map(|(template, keys)| {
+        let (_, context) = rest
+            .strip_prefix(template)?
+            .strip_prefix("\", ")?
+            .split_once(" context: [(\"")?;
+        let (context, _) = context.split_once("\")], source: None, ")?;
+        let values = pack_context(context, keys)?;
+        let expected = match values.get(1) {
+            Some(expected) => Some(expected.parse().ok()?),
+            None => None,
+        };
+        Some(Lost {
+            what: if expected.is_some() {
+                PackFault::Size
+            } else {
+                PackFault::Missing
+            },
+            pack: values.first()?.to_string(),
+            expected,
+        })
+    })
 }
 
 /// The values of `context`, rustic's `Debug` form of a context's pairs
@@ -77,7 +104,23 @@ pub(crate) fn pack_missing(error: &RusticError) -> Option<Lost> {
 /// order: a pack's first 8 hex digits, as rustic names it, and sizes in
 /// decimal digits.
 fn pack_context<'a>(context: &'a str, keys: &[&str]) -> Option<Vec<&'a str>> {
-    todo!("#2231: {context} {keys:?}")
+    let pairs: Vec<_> = context.split("\"), (\"").collect();
+    if pairs.len() != keys.len() {
+        return None;
+    }
+    pairs
+        .iter()
+        .zip(keys)
+        .map(|(pair, key)| {
+            let value = pair.strip_prefix(key)?.strip_prefix("\", \"")?;
+            let valid = if *key == "pack_id" {
+                value.len() == 8 && value.bytes().all(hex)
+            } else {
+                !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+            };
+            valid.then_some(value)
+        })
+        .collect()
 }
 
 /// Whether `byte` is a lowercase hex digit, as rustic writes an ID.
@@ -122,9 +165,36 @@ pub(crate) fn refused<E: Display, F: Display>(
     error: &RusticError,
     start: &BTreeSet<Id>,
     index_files: impl FnOnce() -> Result<BTreeSet<Id>, E>,
-    _packs: impl FnOnce() -> Result<BTreeMap<Id, u32>, F>,
+    packs: impl FnOnce() -> Result<BTreeMap<Id, u32>, F>,
 ) -> JobError {
     let detail = error.display_log();
+    if let Some(lost) = pack_missing(error) {
+        // A backup saves a pack before the index file that lists it, so a
+        // pack the index read lists was saved; but rustic's backends drop a
+        // listing's errors and list on, so a pack missing from one listing
+        // may only be unlisted. Only a pack a second listing still lacks, or
+        // still holds at another size, is lost from storage. A listing of no
+        // packs at all, where the index lists this one, is one that read
+        // nothing (a store that answers empty), so it judges nothing either.
+        return match packs() {
+            Ok(packs) if packs.is_empty() => JobError::failed(format!(
+                "{detail}; the storage listed no packs at all when the packs were listed again, \
+                 so no pack is judged lost: check that the storage is reachable and prune again"
+            )),
+            Ok(packs) if lost.still(&packs) => JobError::PackMissing {
+                what: lost.what,
+                pack: lost.pack,
+                detail: api::without_advice(&detail),
+            },
+            Ok(_) => JobError::failed(format!(
+                "{detail}; the pack listing changed when the packs were listed again, as a \
+                 listing the storage cut short changes it, so no pack is judged lost: prune again"
+            )),
+            Err(why) => JobError::failed(format!(
+                "{detail}; the packs couldn't be listed again, so no pack is judged lost: {why}"
+            )),
+        };
+    }
     if !damaged(error) {
         // Any other error of the plan stays `operation-failed`, even one a
         // read would judge (review H2).

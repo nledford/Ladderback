@@ -767,9 +767,11 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
             args: Vec::new(),
             detail,
         },
-        F::PruneRefusedPackMissing { what, pack, detail } => {
-            todo!("#2231: {what:?} {pack} {detail}")
-        }
+        F::PruneRefusedPackMissing { what, pack, detail } => FailureRefusal::Unprocessable {
+            code: ErrorCode::PruneRefusedPackMissing,
+            args: vec![("what", text(what.code().to_owned())), ("pack", text(pack))],
+            detail,
+        },
         F::DataAwaitingRecovery { detail } => unavailable(
             ErrorCode::RepositoryDataAwaitingRecovery,
             Vec::new(),

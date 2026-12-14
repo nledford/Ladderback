@@ -454,7 +454,7 @@ impl FailureReason {
             Self::IndexIncomplete { .. } => "repository-index-incomplete",
             Self::DataAwaitingRecovery { .. } => "repository-data-awaiting-recovery",
             Self::PruneRefusedDamaged { .. } => "prune-refused-repository-damaged",
-            Self::PruneRefusedPackMissing { .. } => todo!("#2231"),
+            Self::PruneRefusedPackMissing { .. } => "prune-refused-pack-missing",
             Self::NoLocationRuleHolds => "no-location-rule-holds",
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),
@@ -478,12 +478,17 @@ impl PackFault {
     /// Its name on the wire and in the operation log, the `what` argument of
     /// `prune-refused-pack-missing`: `missing` or `size`.
     pub fn code(self) -> &'static str {
-        todo!("#2231: {self:?}")
+        match self {
+            Self::Missing => "missing",
+            Self::Size => "size",
+        }
     }
 
     /// The fault [`code`](Self::code) names, or `None` for any other text.
     pub fn parse(code: &str) -> Option<Self> {
-        todo!("#2231: {code}")
+        [Self::Missing, Self::Size]
+            .into_iter()
+            .find(|fault| fault.code() == code)
     }
 }
 

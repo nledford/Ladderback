@@ -220,7 +220,29 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::PruneRefusedRepositoryDamaged => {
                     FailureReason::PruneRefusedDamaged { detail }
                 }
-                ErrorCode::PruneRefusedPackMissing => todo!("#2231: {args:?} {detail}"),
+                // Which fault and the pack, as the code's arguments; an
+                // event without them can't name the pack, so it stays the
+                // failure in rustic's words. The pack is the worker's text,
+                // so it is redacted as the detail is (I4).
+                ErrorCode::PruneRefusedPackMissing => {
+                    let text = |name: &str| {
+                        args.iter().find_map(|(arg, value)| match value {
+                            api::MsgArg::Text(value) if arg.as_str() == name => Some(value),
+                            _ => None,
+                        })
+                    };
+                    match (
+                        text("what").and_then(|what| PackFault::parse(what)),
+                        text("pack"),
+                    ) {
+                        (Some(what), Some(pack)) => FailureReason::PruneRefusedPackMissing {
+                            what,
+                            pack: redactor.redact(pack),
+                            detail,
+                        },
+                        _ => FailureReason::EngineFailed { detail },
+                    }
+                }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
                 // (decision 53), are the failures the agent reports as codes

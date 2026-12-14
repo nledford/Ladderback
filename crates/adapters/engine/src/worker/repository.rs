@@ -148,12 +148,26 @@ pub(crate) fn open_to_prune(
 /// in, with their sizes, as rustic lists them in a prune's plan: the prune's
 /// second look at a pack its plan found missing (#2231). It sets up the
 /// cold half's backend again, so it costs nothing unless a plan failed so.
-/// An error is in rustic's words.
+/// A cold half on this machine whose folder is no longer there (a drive
+/// unplugged since the plan) is an error, checked before the backend is set
+/// up, which would make OpenDAL's `fs` root (decision 53): its listing would
+/// be empty, not the storage's. Any other error is in rustic's words.
 pub(crate) fn pack_sizes(spec: &RepositorySpec) -> Result<BTreeMap<Id, u32>, String> {
-    let backends = BackendOptions::default()
+    let options = BackendOptions::default()
         .repository(spec.repository.clone())
         .options(spec.options.clone())
-        .options_cold(spec.options_cold.clone())
+        .options_cold(spec.options_cold.clone());
+    let gone = halves(spec).next().and_then(|half| match half {
+        Half::Local(root) | Half::Fs(root) if !is_folder(&root) => Some(root),
+        _ => None,
+    });
+    if let Some(path) = gone.or_else(|| crate::fs_guard::missing_directory(&options, false)) {
+        return Err(format!(
+            "the repository's folder {} is not there",
+            path.display()
+        ));
+    }
+    let backends = options
         .to_backends()
         .map_err(|error| crate::rclone::without_command(error).display_log())?;
     Ok(backends
