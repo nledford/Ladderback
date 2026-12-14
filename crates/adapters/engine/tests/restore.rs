@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use app::ports::{EngineEvent, EngineResult, Job, RestoreJob, RestorePlanSummary, RestoreTarget};
 use domain::browse::FolderPath;
 use domain::execution::FailureReason;
+use domain::planning::DataRead;
 use domain::{SignedDuration, SnapshotId};
 use support::*;
 
@@ -111,6 +112,77 @@ async fn a_restore_into_a_new_folder_makes_it_and_writes_the_entry_there() {
         fs::read_to_string(folder.join("notes.md")).unwrap(),
         "hello"
     );
+    assert_eq!(
+        fs::read_to_string(folder.join("report.txt")).unwrap(),
+        "hello world"
+    );
+}
+
+/// A running backup's packs are indexed before the snapshot that uses them
+/// exists. A prune preview that runs meanwhile counts none of them marked,
+/// a prune neither marks nor repacks them, and the snapshot restores once
+/// written (I2, I3; #2186).
+#[tokio::test]
+async fn a_prune_during_a_backup_leaves_its_packs_and_its_snapshot_restores() {
+    let restorable = Restorable::new().await;
+    // The backup is still archiving: its packs are written and indexed,
+    // its snapshot not yet.
+    let snapshots = restorable.scratch.repo_dir().join("snapshots");
+    let written = snapshots.join(restorable.snapshot.as_str());
+    let aside = restorable
+        .scratch
+        .dir
+        .path()
+        .join("snapshot-not-yet-written");
+    fs::rename(&written, &aside).unwrap();
+    let packs = fs::read_dir(restorable.scratch.repo_dir().join("data"))
+        .unwrap()
+        .count();
+    assert!(packs > 0);
+
+    let index = || -> Vec<_> {
+        let mut names: Vec<_> = fs::read_dir(restorable.scratch.repo_dir().join("index"))
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = index();
+    let events = run_to_end(&engine(), prune_plan_job(&restorable.location)).await;
+    let EngineResult::PrunePlan(plan) = succeeded(&events) else {
+        panic!("not a prune plan: {events:?}");
+    };
+    assert_eq!(plan.packs_marked, 0, "{plan:?}");
+    let events = run_to_end(&engine(), prune_job(&restorable.location)).await;
+    let EngineResult::Prune(pruned) = succeeded(&events) else {
+        panic!("not a prune result: {events:?}");
+    };
+    assert_eq!(pruned.packs_marked, 0, "{pruned:?}");
+    // Nothing marked or repacked: the prune wrote no new index.
+    assert_eq!(index(), before);
+
+    // The backup ends: its snapshot is written, and restores right after,
+    // none of its data waiting for recovery.
+    fs::rename(&aside, &written).unwrap();
+    let events = run_to_end(
+        &engine(),
+        check_job(&restorable.location, DataRead::Structure),
+    )
+    .await;
+    let EngineResult::Check(checked) = succeeded(&events) else {
+        panic!("not a check result: {events:?}");
+    };
+    assert_eq!(
+        (checked.errors, checked.index.awaiting_recovery),
+        (0, 0),
+        "{checked:?}"
+    );
+    let folder = restorable.new_folder();
+    let events = restorable
+        .restore("docs", RestoreTarget::NewFolder(text(&folder)))
+        .await;
+    succeeded(&events);
     assert_eq!(
         fs::read_to_string(folder.join("report.txt")).unwrap(),
         "hello world"

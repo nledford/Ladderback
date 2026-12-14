@@ -27,6 +27,7 @@ mod logging;
 mod panic_hook;
 mod parent_trees;
 mod progress;
+mod prune_age;
 mod prune_damage;
 mod repository;
 mod restore;

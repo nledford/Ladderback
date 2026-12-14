@@ -21,7 +21,7 @@ use api::{
 use cucumber::{given, then, when};
 
 use super::events_steps::{Events, save_daemon_config};
-use super::forget_steps::snapshots_of;
+use super::forget_steps::{snapshots_of, with_repository};
 use super::operations_steps::{exchange_at, finished_backups, wait_ended};
 use super::repositories_steps::api_post;
 use super::{Agent, blocking};
@@ -287,6 +287,28 @@ async fn daemon_forgot(agent: &mut Agent, keep: i64) {
         .expect("the daemon accepted the forget");
     wait_ended(agent, &id).await;
     assert_eq!(operation_status(agent, &id).await, "succeeded");
+}
+
+/// The repository's data was written longer ago than any backup can run, so
+/// a prune may mark it (#2186). rustic stamps a pack with the clock as it
+/// writes it and offers no way to write another time, so the index files go
+/// and `repair index` lists every pack again with no time, which a prune
+/// takes as old enough.
+#[given("the repository's data was written longer ago than any backup can run")]
+async fn data_older_than_any_backup(agent: &mut Agent) {
+    let root = agent.backup.repository.clone().expect("a repository");
+    blocking(move || {
+        for file in std::fs::read_dir(root.join("index")).expect("the index folder") {
+            std::fs::remove_file(file.expect("an index file").path()).expect("the index file goes");
+        }
+    })
+    .await;
+    with_repository(agent, |repository| {
+        repository
+            .repair_index(&rustic_core::RepairIndexOptions::default(), false)
+            .expect("rustic lists every pack again");
+    })
+    .await;
 }
 
 /// A backup killed before it saved its index has written packs that no index
@@ -665,6 +687,26 @@ async fn check_ended_with_warnings(agent: &mut Agent, warnings: u64) {
     );
 }
 
+#[then("the check succeeded, finding nothing")]
+async fn check_found_nothing(agent: &mut Agent) {
+    let detail = operation_detail(agent, &started(agent)).await;
+    assert_eq!(
+        detail.operation.status, "succeeded",
+        "{:?}",
+        detail.warnings
+    );
+    assert_matches!(
+        detail.operation.result,
+        Some(OperationResultDto::Check {
+            errors: 0,
+            warnings: 0,
+            ..
+        }),
+        "the check's result: {:?}",
+        detail.operation.result
+    );
+}
+
 /// The worker folds the packs no index lists into one note, counting them
 /// (#2180).
 #[then(expr = "the check's one warning counts {int} packs no index lists")]
@@ -824,9 +866,41 @@ async fn index_lost_a_root_tree(agent: &mut Agent) {
 /// The I3 race (background.md): a prune marks the packs only the newest
 /// snapshot uses, as it does when that snapshot was saved after the prune
 /// read the repository's snapshots. The snapshot's file is put back after
-/// the prune, so it uses data that only marked packs hold.
+/// the prune, so it uses data that only marked packs hold. The prune is
+/// rustic's, without `keep-pack`, standing for one that ran once those packs
+/// were older than any backup's budget: the daemon's leaves packs that young
+/// alone (#2186).
 #[given("a backup that read the index before a prune marked a pack, and saved its snapshot after")]
 async fn snapshot_saved_after_a_prune_marked_its_packs(agent: &mut Agent) {
+    let path_and_file = snapshot_set_aside(agent).await;
+    with_repository(agent, |repository| {
+        let options = rustic_core::PruneOptions::default()
+            .instant_delete(false)
+            .early_delete_index(false);
+        let plan = repository.prune_plan(&options).expect("the prune plans");
+        repository
+            .prune(&options, plan)
+            .expect("the prune marks the packs");
+    })
+    .await;
+    snapshot_put_back(path_and_file).await;
+}
+
+/// A backup still writing: its packs are written and indexed, its snapshot
+/// not yet, while the owner's prune runs to its end; then the snapshot is
+/// saved (#2186).
+#[given("a backup still writing when a prune ran, which saved its snapshot after")]
+async fn snapshot_saved_after_a_prune_ran(agent: &mut Agent) {
+    let path_and_file = snapshot_set_aside(agent).await;
+    start_run(agent, r#"{"kind":"prune"}"#).await;
+    let id = started(agent);
+    wait_ended(agent, &id).await;
+    assert_eq!(operation_status(agent, &id).await, "succeeded");
+    snapshot_put_back(path_and_file).await;
+}
+
+/// Two backups, the newest snapshot's file set aside: its path and contents.
+async fn snapshot_set_aside(agent: &mut Agent) -> (std::path::PathBuf, Vec<u8>) {
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
@@ -837,7 +911,7 @@ async fn snapshot_saved_after_a_prune_marked_its_packs(agent: &mut Agent) {
     .await;
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;
-    let (path, saved) = blocking(move || {
+    blocking(move || {
         let newest: Vec<String> = files_in(&root, "snapshots")
             .difference(&before)
             .cloned()
@@ -850,11 +924,10 @@ async fn snapshot_saved_after_a_prune_marked_its_packs(agent: &mut Agent) {
         std::fs::remove_file(&path).expect("the snapshot's file is set aside");
         (path, saved)
     })
-    .await;
-    start_run(agent, r#"{"kind":"prune"}"#).await;
-    let id = started(agent);
-    wait_ended(agent, &id).await;
-    assert_eq!(operation_status(agent, &id).await, "succeeded");
+    .await
+}
+
+async fn snapshot_put_back((path, saved): (std::path::PathBuf, Vec<u8>)) {
     blocking(move || std::fs::write(&path, saved).expect("the snapshot's file is put back")).await;
 }
 

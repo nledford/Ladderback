@@ -69,6 +69,56 @@ pub fn backup_budget(
         .saturating_sub(margin)
 }
 
+/// The budget every backup runs with today: [`backup_budget`] at rustic's
+/// default `keep-delete`, whatever the repository's own. The plan runner
+/// gives it to each backup, and [`KeepPack`] derives from it, so a change to
+/// it (#2185) moves both.
+pub fn every_backup_budget() -> SignedDuration {
+    todo!()
+}
+
+/// rustic's `keep-pack` for every prune and prune preview: an indexed pack
+/// younger than it is neither marked nor repacked. A running backup's packs
+/// are indexed every few minutes, before the snapshot that uses them exists,
+/// so a prune may only touch packs older than the longest any backup can
+/// run, plus the margin that covers the snapshot written as the deadline
+/// passes, the prune's own planning and clocks a little apart (I2, I3;
+/// #2186; decision 227).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeepPack(SignedDuration);
+
+impl KeepPack {
+    /// The longest budget a backup runs with, [`every_backup_budget`], plus
+    /// [`PRUNE_MARGIN_BASE`].
+    pub fn longest_backup() -> Self {
+        todo!()
+    }
+
+    /// `value`, unless it is shorter than [`Self::longest_backup`].
+    pub fn new(value: SignedDuration) -> Result<Self, KeepPackTooShort> {
+        let _ = value;
+        todo!()
+    }
+
+    pub fn get(self) -> SignedDuration {
+        todo!()
+    }
+}
+
+/// A `keep-pack` shorter than [`KeepPack::longest_backup`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeepPackTooShort {
+    pub value: SignedDuration,
+}
+
+impl std::fmt::Display for KeepPackTooShort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for KeepPackTooShort {}
+
 /// How long a repository job (a test, a connection or an initialization from
 /// the Repositories page) may run before the daemon kills its worker and
 /// refuses the request. The job only opens or creates a repository, which
@@ -166,6 +216,29 @@ mod tests {
     #[test]
     fn a_margin_longer_than_keep_delete_leaves_no_time() {
         assert_eq!(backup_budget(Some(keep(23)), Some(hours(30))), hours(-8));
+    }
+
+    #[test]
+    fn a_prune_keeps_every_pack_younger_than_the_longest_backup_budget_and_its_margin() {
+        assert_eq!(every_backup_budget(), hours(22));
+        assert_eq!(
+            KeepPack::longest_backup().get(),
+            every_backup_budget() + PRUNE_MARGIN_BASE
+        );
+        assert_eq!(KeepPack::longest_backup().get(), hours(23));
+        assert_eq!(KeepPack::new(hours(23)), Ok(KeepPack::longest_backup()));
+        assert_eq!(KeepPack::new(hours(48)).map(KeepPack::get), Ok(hours(48)));
+        for short in [
+            hours(23) - SignedDuration::from_secs(1),
+            SignedDuration::ZERO,
+            hours(-1),
+        ] {
+            assert_eq!(
+                KeepPack::new(short),
+                Err(KeepPackTooShort { value: short }),
+                "{short:?}"
+            );
+        }
     }
 
     #[test]

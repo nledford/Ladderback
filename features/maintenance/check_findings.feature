@@ -29,3 +29,10 @@ Feature: A check tells data no index lists from data waiting for the next prune
     When the owner checks the repository and the check ends
     Then the check's first warning is "repository-data-awaiting-recovery", counting 1
     And the check names no "repository-index-incomplete"
+
+  Scenario: A prune while a backup is still writing leaves that backup's data, so its snapshot waits for nothing
+    Given a backup still writing when a prune ran, which saved its snapshot after
+    When the owner checks the repository and the check ends
+    Then the check succeeded, finding nothing
+    And the check names no "repository-data-awaiting-recovery"
+    And the check names no "repository-index-incomplete"
