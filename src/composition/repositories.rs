@@ -512,8 +512,9 @@ fn failed_refusal(reason: FailureReason, settings: &RepositorySettings) -> Repos
             RepositoriesError::ConfigNotFound { detail }
         }
         FailureRefusal::SecretRefused(refusal) => RepositoriesError::SecretRefused(refusal),
-        // Only a prune's plan is refused so, and these routes run none: it
-        // would still be a 422 failure in the engine's words.
+        // A prune's plan or a read of a damaged index is refused so, and
+        // these routes run neither: it would still be a 422 failure in the
+        // engine's words.
         FailureRefusal::Unprocessable { detail, .. } => {
             RepositoriesError::OperationFailed { detail }
         }
