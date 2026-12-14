@@ -1,10 +1,12 @@
 @ui
 Feature: The hub's pages say it refuses a machine of another build
   A machine whose build the hub's can't read is refused at its handshake
-  (#2031). Until one of its connections gets past the handshake, the hub's
-  dashboard card says it is refused, its page says which builds don't read
-  each other and which to upgrade, and a waiting machine's row on Settings →
-  Machines says so too. Each says it in words, never by color alone.
+  (#2031). Until a later connection goes live or sends any frame after the
+  hub's Welcome (a waiting machine's: until the hub sends its Welcome), the
+  hub's dashboard card says it is refused, its page says which builds don't
+  read each other and which to upgrade, and a waiting machine's row on
+  Settings → Machines says so too. Each says it in words, never by color
+  alone.
 
   Scenario: A refused machine's card says Refused, and its page says to upgrade it
     Given a hub with sign-in off

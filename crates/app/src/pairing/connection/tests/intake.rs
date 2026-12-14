@@ -23,7 +23,7 @@ use crate::recovery_hold::{CountedHold, HoldStanding};
 
 /// The events a hub told, in order.
 #[derive(Default)]
-struct Told(Mutex<Vec<api::UiEvent>>);
+pub(super) struct Told(Mutex<Vec<api::UiEvent>>);
 
 #[async_trait]
 impl EventBus for Told {
@@ -44,7 +44,7 @@ impl EventBus for Told {
 }
 
 impl Told {
-    fn taken(&self) -> Vec<api::UiEvent> {
+    pub(super) fn taken(&self) -> Vec<api::UiEvent> {
         std::mem::take(&mut *self.0.lock().unwrap())
     }
 }

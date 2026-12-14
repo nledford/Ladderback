@@ -12,7 +12,7 @@ use cucumber::{given, then, when};
 use domain::AgentId;
 use domain::fleet::{IntakeFrom, Older, RefusedConnection};
 
-use super::Agent;
+use super::{Agent, Machine};
 
 /// A `Proof` without `machine_key`, as a build from before decision 203
 /// sends it: it doesn't read as a frame of this build.
@@ -125,6 +125,38 @@ async fn cant_read_challenge(agent: &mut Agent, version: String) {
 fn agent_gives_no_close(agent: &mut Agent) {
     let connector = agent.pairing.connector.as_ref().expect("a connection");
     assert_eq!(connector.closes(), Vec::<String>::new());
+}
+
+/// The first agent, now running Ladderback `version`, connects to its hub
+/// and sends its first message, a heartbeat, which makes the connection
+/// live, and hears the hub's answer.
+#[when(
+    expr = "the agent, running Ladderback {string}, connects to its hub and its connection goes live"
+)]
+async fn connects_live(agent: &mut Agent, version: String) {
+    let world = &agent.pairing;
+    let machine = Machine {
+        version,
+        ..world.first().clone()
+    };
+    let (_, mut channel) = machine
+        .connecting(world.connector_to(world.hub()))
+        .connect_channel(
+            machine.agent_id,
+            machine.hostname.clone(),
+            machine.zone.clone(),
+            None,
+        )
+        .await
+        .expect("the agent connects");
+    channel
+        .send_heartbeat(None)
+        .await
+        .expect("the heartbeat goes");
+    channel
+        .receive_heartbeat_ack()
+        .await
+        .expect("the hub answers the heartbeat");
 }
 
 #[then(expr = "the agent closes the connection with {string}")]

@@ -265,10 +265,7 @@ impl HubPairing {
                         envelope,
                         outbox_stated,
                     })) => {
-                        // Past the handshake, waiting or approved: no
-                        // longer refused (#2031).
                         session.welcomed = true;
-                        self.no_longer_refused(agent.agent_id).await;
                         // Read again: the `Welcome` read it whole, so it
                         // reads.
                         let accepts = read_hello(&hello.payload)
@@ -279,7 +276,15 @@ impl HubPairing {
                                 session.stage = Stage::Syncing(Box::new(syncing));
                                 HubStep::Reply(hub_envelope_frame(&envelope))
                             }
-                            None => HubStep::Last(hub_envelope_frame(&envelope)),
+                            None => {
+                                // A connection that ends at its `Welcome` (a
+                                // waiting machine's): no longer refused
+                                // (#2031). One that syncs is once it goes
+                                // live or sends any frame after the
+                                // `Welcome`, as it may not read it (#2210).
+                                self.no_longer_refused(agent.agent_id).await;
+                                HubStep::Last(hub_envelope_frame(&envelope))
+                            }
                         }
                     }
                     Ok(Err(refused)) => closed(refused),
@@ -297,7 +302,13 @@ impl HubPairing {
                             HubStep::Reply(hub_envelope_frame(&answer))
                         })
                     }
-                    Ok(Err(refused)) => closed(refused),
+                    Ok(Err(refused)) => {
+                        // A message after the `Welcome`, even one the hub
+                        // refuses, proves the machine read it: an earlier
+                        // refusal names builds it no longer runs (#2210).
+                        self.no_longer_refused(syncing.agent_id()).await;
+                        closed(refused)
+                    }
                     Err(error) => HubStep::Fail(error),
                 }
             }
@@ -323,6 +334,12 @@ impl HubPairing {
             session.machine_version = head
                 .version
                 .and_then(|version| MachineVersion::parse(&version).ok());
+        }
+        // A frame after the `Welcome` that isn't a message proves the
+        // machine read it too: an earlier refusal names builds it no
+        // longer runs (#2210).
+        if let Some(agent) = session.syncing_agent() {
+            self.no_longer_refused(agent).await;
         }
         session.stage = Stage::Done;
         let hub = self.own_version();

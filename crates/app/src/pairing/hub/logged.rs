@@ -404,8 +404,9 @@ pub(super) fn held_after_leaving(agent: &AgentRecord, until: Timestamp) -> Strin
 
 /// The line for the first connection of `agent` the hub refuses because
 /// their builds don't read each other's frames (#2031), naming both builds
-/// and which side to upgrade; the next refusals until one of its
-/// connections gets past the handshake aren't logged.
+/// and which side to upgrade; the next refusals until a later connection
+/// goes live or sends any frame after the `Welcome` (a waiting machine's:
+/// until the hub sends its `Welcome`) aren't logged.
 pub(super) fn refused_connection(agent: AgentId, mismatch: &VersionMismatch) -> String {
     let named = |version: Option<&MachineVersion>| {
         version.map_or_else(

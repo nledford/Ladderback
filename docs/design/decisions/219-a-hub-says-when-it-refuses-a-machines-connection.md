@@ -6,6 +6,8 @@
 
 **Amended 2026-12-13 (#2210):** a machine that can't read a frame from the hub whose `Challenge` proved it closes the connection `version-mismatch <its build>` through `HubLink::close`, and the hub keeps that close as it keeps its own refusals, so a hub newer than its machine shows it Refused too. No build goes to a hub whose `Challenge` didn't prove it. The hub takes the close only on a connection past its `Welcome`, whose machine proved itself, and before it goes live: the machine closes only once its `Hello` is answered, and a close in the handshake could come from any device naming a machine's ID.
 
+An approved machine's refusal now clears when its connection goes live or sends any frame after the `Welcome`, even one the hub can't read, since that proves the machine read it; not when the hub sends its `Welcome`, so a machine that can't read the `Welcome` on each retry stays one streak; a waiting machine's still clears at its `Welcome`, which ends its connection.
+
 ## Why
 
 - **A silent refusal looked like an outage.** A machine on one release and a hub on another (#2024) closed `protocol-error` in the transport, before the hub's pairing saw the frame: neither side said that an upgrade would fix it.

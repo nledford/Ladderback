@@ -45,7 +45,8 @@ pub struct Machine {
     /// (decision 210), in order of their repository's name.
     pub refused: Vec<super::RefusedClaim>,
     /// Its connection the hub last refused while it said who it was, until
-    /// one of its connections gets past the handshake (#2031).
+    /// a later connection goes live or sends any frame after the `Welcome`
+    /// (a waiting machine's: until the hub sends its `Welcome`) (#2031).
     pub refused_connection: Option<RefusedConnection>,
 }
 
