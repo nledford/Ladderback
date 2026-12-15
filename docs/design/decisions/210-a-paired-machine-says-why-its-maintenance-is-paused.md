@@ -44,3 +44,11 @@ Known limits: a refusal whose holder was removed from the hub since names no hol
 - **Told when decided.** The hub tells its browsers `machine-claims` after each report whose transaction may set, keep or clear a refusal, recovery mode and the recovery hold included, before the answer is signed and even when a step after the transaction fails; the dashboard and the machine page read the machines again on it. Like every machine event, it reaches a session or a browser with sign-in off, never a token or an AI agent.
 - **Short IDs when the configuration can't be read.** A hub whose `config.toml` can't be read names each repository by its short ID rather than hiding its machines.
 - **Not attention.** A refused claim doesn't make its machine need attention (decision 198): its backups run. Choosing who maintains a repository from the hub is #1445, the later way out.
+
+## Amended: a refusal is dated apart from the pause (2026-12-15, #2092)
+
+**A machine keeps when its hub first refused each claim, and the Snapshots page says it beside since when maintenance is paused.** The pause can start earlier, when a lease runs out, so one date can't say both.
+
+- **On the machine's clock.** The refusal is dated by when the machine sent the request it answered, not by the hub's signing time, so it reads on the same clock as the pause.
+- **The first refusal.** A refusal the hub repeats keeps its first date; one after a grant or a deferral is dated anew. The pause and its 14-day `repo.maintenance_paused` keep their own date.
+- **Stored.** Migration `0025_machine_verdict_refused_at.sql` makes `machine_verdicts (repo_id, verdict, held_by, told, refused_at)`, and `maintenance-standing` gains `refused-at`. A refusal kept before the column has none until the hub refuses again, and the page then leaves the refusal undated.
