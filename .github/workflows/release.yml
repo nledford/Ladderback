@@ -14,11 +14,18 @@
 #   publishes the two as one image, `ghcr.io/nledford/ladderback` and
 #   `docker.io/nledford/ladderback`, tagged with the version and `latest`
 #   (§12, decision 126). Pushes without a release PR merge release nothing.
+# - A branch cut from a tag releases the same way: a hotfix's
+#   `hotfix/X.Y.Z` (decision 229, `just hotfix`) and a candidate's soak
+#   branch `release/X.Y` (decision 230, `just soak-branch`). Merging a
+#   release PR into one, from a `release-plz-` branch as on main, tags its
+#   head and publishes it with everything above. Such a branch runs the
+#   workflows of the tag it was cut from, so only a tag that has this file's
+#   `hotfix/*` and `release/*` can be cut (scripts/release-branch.ts).
 name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, "hotfix/*", "release/*"]
   workflow_dispatch:
   # Tuesdays at 14:00 UTC, morning in the maintainer's time zone, so the
   # release PR waits for a review the same day.
@@ -42,10 +49,13 @@ jobs:
     concurrency:
       group: release
       cancel-in-progress: false
-    # RELEASE_PLZ_TOKEN is a secret of the `release` environment, whose only
-    # deployment branch is main. An environment secret reaches only a job
-    # that names the environment and runs from a branch it allows, so a
-    # workflow edited on another branch can't read the token.
+    # RELEASE_PLZ_TOKEN is a secret of the `release` environment, whose
+    # deployment branches are main and, once the maintainer adds them
+    # (operations.md §12.1, with the ruleset "Protect release branches"), the
+    # branches cut from a tag, `hotfix/*` and `release/*`, which the image job
+    # below needs. An environment secret reaches only a job that names the
+    # environment and runs from a branch it allows, so a workflow edited on
+    # another branch can't read the token.
     environment: release
     permissions:
       actions: read # the skip rule reads main's CI runs
@@ -85,6 +95,17 @@ jobs:
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
+      # After a release from a branch cut from a tag, release-plz would open
+      # the wrong release PR: it takes the highest vX.Y.Z tag as the last
+      # release, whatever branch holds it, and every open `release-plz-` pull
+      # request, a hotfix's into its branch included, as its own, to close or
+      # overwrite. Then the run fails, saying why, and `just release-pr
+      # <version>` makes the release PR instead (scripts/release-branch.ts).
+      - if: steps.green.outputs.ok != 'false'
+        name: Check that release-plz can make this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-branch.ts check-main HEAD --pulls
       - if: steps.green.outputs.ok != 'false'
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
@@ -276,7 +297,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     # DOCKERHUB_TOKEN is a secret of the `release` environment, as
-    # RELEASE_PLZ_TOKEN is (above): only a job from main can read it.
+    # RELEASE_PLZ_TOKEN is (above): only a job from a branch the environment
+    # allows can read it, main, `hotfix/*` and `release/*`.
     environment: release
     permissions:
       contents: read # to ask which release is the latest; no checkout
