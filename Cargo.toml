@@ -369,6 +369,16 @@ debug = true
 [profile.debugging.package."*"]
 debug = true
 
+# The profile cargo-mutants builds each mutant with (`profile` in
+# .cargo/mutants.toml; https://mutants.rs/performance.html): the test profile
+# without debug info. A mutant is expected to fail its tests, and the failure
+# names the test, so line tables add little; a mutant's build is 90% of its
+# time (#2257's run 49008055481). Rebuilding `app` after one mutation took 47 s
+# with `line-tables-only` and 40 s with `none` on a Mac (#2259).
+[profile.mutants]
+inherits = "test"
+debug = "none"
+
 # The profile cargo-dist builds the release binaries with (dist-workspace.toml,
 # technical design §12.1): the release profile with thin LTO, dist's default.
 [profile.dist]
