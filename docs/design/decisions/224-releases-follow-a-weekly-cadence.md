@@ -2,6 +2,10 @@
 
 **Every Tuesday a release PR opens from whatever is on `main`, the commits decide its version, and milestones order the work under a theme with no version in their titles** (recorded 2026-12-13, the maintainer's decision). It amends [decision 119](119-components-when-a-page-needs-them.md) as amended on 2026-12-06 and 2026-12-11: the release each milestone shipped in, `1.0.0` following M10, and each milestone's GitHub title naming its release are replaced. The order of the milestones, and 119's rule for components, stand.
 
+**Amended by decision 229** (2026-12-15, #2367): a fix that can't wait goes to the front of the merge train and is released the same day, from `main` when everything on it since the last tag has soaked or changes no contract, and otherwise as a patch cut from the last tag (point 4).
+
+**Amended by decision 230** (2026-12-15, #2367): a release candidate soaks on a short-lived `release/X.Y` branch cut at its tag, `X.Y.0` is tagged there, and `main` keeps taking contract changes meanwhile (points 1 and 4).
+
 ## The rule
 
 1. **Cadence.** Every Tuesday a release PR opens from whatever is on `main`, and the maintainer approves and merges it. A scheduled workflow opens it; that workflow comes in a `ci:` pull request of its own, after this decision.
