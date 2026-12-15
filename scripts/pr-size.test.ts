@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { gitEnv } from "./git-env.ts";
 import { inlineTestLines, inlineTestsStart, productionLines } from "./pr-size.ts";
 
 test("production lines add and remove outside every excluded kind", () => {
@@ -90,6 +91,7 @@ test("a run in a git repository counts the branch's production lines", () => {
     const git = (...args: string[]) =>
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], {
         cwd: dir,
+        env: gitEnv(),
         encoding: "utf8",
       });
     git("init", "-q", "-b", "main");
@@ -106,10 +108,10 @@ test("a run in a git repository counts the branch's production lines", () => {
     git("add", ".");
     git("commit", "-q", "-m", "work");
     const script = path.join(import.meta.dirname, "pr-size.ts");
-    const out = execFileSync(process.execPath, [script, "main"], { cwd: dir, encoding: "utf8" });
+    const out = execFileSync(process.execPath, [script, "main"], { cwd: dir, env: gitEnv(), encoding: "utf8" });
     const base = git("rev-parse", "main").trim();
     assert.equal(out, `pr-size: 2 changed production lines against main (merge base ${base})\n`);
-    assert.equal(spawnSync(process.execPath, [script, "no-such-ref"], { cwd: dir, stdio: "pipe" }).status, 2);
+    assert.equal(spawnSync(process.execPath, [script, "no-such-ref"], { cwd: dir, env: gitEnv(), stdio: "pipe" }).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

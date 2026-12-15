@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gitEnv } from "./git-env.ts";
 import { needsBrowsers, parseScenarios, runTests } from "./red-first.ts";
 
 const plain = `Feature: Shifts
@@ -78,6 +79,7 @@ test("--plan prints whether the first commit after the base needs browsers", () 
     const git = (...args: string[]) =>
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], {
         cwd: dir,
+        env: gitEnv(),
         encoding: "utf8",
       });
     const commit = (file: string, content: string, message: string) => {
@@ -88,6 +90,7 @@ test("--plan prints whether the first commit after the base needs browsers", () 
     const planAt = () =>
       execFileSync(process.execPath, [join(import.meta.dirname, "red-first.ts"), "--plan", "base"], {
         cwd: dir,
+        env: gitEnv(),
         encoding: "utf8",
       });
     git("init", "--quiet", "--initial-branch=main");

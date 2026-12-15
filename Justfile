@@ -183,7 +183,9 @@ clippy:
 # scripts (`scripts/`, and the CodeRabbit Verify scripts in `.coderabbit/verify/`;
 # scripts/install-shellcheck.sh pins it; at `--severity=warning`, so
 # its warnings and errors fail and its style notes don't), the tooling's own
-# tests (`scripts/*.test.ts`, under Node's built-in runner), the journey lint,
+# tests (`scripts/*.test.ts`, under Node's built-in runner, through
+# scripts/test-scripts.sh, which fails a test that runs git on the repository
+# a caller's GIT_DIR names), the journey lint,
 # the check that every path AGENTS.md and CLAUDE.md name exists, the check that
 # no paragraph in docs/ runs over 150 words, the check that the tracked files
 # spell in American English (but for the stored and wire values and the label
@@ -211,7 +213,7 @@ lint: _ui-deps _shellcheck-pinned _cargo-mutants-pinned clippy docs-site
     ui-tests/node_modules/.bin/tsc --project tsconfig.json
     ui-tests/node_modules/.bin/biome ci --error-on-warnings
     shellcheck --severity=warning scripts/*.sh .coderabbit/verify/*.sh
-    node --test scripts/*.test.ts
+    scripts/test-scripts.sh
     cd ui-tests && npm run --silent lint
     scripts/check-doc-paths.sh
     node scripts/check-paragraph-length.ts
