@@ -146,13 +146,8 @@ async fn set_forgetting_sessions(
 
 /// Why the log at `database` couldn't be opened, as every command says it.
 fn log_refused(localizer: &Localizer, database: &Path, error: &OpenError) -> String {
-    match error {
-        OpenError::BeforeBaseline { .. } => {
-            let refusal = startup::log_refused(database, error);
-            said(localizer, refusal.message, &refusal.args)
-        }
-        other => other.to_string(),
-    }
+    let refusal = startup::log_refused(database, error);
+    said(localizer, refusal.message, &refusal.args)
 }
 
 /// What `set` leaves to say: nothing once the store forgot every session,

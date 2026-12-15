@@ -42,6 +42,9 @@ pub(crate) const OLD_SET_FIRST_CHECKSUM: &str = concat!(
 /// The versions of the migrations the database records, oldest first.
 pub(crate) const APPLIED_MIGRATIONS: &str = "SELECT version FROM _sqlx_migrations ORDER BY version";
 
+/// The last migration the database records.
+pub(crate) const LAST_MIGRATION: &str = "SELECT MAX(version) FROM _sqlx_migrations";
+
 /// Writes an operation, or replaces the one with its ID: every column, so
 /// nothing of an earlier save survives. Parameters, in order: `id`, `kind`,
 /// `plan_id`, `repo_uuid`, `trigger`, `status`, `queued_at`, `started_at`,

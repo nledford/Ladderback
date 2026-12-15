@@ -203,9 +203,14 @@ impl SqliteStore {
     /// The directory must exist: the data directory is the caller's to create.
     /// A database that holds a migration this build doesn't ship, because a
     /// newer version wrote it, is refused with [`OpenError::NewerSchema`] and
-    /// left as it was. So is one the migrations before the baseline schema
-    /// left, with [`OpenError::BeforeBaseline`]: the open never copies it
-    /// (decision 170). A failed open leaves no connection behind.
+    /// left as it was, naming the newest copy a newer version kept before
+    /// its update that this build can open. So is one the migrations before
+    /// the baseline schema left, with [`OpenError::BeforeBaseline`]: the
+    /// open never copies it (decision 170). Before it applies a migration to
+    /// a database that holds one, it keeps a copy of the database as it was
+    /// beside it, and applies none when it can't, with
+    /// [`OpenError::PreUpdateCopy`] (#1474). A failed open leaves no
+    /// connection behind.
     pub async fn open(path: &Path) -> Result<Self, OpenError> {
         let pool = connect(path).await?;
         match old_set(&pool).await {
@@ -221,7 +226,10 @@ impl SqliteStore {
                 });
             }
         }
-        let migrated = migrate(&pool).await;
+        let migrated = match pre_update_copy::keep(&pool, path).await {
+            Ok(()) => migrate(&pool, path).await,
+            Err(error) => Err(error),
+        };
         if let Err(error) = migrated {
             pool.close().await;
             return Err(error);
@@ -265,7 +273,7 @@ impl SqliteStore {
                 |newer| {
                     newer.map(|version| OpenError::NewerSchema {
                         version,
-                        copy: None,
+                        copy: pre_update_copy::readable(path),
                     })
                 },
             ),
@@ -395,17 +403,20 @@ fn database(error: impl Display) -> OpenError {
     }
 }
 
-/// Brings the database's schema up to date (§8.3).
-async fn migrate(pool: &SqlitePool) -> Result<(), OpenError> {
+/// Brings the schema of the database at `path` up to date (§8.3), and
+/// records that an update's migrations are through (#1474).
+async fn migrate(pool: &SqlitePool, path: &Path) -> Result<(), OpenError> {
     MIGRATOR.run(pool).await.map_err(|error| match error {
         MigrateError::VersionMissing(version) => OpenError::NewerSchema {
             version,
-            copy: None,
+            copy: pre_update_copy::readable(path),
         },
         other => OpenError::Migration {
             detail: cap(other.to_string()),
         },
-    })
+    })?;
+    pre_update_copy::migrated(path);
+    Ok(())
 }
 
 /// The pool on the database at `path`, created when missing.
