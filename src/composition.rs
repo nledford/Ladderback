@@ -612,6 +612,7 @@ fn result_dto(result: &EngineResult, record: &OperationRecord) -> Option<api::Op
         | EngineResult::RestorePlan(_)
         | EngineResult::Probed(_)
         | EngineResult::Snapshots(_)
+        | EngineResult::SnapshotsWithLocks { .. }
         | EngineResult::Folder(_)
         | EngineResult::Found(_)
         | EngineResult::Stats(_)
