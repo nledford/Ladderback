@@ -109,8 +109,10 @@ fn naming(text: &str, version: &str) -> String {
             hub_proof,
             handovers,
             recoveries,
+            reads,
             ..
         } => HubFrame::Challenge {
+            reads,
             hub_nonce,
             hub_key,
             hub_handshakes,

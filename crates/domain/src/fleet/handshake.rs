@@ -7,6 +7,7 @@ use super::greeting::Approval;
 use super::hostname::Hostname;
 use super::keys::{KEY_BYTES, PublicKey, Signature};
 use super::recovery::Recovery;
+use super::shapes::ShapesRead;
 use super::signed::{Binding, EpochSeconds, Handshakes, Nonce, WireName};
 use super::token::TokenTls;
 use super::zone::MachineZone;
@@ -74,6 +75,9 @@ pub struct Connect {
     pub agent_id: AgentId,
     pub agent_nonce: Nonce,
     pub binding_kind: BindingKind,
+    /// The handshake's shapes the agent reads; none from a build before
+    /// the lists (#2212).
+    pub reads: ShapesRead,
 }
 
 /// The hub's answer to every `Connect`: its fresh nonce, its key, the
@@ -90,6 +94,9 @@ pub struct Challenge {
     /// At most [`MAX_RECOVERIES`](super::recovery::MAX_RECOVERIES); none on
     /// a hub never recovered.
     pub recoveries: Vec<Recovery>,
+    /// The handshake's shapes the hub reads; none from a build before the
+    /// lists (#2212).
+    pub reads: ShapesRead,
 }
 
 /// The agent's pairing, in place of `Proof`: the token's pairing key, which

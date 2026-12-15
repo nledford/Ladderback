@@ -57,6 +57,7 @@ async fn open(address: &str) -> Socket {
 fn connect(binding_kind: u8) -> Message {
     Message::text(
         AgentFrame::Connect {
+            reads: None,
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind,
@@ -164,6 +165,7 @@ async fn unreadable_proof_after(version: &str) -> String {
     let address = serve(&SyncHub::serving(pairing())).await;
     let mut socket = open(&address).await;
     let connect = AgentFrame::Connect {
+        reads: None,
         machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
         machine_nonce: "A".repeat(43),
         binding_kind: 0,

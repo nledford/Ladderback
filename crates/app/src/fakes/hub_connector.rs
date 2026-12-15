@@ -1135,6 +1135,7 @@ mod tests {
     /// A `Connect` from agent 1 asking for no binding.
     fn connect() -> AgentFrame {
         AgentFrame::Connect {
+            reads: None,
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind: 0,

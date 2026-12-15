@@ -58,6 +58,7 @@ async fn proves_naming_another_key(agent: &mut Agent) {
             .expect("the agent's key");
         let agent_nonce = Nonce::from_bytes([3; KEY_BYTES]);
         let connect = Connect {
+            reads: domain::fleet::ShapesRead::NONE,
             agent_id: first.agent_id,
             agent_nonce,
             binding_kind: BindingKind::TlsExporter,

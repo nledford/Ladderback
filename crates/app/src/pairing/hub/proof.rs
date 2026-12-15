@@ -5,7 +5,8 @@
 
 use domain::fleet::{
     Approval, Challenge, Connect, HANDSHAKES, KEY_BYTES, Nonce, Pair, PairAnswer, PairRefusal,
-    PairRequest, Paired, Proof, ProofRefusal, ProofRequest, PublicKey, SignedMessage, TokenId,
+    PairRequest, Paired, Proof, ProofRefusal, ProofRequest, PublicKey, ShapesRead, SignedMessage,
+    TokenId,
 };
 
 use super::{
@@ -47,6 +48,7 @@ impl HubPairing {
             hub_handshakes: HANDSHAKES,
             hub_proof: self.signing.sign(&keys.seed, &proof.to_bytes())?,
             recoveries: keys.recoveries.as_slice().to_vec(),
+            reads: ShapesRead::OWN_HANDSHAKE,
         };
         Ok((challenge, handshake))
     }

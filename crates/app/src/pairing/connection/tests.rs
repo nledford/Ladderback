@@ -8,6 +8,7 @@ mod held_connection;
 mod hub_commands;
 mod intake;
 mod leases;
+mod peer_reads;
 mod recovery;
 mod refused_connections;
 mod repin;

@@ -249,6 +249,7 @@ async fn the_hub_welcomes_only_a_proved_agents_first_hello() {
     let agent_seed = identity.seed(SeedFile::AgentKey).await.unwrap().unwrap();
     let agent_nonce = Nonce::from_bytes([3; KEY_BYTES]);
     let connect = domain::fleet::Connect {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_id: agent_id(1),
         agent_nonce,
         binding_kind: domain::fleet::BindingKind::TlsExporter,
@@ -312,6 +313,7 @@ async fn the_hub_welcomes_only_a_proved_agents_first_hello() {
     assert_eq!(agent.key, agent_key(&agent_seed));
     let hello = |seq: u64, kind: WireName, seed: &SigningSeed| {
         let payload = crate::pairing::wire::hello_payload(&domain::fleet::Hello {
+            reads: domain::fleet::ShapesRead::NONE,
             agent_version: "0.5.0-agent".to_owned(),
             hostname: hostname(1),
             protocols: domain::fleet::PROTOCOLS,

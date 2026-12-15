@@ -33,6 +33,7 @@ mod registry;
 mod reported;
 mod route;
 mod same_sitting;
+mod shapes;
 mod signed;
 mod token;
 mod version;
@@ -128,6 +129,7 @@ pub use reported::{
 };
 pub use route::{HubRoute, RouteRefused, RouteSession, is_loopback};
 pub use same_sitting::SameSittings;
+pub use shapes::{MAX_READS, MAX_READS_NAME_BYTES, Shape, ShapesRead};
 pub use signed::{
     Binding, EpochSeconds, Handshakes, InvalidWireName, LABEL_PREFIX, MAX_WIRE_NAME_BYTES, Nonce,
     PayloadDigest, SignedBytes, SignedMessage, WireName,

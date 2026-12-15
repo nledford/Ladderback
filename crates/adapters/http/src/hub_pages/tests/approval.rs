@@ -512,6 +512,7 @@ async fn approving_a_refused_machine_answers_it_with_its_refusal() {
         .await
         .unwrap();
     let connect = api::sync::AgentFrame::Connect {
+        reads: None,
         machine_id: waiting.agent_id.as_uuid().hyphenated().to_string(),
         machine_nonce: "A".repeat(43),
         binding_kind: 0,

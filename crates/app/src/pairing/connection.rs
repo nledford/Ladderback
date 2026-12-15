@@ -5,8 +5,9 @@ use domain::fleet::{
     FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
     HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineVersion,
     MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof,
-    PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, SignedMessage, SigningSeed,
-    WelcomeRefused, follow_recoveries, fork_between, hello_kind, welcome_kind,
+    PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, ShapesRead, SignedMessage,
+    SigningSeed, Welcome, WelcomeRefused, follow_recoveries, fork_between, hello_kind,
+    welcome_kind,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, SignedDuration};
@@ -420,6 +421,7 @@ impl ConnectToHub {
             agent_id,
             agent_nonce: Nonce::from_bytes(self.random.token()?),
             binding_kind: BindingKind::of_token(tls),
+            reads: ShapesRead::OWN_HANDSHAKE,
         };
         match self.connector.connect(&route).await {
             Ok(link) => self.challenged(pin, link, connect, None).await,
@@ -602,6 +604,7 @@ impl ConnectToHub {
             accepts: introduction.accepts,
             old_hub_gone: introduction.leaving.old_hub_gone,
             held_after_leaving: introduction.leaving.held,
+            reads: ShapesRead::OWN_SESSION,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();
@@ -684,7 +687,7 @@ impl ConnectToHub {
             return Err(ConnectFailure::Unsigned);
         }
         let waited = self.clock.monotonic().saturating_sub(hello_sent);
-        let (connected, welcomed_at) = match self
+        let (connected, read) = match self
             .take_welcome(pin, agent_key, &welcome, waited, changed, &builds)
             .await
         {
@@ -705,7 +708,7 @@ impl ConnectToHub {
             self.clock.clone(),
             seed.clone(),
             bound,
-            welcomed_at,
+            &read,
             hello_sent,
         );
         Ok((connected, channel))
@@ -770,7 +773,7 @@ impl ConnectToHub {
 
     /// The agent's pin and approval after the hub's signed `welcome`,
     /// which reached it `waited` after it sent `Hello` and which it acts on
-    /// only once the welcome holds, with when the hub signed it. The
+    /// only once the welcome holds, with the welcome as read. The
     /// welcome is checked against `pin`'s generation floor, and the pin is
     /// written when the hub's generation raises it or it `changed` on this
     /// connection. `builds` are the connection's, which a payload that
@@ -783,7 +786,7 @@ impl ConnectToHub {
         waited: SignedDuration,
         changed: bool,
         builds: &ProvenBuilds,
-    ) -> Result<(Connected, EpochSeconds), ConnectFailure> {
+    ) -> Result<(Connected, Welcome), ConnectFailure> {
         if welcome.kind != welcome_kind() {
             return Err(ConnectFailure::OutOfTurn);
         }
@@ -810,7 +813,7 @@ impl ConnectToHub {
                 agent_key,
                 new_epoch: read.new_epoch,
             },
-            read.signed_at,
+            read,
         ))
     }
 }

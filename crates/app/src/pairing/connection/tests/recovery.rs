@@ -76,6 +76,7 @@ async fn a_recovered_hub_sends_its_recoveries_in_its_challenge() {
     let hub = hub(1);
     let keys = hub.pairing.keys().await.unwrap();
     let connect = Connect {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_id: agent_id(1),
         agent_nonce: Nonce::from_bytes([1; KEY_BYTES]),
         binding_kind: BindingKind::from_byte(0).unwrap(),

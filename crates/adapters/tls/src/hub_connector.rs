@@ -432,6 +432,7 @@ mod tests {
             bound: MAX_HANDSHAKE_FRAME_BYTES,
         };
         let frame = AgentFrame::Connect {
+            reads: None,
             machine_id: "00000000-0000-0000-0000-000000000001".to_owned(),
             machine_nonce: "A".repeat(43),
             binding_kind: 0,

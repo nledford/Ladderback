@@ -265,6 +265,7 @@ async fn a_hub_answering_out_of_turn_is_a_dropped_connection() {
         status: None,
     };
     let unreadable = HubFrame::Challenge {
+        reads: None,
         hub_nonce: "short".to_owned(),
         hub_key: String::new(),
         hub_handshakes: 1,

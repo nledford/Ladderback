@@ -1,8 +1,8 @@
 use api::sync::{AgentFrame, ConnectHead, HubFrame};
 use domain::AgentId;
 use domain::fleet::{
-    Accepts, AgentRecord, IntakeFrom, KEY_BYTES, MachineVersion, PublicKey, VersionMismatch,
-    WireName,
+    Accepts, AgentRecord, IntakeFrom, KEY_BYTES, MachineVersion, PublicKey, ShapesRead,
+    VersionMismatch, WireName,
 };
 
 use super::hub::{
@@ -80,6 +80,9 @@ pub struct HubSession {
     /// The build the agent's `Connect` named, when it named one that reads
     /// as a version (#2031).
     pub(super) machine_version: Option<MachineVersion>,
+    /// The session's shapes the agent reads, as its signed `Hello` listed
+    /// them (#2212); never its unsigned `Connect`'s list.
+    pub(super) machine_shapes: ShapesRead,
     /// The hub sent this connection its `Welcome`: the handshake is over.
     pub(super) welcomed: bool,
 }
@@ -94,6 +97,12 @@ impl HubSession {
             Stage::Syncing(syncing) => Some(syncing.agent_id()),
             _ => None,
         }
+    }
+
+    /// The session's shapes the agent reads: none before its `Hello`, and
+    /// from a build before the lists (#2212).
+    pub const fn machine_shapes(&self) -> ShapesRead {
+        self.machine_shapes
     }
 
     /// The commands the agent welcomed on this connection takes from the
@@ -163,6 +172,7 @@ impl HubPairing {
             stage: Stage::Opened,
             machine: None,
             machine_version: None,
+            machine_shapes: ShapesRead::NONE,
             welcomed: false,
         })
     }
@@ -268,9 +278,10 @@ impl HubPairing {
                         session.welcomed = true;
                         // Read again: the `Welcome` read it whole, so it
                         // reads.
-                        let accepts = read_hello(&hello.payload)
-                            .ok()
-                            .and_then(|read| read.accepts);
+                        let read = read_hello(&hello.payload).ok();
+                        session.machine_shapes =
+                            read.as_ref().map_or(ShapesRead::NONE, |read| read.reads);
+                        let accepts = read.and_then(|read| read.accepts);
                         match self.syncing(handshake, &agent, outbox_stated, accepts) {
                             Some(syncing) => {
                                 session.stage = Stage::Syncing(Box::new(syncing));

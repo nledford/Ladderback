@@ -8,6 +8,7 @@ fn range(lowest: u64, highest: u64) -> Protocols {
 
 fn hello(protocols: Protocols) -> Hello {
     Hello {
+        reads: crate::fleet::ShapesRead::NONE,
         agent_version: "0.5.0+abc1234".to_owned(),
         hostname: Hostname::parse("laptop").unwrap(),
         protocols,
@@ -60,6 +61,7 @@ fn a_welcome_answers_the_hello_it_follows() {
     assert_eq!(
         answer,
         Welcome {
+            reads: crate::fleet::ShapesRead::NONE,
             protocol: Some(1),
             hub_protocols: PROTOCOLS,
             agent_protocols: asked,

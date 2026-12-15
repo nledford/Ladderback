@@ -143,6 +143,7 @@ impl Proving {
     async fn opened(hub: &Hub, id: AgentId, nonce: u8) -> Self {
         let keys = hub.pairing.keys().await.unwrap();
         let connect = Connect {
+            reads: domain::fleet::ShapesRead::NONE,
             agent_id: id,
             agent_nonce: Nonce::from_bytes([nonce; KEY_BYTES]),
             binding_kind: BindingKind::TlsExporter,
@@ -250,6 +251,7 @@ impl Proving {
 /// A `Hello` of machine `n`, telling nothing more.
 fn hello(n: u8) -> domain::fleet::Hello {
     domain::fleet::Hello {
+        reads: domain::fleet::ShapesRead::NONE,
         agent_version: "0.5.0-agent".to_owned(),
         hostname: hostname(u128::from(n)),
         protocols: domain::fleet::PROTOCOLS,
