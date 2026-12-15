@@ -610,13 +610,15 @@ fn the_verdicts_kept_are_listed_with_whether_each_refusal_was_told() {
                         held_by: Some(host("nas"))
                     },
                     told: true,
-                }
+                    refused_at: None,
+                },
             ),
             (
                 repository('b'),
                 KeptVerdict {
                     verdict: Verdict::Refused { held_by: None },
                     told: false,
+                    refused_at: None,
                 }
             ),
             (
@@ -624,6 +626,7 @@ fn the_verdicts_kept_are_listed_with_whether_each_refusal_was_told() {
                 KeptVerdict {
                     verdict: Verdict::Deferred,
                     told: false,
+                    refused_at: None,
                 }
             ),
         ]

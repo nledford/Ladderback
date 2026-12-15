@@ -30,12 +30,13 @@ pub enum Verdict {
     Deferred,
 }
 
-/// A verdict as the machine keeps it, and whether its notification rules
-/// took a refusal (`repo.claim_rejected`).
+/// A verdict as the machine keeps it, whether its notification rules took a
+/// refusal (`repo.claim_rejected`), and when the hub refused it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptVerdict {
     pub verdict: Verdict,
     pub told: bool,
+    pub refused_at: Option<Timestamp>,
 }
 
 /// One claim the hub refused, as `RepoGrants` carries it.

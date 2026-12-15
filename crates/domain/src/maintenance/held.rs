@@ -493,13 +493,21 @@ impl HeldLeases {
             let verdict = Verdict::Refused {
                 held_by: refusal.held_by.clone(),
             };
-            (refusal.repository.clone(), KeptVerdict { verdict, told })
+            (
+                refusal.repository.clone(),
+                KeptVerdict {
+                    verdict,
+                    told,
+                    refused_at: Some(grants.signed_at),
+                },
+            )
         });
         let deferrals = grants.deferred.iter().map(|repository| {
             let verdict = Verdict::Deferred;
             let kept = KeptVerdict {
                 verdict,
                 told: false,
+                refused_at: None,
             };
             (repository.clone(), kept)
         });

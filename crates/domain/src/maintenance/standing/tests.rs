@@ -52,6 +52,7 @@ fn with_verdict(held: HeldLeases, verdict: Verdict) -> HeldLeases {
         KeptVerdict {
             verdict,
             told: false,
+            refused_at: None,
         },
     )])
 }
@@ -161,6 +162,29 @@ fn a_refusal_names_its_holder_or_none() {
         );
         assert_eq!(reason(&held, &asked()), PauseReason::Refused { held_by });
     }
+}
+
+#[test]
+fn a_refusal_pause_uses_the_hub_refusal_time() {
+    let facts = asked();
+    let refused_at = at(-86_400);
+    let held = HeldLeases::default().with_verdicts([(
+        repository(),
+        KeptVerdict {
+            verdict: Verdict::Refused {
+                held_by: Some(nas()),
+            },
+            told: false,
+            refused_at: Some(refused_at),
+        },
+    )]);
+    assert_eq!(
+        reason(&held, &facts),
+        PauseReason::Refused {
+            held_by: Some(nas()),
+        }
+    );
+    assert_eq!(held.paused_since(&repository(), at(0)), Some(refused_at));
 }
 
 #[test]

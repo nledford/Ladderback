@@ -282,6 +282,7 @@ async fn claim_refused(agent: &mut Agent, alias: String, holder: String) {
                 held_by: held_by.clone(),
             },
             told: false,
+            refused_at: None,
         },
     )]);
     agent.pairing.first().leases.save(&judged).await.unwrap();
