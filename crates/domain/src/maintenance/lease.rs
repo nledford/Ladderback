@@ -511,4 +511,6 @@ fn lease_end(now: Timestamp) -> Timestamp {
 }
 
 #[cfg(test)]
+mod properties;
+#[cfg(test)]
 mod tests;
