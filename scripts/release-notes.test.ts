@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { gitEnv } from "./git-env.ts";
 
 import { credit } from "./release-credits.ts";
-import { commitLine, nextRelease, releaseNotes } from "./release-notes.ts";
+import { commitLine, nextRelease, pickedFrom, releaseNotes } from "./release-notes.ts";
 
 const repo = "https://github.com/nledford/Ladderback";
 
@@ -281,9 +281,107 @@ test("the version must follow the last candidate: its next candidate or its rele
   assert.deepEqual(nextRelease("0.6.0", tags), { from: "v0.5.0", since: "v0.6.0-rc.2", candidates: ["0.6.0-rc.1", "0.6.0-rc.2"] });
   assert.throws(() => nextRelease("0.6.0-rc.2", tags), /already tagged/);
   assert.throws(() => nextRelease("0.6.0-rc.1", tags), /already tagged/);
-  assert.throws(() => nextRelease("0.7.0", tags), /0\.6\.0-rc\.2/);
+  assert.throws(() => nextRelease("0.7.0", tags), /give 0\.6\.0-rc\.3 or 0\.6\.0, or cut release\/0\.6 first/);
   assert.throws(() => nextRelease("0.7.0-rc.1", tags), /0\.6\.0-rc\.2/);
-  assert.throws(() => nextRelease("0.6.1", ["v0.5.0", "v0.6.0"]), /not a release candidate/);
+});
+
+test("once a candidate's line goes on on its soak branch, main's next release is a newer version, compared with the candidate", () => {
+  const tags = ["v0.5.0", "v0.6.0-rc.1"];
+  const next = { from: "v0.6.0-rc.1", since: "v0.6.0-rc.1", candidates: [] };
+  // The branch is cut and nothing is tagged on it yet.
+  assert.deepEqual(nextRelease("0.7.0-rc.1", tags, { soaking: ["release/0.6"] }), next);
+  // The branch released 0.6.0 and was deleted: 0.7.0 compares with that release.
+  assert.deepEqual(nextRelease("0.7.0", tags, { elsewhere: ["v0.6.0-rc.2", "v0.6.0"] }), { ...next, from: "v0.6.0" });
+  assert.throws(
+    () => nextRelease("0.7.0-rc.2", tags, { soaking: ["release/0.6"] }),
+    /no first candidate: a new version's is 0\.7\.0-rc\.1/,
+  );
+  assert.throws(() => nextRelease("0.6.0", tags, { elsewhere: ["v0.6.0-rc.2"] }), /0\.6\.0's releases go on where v0\.6\.0-rc\.2 is/);
+  assert.throws(() => nextRelease("0.6.0-rc.2", tags, { elsewhere: ["v0.6.0-rc.2"] }), /already tagged/);
+});
+
+test("on a branch cut from a release, the next release follows that release, and no tag elsewhere may hold it", () => {
+  const branch = ["v0.5.0", "v0.6.0"];
+  const elsewhere = ["v0.7.0-rc.1"];
+  assert.deepEqual(nextRelease("0.6.1", branch, { elsewhere }), { from: "v0.6.0", since: "v0.6.0", candidates: [] });
+  assert.throws(() => nextRelease("0.6.1", branch, { elsewhere: ["v0.6.1"] }), /already tagged/);
+  assert.throws(() => nextRelease("0.5.1", branch), /doesn't follow 0\.6\.0/);
+  assert.throws(() => nextRelease("0.6.1", []), /no release tag in this branch's history/);
+  // A candidate's soak branch goes on with the candidates and the release.
+  const soak = ["v0.5.0", "v0.6.0-rc.1"];
+  assert.deepEqual(nextRelease("0.6.0", soak, { elsewhere: ["v0.7.0-rc.1"], soaking: ["release/0.6"] }), {
+    from: "v0.5.0",
+    since: "v0.6.0-rc.1",
+    candidates: ["0.6.0-rc.1"],
+  });
+});
+
+test("once a candidate's line went on on its soak branch, main's next release is a new minor, never a patch of that line", () => {
+  const tags = ["v0.9.0", "v0.10.0-rc.1"];
+  const soaking = { soaking: ["release/0.10"] };
+  const released = { elsewhere: ["v0.10.0-rc.2", "v0.10.0"] };
+  for (const [version, moved] of [
+    ["0.10.1", soaking],
+    ["0.10.1", released],
+    ["0.10.1-rc.1", soaking],
+    ["0.11.1", released],
+  ] as const) {
+    assert.throws(() => nextRelease(version, tags, moved), /a new minor, X\.Y\.0/, version);
+  }
+  assert.deepEqual(nextRelease("0.11.0-rc.1", tags, soaking), { from: "v0.10.0-rc.1", since: "v0.10.0-rc.1", candidates: [] });
+  assert.deepEqual(nextRelease("1.0.0-rc.1", tags, released), { from: "v0.10.0-rc.1", since: "v0.10.0-rc.1", candidates: [] });
+});
+
+test("no release goes out under a newer one, so an older line never becomes the latest release", () => {
+  // A hotfix once a newer release is out elsewhere.
+  assert.throws(() => nextRelease("0.6.1", ["v0.5.0", "v0.6.0"], { elsewhere: ["v0.7.0"] }), /v0\.7\.0 is released already/);
+  // A soak branch's release once main's next minor is out.
+  const soak = ["v0.9.0", "v0.10.0-rc.1"];
+  assert.throws(
+    () => nextRelease("0.10.0", soak, { elsewhere: ["v0.11.0"], soaking: ["release/0.10"] }),
+    /v0\.11\.0 is released already/,
+  );
+  // main's next minor while the soak branch hasn't released its own.
+  const main = ["v0.9.0", "v0.10.0-rc.1", "v0.11.0-rc.1"];
+  assert.throws(() => nextRelease("0.11.0", main, { soaking: ["release/0.10"] }), /release\/0\.10 is soaking/);
+  // Candidates aren't the latest release, so they go on.
+  assert.deepEqual(nextRelease("0.10.0-rc.2", soak, { elsewhere: ["v0.11.0"], soaking: ["release/0.10"] }), {
+    from: "v0.10.0-rc.1",
+    since: "v0.10.0-rc.1",
+    candidates: [],
+  });
+  assert.deepEqual(nextRelease("0.11.0-rc.2", main, { soaking: ["release/0.10"] }), {
+    from: "v0.11.0-rc.1",
+    since: "v0.11.0-rc.1",
+    candidates: [],
+  });
+  // A hotfix of the last release while the next minor soaks.
+  assert.deepEqual(nextRelease("0.9.1", ["v0.9.0"], { elsewhere: ["v0.10.0-rc.1"], soaking: ["release/0.10"] }), {
+    from: "v0.9.0",
+    since: "v0.9.0",
+    candidates: [],
+  });
+});
+
+test("main's release after a soaked line compares with that line's release, tagged on its branch", () => {
+  assert.deepEqual(nextRelease("0.11.0", ["v0.9.0", "v0.10.0-rc.1", "v0.11.0-rc.1"], { elsewhere: ["v0.10.0-rc.2", "v0.10.0"] }), {
+    from: "v0.10.0",
+    since: "v0.11.0-rc.1",
+    candidates: ["0.11.0-rc.1"],
+  });
+});
+
+test("a commit picked from main stands for the commits it names", () => {
+  const a = "a".repeat(40);
+  const b = "b".repeat(40);
+  assert.deepEqual(pickedFrom(`fix: a thing (#12) (#14)\n\nWhy.\n\n(cherry picked from commit ${a})`), [a]);
+  assert.deepEqual(
+    pickedFrom(
+      `chore: two (#15)\n\n* fix: a (#12)\n\n(cherry picked from commit ${a})\n\n* fix: b (#13)\n\n(cherry picked from commit ${b})`,
+    ),
+    [a, b],
+  );
+  assert.deepEqual(pickedFrom(`fix: a thing (#12)\n\nIt says (cherry picked from commit ${a}) in passing.`), []);
 });
 
 // A stand-in for `gh api graphql`, run in the test's repository: each commit's
@@ -360,6 +458,115 @@ test("run in a repository, it writes CHANGELOG.md from the commits since the las
 - @linus ([#1704](${repo}/pull/1704))
 `;
     assert.equal(out, `${header}\n${entry}\n${rc1}\n${older}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("a release after candidates thanks the contributors since the last release, not only those since the last candidate", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-notes-"));
+  const bin = mkdtempSync(join(tmpdir(), "release-notes-gh-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=nledford", "-c", "user.email=n@n", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
+        { cwd: dir, env: gitEnv(), encoding: "utf8" },
+      );
+    writeFileSync(join(bin, "gh"), fakeGh);
+    chmodSync(join(bin, "gh"), 0o755);
+    const candidate = `## [0.6.0-rc.1](${repo}/compare/v0.5.0...v0.6.0-rc.1) - 2026-11-20
+
+### Added
+
+- Before the candidate ([#1700](${repo}/pull/1700), thanks @ada)
+
+### Thanks
+
+- @ada ([#1700](${repo}/pull/1700)), their first contribution
+`;
+    git("init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(dir, "CHANGELOG.md"), `${header}\n${older}`);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "chore: release v0.5.0");
+    git("tag", "v0.5.0");
+    git("commit", "--quiet", "--allow-empty", "--author=ada <ada@example.com>", "-m", "feat: before the candidate (#1700)");
+    writeFileSync(join(dir, "CHANGELOG.md"), `${header}\n${candidate}\n${older}`);
+    git("commit", "--quiet", "--all", "-m", "chore: release v0.6.0-rc.1 (#1701)");
+    git("tag", "v0.6.0-rc.1");
+    git("commit", "--quiet", "--allow-empty", "-m", "fix: after the candidate (#1702)");
+    execFileSync(process.execPath, [join(import.meta.dirname, "release-notes.ts"), "0.6.0", "--date", "2026-12-01"], {
+      cwd: dir,
+      env: { ...gitEnv(), PATH: `${bin}:${process.env.PATH ?? ""}` },
+    });
+    const entry = `## [0.6.0](${repo}/compare/v0.5.0...v0.6.0) - 2026-12-01
+
+### Added
+
+- Before the candidate ([#1700](${repo}/pull/1700), thanks @ada)
+
+### Fixed
+
+- After the candidate ([#1702](${repo}/pull/1702))
+
+### Thanks
+
+- @ada ([#1700](${repo}/pull/1700)), their first contribution
+`;
+    assert.equal(readFileSync(join(dir, "CHANGELOG.md"), "utf8"), `${header}\n${entry}\n${candidate}\n${older}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+test("on a branch cut from a tag, a commit picked from main is written and credited as the commit it names", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-notes-"));
+  const bin = mkdtempSync(join(tmpdir(), "release-notes-gh-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=nledford", "-c", "user.email=n@n", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...args],
+        { cwd: dir, env: gitEnv(), encoding: "utf8" },
+      ).trim();
+    writeFileSync(join(bin, "gh"), fakeGh);
+    chmodSync(join(bin, "gh"), 0o755);
+    git("init", "--quiet", "--initial-branch=main");
+    writeFileSync(join(dir, "CHANGELOG.md"), `${header}\n${older}`);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "chore: release v0.5.0");
+    git("tag", "v0.5.0");
+    git("commit", "--quiet", "--allow-empty", "--author=ada <ada@example.com>", "-m", "fix: keep the queue (#1800)");
+    const original = git("rev-parse", "HEAD");
+    git("commit", "--quiet", "--allow-empty", "-m", "feat: only on main (#1801)");
+    git("checkout", "--quiet", "-b", "hotfix/0.5.1", "v0.5.0");
+    // The squash merge of the pull request that picked it: its own number added, the original named.
+    git(
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "fix: keep the queue (#1800) (#1802)",
+      "-m",
+      `(cherry picked from commit ${original})`,
+    );
+    execFileSync(process.execPath, [join(import.meta.dirname, "release-notes.ts"), "0.5.1", "--date", "2026-12-01"], {
+      cwd: dir,
+      env: { ...gitEnv(), PATH: `${bin}:${process.env.PATH ?? ""}` },
+    });
+    const entry = `## [0.5.1](${repo}/compare/v0.5.0...v0.5.1) - 2026-12-01
+
+### Fixed
+
+- Keep the queue ([#1800](${repo}/pull/1800), thanks @ada)
+
+### Thanks
+
+- @ada ([#1800](${repo}/pull/1800)), their first contribution
+`;
+    assert.equal(readFileSync(join(dir, "CHANGELOG.md"), "utf8"), `${header}\n${entry}\n${older}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(bin, { recursive: true, force: true });
