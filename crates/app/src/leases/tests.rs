@@ -1400,8 +1400,38 @@ async fn a_never_paired_machine_whose_store_cant_be_read_leaves_nothing_out_of_a
 }
 
 /// An identity whose pin, read once, is forgotten as the machine leaves its
-/// hub between the reads of `permits`: the hold is kept first, then the pin
-/// goes, as `leave` does.
+/// hub between the reads of `permits` or `standings`: the hold is kept first,
+/// then the pin goes, as `leave` does.
+///
+/// A standing that races unpair reads the hold kept before the pin goes away,
+/// so the page does not briefly lose the repository's standing (decision 213).
+#[tokio::test]
+async fn a_standing_racing_unpair_sees_the_hold() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let identity = Arc::try_unwrap(paired().await).unwrap();
+    let leases = MaintenanceLeases::new(
+        Arc::new(LeavesWhilePinRead {
+            identity,
+            cache: cache.clone(),
+        }),
+        cache,
+        Arc::new(FakeClock::new(start())),
+    );
+    let hold = left();
+    let standings = leases
+        .standings(&many(1), Some(true), &std::collections::BTreeMap::new())
+        .await;
+    assert_eq!(
+        standings.get(&alias("repo-0")),
+        Some(&MaintenanceStanding::Paused {
+            reason: PauseReason::HeldAfterLeaving { until: hold.until },
+            since: Some(hold.left_at),
+        })
+    );
+}
+
 struct LeavesWhilePinRead {
     identity: InMemoryIdentity,
     cache: Arc<InMemoryLeaseCache>,
