@@ -17,6 +17,10 @@
 # runners couldn't resolve them, while Quad9 resolved them from outside GitHub's
 # network. So it asks Quad9 first, with the runner's own DNS server after it
 # (prefer_quad9), and tries apt twice.
+#
+# apt reads only the distribution's own sources (distribution_sources): on
+# 2026-12-15 packages.microsoft.com, which the runner image lists and nothing
+# here needs, answered 403 and failed `apt-get update`, so the job.
 set -euo pipefail
 shopt -s nullglob
 
@@ -41,7 +45,11 @@ fallback=false
 if [ -e "$debs/complete" ]; then
     cached=("$debs"/*.deb)
     echo "install-browser: ${#cached[@]} system packages from the cache"
-    if [ ${#cached[@]} -eq 0 ] || sudo dpkg --install --skip-same-version "${cached[@]}"; then
+    # --auto-deconfigure: an update in the set can declare that it breaks the
+    # image's older version of a package the set also updates (on 2026-12-15
+    # libasound2-data breaking libasound2t64), and dpkg otherwise refuses it
+    # when it comes first in the list rather than unpacking both.
+    if [ ${#cached[@]} -eq 0 ] || sudo dpkg --install --skip-same-version --auto-deconfigure "${cached[@]}"; then
         npx playwright install "${engines[@]}"
         exit 0
     fi
@@ -78,10 +86,31 @@ prefer_quad9() {
     fi
 }
 
+# A folder of the source files that name the distribution's archive keyring,
+# for apt's Dir::Etc::SourceParts, or nothing when none does (apt then reads
+# every source, as before). sources.list itself stays: on Ubuntu 24.04 and
+# later it holds only a comment, and on older images the distribution's lines.
+distribution_sources() {
+    local file own=()
+    for file in /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+        if grep -qE '(ubuntu|debian)-archive-keyring' "$file"; then
+            own+=("$file")
+        fi
+    done
+    if [ ${#own[@]} -eq 0 ]; then
+        echo "install-browser: no source names the distribution's keyring; apt reads every source" >&2
+        return 0
+    fi
+    parts=$(mktemp -d)
+    cp "${own[@]}" "$parts/"
+    echo "install-browser: apt reads only ${own[*]}"
+}
+
 # apt's own archive folder won't do: some images (Debian's Docker image) delete
 # its files after every install. This setting lasts for this install only.
 conf=/etc/apt/apt.conf.d/99-ladderback-playwright-debs
-trap 'sudo rm -f "$conf"' EXIT
+parts=''
+trap 'sudo rm -f "$conf"; [ -z "$parts" ] || rm -rf "$parts"' EXIT
 # After a failed install the cached files stay: apt checks each against its
 # hash and downloads only the ones that don't match, so the set it leaves is
 # whole even though dpkg already installed most of the packages.
@@ -90,7 +119,13 @@ if [ "$fallback" = false ]; then
 fi
 rm -f "$debs/complete"
 mkdir -p "$debs/partial"
-echo "Dir::Cache::Archives \"$debs/\";" | sudo tee "$conf" > /dev/null
+distribution_sources
+{
+    echo "Dir::Cache::Archives \"$debs/\";"
+    if [ -n "$parts" ]; then
+        echo "Dir::Etc::SourceParts \"$parts/\";"
+    fi
+} | sudo tee "$conf" > /dev/null
 prefer_quad9
 
 apt_install() {
