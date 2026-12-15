@@ -19,6 +19,9 @@ use rules::{
 // `Progress` is its glue.
 mod rules;
 
+// How fast a step goes, and so its time left, on the daemon's clock.
+mod pace;
+
 /// A progress bar (§4.5; §16, decision 83): `role="progressbar"`, named
 /// `label`, and a stop in the tab order, so a keyboard user reaches it and
 /// hears its value whenever she wants. What it draws follows every report

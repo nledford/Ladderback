@@ -3,7 +3,8 @@
 //! every report, so it moves smoothly; what it exposes, its `aria-valuenow`
 //! and `aria-valuetext`, is told at most every [`HOLD`], and at once when the
 //! step changes, when the bar learns or loses its total, and when it reaches
-//! its total. The time left is told once the step has a pace worth telling.
+//! its total. The time left is told once the step has a pace worth telling,
+//! measured on the daemon's clock ([`Pace`]).
 //! Its tone and size come from the shared vocabulary (`variants.rs`).
 //!
 //! Pure: the clock is the caller's, a [`Duration`] since any fixed instant
@@ -16,6 +17,7 @@ use std::time::Duration;
 use api::{MsgArg, OperationStep, ProgressUnit};
 use l10n::{MessageId, msg};
 
+use super::pace::{Left, Pace};
 use crate::backend::Progress;
 use crate::variants::{Size, Tone};
 
@@ -91,85 +93,6 @@ pub(crate) const REPORTED: &str = "progress-reported block";
 /// The least time between two values told to a screen reader, while the
 /// step stays the same.
 pub(crate) const HOLD: Duration = Duration::from_secs(30);
-
-/// How long a step is watched before its pace tells the time left.
-pub(crate) const PACE_AFTER: Duration = Duration::from_secs(30);
-
-/// How long is left, as the value text says it: under a minute, or about so
-/// many whole minutes or hours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Left {
-    Soon,
-    Minutes(u64),
-    Hours(u64),
-}
-
-/// How fast the step a bar measures goes, from the first report of it the
-/// page saw to the latest.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Pace {
-    /// The first report of this measure the page saw, and the latest: a
-    /// new step, a new total or a count that went back is a new measure.
-    measure: Option<(Seen, Seen)>,
-}
-
-/// A report, and when the page saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seen {
-    step: Option<OperationStep>,
-    total: Option<u64>,
-    current: u64,
-    at: Duration,
-}
-
-impl Pace {
-    /// Takes the report `progress`, seen at `now`.
-    pub(crate) fn observe(&mut self, progress: &Progress, now: Duration) {
-        let seen = Seen {
-            step: progress.step,
-            total: progress.total,
-            current: progress.current,
-            at: now,
-        };
-        let first = match self.measure {
-            Some((first, latest))
-                if latest.step == seen.step
-                    && latest.total == seen.total
-                    && latest.current <= seen.current =>
-            {
-                first
-            }
-            _ => seen,
-        };
-        self.measure = Some((first, seen));
-    }
-
-    /// The time left, once there is a pace to tell it by: the rest of the
-    /// total at the average pace since the measure was first seen, once it
-    /// has been watched for [`PACE_AFTER`] and has done a hundredth of its
-    /// total since.
-    pub(crate) fn left(&self) -> Option<Left> {
-        const MINUTE_MS: u128 = 60_000;
-        const HOUR_MS: u128 = 60 * MINUTE_MS;
-        let (first, latest) = self.measure?;
-        let total = latest.total.filter(|total| *total > latest.current)?;
-        let watched = latest.at.checked_sub(first.at)?;
-        let done = latest.current.checked_sub(first.current)?;
-        if watched < PACE_AFTER || done == 0 || u128::from(done) * 100 < u128::from(total) {
-            return None;
-        }
-        let rest = u128::from(total - latest.current);
-        let left_ms = rest * watched.as_millis() / u128::from(done);
-        let whole = |unit: u128| u64::try_from((left_ms + unit / 2) / unit).unwrap_or(u64::MAX);
-        Some(if left_ms < MINUTE_MS {
-            Left::Soon
-        } else if left_ms + MINUTE_MS / 2 < HOUR_MS {
-            Left::Minutes(whole(MINUTE_MS))
-        } else {
-            Left::Hours(whole(HOUR_MS))
-        })
-    }
-}
 
 /// What a bar tells a screen reader: its step, how far it has come when it
 /// knows its total, and when its run was heard of when it doesn't.
@@ -250,8 +173,10 @@ pub(crate) struct Teller {
 impl Teller {
     /// The report `progress` arrives at `now`.
     pub(crate) fn report(&mut self, progress: Progress, now: Duration) -> Next {
-        self.pace.observe(&progress, now);
-        let value = told_of(&progress, self.pace.left());
+        self.pace.observe(&progress);
+        // A report the daemon didn't stamp measures nothing: no time left
+        // is told with it, though the pace goes on from the stamped ones.
+        let value = told_of(&progress, progress.reported_at.and(self.pace.left()));
         let Some((exposed, since)) = self.told else {
             return self.tell(value, now);
         };
@@ -523,136 +448,13 @@ mod tests {
         report(Some(OperationStep::BackingUp), current, Some(total))
     }
 
-    /// The pace after `first` at 0 s and `then` at `seconds`.
-    fn pace(first: Progress, then: Progress, seconds: u64) -> Option<Left> {
-        let mut pace = Pace::default();
-        pace.observe(&first, at(0));
-        pace.observe(&then, at(seconds));
-        pace.left()
-    }
-
-    /// 2 GiB in a minute, 16 GiB to go: about 8 minutes, from the average
-    /// pace since the step was first seen, not the last report's.
-    #[test]
-    fn the_time_left_is_the_rest_at_the_average_pace_since_the_step_was_first_seen() {
-        let mut pace = Pace::default();
-        pace.observe(&backing_up(2 * GIB, 20 * GIB), at(0));
-        pace.observe(&backing_up(3 * GIB, 20 * GIB), at(50));
-        pace.observe(&backing_up(4 * GIB, 20 * GIB), at(60));
-        assert_eq!(pace.left(), Some(Left::Minutes(8)));
-    }
-
-    #[test]
-    fn the_time_left_is_rounded_to_the_nearest_minute_and_under_one_is_soon() {
-        // 1 of 100 in 30 s leaves 99 × 30 s, 49.5 minutes.
-        assert_eq!(
-            pace(backing_up(0, 100), backing_up(1, 100), 30),
-            Some(Left::Minutes(50))
-        );
-        // 89.5 s rounds to one minute; 90 s to two.
-        assert_eq!(
-            pace(backing_up(0, 1000), backing_up(800, 1000), 358),
-            Some(Left::Minutes(1))
-        );
-        assert_eq!(
-            pace(backing_up(0, 1000), backing_up(800, 1000), 360),
-            Some(Left::Minutes(2))
-        );
-        // A minute is a minute; anything under is soon.
-        assert_eq!(
-            pace(backing_up(0, 100), backing_up(50, 100), 60),
-            Some(Left::Minutes(1))
-        );
-        assert_eq!(
-            pace(backing_up(0, 100), backing_up(50, 100), 59),
-            Some(Left::Soon)
-        );
-        assert_eq!(
-            pace(backing_up(0, 100), backing_up(75, 100), 100),
-            Some(Left::Soon)
-        );
-    }
-
-    #[test]
-    fn an_hour_or_more_left_is_told_in_whole_hours() {
-        // 2 of 121 a minute leaves 119 × 30 s, 59 min 30 s: about an hour.
-        assert_eq!(
-            pace(backing_up(0, 121), backing_up(2, 121), 60),
-            Some(Left::Hours(1))
-        );
-        // 1 of 100 a minute: 99 minutes, about 2 hours.
-        assert_eq!(
-            pace(backing_up(0, 100), backing_up(1, 100), 60),
-            Some(Left::Hours(2))
-        );
-        // 1 h 29 min: about 1 hour.
-        assert_eq!(
-            pace(backing_up(0, 90), backing_up(1, 90), 60),
-            Some(Left::Hours(1))
-        );
-        // 59 min, short of the half minute that rounds to an hour: minutes.
-        assert_eq!(
-            pace(backing_up(0, 60), backing_up(1, 60), 60),
-            Some(Left::Minutes(59))
-        );
-    }
-
-    #[test]
-    fn no_time_left_is_told_before_the_step_has_gone_on_for_long_enough() {
-        assert_eq!(pace(backing_up(0, 100), backing_up(50, 100), 29), None);
-        let mut pace = Pace::default();
-        pace.observe(&backing_up(0, 100), at(0));
-        assert_eq!(pace.left(), None);
-    }
-
-    #[test]
-    fn no_time_left_is_told_before_the_step_has_done_a_hundredth_of_its_total() {
-        assert_eq!(pace(backing_up(0, 1000), backing_up(9, 1000), 600), None);
-        assert_eq!(
-            pace(backing_up(0, 1000), backing_up(10, 1000), 600),
-            Some(Left::Hours(17))
-        );
-        assert_eq!(pace(backing_up(5, 100), backing_up(5, 100), 600), None);
-    }
-
-    #[test]
-    fn no_time_left_is_told_without_a_total_or_once_the_total_is_reached() {
-        assert_eq!(
-            pace(
-                report(Some(OperationStep::BackingUp), 0, None),
-                report(Some(OperationStep::BackingUp), 50, None),
-                60
-            ),
-            None
-        );
-        assert_eq!(pace(backing_up(0, 0), backing_up(0, 0), 60), None);
-        assert_eq!(pace(backing_up(0, 100), backing_up(100, 100), 60), None);
-        assert_eq!(pace(backing_up(0, 100), backing_up(150, 100), 60), None);
-    }
-
-    /// A new step, a new total or a count that goes back is a new measure:
-    /// the pace starts again from it.
-    #[test]
-    fn the_pace_starts_again_with_a_new_step_a_new_total_or_a_count_that_goes_back() {
-        let reading = report(Some(OperationStep::ReadingIndex), 0, Some(100));
-        let mut new_step = Pace::default();
-        new_step.observe(&reading, at(0));
-        new_step.observe(&backing_up(10, 100), at(60));
-        assert_eq!(new_step.left(), None);
-        new_step.observe(&backing_up(20, 100), at(90));
-        assert_eq!(new_step.left(), Some(Left::Minutes(4)));
-
-        let mut new_total = Pace::default();
-        new_total.observe(&backing_up(0, 100), at(0));
-        new_total.observe(&backing_up(10, 200), at(60));
-        assert_eq!(new_total.left(), None);
-
-        let mut back = Pace::default();
-        back.observe(&backing_up(50, 100), at(0));
-        back.observe(&backing_up(10, 100), at(60));
-        assert_eq!(back.left(), None);
-        back.observe(&backing_up(20, 100), at(90));
-        assert_eq!(back.left(), Some(Left::Minutes(4)));
+    /// A report of the backing-up step, which the daemon stamped `seconds`
+    /// after an instant of its own.
+    fn stamped(current: u64, total: u64, seconds: i64) -> Progress {
+        Progress {
+            reported_at: jiff::Timestamp::from_second(1_793_354_400 + seconds).ok(),
+            ..backing_up(current, total)
+        }
     }
 
     fn measured(progress: Progress, percent: u8, left: Option<Left>) -> Next {
@@ -745,15 +547,15 @@ mod tests {
     #[test]
     fn a_change_thirty_seconds_or_more_after_the_last_value_told_is_told_at_once() {
         let mut teller = Teller::default();
-        teller.report(backing_up(2, 10), at(100));
+        teller.report(stamped(2, 10, 100), at(100));
         // 1 in 30 s, 7 to go: 3.5 minutes.
         assert_eq!(
-            teller.report(backing_up(3, 10), at(130)),
+            teller.report(stamped(3, 10, 130), at(130)),
             measured(backing_up(3, 10), 30, Some(Left::Minutes(4)))
         );
         // 2 in 400 s, 6 to go: 20 minutes.
         assert_eq!(
-            teller.report(backing_up(4, 10), at(500)),
+            teller.report(stamped(4, 10, 500), at(500)),
             measured(backing_up(4, 10), 40, Some(Left::Minutes(20)))
         );
     }
@@ -868,10 +670,43 @@ mod tests {
     #[test]
     fn the_time_left_is_told_with_the_value_once_known() {
         let mut teller = Teller::default();
-        teller.report(backing_up(2 * GIB, 20 * GIB), at(0));
+        teller.report(stamped(2 * GIB, 20 * GIB, 0), at(0));
         assert_eq!(
-            teller.report(backing_up(4 * GIB, 20 * GIB), at(60)),
+            teller.report(stamped(4 * GIB, 20 * GIB, 60), at(60)),
             measured(backing_up(4 * GIB, 20 * GIB), 20, Some(Left::Minutes(8)))
+        );
+    }
+
+    /// The time left is measured by when the daemon stamped each report, not
+    /// when the bar heard it: a bar that hears the latest report again a
+    /// minute on tells the same time left (#2329).
+    #[test]
+    fn a_report_heard_again_later_leaves_the_time_left_as_it_was() {
+        let mut teller = Teller::default();
+        teller.report(stamped(2 * GIB, 20 * GIB, 0), at(0));
+        teller.report(stamped(4 * GIB, 20 * GIB, 60), at(10));
+        assert_eq!(
+            teller.wake(at(30)),
+            measured(backing_up(4 * GIB, 20 * GIB), 20, Some(Left::Minutes(8)))
+        );
+        assert_eq!(
+            teller.report(stamped(4 * GIB, 20 * GIB, 60), at(70)),
+            Next::Keep
+        );
+    }
+
+    /// A report the daemon didn't stamp measures nothing, so it is told
+    /// with no time left: never the one the stamped reports before it, of
+    /// another measure, had (#2329).
+    #[test]
+    fn a_report_without_its_instant_is_told_with_no_time_left() {
+        let mut teller = Teller::default();
+        teller.report(stamped(2 * GIB, 20 * GIB, 0), at(0));
+        teller.report(stamped(4 * GIB, 20 * GIB, 60), at(60));
+        let unstamped = report(Some(OperationStep::ReadingIndex), 0, Some(100));
+        assert_eq!(
+            teller.report(unstamped, at(61)),
+            measured(unstamped, 0, None)
         );
     }
 

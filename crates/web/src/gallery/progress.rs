@@ -21,14 +21,17 @@ use crate::variants::{Size, Tone};
 pub(super) fn ProgressDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let localizer_t = Arc::clone(&localizer);
     let t = move |id| text(&localizer_t, id);
-    // The demo's state: the progress bar's percent.
+    // The demo's state: the progress bar's percent, stamped by the page's
+    // clock as the daemon stamps each report by its own, so the bar can
+    // measure its pace.
     const GIB: u64 = 1 << 30;
+    let stamp = || jiff::Timestamp::from_millisecond(crate::ws::now_ms()).ok();
     let progress = RwSignal::new(Reading {
         step: Some(api::OperationStep::BackingUp),
         unit: api::ProgressUnit::Bytes,
         current: 4 * GIB,
         total: Some(10 * GIB),
-        reported_at: None,
+        reported_at: stamp(),
         since: None,
     });
     // The reading of the progress demo's bars at each size and tone.
@@ -49,7 +52,10 @@ pub(super) fn ProgressDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     content=Content::Text(t(msg::UI_GALLERY_ADVANCE_PROGRESS).into())
                     on_press=Callback::new(move |()| {
                         progress
-                            .update(|demo| demo.current = (demo.current + 4 * GIB).min(10 * GIB));
+                            .update(|demo| {
+                                demo.current = (demo.current + 4 * GIB).min(10 * GIB);
+                                demo.reported_at = stamp();
+                            });
                     })
                 />
             </p>
