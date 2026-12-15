@@ -7,6 +7,26 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0-rc.2](https://github.com/nledford/Ladderback/compare/v0.9.0-rc.1...v0.9.0-rc.2) - 2026-12-15
+
+### Added
+
+- A hub says when a machine can't read the hub's frames ([#2291](https://github.com/nledford/Ladderback/pull/2291))
+- Approving machines in one list marks each box that keeps the list from being approved ([#2324](https://github.com/nledford/Ladderback/pull/2324))
+- The start page says which scheduled plans no notification rule would tell of a failed backup ([#2350](https://github.com/nledford/Ladderback/pull/2350))
+- Each side of a hub connection lists the message shapes it reads ([#2359](https://github.com/nledford/Ladderback/pull/2359))
+
+### Fixed
+
+- A prune on a repository whose index lost data fails with its own error and deletes nothing ([#2341](https://github.com/nledford/Ladderback/pull/2341))
+- A machine that can't read the hub's Welcome on each retry stays one refusal ([#2339](https://github.com/nledford/Ladderback/pull/2339))
+- A machine paired under --hostname comes back after a hub recovery under that name ([#2349](https://github.com/nledford/Ladderback/pull/2349))
+- Refuse a restore or download of data missing from the index with 422, not 503 ([#2351](https://github.com/nledford/Ladderback/pull/2351))
+- A prune preview, or a prune refused for damage, leaves stale temporary files in the repository ([#2358](https://github.com/nledford/Ladderback/pull/2358))
+- A prune leaves every pack younger than the longest backup budget ([#2352](https://github.com/nledford/Ladderback/pull/2352))
+- Measure a running step's time left by the daemon's clock ([#2363](https://github.com/nledford/Ladderback/pull/2363))
+- Read the hub's log on a fresh connection, not one the daemon is closing ([#2364](https://github.com/nledford/Ladderback/pull/2364))
+
 ## [0.9.0-rc.1](https://github.com/nledford/Ladderback/compare/v0.8.0...v0.9.0-rc.1) - 2026-12-13
 
 ### Breaking
