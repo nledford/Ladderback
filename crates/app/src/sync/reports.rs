@@ -167,7 +167,9 @@ impl SyncWithHub {
                 .send_progress(&progress)
                 .await
                 .map_err(SyncFailure::Channel)?;
-            self.told().progress = Some((progress, self.clock.monotonic()));
+            let mut told = self.told();
+            told.progress = Some(progress);
+            told.progress_sent = Some(self.clock.monotonic());
         }
         self.answer_held(channel).await?;
         if let (Some(leasing), Some(config)) = (&self.leases, taken) {
@@ -281,15 +283,16 @@ impl SyncWithHub {
                 .is_none_or(|read| self.clock.monotonic().saturating_sub(read) >= PLANS_CHECK)
     }
 
-    /// The latest progress, when it isn't the one last sent and
-    /// [`PROGRESS_EVERY`] passed since then.
+    /// The latest progress, when it isn't the one last sent in this session
+    /// and [`PROGRESS_EVERY`] passed since the last sent in any.
     fn progress_to_tell(&self) -> Option<ReportedProgress> {
         let latest = self.progress.as_ref()?.latest()?;
         let now = self.clock.monotonic();
-        match &self.told().progress {
-            Some((sent, at)) if *sent == latest || now.saturating_sub(*at) < PROGRESS_EVERY => None,
-            _ => Some(latest),
-        }
+        let told = self.told();
+        let recent = told
+            .progress_sent
+            .is_some_and(|at| now.saturating_sub(at) < PROGRESS_EVERY);
+        (told.progress.as_ref() != Some(&latest) && !recent).then_some(latest)
     }
 
     /// Whether a session has anything to tell the hub besides reports: a
