@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use domain::fleet::{GENERATION, Hostname};
 use domain::maintenance::{
     ClaimOutcome, ClaimRefused, Heard, HeardHoldAfterLeaving, Lease, LeaseEpoch, NoLease,
-    ProvenFloor, ReleaseRefused, ReportedHold, RepositoryReports, StartWindow, Verdict,
+    OwnRefused, ProvenFloor, ReleaseRefused, ReportedHold, RepositoryReports, StartWindow, Verdict,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
@@ -559,21 +559,30 @@ impl RepositoryOwners {
         // one step: read apart, a held machine's `Hello` and its report
         // could both land between the two reads, and neither read would
         // show its hold (I1).
-        if let Some(held) = self
+        let held = self
             .owners
             .hold_after_leaving_over(hub, repository, now)
-            .await?
-        {
-            return Ok(Err(NoLease::HeldForMachineThatLeft {
-                machine: self.known_as(held.agent_id).await?,
-                until: held.until,
-            }));
-        }
-        let ownership = self.owners.ownership(repository).await?;
-        Ok(match ownership.binding(now) {
-            None => Ok(None),
-            Some(lease) if lease.holder == hub => Ok(Some(lease.epoch)),
-            Some(lease) => Err(self.held_by(lease.holder).await?),
+            .await?;
+        // A hold refuses whatever binds, so the registry's ownership is read
+        // only when none runs: a hold still refuses as the hold when that
+        // read would fail.
+        let judged = match held {
+            Some(held) => Err(OwnRefused::from(held)),
+            None => self
+                .owners
+                .ownership(repository)
+                .await?
+                .own_maintenance(None, hub, now),
+        };
+        Ok(match judged {
+            Ok(epoch) => Ok(epoch),
+            Err(OwnRefused::HeldAfterLeaving { machine, until }) => {
+                Err(NoLease::HeldForMachineThatLeft {
+                    machine: self.known_as(machine).await?,
+                    until,
+                })
+            }
+            Err(OwnRefused::HeldBy(holder)) => Err(self.held_by(holder).await?),
         })
     }
 

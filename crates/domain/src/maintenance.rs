@@ -39,9 +39,9 @@ pub use held::{
     named_machines,
 };
 pub use lease::{
-    ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, Others, REPORT_LIFE,
-    RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport, RepositoryReports,
-    report_counts,
+    ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, Others, OwnRefused,
+    REPORT_LIFE, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
+    RepositoryReports, report_counts,
 };
 pub use leaving::{
     HOLD_AFTER_LEAVING, Heard, HeardHoldAfterLeaving, HeardOldHubGone, HeldOver, HoldAfterLeaving,

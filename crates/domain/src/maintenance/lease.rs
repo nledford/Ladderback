@@ -253,6 +253,30 @@ pub struct Others {
     pub held: Option<HeldOver>,
 }
 
+/// Why the hub's own maintenance of a repository may not run now, judged
+/// without claiming it (decision 207, #2078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnRefused {
+    /// `machine`, which left its previous hub, is held after leaving until
+    /// `until` on the hub's clock, and reported the repository or hasn't
+    /// reported since its hold began.
+    HeldAfterLeaving { machine: AgentId, until: Timestamp },
+    /// Another machine's lease binds the repository.
+    HeldBy(AgentId),
+}
+
+impl From<HeardHoldAfterLeaving> for OwnRefused {
+    /// A hold after leaving refuses the hub's own maintenance whatever
+    /// binds, so a caller that reads the hold first answers with it without
+    /// reading the registry's ownership.
+    fn from(held: HeardHoldAfterLeaving) -> Self {
+        Self::HeldAfterLeaving {
+            machine: held.agent_id,
+            until: held.until,
+        }
+    }
+}
+
 /// A release refused: the agent holds no lease of that epoch, so nothing
 /// changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,6 +462,30 @@ impl RepositoryOwnership {
             Some(lease) => Ok(self.renew(lease, now)),
             None if !window.awaited_by_hub(reporters).is_empty() => Err(ClaimRefused::Starting),
             None => self.grant(hub, now),
+        }
+    }
+
+    /// Whether the hub's own maintenance, `hub` being its own machine ID,
+    /// may run on this repository at `now`, judged without claiming it, as
+    /// a prune asks at its first delete, renewing nothing (decisions 161 and
+    /// 207): refused while `held`, the hold after leaving of a machine that
+    /// reported the repository or hasn't reported since it began
+    /// ([`latest_among`](super::latest_among), #2078), then while another
+    /// machine's lease binds; otherwise the epoch of the hub's own binding
+    /// lease, or none when no lease binds.
+    pub fn own_maintenance(
+        &self,
+        held: Option<HeardHoldAfterLeaving>,
+        hub: AgentId,
+        now: Timestamp,
+    ) -> Result<Option<LeaseEpoch>, OwnRefused> {
+        if let Some(held) = held {
+            return Err(held.into());
+        }
+        match self.binding(now) {
+            None => Ok(None),
+            Some(lease) if lease.holder == hub => Ok(Some(lease.epoch)),
+            Some(lease) => Err(OwnRefused::HeldBy(lease.holder)),
         }
     }
 
