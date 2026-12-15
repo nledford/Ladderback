@@ -101,9 +101,8 @@ async fn backed_up_with_tag(agent: &mut Agent, tag: String) {
 async fn backed_up_by_restic(agent: &mut Agent, tag: String) {
     let version = blocking(|| Command::new("restic").arg("version").output()).await;
     let Ok(version) = version else {
-        testkit::skip!("restic is not on the PATH");
         back_up_by(agent, &[tag], Some(OTHER_PROGRAM)).await;
-        return;
+        testkit::skip!("restic is not on the PATH");
     };
     assert!(
         version.status.success(),
