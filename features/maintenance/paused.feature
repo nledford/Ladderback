@@ -65,3 +65,18 @@ Feature: A paired machine says when its maintenance is paused for want of a leas
     When a day passes on the hub
     And "laptop" watches its maintenance
     Then "ops" was sent "repo.maintenance_paused" only once
+
+  Scenario: A claim the hub refuses again keeps the date of its first refusal, and its pause is still told after 14 days
+    Given "laptop" asks to maintain "photos", with a rule that sends "repo.maintenance_paused" to the webhook channel "ops"
+    And "nas" claims the repository "photos" and hears the hub's grants
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When "laptop" watches its maintenance
+    And 5 days pass on the hub
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    Then the maintenance standing of "photos" on "laptop" is refused because "nas" maintains it
+    And the claim of "photos" on "laptop" was first refused 5 days ago
+    And maintenance of "photos" on "laptop" is paused since 5 days ago
+    When 9 days pass on the hub
+    And "laptop" watches its maintenance
+    Then "ops" was sent "repo.maintenance_paused" for the repository "photos", paused since 14 days ago
+    And the claim of "photos" on "laptop" was first refused 14 days ago

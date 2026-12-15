@@ -289,18 +289,16 @@ impl HeldLeases {
 
     /// Since when the machine's maintenance of `repository` is paused at
     /// `now`, on its own clock: never while it holds a live lease on it;
-    /// else since the hub's refusal time, when it has one, then the pause it
-    /// noted, or, when it noted none yet, since its lease ran out. `None` when
-    /// it holds no lease and noted no pause: the next [`watch`](Self::watch)
-    /// notes one.
+    /// else since the pause it noted, or, when it noted none yet, since its
+    /// lease ran out. `None` when it holds no lease and noted no pause: the
+    /// next [`watch`](Self::watch) notes one.
     pub fn paused_since(&self, repository: &RepositoryId, now: Timestamp) -> Option<Timestamp> {
         if self.holds(repository, now).is_ok() {
             return None;
         }
-        self.verdicts
+        self.paused
             .get(repository)
-            .and_then(|kept| kept.refused_at)
-            .or_else(|| self.paused.get(repository).map(|pause| pause.since))
+            .map(|pause| pause.since)
             .or_else(|| self.leases.get(repository).map(|lease| lease.ends_at))
     }
 
@@ -484,18 +482,26 @@ impl HeldLeases {
         refused
     }
 
-    /// The verdicts `grants` gives, each refusal that stays refused keeping
-    /// whether its notification rules took it.
+    /// The verdicts `grants` gives, asked at `asked_at` on the machine's
+    /// clock, each refusal that stays refused keeping whether its
+    /// notification rules took it and when the hub first refused it.
     fn answered(
         &self,
         grants: &RepoGrants,
         asked_at: Timestamp,
     ) -> BTreeMap<RepositoryId, KeptVerdict> {
         let refusals = grants.refused.iter().map(|refusal| {
-            let told = self
+            let kept_refusal = self
                 .verdicts
                 .get(&refusal.repository)
-                .is_some_and(|kept| kept.told && matches!(kept.verdict, Verdict::Refused { .. }));
+                .filter(|kept| matches!(kept.verdict, Verdict::Refused { .. }));
+            let told = kept_refusal.is_some_and(|kept| kept.told);
+            // The wire carries the hub's clock; the request instant is the
+            // machine's corresponding time for this answer. A refusal that
+            // stays refused keeps the time the hub first refused it.
+            let refused_at = kept_refusal
+                .and_then(|kept| kept.refused_at)
+                .unwrap_or(asked_at);
             let verdict = Verdict::Refused {
                 held_by: refusal.held_by.clone(),
             };
@@ -504,9 +510,7 @@ impl HeldLeases {
                 KeptVerdict {
                     verdict,
                     told,
-                    // The wire carries the hub's clock; the request instant
-                    // is the machine's corresponding time for this answer.
-                    refused_at: Some(asked_at),
+                    refused_at: Some(refused_at),
                 },
             )
         });

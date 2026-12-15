@@ -1438,6 +1438,7 @@ mod tests {
             reason,
             held_by: None,
             since: None,
+            refused_at: None,
             until: None,
         };
         for (maintenance, standing, id) in [
@@ -1545,6 +1546,7 @@ mod tests {
                     reason: PauseReasonDto::LeftOutOfReport,
                     held_by: None,
                     since: None,
+                    refused_at: None,
                     until: None,
                 }),
                 None,
@@ -1565,6 +1567,7 @@ mod tests {
             reason,
             held_by: None,
             since: None,
+            refused_at: None,
             until: until.map(str::to_owned),
         };
         let (_, args) = maintainer_note(

@@ -743,6 +743,7 @@ fn Repository(
             reason,
             held_by,
             since,
+            refused_at,
             until,
         } = standing
         else {
@@ -753,6 +754,7 @@ fn Repository(
                 reason,
                 held_by.as_deref(),
                 since.as_deref(),
+                refused_at.as_deref(),
                 until.as_deref(),
                 zone.as_ref(),
             )

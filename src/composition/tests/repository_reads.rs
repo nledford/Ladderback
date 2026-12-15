@@ -297,6 +297,7 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
         reason: api::PauseReasonDto::AwaitingGrant,
         held_by: None,
         since: since.map(str::to_owned),
+        refused_at: None,
         until: None,
     };
     assert_eq!(

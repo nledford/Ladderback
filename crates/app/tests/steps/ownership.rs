@@ -2605,11 +2605,11 @@ async fn standing_refused_by(
     machine: String,
     holder: String,
 ) {
-    assert_eq!(
-        pause_reason(world, &machine, &repository).await,
-        PauseReason::Refused {
-            held_by: Some(Hostname::parse(&holder).unwrap())
-        }
+    let reason = pause_reason(world, &machine, &repository).await;
+    assert!(
+        matches!(&reason, PauseReason::Refused { held_by: Some(held_by), .. }
+            if *held_by == Hostname::parse(&holder).unwrap()),
+        "{reason:?}"
     );
 }
 
@@ -2617,9 +2617,22 @@ async fn standing_refused_by(
     expr = "the maintenance standing of {string} on {string} is refused because another machine uses it"
 )]
 async fn standing_refused_shared(world: &mut Agent, repository: String, machine: String) {
-    assert_eq!(
-        pause_reason(world, &machine, &repository).await,
-        PauseReason::Refused { held_by: None }
+    let reason = pause_reason(world, &machine, &repository).await;
+    assert!(
+        matches!(reason, PauseReason::Refused { held_by: None, .. }),
+        "{reason:?}"
+    );
+}
+
+/// The hub refused `machine`'s claim on `repository` first `days` days ago
+/// on `machine`'s clock, whatever refusals it repeated since.
+#[then(expr = "the claim of {string} on {string} was first refused {int} days ago")]
+async fn refused_days_ago(world: &mut Agent, repository: String, machine: String, days: i64) {
+    let first = days_ago(world, &machine, days).await;
+    let reason = pause_reason(world, &machine, &repository).await;
+    assert!(
+        matches!(reason, PauseReason::Refused { at: Some(at), .. } if at == first),
+        "{reason:?}"
     );
 }
 

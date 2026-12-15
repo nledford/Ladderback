@@ -289,7 +289,7 @@ async fn claim_refused(agent: &mut Agent, alias: String, holder: String) {
     assert!(
         matches!(
             agent.pairing.standing(&alias).await,
-            MaintenanceStanding::Paused { reason: PauseReason::Refused { held_by: named }, .. }
+            MaintenanceStanding::Paused { reason: PauseReason::Refused { held_by: named, .. }, .. }
                 if named == held_by
         ),
         "the claim is refused before the agent leaves"

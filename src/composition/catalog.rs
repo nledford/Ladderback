@@ -1001,16 +1001,20 @@ fn standing_dto(
         },
         MaintenanceStanding::Paused { reason, since } => {
             let mut until = None;
+            let mut refused_at = None;
             let (reason, held_by, failing_since) = match reason {
                 PauseReason::AwaitingApproval => {
                     (api::PauseReasonDto::AwaitingApproval, None, None)
                 }
                 PauseReason::AwaitingGrant => (api::PauseReasonDto::AwaitingGrant, None, None),
-                PauseReason::Refused { held_by } => (
-                    api::PauseReasonDto::Refused,
-                    held_by.as_ref().map(|name| name.as_str().to_owned()),
-                    None,
-                ),
+                PauseReason::Refused { held_by, at } => {
+                    refused_at = at.map(|at| at.to_string());
+                    (
+                        api::PauseReasonDto::Refused,
+                        held_by.as_ref().map(|name| name.as_str().to_owned()),
+                        None,
+                    )
+                }
                 PauseReason::Deferred => (api::PauseReasonDto::Deferred, None, None),
                 PauseReason::LeftOutOfReport => (api::PauseReasonDto::LeftOutOfReport, None, None),
                 PauseReason::NoRecordedId => (api::PauseReasonDto::NoRecordedId, None, None),
@@ -1031,8 +1035,47 @@ fn standing_dto(
                 reason,
                 held_by,
                 since: failing_since.or(*since).map(|since| since.to_string()),
+                refused_at,
                 until,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod standing_tests {
+    use super::standing_dto;
+    use domain::Timestamp;
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    #[test]
+    fn a_refusal_goes_to_the_page_dated_apart_from_its_pause() {
+        let at = |seconds| Timestamp::from_second(seconds).unwrap();
+        let dated = |refused_at| {
+            standing_dto(&MaintenanceStanding::Paused {
+                reason: PauseReason::Refused {
+                    held_by: None,
+                    at: refused_at,
+                },
+                since: Some(at(1_800_000_000)),
+            })
+        };
+        assert_eq!(
+            dated(Some(at(1_800_086_400))),
+            api::MaintenanceStandingDto::Paused {
+                reason: api::PauseReasonDto::Refused,
+                held_by: None,
+                since: Some(at(1_800_000_000).to_string()),
+                refused_at: Some(at(1_800_086_400).to_string()),
+                until: None,
+            }
+        );
+        assert!(matches!(
+            dated(None),
+            api::MaintenanceStandingDto::Paused {
+                refused_at: None,
+                ..
+            }
+        ));
     }
 }
