@@ -449,7 +449,7 @@ impl HeldLeases {
     /// Whether the machine reports a floor on `repository`: one it keeps
     /// with its proof, as [`Self::reported_floor`] tells at any time.
     pub fn has_floor(&self, repository: &RepositoryId) -> bool {
-        todo!("#2213")
+        self.floors.contains_key(repository) && self.proofs.contains_key(repository)
     }
 
     /// What the machine reports of its floor on `repository` at `now`, on

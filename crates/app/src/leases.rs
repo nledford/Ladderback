@@ -38,7 +38,18 @@ use crate::recovery_hold::{CountedHold, HoldStanding};
 /// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::MAX_REPORTED_REPOSITORIES)
 /// (#2213).
 pub fn report_plan(config: &AgentConfig, paged: bool, held: &HeldLeases) -> ReportPlan {
-    todo!("#2213")
+    if paged {
+        ReportPlan::of(config, MAX_REPORT_PAGES, |page| {
+            crate::pairing::page_fits(
+                page.iter()
+                    .map(|(id, request)| crate::pairing::weighs_most(*request, held.has_floor(id))),
+            )
+        })
+    } else {
+        ReportPlan::of(config, 1, |page| {
+            page.len() <= crate::pairing::MAX_REPORTED_REPOSITORIES
+        })
+    }
 }
 
 /// The machine's leases.
@@ -93,7 +104,7 @@ impl MaintenanceLeases {
     /// Keeps whether the hub this session reached reads reports in pages,
     /// which the standings' plan follows, as the report does (#2213).
     pub fn heard_hub_reads_pages(&self, paged: bool) {
-        todo!("#2213")
+        self.hub_reads_pages.store(paged, Ordering::Relaxed);
     }
 
     /// Keeps `held`, the prunes the hub's answer to a heartbeat holds, as
@@ -267,7 +278,7 @@ impl MaintenanceLeases {
         config: &AgentConfig,
         paged: bool,
     ) -> Result<ReportPlan, StoreError> {
-        todo!("#2213")
+        Ok(report_plan(config, paged, &self.cache.load().await?))
     }
 
     /// `reports`, each with the floor the machine holds on its repository

@@ -50,7 +50,31 @@ impl ReportPlan {
         most_pages: usize,
         mut fits: impl FnMut(&[(RepositoryId, Maintenance)]) -> bool,
     ) -> Self {
-        todo!("#2213")
+        let mut ordered: Vec<Reported> = config
+            .repositories()
+            .values()
+            .filter_map(|entry| Some((entry.id.clone()?, entry.maintenance)))
+            .collect();
+        ordered.sort_by(|(id, request), (other_id, other)| {
+            rank(*request)
+                .cmp(&rank(*other))
+                .then_with(|| id.cmp(other_id))
+        });
+        let mut pages: Vec<Vec<Reported>> = Vec::new();
+        if most_pages > 0 {
+            pages.push(Vec::new());
+        }
+        let mut left_out = BTreeSet::new();
+        let mut entries = ordered.into_iter();
+        for entry in entries.by_ref() {
+            let id = entry.0.clone();
+            if !placed(&mut pages, entry, most_pages, &mut fits) {
+                left_out.insert(id);
+                break;
+            }
+        }
+        left_out.extend(entries.map(|(repository, _)| repository));
+        Self { pages, left_out }
     }
 
     /// The pages of the report, in order, each naming its repositories in

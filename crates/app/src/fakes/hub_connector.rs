@@ -464,25 +464,25 @@ impl LoopbackHubConnector {
     /// again with its key, as from a hub before pages (#2213). Only for a
     /// hub whose signing is [`FakeSigning`](crate::fakes::FakeSigning).
     pub fn before_pages(&self) {
-        todo!("#2213")
+        self.tap.pages.before_pages();
     }
 
     /// On each link from now on, once the hub took the `page`-th page of a
     /// report, the link drops before the next reaches it (#2213).
     pub fn end_after_report_page(&self, page: usize) {
-        todo!("#2213")
+        self.tap.pages.end_after_report_page(page);
     }
 
     /// On each link from now on, the hub's `page`-th page of grants and any
     /// after it are lost, and the link drops (#2213).
     pub fn lose_grant_pages_from(&self, page: usize) {
-        todo!("#2213")
+        self.tap.pages.lose_grant_pages_from(page);
     }
 
     /// How many of the hub's grant pages reached the machine, on every
     /// link, since [`Self::lose_grant_pages_from`] was last called.
     pub fn grant_pages_delivered(&self) -> usize {
-        todo!("#2213")
+        self.tap.pages.grant_pages_delivered()
     }
 
     /// The hub's next `count` acknowledgements are lost, each with the
