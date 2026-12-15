@@ -440,4 +440,20 @@ mod tests {
         assert!(!plain.writes_instants());
         assert!(Localizer::from_catalogs(&en_us, crate::catalog::catalogs()).writes_instants());
     }
+
+    /// A damaged prune tells the person explicitly that it deleted nothing,
+    /// before the check and repair guidance (#2167).
+    #[test]
+    fn a_damaged_prune_says_nothing_was_deleted() {
+        let localizer = Localizer::new(&[source()]);
+        let text = localizer
+            .error(
+                ErrorCode::PruneRefusedRepositoryDamaged,
+                &[],
+                Some("Tree ID `5ca1ab1e` not found in index"),
+            )
+            .into_text();
+        assert!(text.contains("Nothing was marked or deleted"), "{text}");
+        assert!(text.contains("Check the repository"), "{text}");
+    }
 }
