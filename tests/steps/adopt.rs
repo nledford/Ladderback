@@ -32,6 +32,8 @@ const PASSWORD: &str = "e2e-scratch-password";
 pub struct AdoptE2e {
     /// The IDs the snapshots made without Ladderback had before the run.
     originals: Vec<SnapshotId>,
+    /// The program string the source snapshot should retain.
+    program: String,
 }
 
 /// The two tags a snapshot of this agent's plan carries.
@@ -94,6 +96,7 @@ async fn plan_holds_snapshot(agent: &mut Agent, plan: String) {
 
 #[given(expr = "the folder was backed up without Ladderback with the tag {string}")]
 async fn backed_up_with_tag(agent: &mut Agent, tag: String) {
+    agent.adopt.program = OTHER_PROGRAM.to_owned();
     back_up_by(agent, &[tag], Some(OTHER_PROGRAM)).await;
 }
 
@@ -101,6 +104,7 @@ async fn backed_up_with_tag(agent: &mut Agent, tag: String) {
 async fn backed_up_by_restic(agent: &mut Agent, tag: String) {
     let version = blocking(|| Command::new("restic").arg("version").output()).await;
     let Ok(version) = version else {
+        agent.adopt.program = OTHER_PROGRAM.to_owned();
         back_up_by(agent, &[tag], Some(OTHER_PROGRAM)).await;
         testkit::skip!("restic is not on the PATH");
     };
@@ -108,6 +112,16 @@ async fn backed_up_by_restic(agent: &mut Agent, tag: String) {
         version.status.success(),
         "restic version failed: {}",
         String::from_utf8_lossy(&version.stderr)
+    );
+    agent.adopt.program = String::from_utf8_lossy(&version.stdout)
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        agent.adopt.program.starts_with("restic "),
+        "restic version output names the program: {:?}",
+        agent.adopt.program
     );
 
     let repository = agent.backup.repository.clone().expect("a repository");
@@ -370,7 +384,7 @@ async fn keeps_program(agent: &mut Agent) {
             .find(|(present, _)| present == id)
             .unwrap_or_else(|| panic!("{id:?} is in the repository: {programs:?}"));
         assert_eq!(
-            program, OTHER_PROGRAM,
+            program, &agent.adopt.program,
             "{id:?} names its original's program"
         );
     }
