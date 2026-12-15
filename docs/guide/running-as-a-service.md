@@ -116,6 +116,21 @@ After an update, run `ladderback install-service` again: it replaces the service
 
 `INSTALL_RESTART_ADDRESS=<host:port>` names the address of a service whose file you edited to listen elsewhere than `127.0.0.1:9898`. A hidden `.ladderback-install-` folder beside `ladderback` is one a run that was killed left behind: delete it. `ladderback remove-service` stops the service and removes its file. [Decision 64](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/64-installing-the-agent-as-a-user-service.md) says what the service file holds.
 
+## Going back to an earlier release
+
+An update can change how Ladderback keeps its operation history, `ladderback.db` in the data folder ([Where Ladderback keeps your files](install.md#where-ladderback-keeps-your-files)). It then migrates that file on its first start, and the release before it can't read the file any more: it refuses to start, and no scheduled backup runs. So before it migrates the file, Ladderback keeps a copy of it as it was, `ladderback.db.pre-update-<N>` in the data folder, where `<N>` is the last migration the file held. Each copy is about the size of `ladderback.db`, and Ladderback keeps the last two. A copy holds what `ladderback.db` holds, which is no password, and is as private as it.
+
+When the earlier release refuses the migrated file, its message names the copy it can start from, and these steps:
+
+1. Stop Ladderback: `systemctl --user stop ladderback` on Linux, `launchctl bootout gui/$(id -u)/io.github.nledford.ladderback` on macOS, or Ctrl-C in its terminal. A service its manager keeps starting must stop first, or it may make a new, empty `ladderback.db` while you work.
+2. Move `ladderback.db` out of the data folder, with `ladderback.db-wal` and `ladderback.db-shm` if they are there. Keep them if you may update again later: they hold the history since the update.
+3. Rename the copy the message names to `ladderback.db`.
+4. Start the earlier release, with its own `ladderback install-service` if it runs as a service.
+
+The history since the update is lost, and your backups aren't: the snapshots taken since stay in their repositories. On a hub, approve again the machines it shows as waiting once it starts ([After the hub restarts](hub-maintenance.md#after-the-hub-restarts)). A release from before these copies were kept doesn't name one: take the copy with the highest `<N>`, if there is one, through the same steps; if it refuses that one too, try the next lower `<N>`.
+
+When it refuses every copy, or there is none, go back to the newer release: stop Ladderback as in step 1, move the copy you put in place out of the data folder, put back the `ladderback.db`, `ladderback.db-wal` and `ladderback.db-shm` you moved aside in step 2, then install and start the newer release. Start it on the copy instead and it runs without the history since the update.
+
 ## macOS: signing and the keychain
 
 [Signing your build](install-macos.md#signing-your-build) and [Full Disk Access](install-macos.md#full-disk-access-and-photos) say what to do on macOS; this section says why, and what can go wrong. A build from source carries the linker's ad-hoc signature, which changes with every build, so macOS sees each update as a new program, drops its Full Disk Access grant and asks again for Photos and the keychain ([decision 71](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/71-signing-macos-builds-without-a-developer-id.md)). [Technical design §12](https://github.com/nledford/Ladderback/blob/main/docs/design/operations.md#12-packaging-and-deployment) says what a prompt you decline or leave unanswered costs. Signed with your certificate under one fixed identifier, every build has the same signature to macOS, so its Full Disk Access and Photos grants carry over to the next update (tested on macOS 27.3, [#281](https://github.com/nledford/Ladderback/issues/281)).
