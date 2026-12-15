@@ -183,7 +183,7 @@ Each ring of the architecture is tested at its own level:
 
 | Ring | Tests | Tools | Examples |
 |---|---|---|---|
-| `domain` | Unit and property tests | `proptest` | `ForgetSelection` partitions, `Deadline`, lease transitions, `NextRun` across DST, `WakeDetector`, `Redactor` |
+| `domain` | Unit and property tests | `proptest` | `ForgetSelection` partitions, `Deadline`, lease transitions (I1: at most one maintenance owner per repository over random lease histories, `maintenance::lease::properties`), `NextRun` across DST, `WakeDetector`, `Redactor` |
 | `app` | Use-case tests and BDD scenarios with fakes | cucumber-rs, fake clock | Catch-up, retries, overlap, claims, prune guard waiting, deadline stop decision, restore policy |
 | Adapters | **Port contract tests** (§3.2), plus integration tests against real infrastructure and property tests | sqlx on SQLite (also on btrfs in CI), scratch rustic repos (local + one OpenDAL backend), rustic CLI golden tests, golden config files per schema version, `proptest` for the config file's round trip, WebSocket over loopback | Store contract and `try_start`, kill-at-random-points test, import list replacement, export round trip, config migrations, config written and read back, outbox replay |
 | `http`, `web` | Request handling, view models and components | axum `oneshot` requests; Leptos view-model unit tests; `wasm-bindgen-test` for component structure; Playwright against the component gallery for component behavior; announcer tests (§4.5) | Host and Origin checks, auth, step-up confirmation; dashboard state from `UiEvent`s; dialog focus return; announcer merging |
