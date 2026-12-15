@@ -104,6 +104,17 @@ Feature: Adopt gives history this agent doesn't own to a plan of its own
     And the adopted snapshot still names the program that made it
 
   @e2e
+  Scenario: A real restic adoption keeps foreign tags and program metadata
+    Given a new repository
+    And a plan "home" keeping the last 1 snapshot
+    And the folder was backed up by restic with the tag "weekly"
+    When the owner adopts the unmanaged history that matches the plan "home"
+    Then the operation ends as succeeded
+    And the adoption reports 1 snapshot rewritten
+    And the adopted snapshot still carries the tag "weekly"
+    And the adopted snapshot still names the program that made it
+
+  @e2e
   Scenario: An adoption cut short after its copy is finished without a second copy
     Given a new repository
     And a plan "home" keeping the last 1 snapshot
