@@ -113,6 +113,7 @@ fn snapshots() -> impl Strategy<Value = Vec<Snapshot>> {
                     offset: crate::Offset::UTC,
                     hostname: hostname.to_owned(),
                     label: label.to_owned(),
+                    program_version: String::new(),
                     tags,
                     paths: paths.into_iter().map(str::to_owned).collect(),
                 },

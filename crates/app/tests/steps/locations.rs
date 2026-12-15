@@ -522,6 +522,8 @@ impl Engine for Sites {
                         offset: domain::Offset::UTC,
                         hostname: "demo-machine".to_owned(),
                         label: String::new(),
+                        program_version: String::new(),
+                        locks_present: false,
                         tags: vec![
                             format!(
                                 "{}{}",

@@ -132,6 +132,7 @@ mod tests {
             time: Timestamp::from_second(1_800_000_000 + second).unwrap(),
             host: "laptop".to_owned(),
             label: String::new(),
+            program_version: String::new(),
             paths: vec!["/home/demo".to_owned()],
             tags: tags.iter().map(|&t| t.to_owned()).collect(),
         }

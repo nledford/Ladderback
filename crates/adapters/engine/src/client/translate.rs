@@ -386,6 +386,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceHubForked
                 | ErrorCode::MaintenanceHeldForMachineThatLeft
                 | ErrorCode::MaintenancePruneHeld
+                | ErrorCode::MaintenanceResticActive
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown
                 | ErrorCode::AdoptionNoMatch

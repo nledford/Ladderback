@@ -110,6 +110,7 @@ error-maintenance-hold-after-leaving-unreadable = This { -machine } can't read w
 # last 90 seconds. Nothing was stored or changed.
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-prune-held = Another { -machine } may be backing up to the { -repository } { $alias }, so the { -hub } holds its prune, and nothing was changed. Prune again once that backup has finished. If no backup is running, check that this { -machine } can reach its { -hub }.
+error-maintenance-restic-active = Restic is still writing to the { -repository } { $alias }, so Ladderback refused maintenance. Stop restic and take over the repository before pruning or repairing it.
 
 # A prune came to its first delete, asked whether this machine may still
 # maintain the repository, and wasn't let go on: this machine is paired with a

@@ -65,6 +65,9 @@ pub enum MaintenanceError {
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
     /// decision 166). Refused before anything is stored.
     PruneHeld,
+    /// A restic snapshot newer than Ladderback's first snapshot was found.
+    /// Prune is refused until the repository is explicitly taken over.
+    ResticActive,
     /// The configuration couldn't be read or used: the store's own report,
     /// which says where a mistake is and never holds a value of the file,
     /// so a route refuses it as a save of it is refused (#347).

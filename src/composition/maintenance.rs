@@ -731,6 +731,7 @@ pub(super) async fn refusal(
         }) => MaintenanceRefusal::HeldForMachineThatLeft { machine, until },
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
+        MaintenanceError::ResticActive => MaintenanceRefusal::ResticActive,
         // The configuration is refused as a save of it is (#347).
         MaintenanceError::Unavailable(error) => app::ports::config_unusable(*error, unavailable),
         MaintenanceError::Resolve(error) => {
@@ -853,6 +854,7 @@ mod tests {
             offset: domain::Offset::from_seconds(-6 * 3600).expect("an offset"),
             hostname: "demo-host".to_owned(),
             label: "home".to_owned(),
+            program_version: String::new(),
             tags: vec!["demo".to_owned()],
             paths: vec!["/home/demo".to_owned()],
         }

@@ -507,6 +507,7 @@ fn told_failure(reason: &FailureReason) -> Option<SnapshotsError> {
         | M::HubForked
         | M::HeldForMachineThatLeft { .. }
         | M::PruneHeld
+        | M::ResticActive
         | M::UnknownPlan { .. }
         | M::Busy { .. }
         | M::KeepsNothing { .. }

@@ -69,6 +69,8 @@ fn made_by(agent: &AgentId, time: Timestamp) -> SnapshotSummary {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
+        program_version: String::new(),
+        locks_present: false,
         tags: vec![
             format!("{PLAN_TAG_PREFIX}home"),
             format!("{MACHINE_TAG_PREFIX}{}", agent.as_uuid().hyphenated()),

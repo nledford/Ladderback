@@ -5,7 +5,8 @@
 use domain::execution::plan_tags::PlanTags;
 use domain::find::{Listed, NamePattern, SEARCH_SECONDS, SearchCaps, choose};
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -72,7 +73,11 @@ pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError>
     let repository = open(ctx, spec)?;
     ctx.start(None, Some(&repository_id(&repository)?))?;
     let snapshots = repository.get_all_snapshots()?;
-    let count = listing::send(&snapshots, |snapshots| {
+    let locks_present = Path::new(&spec.repository).is_dir()
+        && fs::read_dir(Path::new(&spec.repository).join("locks"))
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+    let count = listing::send_with_locks(&snapshots, locks_present, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;
     Ok(Done::Result(OpResult::Snapshots { count }))

@@ -885,16 +885,33 @@ impl RunMaintenance {
         if self.unleased(config, alias).await {
             return Ok(OtherHosts::default());
         }
-        let snapshots: Vec<Snapshot> = list(
+        let listed = list(
             self.engine.as_ref(),
             self.clock.as_ref(),
             op,
             access.clone(),
         )
-        .await?
-        .iter()
-        .map(selected)
-        .collect();
+        .await?;
+        let first_use = listed
+            .iter()
+            .filter(|snapshot| !snapshot.program_version.starts_with("restic "))
+            .map(|snapshot| snapshot.time)
+            .min();
+        let active = domain::repository_activity::restic_is_active(
+            listed.iter().map(|snapshot| {
+                (
+                    snapshot.time,
+                    snapshot.program_version.clone(),
+                    snapshot.tags.clone(),
+                )
+            }),
+            first_use,
+            listed.iter().any(|snapshot| snapshot.locks_present),
+        );
+        if active {
+            return Err(MaintenanceError::ResticActive);
+        }
+        let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
         Ok(OtherHosts::of(
             config,
             alias,
@@ -952,6 +969,7 @@ fn selected(summary: &SnapshotSummary) -> Snapshot {
         offset: summary.offset,
         hostname: summary.hostname.clone(),
         label: summary.label.clone(),
+        program_version: summary.program_version.clone(),
         tags: summary.tags.clone(),
         paths: summary.paths.clone(),
     }

@@ -9,6 +9,8 @@ fn listed(paths_truncated: bool, tags_truncated: bool) -> SnapshotSummary {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: "home".to_owned(),
+        program_version: String::new(),
+        locks_present: false,
         tags: vec!["demo".to_owned()],
         paths: vec!["/home/demo".to_owned()],
         paths_truncated,

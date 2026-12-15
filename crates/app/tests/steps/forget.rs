@@ -431,6 +431,8 @@ impl ForgetWorld {
             offset: domain::Offset::UTC,
             hostname: host.to_owned(),
             label: String::new(),
+            program_version: String::new(),
+            locks_present: false,
             tags: tags.to_vec(),
             paths: vec![folder.to_owned()],
             paths_truncated: false,

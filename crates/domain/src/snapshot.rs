@@ -10,6 +10,7 @@ pub struct SnapshotRef {
     pub time: Timestamp,
     pub host: String,
     pub label: String,
+    pub program_version: String,
     pub paths: Vec<String>,
     pub tags: Vec<String>,
 }

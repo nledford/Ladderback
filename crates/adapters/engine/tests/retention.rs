@@ -41,6 +41,7 @@ async fn listed(engine: &WorkerEngine, access: &RepositoryAccess) -> Vec<Snapsho
             offset: snapshot.offset,
             hostname: snapshot.hostname.clone(),
             label: snapshot.label.clone(),
+            program_version: snapshot.program_version.clone(),
             tags: snapshot.tags.clone(),
             paths: snapshot.paths.clone(),
         })
@@ -179,6 +180,7 @@ async fn an_error_never_carries_the_repository_credentials() {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
+        program_version: String::new(),
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }];
@@ -211,6 +213,7 @@ fn one_snapshot() -> Vec<Snapshot> {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
+        program_version: String::new(),
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }]

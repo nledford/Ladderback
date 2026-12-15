@@ -771,6 +771,8 @@ pub struct SnapshotResult {
     pub offset_seconds: i32,
     pub hostname: String,
     pub label: String,
+    pub program_version: String,
+    pub locks_present: bool,
     pub tags: Vec<String>,
     pub paths: Vec<String>,
     /// The snapshot has more paths than `paths` holds, or one was cut short.

@@ -1027,6 +1027,8 @@ pub struct SnapshotSummary {
     pub offset: Offset,
     pub hostname: String,
     pub label: String,
+    pub program_version: String,
+    pub locks_present: bool,
     pub tags: Vec<String>,
     /// The snapshot's paths, capped (an input-derived size).
     pub paths: Vec<String>,

@@ -10,8 +10,16 @@ pub fn restic_is_active(
     first_use: Option<Timestamp>,
     lock_present: bool,
 ) -> bool {
-    let _ = (snapshots, first_use, lock_present);
-    todo!("restic activity")
+    if lock_present {
+        return true;
+    }
+    snapshots.into_iter().any(|(time, program, _tags)| {
+        program.starts_with("restic ")
+            && match first_use {
+                Some(first_use) => time > first_use,
+                None => true,
+            }
+    })
 }
 
 #[cfg(test)]

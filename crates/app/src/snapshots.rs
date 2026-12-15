@@ -201,6 +201,8 @@ mod tests {
             offset: domain::Offset::UTC,
             hostname: "demo-host".to_owned(),
             label: label.to_owned(),
+            program_version: String::new(),
+            locks_present: false,
             tags: Vec::new(),
             paths: vec!["/home/demo".to_owned()],
             paths_truncated: false,
