@@ -1169,10 +1169,13 @@ async function hear(world: BrowserWorld, heard: Heard[], untilRead = false): Pro
       const database = hubDatabase(world);
       try {
         if (reportedAt !== undefined) {
+          // The hub keeps the latest progress of any of the machine's
+          // operations (`KEEP_PROGRESS`), so another operation's takes the
+          // place of the one before it.
           const changed = database
-            .prepare("UPDATE sync_progress SET current = ?, total = ?, at = ? WHERE machine_id = ? AND op_id = ?")
-            .run(Number(current), Number(total), Math.floor(Date.parse(reportedAt) / 1000), machine, operation);
-          assert.equal(changed.changes, 1, `"${hostname}" reported no progress of operation ${n} to the hub`);
+            .prepare("UPDATE sync_progress SET op_id = ?, current = ?, total = ?, at = ? WHERE machine_id = ?")
+            .run(operation, Number(current), Number(total), Math.floor(Date.parse(reportedAt) / 1000), machine);
+          assert.equal(changed.changes, 1, `"${hostname}" reported no progress to the hub`);
         }
         const held = database
           .prepare("SELECT step, unit, current, total, at FROM sync_progress WHERE machine_id = ? AND op_id = ?")

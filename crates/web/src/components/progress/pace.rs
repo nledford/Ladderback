@@ -132,6 +132,7 @@ mod tests {
             total,
             reported_at: None,
             since: None,
+            run: Some(1),
         }
     }
 
@@ -336,6 +337,54 @@ mod tests {
         assert_eq!(pace((0, 100), (150, 100), 60), None);
     }
 
+    /// A report of another run, as a card hears when its machine turns from
+    /// one operation to another, is a new measure, whether its count is
+    /// higher or lower: one run's pace tells nothing of another's (#2330).
+    #[test]
+    fn the_pace_starts_again_with_another_run() {
+        let of = |run, current, seconds| Progress {
+            run: Some(run),
+            ..backing_up(current, 100, seconds)
+        };
+        for next in [20, 5] {
+            assert_eq!(left(&[of(1, 10, 0), of(2, next, 60)]), None, "{next}");
+            assert_eq!(
+                left(&[of(1, 10, 0), of(2, next, 60), of(2, next + 10, 90)]),
+                left(&[of(2, next, 60), of(2, next + 10, 90)]),
+                "{next}"
+            );
+        }
+        assert_eq!(
+            left(&[of(1, 10, 0), of(2, 20, 60), of(2, 30, 90)]),
+            Some(Left::Minutes(4))
+        );
+        // Another run heard at the latest's instant starts from its own
+        // count, never the higher one of the run before it.
+        assert_eq!(
+            left(&[of(1, 50, 60), of(2, 5, 60), of(2, 15, 90)]),
+            Some(Left::Minutes(4))
+        );
+    }
+
+    /// A report whose operation isn't known, its ID no UUID, measures
+    /// nothing, nor changes the measure around it.
+    #[test]
+    fn a_report_of_no_known_run_measures_nothing() {
+        let unknown = |current, seconds| Progress {
+            run: None,
+            ..backing_up(current, 100, seconds)
+        };
+        assert_eq!(left(&[unknown(0, 0), unknown(50, 60)]), None);
+        assert_eq!(
+            left(&[
+                backing_up(0, 100, 0),
+                unknown(90, 45),
+                backing_up(50, 100, 60)
+            ]),
+            Some(Left::Minutes(1))
+        );
+    }
+
     /// A new step, a new total or a count that goes back is a new measure:
     /// the pace starts again from it.
     #[test]
@@ -431,6 +480,7 @@ mod properties {
                 .then(|| jiff::Timestamp::from_second(1_793_354_400 + seconds).ok())
                 .flatten(),
             since: None,
+            run: Some(1),
         }
     }
 

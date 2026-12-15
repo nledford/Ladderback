@@ -350,6 +350,7 @@ pub(crate) fn progress_reading(progress: &MachineProgressDto) -> Progress {
         total: progress.total,
         reported_at: at,
         since: at,
+        run: crate::backend::run_of(&progress.operation),
     }
 }
 

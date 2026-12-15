@@ -429,6 +429,7 @@ mod tests {
             total,
             reported_at: None,
             since: None,
+            run: Some(1),
         }
     }
 
@@ -707,6 +708,26 @@ mod tests {
         assert_eq!(
             teller.report(unstamped, at(61)),
             measured(unstamped, 0, None)
+        );
+    }
+
+    /// A report of no known operation measures nothing either, so it is
+    /// told with no time left: never the one the operation before it had
+    /// (#2330).
+    #[test]
+    fn a_report_of_no_known_run_is_told_with_no_time_left() {
+        let mut teller = Teller::default();
+        teller.report(stamped(2 * GIB, 20 * GIB, 0), at(0));
+        teller.report(stamped(4 * GIB, 20 * GIB, 60), at(60));
+        // Of the same step and rising, so only the run tells it apart; heard
+        // once the hold is over, so it is told at once.
+        let unknown = Progress {
+            run: None,
+            ..stamped(5 * GIB, 20 * GIB, 90)
+        };
+        assert_eq!(
+            teller.report(unknown, at(90)),
+            measured(backing_up(5 * GIB, 20 * GIB), 25, None)
         );
     }
 

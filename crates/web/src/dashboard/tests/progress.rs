@@ -3,12 +3,16 @@
 use super::*;
 
 /// A machine's progress draws as the Operations page's bar does, its last
-/// report and the start of its measure both when the hub heard it.
+/// report and the start of its measure both when the hub heard it, and
+/// of its operation's run.
 #[test]
 fn a_machines_progress_reads_as_the_shared_bar_draws_it() {
     let heard = Some(jiff::Timestamp::from_millisecond(AT_MS).unwrap());
     assert_eq!(
-        progress_reading(&progress(AT)),
+        progress_reading(&MachineProgressDto {
+            operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
+            ..progress(AT)
+        }),
         Progress {
             step: Some(api::OperationStep::BackingUp),
             unit: api::ProgressUnit::Bytes,
@@ -16,8 +20,18 @@ fn a_machines_progress_reads_as_the_shared_bar_draws_it() {
             total: Some(2048),
             reported_at: heard,
             since: heard,
+            run: Some(0x018f_0000_0000_7000_8000_0000_0000_0001),
         }
     );
+}
+
+/// A machine's progress of an operation whose ID isn't a UUID is of no
+/// known run, so it measures no pace (#2330).
+#[test]
+fn a_progress_of_an_operation_that_is_no_uuid_is_of_no_run() {
+    let reading = progress_reading(&progress(AT));
+    assert_eq!(reading.run, None);
+    assert_eq!(reading.current, 512);
 }
 
 /// A time the page can't read draws the bar with no time, never a wrong one.
