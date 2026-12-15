@@ -572,6 +572,9 @@ async fn a_prune_plan_reports_what_a_prune_would_do_and_changes_nothing() {
         }),
     )
     .await;
+    // Written moments ago, the data waits until it is older than any backup
+    // can run (#2186); here it already is.
+    packs_of_unknown_age(&location, &scratch.repo_dir());
     let before = pack_files(&scratch.repo_dir());
 
     let events = run_to_end(&engine, prune_plan_job(&location)).await;
@@ -592,6 +595,10 @@ async fn a_prune_plan_reports_what_a_prune_would_do_and_changes_nothing() {
         panic!("not a prune result: {events:?}");
     };
     assert_eq!(pruned.packs_marked, plan.packs_marked);
+    assert!(
+        packs_marked_in_index(&location) >= 1,
+        "the prune marked nothing"
+    );
 }
 
 /// A prune asks at its first delete, once rustic has warmed up, repacked and

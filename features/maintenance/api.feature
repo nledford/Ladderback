@@ -79,6 +79,7 @@ Feature: The Snapshots page asks the daemon for a repository's history and for a
   Scenario: In the running daemon, a prune preview reports what it would do and prunes nothing
     Given the daemon holds 2 snapshots of the plan "home"
     And the daemon has forgotten all but the last 1 snapshot
+    And the repository's data was written longer ago than any backup can run
     And the names of the files in the repository's index and data folders are noted
     When the owner previews pruning
     Then the prune preview marks at least 1 pack

@@ -4,15 +4,16 @@
 
 use domain::execution::plan_tags::PlanTags;
 use domain::find::{Listed, NamePattern, SEARCH_SECONDS, SearchCaps, choose};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rustic_core::repofile::IndexFile;
 use rustic_core::repofile::{SnapshotFile, SnapshotId as RusticSnapshotId};
 use rustic_core::{
-    ConfigOptions, Credentials, KeyOptions, LocalSource, ParentOptions, PathList, SnapshotOptions,
-    StringList, TreeId,
+    ConfigOptions, Credentials, Id, KeyOptions, LocalSource, Open, ParentOptions, PathList,
+    PruneOptions, PrunePlan, Repository, SnapshotOptions, StringList, TreeId,
 };
 
 use super::browse;
@@ -27,6 +28,7 @@ use super::index_scan::IndexScan;
 use super::listing;
 use super::logging::parent_data_reread;
 use super::parent_trees::{ParentIndex as _, index_files, parent_trees_unlisted};
+use super::prune_age;
 use super::prune_damage;
 use super::repository::{
     self as location, new_repository, open, open_to_prune, open_to_write, remove_leftovers_of,
@@ -501,15 +503,13 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
 /// only once it has pruned, so a prune refused for damage, for its lease or
 /// for want of an answer leaves them (#2345).
 pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError> {
-    let options = prune_options(job.keep_delete)?;
+    prune_options(job.keep_delete, job.keep_pack)?;
     let gate = Arc::new(ctx.delete_gate());
     let repository = open_to_prune(ctx, &job.repo, &gate)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
     let start = index_files(&repository)?;
-    let plan = repository
-        .prune_plan(&options)
-        .map_err(|error| prune_damage::refused(&error, &start, || repository.index_files()))?;
+    let (options, plan) = plan_prune(ctx, &repository, job, &start)?;
     let result = prune_result(id, &plan.stats);
     if let Err(error) = repository.prune(&options, plan) {
         return Err(match gate.heard() {
@@ -533,18 +533,61 @@ pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError>
 /// What [`prune`] would do, worked out and not done: the plan's figures, and
 /// nothing deleted or marked, not even a stale temporary file.
 pub(crate) fn prune_plan(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError> {
-    let options = prune_options(job.keep_delete)?;
+    prune_options(job.keep_delete, job.keep_pack)?;
     let repository = open(ctx, &job.repo)?;
     let id = repository_id(&repository)?;
     ctx.start(None, Some(&id))?;
     let start = index_files(&repository)?;
-    let plan = repository
-        .prune_plan(&options)
-        .map_err(|error| prune_damage::refused(&error, &start, || repository.index_files()))?;
+    let (_, plan) = plan_prune(ctx, &repository, job, &start)?;
     Ok(Done::Result(OpResult::PrunePlan(prune_plan_result(
         id,
         &plan.stats,
     ))))
+}
+
+/// The prune's options and plan, each pack's age judged from when planning
+/// began ([`prune_age`]). `start` is the index files there were before.
+fn plan_prune<S: Open>(
+    ctx: &Context,
+    repository: &Repository<S>,
+    job: &PruneJobSpec,
+    start: &BTreeSet<Id>,
+) -> Result<(PruneOptions, PrunePlan), JobError> {
+    let begun = Instant::now();
+    prune_age::planned(
+        job.keep_pack,
+        || (ctx.process.clock)(),
+        || begun.elapsed(),
+        |keep_pack| {
+            let options = prune_options(job.keep_delete, keep_pack)?;
+            let plan = repository.prune_plan(&options).map_err(|error| {
+                prune_damage::refused(&error, start, || repository.index_files())
+            })?;
+            Ok((options, plan))
+        },
+        |after, until| indexed_between(repository, after, until),
+    )
+}
+
+/// Whether an index file lists an unmarked pack written after `after` and
+/// no later than `until`.
+fn indexed_between<S: Open>(
+    repository: &Repository<S>,
+    after: domain::Timestamp,
+    until: domain::Timestamp,
+) -> Result<bool, JobError> {
+    let (after, until) = (after.as_nanosecond(), until.as_nanosecond());
+    for file in repository.stream_files::<IndexFile>()? {
+        let (_, file) = file?;
+        let written = file.packs.iter().filter_map(|pack| pack.time);
+        if written
+            .map(|time| time.as_nanosecond())
+            .any(|time| after < time && time <= until)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Checks the repository. A check that ran to its end succeeded, whatever it
@@ -588,4 +631,86 @@ pub(crate) fn check(ctx: &Context, job: &CheckJobSpec) -> Result<Done, JobError>
     Ok(Done::Result(OpResult::Check(check_result(
         id, job.read, &report,
     ))))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use domain::Timestamp;
+    use rustic_backend::BackendOptions;
+    use rustic_core::{BackupOptions, RepositoryOptions};
+
+    use super::*;
+
+    fn at(nanoseconds: i128) -> Timestamp {
+        Timestamp::from_nanosecond(nanoseconds).unwrap()
+    }
+
+    /// When each pack an index file lists was written, the unmarked ones
+    /// or the marked ones.
+    fn written<S: Open>(repository: &Repository<S>, marked: bool) -> Vec<i128> {
+        repository
+            .stream_files::<IndexFile>()
+            .unwrap()
+            .flat_map(|file| {
+                let (_, file) = file.unwrap();
+                if marked {
+                    file.packs_to_delete
+                } else {
+                    file.packs
+                }
+            })
+            .map(|pack| pack.time.unwrap().as_nanosecond())
+            .collect()
+    }
+
+    /// A pack counts when it was written after the window's start and no
+    /// later than its end; a pack a prune marked doesn't count at all.
+    #[test]
+    fn indexed_between_counts_unmarked_packs_written_after_the_start_up_to_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("file"), b"some data").unwrap();
+        let backends = BackendOptions::default()
+            .repository(dir.path().join("repository").to_string_lossy().into_owned())
+            .to_backends()
+            .unwrap();
+        let repository = Repository::new(&RepositoryOptions::default().no_cache(true), &backends)
+            .unwrap()
+            .init(
+                &Credentials::password("password"),
+                &KeyOptions::default(),
+                &ConfigOptions::default(),
+            )
+            .unwrap()
+            .to_indexed_ids()
+            .unwrap();
+        let paths = PathList::from_iter([source]).sanitize().unwrap();
+        let snapshot = repository
+            .backup(&BackupOptions::default(), &paths, SnapshotFile::default())
+            .unwrap();
+        let between =
+            |after: i128, until: i128| indexed_between(&repository, at(after), at(until)).unwrap();
+
+        let times = written(&repository, false);
+        let (first, last) = (*times.iter().min().unwrap(), *times.iter().max().unwrap());
+        const SECOND: i128 = 1_000_000_000;
+        assert!(between(last - 1, last), "the end is in the window");
+        assert!(!between(last, last + SECOND), "the start is not");
+        assert!(!between(first - SECOND, first - 1), "nor is what's before");
+
+        repository.delete_snapshots(&[snapshot.id]).unwrap();
+        let options = PruneOptions::default();
+        let plan = repository.prune_plan(&options).unwrap();
+        repository.prune(&options, plan).unwrap();
+        let marked = written(&repository, true);
+        assert!(!marked.is_empty(), "the prune marked the packs");
+        assert!(written(&repository, false).is_empty());
+        for time in marked {
+            assert!(!between(time - 1, time), "a marked pack doesn't count");
+        }
+        assert!(!between(first - SECOND, last + 3600 * SECOND));
+    }
 }

@@ -314,7 +314,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "away" shows 2 snapshot rows
     And the page shows no section heading "Orphaned history"
 
-  Scenario: A prune review says the packs are marked now and deleted later
+  Scenario: A prune review of data written moments ago marks nothing yet, and offers no prune
     Given a demo plan "home" with a tiny scratch repository
     And the repository holds data no snapshot uses
     When I open the address "/snapshots"
@@ -325,7 +325,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And I press Enter
     Then the dialog "Prune demo" opens with focus inside it
     And the dialog "Prune demo" says "marked"
-    And the dialog "Prune demo" offers the button "Start prune"
+    And the dialog "Prune demo" offers only the button "Close"
 
   Scenario: A check review says it changes nothing, then the check runs
     Given a demo plan "home" with a tiny scratch repository

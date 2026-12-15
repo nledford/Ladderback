@@ -363,6 +363,11 @@ pub struct RewriteJobSpec {
 pub struct PruneJobSpec {
     pub repo: RepositorySpec,
     pub keep_delete: SignedDuration,
+    /// rustic's `keep-pack`: no indexed pack younger than it is marked or
+    /// repacked, so a running backup's packs are left alone (#2186). One
+    /// shorter than the longest backup budget and its margin is refused, and
+    /// so is a spec without one.
+    pub keep_pack: SignedDuration,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckJobSpec {
@@ -985,10 +990,12 @@ mod tests {
             JobKind::Prune(PruneJobSpec {
                 repo: repository(),
                 keep_delete: SignedDuration::from_hours(144),
+                keep_pack: SignedDuration::from_hours(23),
             }),
             JobKind::PrunePlan(PruneJobSpec {
                 repo: repository(),
                 keep_delete: SignedDuration::from_hours(144),
+                keep_pack: SignedDuration::from_hours(23),
             }),
             JobKind::Check(CheckJobSpec {
                 repo: repository(),
@@ -1029,6 +1036,25 @@ mod tests {
             panic!("not a check");
         };
         assert_eq!(read_back.read, domain::planning::DataRead::Structure);
+    }
+
+    /// A prune spec without `keep_pack`, as an older daemon's would be, is
+    /// refused: the daemon decides how young a pack the prune leaves, and a
+    /// refused prune deletes nothing (#2186).
+    #[test]
+    fn a_prune_spec_without_a_keep_pack_is_refused() {
+        let prune = PruneJobSpec {
+            repo: repository(),
+            keep_delete: SignedDuration::from_hours(144),
+            keep_pack: SignedDuration::from_hours(23),
+        };
+        for kind in [JobKind::Prune(prune.clone()), JobKind::PrunePlan(prune)] {
+            let mut json = serde_json::to_value(spec(kind)).unwrap();
+            assert!(serde_json::from_value::<JobSpec>(json.clone()).is_ok());
+            let job = json["job"].as_object_mut().unwrap();
+            assert!(job.remove("keep_pack").is_some(), "no keep_pack in {job:?}");
+            assert!(serde_json::from_value::<JobSpec>(json).is_err());
+        }
     }
 
     /// A backup spec without `filter`, as an older daemon's would be, is
@@ -1216,6 +1242,7 @@ mod tests {
         let job = serde_json::to_value(spec(JobKind::PrunePlan(PruneJobSpec {
             repo: repository(),
             keep_delete: SignedDuration::from_hours(144),
+            keep_pack: SignedDuration::from_hours(23),
         })))
         .unwrap();
         assert_eq!(job["job"]["kind"], "prune_plan");

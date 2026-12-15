@@ -7,6 +7,7 @@ use app::ports::{
 };
 use domain::browse::FolderPath;
 use domain::execution::WarningKind;
+use domain::execution::deadline::KeepPack;
 use domain::planning::{BackgroundWork, GlobFile, SourceFilter};
 use domain::restore::download::ArchiveFormat;
 
@@ -253,10 +254,12 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
         Job::Prune(job) => JobKind::Prune(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
+            keep_pack: KeepPack::longest_backup().get(),
         }),
         Job::PrunePlan(job) => JobKind::PrunePlan(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
+            keep_pack: KeepPack::longest_backup().get(),
         }),
         Job::Check(job) => JobKind::Check(CheckJobSpec {
             repo: repository_spec(job.repository),
@@ -343,6 +346,27 @@ mod tests {
         ];
         for job in &waited_for {
             assert_eq!(background_work(job), None, "{job:?}");
+        }
+    }
+
+    /// Every prune and prune preview leaves the packs of the longest backup:
+    /// 23 h today, the budget every backup runs with and its margin (#2186).
+    #[test]
+    fn a_prune_and_its_preview_keep_packs_younger_than_the_longest_backup() {
+        use app::ports::PruneJob;
+        use domain::SignedDuration;
+        use domain::execution::deadline::KeepDelete;
+
+        let prune = || PruneJob {
+            repository: access(),
+            keep_delete: KeepDelete::DEFAULT,
+        };
+        for job in [Job::Prune(prune()), Job::PrunePlan(prune())] {
+            let (JobKind::Prune(spec) | JobKind::PrunePlan(spec)) = job_kind(job).unwrap() else {
+                panic!("not a prune");
+            };
+            assert_eq!(spec.keep_pack, SignedDuration::from_hours(23));
+            assert_eq!(spec.keep_delete, KeepDelete::DEFAULT.get());
         }
     }
 

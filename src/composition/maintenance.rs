@@ -1485,44 +1485,6 @@ mod tests {
         }
     }
 
-    /// Data no index file lists, which no retry fixes, or data a prune
-    /// marked, which no retry helps until a later prune brings it back: a
-    /// restore's or a download's read is refused as unprocessable with its
-    /// code, never as unavailable (#2326).
-    #[tokio::test]
-    async fn a_read_of_data_missing_from_the_index_is_unprocessable_with_its_code() {
-        let detail = "Tree ID `5ca1ab1e` not found in index";
-        let config = InMemoryConfigStore::new();
-        for (reason, code) in [
-            (
-                FailureReason::IndexIncomplete {
-                    detail: detail.to_owned(),
-                },
-                ErrorCode::RepositoryIndexIncomplete,
-            ),
-            (
-                FailureReason::DataAwaitingRecovery {
-                    detail: detail.to_owned(),
-                },
-                ErrorCode::RepositoryDataAwaitingRecovery,
-            ),
-        ] {
-            assert_eq!(
-                refusal(
-                    &config,
-                    &crate::composition::system_secrets(),
-                    &alias(),
-                    MaintenanceError::Failed(reason)
-                )
-                .await,
-                MaintenanceRefusal::Unprocessable {
-                    code,
-                    detail: detail.to_owned(),
-                },
-            );
-        }
-    }
-
     #[tokio::test]
     async fn a_read_that_ran_and_failed_is_told_in_the_engines_words_or_by_its_code() {
         let cases = [
@@ -1693,6 +1655,26 @@ mod tests {
             (
                 FailureReason::RestoreTargetUnwritable,
                 unavailable_with(ErrorCode::RestoreTargetUnwritable, Vec::new(), None),
+            ),
+            (
+                FailureReason::IndexIncomplete {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                unavailable_with(
+                    ErrorCode::RepositoryIndexIncomplete,
+                    Vec::new(),
+                    Some("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                FailureReason::DataAwaitingRecovery {
+                    detail: "Tree ID `0ddba11a` not found in index".to_owned(),
+                },
+                unavailable_with(
+                    ErrorCode::RepositoryDataAwaitingRecovery,
+                    Vec::new(),
+                    Some("Tree ID `0ddba11a` not found in index"),
+                ),
             ),
             (
                 FailureReason::PruneRefusedDamaged {
