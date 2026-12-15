@@ -963,6 +963,12 @@ impl HubLink for LoopLink {
                     self.inbox.push_back(delivered);
                 }
             }
+            HubStep::Replies(answers) => {
+                for answer in answers {
+                    let delivered = self.delivered(answer);
+                    self.inbox.push_back(delivered);
+                }
+            }
             HubStep::Wait => {}
             HubStep::Last(answer) => {
                 let delivered = self.delivered(answer);

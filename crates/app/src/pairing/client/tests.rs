@@ -84,6 +84,9 @@ impl HubLink for LoopLink {
         let read = AgentFrame::from_text(&text).unwrap();
         match self.hub.pairing.step(session, &read).await {
             HubStep::Reply(frame) | HubStep::Last(frame) => self.inbox.push_back(frame.to_text()),
+            HubStep::Replies(frames) => {
+                self.inbox.extend(frames.iter().map(HubFrame::to_text));
+            }
             HubStep::Wait => {}
             HubStep::Close(reason) => self.closed = Some(reason.as_str().to_owned()),
             HubStep::Unreadable => {

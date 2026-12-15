@@ -358,10 +358,16 @@ pub struct AckPayload {
 }
 
 /// The payload of the agent's `ReposSnapshot`: every repository it uses
-/// whose ID it knows (§7.2, §7.3).
+/// whose ID it knows (§7.2, §7.3), or its `page` of `pages` when the hub
+/// reads pages (#2213). Both absent, as from a build before pages, the
+/// payload is the whole report.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReposPayload {
     pub repos: Vec<RepoPayload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<u64>,
 }
 
 /// One repository in `ReposSnapshot`: its rustic ID as hex, the
@@ -394,7 +400,10 @@ pub struct FloorPayload {
 /// signed them, in seconds since the Unix epoch, and its verdict on each
 /// other claim of the report it answers: `refused`, or `deferred` by
 /// repository ID (§7.3, decision 210). Both lists are required: a hub
-/// older than its machines is upgraded first.
+/// older than its machines is upgraded first. To a machine that reads
+/// pages, the answer is its `page` of `pages`, each with the same
+/// `generation` and `signed_at` (#2213); both absent, the payload is the
+/// whole answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantsPayload {
     pub generation: u64,
@@ -402,6 +411,10 @@ pub struct GrantsPayload {
     pub grants: Vec<GrantPayload>,
     pub refused: Vec<RefusedPayload>,
     pub deferred: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<u64>,
 }
 
 /// A claim the hub refused in `RepoGrants`: the repository's ID, and the

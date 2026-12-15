@@ -20,6 +20,11 @@ use std::collections::BTreeSet;
 use crate::RepositoryId;
 use crate::planning::{AgentConfig, Maintenance};
 
+/// The most pages one report, and the hub's answer to it, comes in: a
+/// sender pages only to a peer that reads pages, and a reader refuses a
+/// report or an answer of more (#2213).
+pub const MAX_REPORT_PAGES: usize = 8;
+
 /// The repositories one report names, in the order they are named, with
 /// what each asks of its maintenance, and those it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

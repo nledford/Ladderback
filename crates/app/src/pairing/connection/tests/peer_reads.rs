@@ -12,23 +12,24 @@ fn paged() -> ShapesRead {
 }
 
 /// The machine keeps for the connection the shapes its hub's signed
-/// `Welcome` lists, and none from a hub that lists none, as one before
-/// the lists.
+/// `Welcome` lists: a hub of this build lists paged reports (#2213), and
+/// one that lists none, as one before the lists, none.
 #[tokio::test]
 async fn the_machine_keeps_the_shapes_its_hubs_welcome_lists() {
     let hub = hub(1);
     let identity = paired(&hub, 1).await;
-    let listing: Rewrite = |forge, frame| forge.rewelcome(frame, |welcome| welcome.reads = paged());
+    let listing_none: Rewrite =
+        |forge, frame| forge.rewelcome(frame, |welcome| welcome.reads = ShapesRead::NONE);
     let connector = Rewriting {
         hub: hub.pairing.clone(),
         hub_identity: hub.identity.clone(),
-        rewrite: listing,
+        rewrite: listing_none,
     };
     let (_, channel) = connecting(identity.clone(), Arc::new(connector))
         .connect_channel(agent_id(1), hostname(1), None, None)
         .await
         .unwrap();
-    assert_eq!(channel.hub_shapes(), paged());
+    assert_eq!(channel.hub_shapes(), ShapesRead::NONE);
     let (_, channel) = connecting(
         identity,
         Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
@@ -36,7 +37,8 @@ async fn the_machine_keeps_the_shapes_its_hubs_welcome_lists() {
     .connect_channel(agent_id(1), hostname(1), None, None)
     .await
     .unwrap();
-    assert_eq!(channel.hub_shapes(), ShapesRead::NONE);
+    assert_eq!(channel.hub_shapes(), paged());
+    assert_eq!(paged(), ShapesRead::OWN_SESSION);
 }
 
 /// The hub keeps for the session only the shapes the machine's signed

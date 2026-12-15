@@ -27,7 +27,7 @@ use domain::fleet::{
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
-    ReportedHold, RepositoryReport, RepositoryReports,
+    ReportedHold, RepositoryReport,
 };
 use domain::planning::Maintenance;
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
@@ -38,6 +38,7 @@ use crate::ports::OutboxEntry;
 
 mod commands;
 mod live;
+mod pages;
 mod reads;
 
 pub use commands::{
@@ -50,6 +51,7 @@ pub use live::{
     read_progress,
 };
 
+pub use pages::{PageOf, grant_pages, joined, page_fits, weighs_most};
 pub use reads::{ReadPage, read_payload, read_read, read_read_result, read_result_payload};
 
 /// What an agent's frame holds, read.
@@ -597,21 +599,25 @@ fn uuid(text: &str) -> Result<Uuid, WireRefused> {
     Uuid::try_parse(text).map_err(|_| WireRefused)
 }
 
-/// The most repositories one `ReposSnapshot` names, so its frame, with each
-/// floor's proof, and the `RepoGrants` that answers it, with each entry's
+/// The most repositories one `ReposSnapshot` names to a hub that doesn't
+/// read pages, as one before them takes, so its frame, with each floor's
+/// proof, and the `RepoGrants` that answers it, with each entry's
 /// signature, stay within [`MAX_FRAME_BYTES`] once signed and encoded: an
 /// agent that uses more reports those its report plan names, the ones it
 /// maintains itself first, and is granted no lease on the others.
 pub const MAX_REPORTED_REPOSITORIES: usize = 9;
 
-/// The bytes of a `ReposSnapshot`'s payload, which the agent signs: at most
-/// the first [`MAX_REPORTED_REPOSITORIES`] of `reports`.
-pub fn repos_payload(reports: &RepositoryReports) -> Vec<u8> {
+/// The bytes of a `ReposSnapshot`'s payload, which the agent signs: `page`
+/// of a report in pages, or, with none, at most the first
+/// [`MAX_REPORTED_REPOSITORIES`] of `reports` as the whole report.
+pub fn repos_payload(reports: &[RepositoryReport], page: Option<PageOf>) -> Vec<u8> {
+    let most = page.map_or(MAX_REPORTED_REPOSITORIES, |_| reports.len());
     ReposPayload {
+        page: page.map(PageOf::page),
+        pages: page.map(PageOf::pages),
         repos: reports
-            .entries()
             .iter()
-            .take(MAX_REPORTED_REPOSITORIES)
+            .take(most)
             .map(|report| RepoPayload {
                 repo_id: report.repository.as_str().to_owned(),
                 requested_maintenance: report.request.as_str().to_owned(),
@@ -628,14 +634,22 @@ pub fn repos_payload(reports: &RepositoryReports) -> Vec<u8> {
     .to_bytes()
 }
 
-/// The reports a `ReposSnapshot`'s bytes hold: a repository ID that isn't
-/// one or a request this build doesn't know refuses it.
-pub fn read_repos(bytes: &[u8]) -> Result<RepositoryReports, WireRefused> {
+/// The reports a `ReposSnapshot`'s bytes hold, and which page of the
+/// report they are, none for a whole report, which names no page: a
+/// repository ID that isn't one, a request this build doesn't know or a
+/// page that isn't one refuses it. A whole report is read up to its first
+/// [`MAX_REPORTED_REPOSITORIES`], as before pages.
+pub fn read_repos(bytes: &[u8]) -> Result<(Vec<RepositoryReport>, Option<PageOf>), WireRefused> {
     let payload = ReposPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
+    let page = match (payload.page, payload.pages) {
+        (None, None) => None,
+        (page, pages) => Some(PageOf::read(page, pages)?),
+    };
+    let most = page.map_or(MAX_REPORTED_REPOSITORIES, |_| payload.repos.len());
     let reports = payload
         .repos
         .iter()
-        .take(MAX_REPORTED_REPOSITORIES)
+        .take(most)
         .map(|repo| {
             Ok(RepositoryReport {
                 repository: RepositoryId::parse(&repo.repo_id).map_err(|_| WireRefused)?,
@@ -657,14 +671,17 @@ pub fn read_repos(bytes: &[u8]) -> Result<RepositoryReports, WireRefused> {
             })
         })
         .collect::<Result<Vec<_>, WireRefused>>()?;
-    Ok(RepositoryReports::new(reports))
+    Ok((reports, page))
 }
 
-/// The bytes of a `RepoGrants`'s payload, which the hub signs. Each expiry
+/// The bytes of a `RepoGrants`'s payload, which the hub signs, as `page`
+/// of an answer in pages, or with none as the whole answer. Each expiry
 /// is rounded down to its second and the signing time up, so the lease
 /// the agent counts never runs longer than the hub's.
-pub fn grants_payload(grants: &RepoGrants) -> Vec<u8> {
+pub fn grants_payload(grants: &RepoGrants, page: Option<PageOf>) -> Vec<u8> {
     GrantsPayload {
+        page: page.map(PageOf::page),
+        pages: page.map(PageOf::pages),
         generation: grants.generation,
         signed_at: seconds_up(grants.signed_at),
         grants: grants
@@ -697,11 +714,14 @@ pub fn grants_payload(grants: &RepoGrants) -> Vec<u8> {
     .to_bytes()
 }
 
-/// The grants a `RepoGrants`'s bytes hold: a repository ID that isn't one,
-/// an epoch of 0, a generation or an epoch past `i64::MAX`, which the
-/// agent's store can't hold, or a time past the last there is refuses them.
-pub fn read_grants(bytes: &[u8]) -> Result<RepoGrants, WireRefused> {
+/// The grants a `RepoGrants`'s bytes hold, and which page of the answer
+/// they are: a repository ID that isn't one or named twice, an epoch of
+/// 0, a generation or an epoch past `i64::MAX`, which the agent's store
+/// can't hold, a time past the last there is or a page that isn't one
+/// refuses them.
+pub fn read_grants(bytes: &[u8]) -> Result<(RepoGrants, PageOf), WireRefused> {
     let payload = GrantsPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
+    let page = PageOf::read(payload.page, payload.pages)?;
     let grants = payload
         .grants
         .iter()
@@ -741,24 +761,17 @@ pub fn read_grants(bytes: &[u8]) -> Result<RepoGrants, WireRefused> {
         .iter()
         .map(|repository| RepositoryId::parse(repository).map_err(|_| WireRefused))
         .collect::<Result<Vec<_>, WireRefused>>()?;
-    let named = grants
-        .iter()
-        .map(|grant| &grant.repository)
-        .chain(refused.iter().map(|refusal| &refusal.repository))
-        .chain(deferred.iter());
-    let mut seen = std::collections::BTreeSet::new();
-    for repository in named {
-        if !seen.insert(repository) {
-            return Err(WireRefused);
-        }
-    }
-    Ok(RepoGrants {
+    let grants = RepoGrants {
         generation: storable(payload.generation)?,
         signed_at: time(payload.signed_at)?,
         grants,
         refused,
         deferred,
-    })
+    };
+    if !pages::named_once(&grants) {
+        return Err(WireRefused);
+    }
+    Ok((grants, page))
 }
 
 /// Whether a `RepoGrants`'s bytes, which [`read_grants`] refuses, are an

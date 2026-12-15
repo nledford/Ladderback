@@ -10,8 +10,10 @@ use super::*;
 use crate::fakes::{InMemoryDriveFlush, InMemoryOwnershipRegistry};
 use crate::ownership::RepositoryOwners;
 use crate::pairing::HubKeys;
+use crate::pairing::hub::{HubPairingError, MessageRefused};
 use crate::ports::{Identity as _, StoreError};
 use crate::recovery_hold::CountedHold;
+use domain::fleet::WireName;
 
 /// The hub over `owners`, flushing the drive through `drive`, its keys,
 /// made while no machine was registered, with "laptop-1" approved since,
@@ -55,13 +57,25 @@ async fn told_hub(
 }
 
 // A report claiming one repository.
-fn claiming() -> Vec<u8> {
-    crate::pairing::wire::repos_payload(&RepositoryReports::new([RepositoryReport {
+fn claiming() -> RepositoryReports {
+    RepositoryReports::new([RepositoryReport {
         repository: repository(0xaa),
         request: Maintenance::Local,
         holds_other_agents_snapshots: false,
         floor: None,
-    }]))
+    }])
+}
+
+/// What the hub answers machine `n`'s report claiming one repository.
+async fn granted(
+    pairing: &HubPairing,
+    keys: &HubKeys,
+    n: u128,
+) -> Result<Result<Vec<(WireName, Vec<u8>)>, MessageRefused>, HubPairingError> {
+    let owners = pairing.owners.as_ref().expect("a hub that keeps owners");
+    pairing
+        .grant(owners, keys, agent_id(n), &claiming(), false)
+        .await
 }
 
 /// What the browsers hear when the hub decided machine `n`'s claims.
@@ -78,10 +92,7 @@ async fn told_of(
     n: u128,
 ) -> Vec<UiEvent> {
     let (pairing, keys, told) = told_hub(owners, Arc::default()).await;
-    let _answered = pairing
-        .grant(&keys, agent_id(n), &claiming())
-        .await
-        .unwrap();
+    let _answered = granted(&pairing, &keys, n).await.unwrap();
     told.taken()
 }
 
@@ -132,11 +143,6 @@ async fn a_report_whose_answer_fails_after_its_transaction_still_tells_the_brows
         detail: "the drive is gone".to_owned(),
     });
     let (pairing, keys, told) = told_hub(|owners| owners, drive).await;
-    assert!(
-        pairing
-            .grant(&keys, agent_id(1), &claiming())
-            .await
-            .is_err()
-    );
+    assert!(granted(&pairing, &keys, 1).await.is_err());
     assert_eq!(told.taken(), [claims_of(1)]);
 }

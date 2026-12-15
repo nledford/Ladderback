@@ -8,6 +8,7 @@ mod held_connection;
 mod hub_commands;
 mod intake;
 mod leases;
+mod pages;
 mod peer_reads;
 mod recovery;
 mod refused_connections;
@@ -626,6 +627,7 @@ impl HubLink for WatchingLink {
             match self.hub.step(&mut self.session, frame).await {
                 HubStep::Reply(_) | HubStep::Last(_) if self.drop_released && release => {}
                 HubStep::Reply(answer) | HubStep::Last(answer) => self.answers.push_back(answer),
+                HubStep::Replies(answers) => self.answers.extend(answers),
                 HubStep::Close(reason) => {
                     self.closes.lock().unwrap().push(reason.as_str().to_owned())
                 }

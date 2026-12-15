@@ -177,6 +177,20 @@ pub(super) fn recovering(agent: AgentId) -> String {
 /// The line for the first grants the hub's recovery hold withholds since
 /// its start, at `agent`'s report: it grants and renews no lease until the
 /// hold has run, and nothing ends it early (decision 185).
+/// The hub's answer to `agent`'s report, of `grants` grants, `refused`
+/// refusals and `deferred` deferrals, needs more pages than an answer may
+/// take, so the machine is answered with nothing and its connection ends
+/// (#2213).
+pub(super) fn answer_past_pages(
+    agent: AgentId,
+    grants: usize,
+    refused: usize,
+    deferred: usize,
+) -> String {
+    let _ = (agent, grants, refused, deferred);
+    todo!("#2213")
+}
+
 pub(super) fn held(agent: AgentId) -> String {
     format!(
         "agent {} asked for its leases while this hub's recovery hold runs: the hub grants and \

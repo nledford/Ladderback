@@ -7,9 +7,9 @@ use domain::{AgentId, Timestamp, Uuid};
 use domain::maintenance::OldHubGone;
 
 use super::{
-    approved as approved_line, connected, lapsed, old_hub_gone, paired, recovered, recovering,
-    removed, second_waiting, unreadable_lapsed, unreadable_listed, unreadable_waiting,
-    waiting_after_recovery, waiting_lapsed,
+    answer_past_pages, approved as approved_line, connected, lapsed, old_hub_gone, paired,
+    recovered, recovering, removed, second_waiting, unreadable_lapsed, unreadable_listed,
+    unreadable_waiting, waiting_after_recovery, waiting_lapsed,
 };
 
 fn key(byte: u8) -> PublicKey {
@@ -409,5 +409,16 @@ fn a_refused_connection_names_both_builds_and_the_side_to_upgrade() {
     assert!(
         line(version("0.7.0+a1b2c3d"), "0.7.0+3f937cf")
             .contains("it runs 0.7.0+a1b2c3d and the hub runs 0.7.0+3f937cf, which don't read each other's messages; run one build on both.")
+    );
+}
+
+#[test]
+fn an_answer_past_its_pages_names_the_machine_and_its_entries() {
+    let agent = AgentId::from_uuid(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001));
+    assert_eq!(
+        answer_past_pages(agent, 70, 2, 1),
+        "the answer to agent 01900000-0000-7000-8000-000000000001's report, of 70 grants, 2 \
+         refusals and 1 deferrals, needs more than 8 pages: the connection ends, and the hub \
+         counts the leases it granted until they run out"
     );
 }

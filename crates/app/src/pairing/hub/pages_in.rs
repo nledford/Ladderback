@@ -1,0 +1,39 @@
+//! The pages of a machine's report the hub has taken so far on one
+//! connection (#2213): nothing in them is decided until the last is in,
+//! so a connection that ends between pages changes no lease (I1).
+
+use std::collections::BTreeSet;
+
+use domain::RepositoryId;
+use domain::fleet::WireName;
+use domain::maintenance::{RepositoryReport, RepositoryReports};
+
+use super::{HubKeys, HubPairing, HubPairingError, MessageRefused, Syncing};
+use crate::pairing::wire::{PageOf, page_fits, read_repos, weighs_most};
+
+/// A report's pages taken so far: every repository they named, and the
+/// last page's place.
+#[derive(Debug)]
+pub(super) struct PagesIn {
+    reports: Vec<RepositoryReport>,
+    last: PageOf,
+}
+
+impl HubPairing {
+    /// Takes a page of the report of `syncing`'s agent, held in `payload`,
+    /// and, once it is the last, decides every page together and answers
+    /// as [`grant`](Self::grant) does; before the last, answers nothing.
+    /// A page out of order, of another count than the first, naming a
+    /// repository an earlier page named, or holding more than a page can
+    /// as the agent fills one, refuses the whole report, as does a page
+    /// that doesn't read. A hub that keeps no owners counts the message and
+    /// answers nothing.
+    pub(super) async fn take_repos(
+        &self,
+        keys: &HubKeys,
+        syncing: &mut Syncing,
+        payload: &[u8],
+    ) -> Result<Result<Vec<(WireName, Vec<u8>)>, MessageRefused>, HubPairingError> {
+        todo!("#2213")
+    }
+}
