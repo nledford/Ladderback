@@ -163,7 +163,7 @@ Feature: Repositories page
       | notes      | no-recorded-id     |
       | books      | listing-failing    |
     When I open the address "/repositories"
-    Then the row "photos" of the table "Repositories" says "Maintained from this machine, but paused: its hub hasn't decided on its claim yet; it may be waiting for this machine to prove its lease or for other machines to report." in its "Maintenance" column to a screen reader
+    Then the row "photos" of the table "Repositories" says "Maintained from this machine, but paused: its hub hasn't decided on its claim yet, for instance while the hub waits for other machines to report or for this machine to prove its lease." in its "Maintenance" column to a screen reader
     And the row "music" of the table "Repositories" says "Maintained from this machine, but paused: it keeps more repositories than one report to its hub can name, so the hub never heard its claim on this one." in its "Maintenance" column to a screen reader
     And the row "notes" of the table "Repositories" says "Maintained from this machine, but paused: its entry records no repository ID, so its hub can't be asked for a lease on it." in its "Maintenance" column to a screen reader
     And the row "books" of the table "Repositories" says "Maintained from this machine, but paused: listing its snapshots fails, so this machine can't show its hub that no other machine's snapshots are in it." in its "Maintenance" column to a screen reader

@@ -466,7 +466,7 @@ fn a_refused_claim_names_the_repository_and_its_holder_and_posts_the_holder() {
     );
     assert_eq!(
         default_message(&localizer, &shared),
-        "The hub refused this machine's claim to maintain demo-repo: another machine uses it, so only the hub may maintain it. Turn maintenance of demo-repo off here, or leave it to the hub."
+        "The hub refused this machine's claim to maintain demo-repo: another machine maintains or may still use it, so only the hub may maintain it. Turn maintenance of demo-repo off here, or leave it to the hub."
     );
     assert_eq!(webhook_body(&shared, "").get("holder"), None);
 }
