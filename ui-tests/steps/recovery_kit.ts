@@ -17,7 +17,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { After, Before, Given, Then, When } from "@cucumber/cucumber";
-import type { BrowserContext } from "playwright";
+import { type BrowserContext, request } from "playwright";
 
 import { putInBackForwardCache } from "../support/back-forward-cache.ts";
 import { expect } from "../support/expect.ts";
@@ -571,9 +571,18 @@ Then(
     const seed = await seedText(this);
     const hex = (await keyFile(this, "hub-recovery-seed")).toString("hex");
     // With the page's session: the hub answers no one else with sign-in on.
-    const read = await this.page.context().request.get(`${ownBase(this)}/api/v1/log`);
-    assert.equal(read.status(), 200, "the hub's recent log could not be read");
-    const log = { text: await read.text() };
+    // On a connection of its own: the hub's 30 s watch puts this read at the
+    // daemon's 30 s close of an idle connection (hyper's header read
+    // timeout), so the sign-in's pooled one can be reset under it (#2361).
+    const fresh = await request.newContext({ storageState: await this.page.context().storageState() });
+    let log: { text: string };
+    try {
+      const read = await fresh.get(`${ownBase(this)}/api/v1/log`);
+      assert.equal(read.status(), 200, "the hub's recent log could not be read");
+      log = { text: await read.text() };
+    } finally {
+      await fresh.dispose();
+    }
     const storage = await this.page.evaluate(() =>
       [window.localStorage, window.sessionStorage]
         .flatMap((store) => Object.keys(store).map((key) => `${key}=${store.getItem(key) ?? ""}`))
