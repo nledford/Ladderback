@@ -1,17 +1,17 @@
 Feature: A machine's plans and its running operation's progress reach its hub
   An approved machine tells its hub its plans, each with its last run, its
   last successful backup and its next planned run, each time it connects and
-  whenever they change, and the progress of an operation it runs, at most
-  every 5 seconds. A machine with more plans than one report holds reports
-  its first, as many as fit, and says how many it left out. The hub keeps
-  the latest of each, and shows a progress only while the machine's reports
-  say its operation runs
-  (technical design §7.2). With its plans, a machine tells its hub each of
-  its repositories whose scheduled runs of one kind were skipped three
-  times in a row, with no run of that kind between them, which makes the
-  repository need attention; a report with none reads as a release before
-  this one sent it, and a hub before this one reads past them (decision
-  184, point 6).
+  whenever they change, and the progress of an operation it runs, each time
+  it connects and whenever it moves, at most every 5 seconds, so a hub that
+  missed one shows it again. A machine with more plans than one report
+  holds reports its first, as many as fit, and says how many it left out.
+  The hub keeps the latest of each, and shows a progress only while the
+  machine's reports say its operation runs (technical design §7.2). With
+  its plans, a machine tells its hub each of its repositories whose
+  scheduled runs of one kind were skipped three times in a row, with no
+  run of that kind between them, which makes the repository need
+  attention; a report with none reads as a release before this one sent
+  it, and a hub before this one reads past them (decision 184, point 6).
 
   Background:
     Given an agent paired with a hub
@@ -89,6 +89,16 @@ Feature: A machine's plans and its running operation's progress reach its hub
     When the agent's clock moves on 3 seconds
     And the agent's sync with its hub runs
     Then the hub shows the agent's backup at 20 of 100 bytes
+
+  Scenario: A progress the hub missed reaches it once the machine reconnects, though it hasn't moved since
+    Given the agent started a backup
+    And the backup has backed up 40 of 100 bytes
+    And the hub misses the agent's next progress, lost with its connection
+    When the agent's sync with its hub runs
+    Then the hub shows no progress of the agent
+    When the agent's clock moves on 5 seconds
+    And the agent reconnects to its hub
+    Then the hub shows the agent's backup at 40 of 100 bytes
 
   Scenario: A repository whose scheduled prunes were skipped three times in a row needs attention on the hub
     Given the agent maintains its repository "nas", pruned on a schedule

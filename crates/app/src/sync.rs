@@ -155,8 +155,13 @@ struct Told {
     /// Whether the last read of its plans failed, so a streak of failures
     /// is logged once.
     plans_unreadable: bool,
-    /// The progress last sent, and when.
-    progress: Option<(ReportedProgress, SignedDuration)>,
+    /// The progress last sent in this session; none since the agent started
+    /// or last connected.
+    progress: Option<ReportedProgress>,
+    /// When the agent last sent a progress, in this session or one before,
+    /// so a connection that drops and comes back sends none sooner than
+    /// [`PROGRESS_EVERY`] after it.
+    progress_sent: Option<SignedDuration>,
     /// The repositories used without a claim that a report left out and
     /// the log warned of, each once while the daemon runs.
     left_out_uses: BTreeSet<RepositoryId>,
@@ -330,10 +335,12 @@ impl SyncWithHub {
     /// the hub took the place the outbox gives next, as after a restore
     /// from an older database, the outbox starts a new epoch before
     /// anything is sent (§16, decision 177). Each session forgets the plans
-    /// it told, so its first look tells them whatever they hold, as a hub
-    /// may have dropped or lost what it was told (§7.2, #1699). What the
-    /// handshake said of a streak of refusals of the machine's build goes
-    /// to `holding`, before the outbox can fail the session (#2031).
+    /// and the progress it told, so its first look tells them whatever they
+    /// hold, as a hub may have dropped or lost what it was told (§7.2,
+    /// #1699, #1703): the progress once [`PROGRESS_EVERY`] passed since the
+    /// last sent. What the handshake said of a streak of refusals of the
+    /// machine's build goes to `holding`, before the outbox can fail the
+    /// session (#2031).
     async fn open(
         &self,
         holding: &mut Holding,
@@ -410,6 +417,7 @@ impl SyncWithHub {
             let mut told = self.told();
             told.plans = None;
             told.plans_read = None;
+            told.progress = None;
         }
         if let Some(stated) = stated.filter(|_| connected.new_epoch) {
             let started = self

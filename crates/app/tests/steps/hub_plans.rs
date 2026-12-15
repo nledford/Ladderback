@@ -1,12 +1,12 @@
 //! Steps for `features/fleet/plans_and_progress.feature`: an approved
 //! agent tells its hub its plans each time it connects and when they
-//! change, and the progress of the operation it runs, at most every 5
-//! seconds, and the hub's dashboard
-//! reads them (technical design §7.2). One sync, kept for the scenario,
-//! remembers what it told the hub, as the daemon's does; the agent's clock
-//! is a fake the steps move. And for `features/fleet/coverage_on_the_hub.feature`:
-//! whether the hub, on its own clock, says the agent is covered (decision
-//! 198).
+//! change, and the progress of the operation it runs, each time it
+//! connects and when it moves, at most every 5 seconds, and the hub's
+//! dashboard reads them (technical design §7.2). One sync, kept for the
+//! scenario, remembers what it told the hub, as the daemon's does; the
+//! agent's clock is a fake the steps move. And for
+//! `features/fleet/coverage_on_the_hub.feature`: whether the hub, on its
+//! own clock, says the agent is covered (decision 198).
 
 use std::sync::Arc;
 
@@ -467,6 +467,11 @@ async fn progressed(agent: &mut Agent, current: u64, total: u64) {
 async fn later_progressed(agent: &mut Agent, seconds: i64, current: u64, total: u64) {
     seconds_pass(agent, seconds).await;
     progressed(agent, current, total).await;
+}
+
+#[given("the hub misses the agent's next progress, lost with its connection")]
+async fn progress_lost(agent: &mut Agent) {
+    side(agent).connector.lose_progresses(1);
 }
 
 #[when(regex = r"^the agent's clock moves on (\d+) seconds$")]
