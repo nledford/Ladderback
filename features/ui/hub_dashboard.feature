@@ -181,6 +181,34 @@ Feature: The hub's dashboard of its machines
     Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 20%, 4 KiB of 20 KiB, about 8 minutes left"
     And the live regions stay silent
 
+  # The hub keeps only the latest progress of any of a machine's operations,
+  # so a card turns from operation 1 to operation 2 in the same step, with a
+  # higher count (#2330). Operation 1's pace says nothing of operation 2's:
+  # measured across both, 2 KiB at 10:00 to 6 KiB at 10:02 would tell about
+  # 7 minutes left. Operation 2's own pace, 2 KiB a minute from 10:02 with
+  # 12 KiB to go, tells 6. The bar, never announced, says nothing.
+  Scenario: A machine card whose run gives way to another starts its time left again
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-desktop" is online on the hub
+    And the hub took these reports of "demo-desktop":
+      | operation | happening | minutes ago | code |
+      | 1         | started   | 5           |      |
+      | 2         | started   | 4           |      |
+    And "demo-desktop" reported operation 1 backing up 2048 of 20480 bytes at "2026-11-09T10:00:00Z"
+    When I open the web UI
+    And the hub hears that "demo-desktop" reported operation 1 backing up 4096 of 20480 bytes at "2026-11-09T10:01:00Z"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 20%, 4 KiB of 20 KiB, about 8 minutes left"
+    When the hub hears that "demo-desktop" reported operation 2 backing up 6144 of 20480 bytes at "2026-11-09T10:02:00Z"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 30%, 6 KiB of 20 KiB"
+    When the hub hears that "demo-desktop" reported operation 2 backing up 8192 of 20480 bytes at "2026-11-09T10:03:00Z"
+    And the page's clock moves on 30 seconds
+    Then the progress bar "Progress of the operation running on demo-desktop" reads "Backing up… 40%, 8 KiB of 20 KiB, about 6 minutes left"
+    And the live regions stay silent
+
   # Monday's backup succeeded, Wednesday's failed, an hour ago (#1726).
   Scenario: A card tells its machine's last good backup beside the failed run after it
     Given a hub with sign-in off

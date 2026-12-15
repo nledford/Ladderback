@@ -33,6 +33,7 @@ pub(super) fn ProgressDemo(localizer: Arc<Localizer>) -> impl IntoView {
         total: Some(10 * GIB),
         reported_at: stamp(),
         since: None,
+        run: Some(1),
     });
     // The reading of the progress demo's bars at each size and tone.
     let sixty = Reading {

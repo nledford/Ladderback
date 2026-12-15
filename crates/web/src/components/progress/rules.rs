@@ -174,9 +174,11 @@ impl Teller {
     /// The report `progress` arrives at `now`.
     pub(crate) fn report(&mut self, progress: Progress, now: Duration) -> Next {
         self.pace.observe(&progress);
-        // A report the daemon didn't stamp measures nothing: no time left
-        // is told with it, though the pace goes on from the stamped ones.
-        let value = told_of(&progress, progress.reported_at.and(self.pace.left()));
+        // A report the daemon didn't stamp, or of no known operation, measures
+        // nothing: no time left is told with it, though the pace goes on from
+        // the reports that measure.
+        let measures = progress.reported_at.is_some() && progress.run.is_some();
+        let value = told_of(&progress, self.pace.left().filter(|_| measures));
         let Some((exposed, since)) = self.told else {
             return self.tell(value, now);
         };
@@ -429,6 +431,7 @@ mod tests {
             total,
             reported_at: None,
             since: None,
+            run: Some(1),
         }
     }
 
@@ -707,6 +710,26 @@ mod tests {
         assert_eq!(
             teller.report(unstamped, at(61)),
             measured(unstamped, 0, None)
+        );
+    }
+
+    /// A report of no known operation measures nothing either, so it is
+    /// told with no time left: never the one the operation before it had
+    /// (#2330).
+    #[test]
+    fn a_report_of_no_known_run_is_told_with_no_time_left() {
+        let mut teller = Teller::default();
+        teller.report(stamped(2 * GIB, 20 * GIB, 0), at(0));
+        teller.report(stamped(4 * GIB, 20 * GIB, 60), at(60));
+        // Of the same step and rising, so only the run tells it apart; heard
+        // once the hold is over, so it is told at once.
+        let unknown = Progress {
+            run: None,
+            ..stamped(5 * GIB, 20 * GIB, 90)
+        };
+        assert_eq!(
+            teller.report(unknown, at(90)),
+            measured(backing_up(5 * GIB, 20 * GIB), 25, None)
         );
     }
 

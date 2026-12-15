@@ -38,6 +38,17 @@ pub(crate) struct Progress {
     /// one. A step that counts nothing reports only as it begins and ends
     /// (a rustic spinner), so this, not `reported_at`, is what is true of it.
     pub(crate) since: Option<jiff::Timestamp>,
+    /// The operation whose report this is, its UUID as a number: a card
+    /// turns from one of its machine's operations to another, and a pace
+    /// measured across both would tell neither's time left (#2330). None
+    /// for an ID that isn't a UUID, which measures nothing.
+    pub(crate) run: Option<u128>,
+}
+
+/// The run the operation `id` is: its UUID as a number, or None for an ID
+/// that isn't one (#2330).
+pub(crate) fn run_of(id: &str) -> Option<u128> {
+    uuid::Uuid::try_parse(id).ok().map(|run| run.as_u128())
 }
 
 impl Progress {
@@ -137,6 +148,7 @@ impl OperationsState {
                         total: *total,
                         reported_at: heard,
                         since: heard,
+                        run: run_of(operation),
                     };
                     row.progress = Some(match row.progress {
                         Some(last) if last.goes_on_to(&next) => Progress {
@@ -816,6 +828,12 @@ mod tests {
         format!("018f0000-0000-7000-8000-{short:>012}")
     }
 
+    /// The run a reading of the operation `id(short)` is of: its UUID's
+    /// 32 hex digits as one number.
+    fn run(short: &str) -> Option<u128> {
+        u128::from_str_radix(&id(short).replace('-', ""), 16).ok()
+    }
+
     /// A summary the daemon could have sent: `status` is the operation's
     /// life so far.
     fn summary(short: &str, status: &str, started: bool, finished: bool) -> OperationSummaryDto {
@@ -1045,9 +1063,31 @@ mod tests {
                 total: Some(10),
                 reported_at: None,
                 since: None,
+                run: run(FIRST),
             })
         );
         assert_eq!(state.rows[0].summary.status, "running");
+    }
+
+    /// A row whose ID isn't a UUID is of no known run, so its bar measures
+    /// no pace (#2330).
+    #[test]
+    fn a_progress_event_of_an_operation_that_is_no_uuid_is_of_no_run() {
+        let mut row = summary(FIRST, "running", true, false);
+        row.id = "op-1".to_owned();
+        let mut state = OperationsState::from_history(vec![row], None);
+        state.apply(&UiEvent::OperationProgress {
+            operation: "op-1".to_owned(),
+            step: None,
+            unit: ProgressUnit::Count,
+            current: 3,
+            total: Some(10),
+            at: None,
+        });
+        assert_eq!(
+            state.rows[0].progress.map(|progress| progress.run),
+            Some(None)
+        );
     }
 
     /// Each report says the step its numbers are of: a report with no step
@@ -1073,6 +1113,7 @@ mod tests {
                 total: Some(10),
                 reported_at: None,
                 since: None,
+                run: run(FIRST),
             })
         );
         state.apply(&UiEvent::OperationProgress {
@@ -1092,6 +1133,7 @@ mod tests {
                 total: None,
                 reported_at: None,
                 since: None,
+                run: run(FIRST),
             })
         );
     }
@@ -1207,6 +1249,7 @@ mod tests {
             total: Some(10),
             reported_at: None,
             since: None,
+            run: None,
         });
         state.apply(&UiEvent::OperationSucceeded {
             operation: id(FIRST),
@@ -1377,6 +1420,7 @@ mod tests {
                 total: Some(10),
                 reported_at: None,
                 since: None,
+                run: run(FIRST),
             }),
             "the live part of the row survives the merge"
         );
@@ -1525,6 +1569,7 @@ mod tests {
                 total: Some(9),
                 reported_at: None,
                 since: None,
+                run: run(SECOND),
             })
         );
     }
@@ -1613,6 +1658,7 @@ mod tests {
                 total: Some(10),
                 reported_at: None,
                 since: None,
+                run: run(FIRST),
             }),
             "the live part of the row survives the merge"
         );

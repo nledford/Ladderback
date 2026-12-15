@@ -156,6 +156,7 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
         total: Some(2048),
         reported_at: None,
         since: None,
+        run: Some(1),
     };
     let none = Signal::stored(None::<String>);
     let now = Signal::stored(NOW_MS);
