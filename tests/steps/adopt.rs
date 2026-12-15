@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::process::Command;
 use std::sync::Arc;
 
 use config_adapter::FileConfigStore;
@@ -21,6 +22,7 @@ use app::ports::ConfigStore;
 use secrets::SystemSecrets;
 
 use super::Agent;
+use super::blocking;
 use super::forget_steps::{snapshots_of, with_repository};
 
 const PASSWORD: &str = "e2e-scratch-password";
@@ -93,6 +95,42 @@ async fn plan_holds_snapshot(agent: &mut Agent, plan: String) {
 #[given(expr = "the folder was backed up without Ladderback with the tag {string}")]
 async fn backed_up_with_tag(agent: &mut Agent, tag: String) {
     back_up_by(agent, &[tag], Some(OTHER_PROGRAM)).await;
+}
+
+#[given(expr = "the folder was backed up by restic with the tag {string}")]
+async fn backed_up_by_restic(agent: &mut Agent, tag: String) {
+    let version = blocking(|| Command::new("restic").arg("version").output()).await;
+    let Ok(version) = version else {
+        testkit::skip!("restic is not on the PATH");
+    };
+    assert!(
+        version.status.success(),
+        "restic version failed: {}",
+        String::from_utf8_lossy(&version.stderr)
+    );
+
+    let repository = agent.backup.repository.clone().expect("a repository");
+    let source = agent.backup.source.clone().expect("a plan source");
+    let password_file = agent.scratch().join("restic-password");
+    fs::write(&password_file, PASSWORD).expect("the restic password file");
+    let output = blocking(move || {
+        Command::new("restic")
+            .args(["--no-cache", "--repo"])
+            .arg(repository)
+            .args(["--password-file"])
+            .arg(password_file)
+            .args(["backup", "--tag"])
+            .arg(tag)
+            .arg(source)
+            .output()
+    })
+    .await
+    .expect("restic backup starts");
+    assert!(
+        output.status.success(),
+        "restic backup failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[given(expr = "an earlier adoption into the plan {string} saved its copy but left the original")]
