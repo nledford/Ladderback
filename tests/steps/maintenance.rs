@@ -863,6 +863,48 @@ async fn index_lost_a_root_tree(agent: &mut Agent) {
     blocking(move || remove_files(&root, &first)).await;
 }
 
+/// Removes one indexed data pack, making rustic's prune plan refuse before it
+/// marks or deletes anything.
+#[given("a pack the index lists is missing from storage")]
+async fn indexed_pack_missing(agent: &mut Agent) {
+    let root = agent.backup.repository.clone().expect("a repository");
+    blocking(move || {
+        let mut names = BTreeSet::new();
+        walk(&root.join("data"), "data", &mut names);
+        let pack = names
+            .iter()
+            .find(|name| !name.contains("-tmp-"))
+            .expect("the repository has a data pack");
+        std::fs::remove_file(root.join(pack)).expect("the indexed pack is removed");
+    })
+    .await;
+}
+
+/// Changes one indexed data pack's size, making rustic's prune plan refuse
+/// before it marks or deletes anything.
+#[given("a pack the index lists has a different size in storage")]
+async fn indexed_pack_size_differs(agent: &mut Agent) {
+    let root = agent.backup.repository.clone().expect("a repository");
+    blocking(move || {
+        let mut names = BTreeSet::new();
+        walk(&root.join("data"), "data", &mut names);
+        let pack = names
+            .iter()
+            .find(|name| !name.contains("-tmp-"))
+            .expect("the repository has a data pack");
+        let path = root.join(pack);
+        let mut bytes = std::fs::read(&path).expect("the indexed pack reads");
+        bytes.push(0);
+        std::fs::write(path, bytes).expect("the indexed pack is resized");
+    })
+    .await;
+}
+
+#[when("the started maintenance ends")]
+async fn started_maintenance_ends(agent: &mut Agent) {
+    wait_ended(agent, &started(agent)).await;
+}
+
 /// The I3 race (background.md): a prune marks the packs only the newest
 /// snapshot uses, as it does when that snapshot was saved after the prune
 /// read the repository's snapshots. The snapshot's file is put back after

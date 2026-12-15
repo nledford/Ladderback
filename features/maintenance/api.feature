@@ -99,6 +99,22 @@ Feature: The Snapshots page asks the daemon for a repository's history and for a
     And the check's one warning counts 3 packs no index lists
     And no warning of the check names another program or a repair command
 
+  Scenario: In the running daemon, a prune preview refuses a pack missing from storage and changes nothing
+    Given the daemon holds 1 snapshot of the plan "home"
+    And a pack the index lists is missing from storage
+    And the names of the files in the repository's index and data folders are noted
+    When the owner previews pruning
+    Then the preview is refused with status 422 and the code "prune-refused-pack-missing"
+    And the repository's index and data files are as they were noted
+
+  Scenario: In the running daemon, a prune refuses a pack whose size differs and changes nothing
+    Given the daemon holds 1 snapshot of the plan "home"
+    And a pack the index lists has a different size in storage
+    And the names of the files in the repository's index and data folders are noted
+    When the owner prunes the repository and the prune ends
+    Then the prune fails with the code "prune-refused-pack-missing"
+    And the repository's index and data files are as they were noted
+
   Scenario: In the running daemon, a forget confirmed with the preview's selection removes exactly what the preview listed
     Given the daemon holds 3 snapshots of the plan "home"
     And the daemon's plan keeps the last 1 snapshot
