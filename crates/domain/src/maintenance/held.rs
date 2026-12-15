@@ -289,16 +289,18 @@ impl HeldLeases {
 
     /// Since when the machine's maintenance of `repository` is paused at
     /// `now`, on its own clock: never while it holds a live lease on it;
-    /// else since the pause it noted, or, when it noted none yet, since its
-    /// lease ran out. `None` when it holds no lease and noted no pause: the
-    /// next [`watch`](Self::watch) notes one.
+    /// else since the hub's refusal time, when it has one, then the pause it
+    /// noted, or, when it noted none yet, since its lease ran out. `None` when
+    /// it holds no lease and noted no pause: the next [`watch`](Self::watch)
+    /// notes one.
     pub fn paused_since(&self, repository: &RepositoryId, now: Timestamp) -> Option<Timestamp> {
         if self.holds(repository, now).is_ok() {
             return None;
         }
-        self.paused
+        self.verdicts
             .get(repository)
-            .map(|pause| pause.since)
+            .and_then(|kept| kept.refused_at)
+            .or_else(|| self.paused.get(repository).map(|pause| pause.since))
             .or_else(|| self.leases.get(repository).map(|lease| lease.ends_at))
     }
 
