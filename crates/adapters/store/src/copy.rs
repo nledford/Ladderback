@@ -1,14 +1,14 @@
 //! A whole copy of the database at a path of the caller's (§9; §16,
 //! decision 174), and the file steps the store's copies share. The daily
-//! copy takes one; a copy before a migration (#1474) is meant to be the
-//! same routine.
+//! copy and the copy before an update's migrations (#1474) each take one.
 //!
-//! The copy is written to `<destination>-new` first, made empty with the
-//! database's permissions before any row reaches it, and renamed over
-//! `destination` only once it is whole and on the disk: a copy that stops
-//! before the rename, by a failure, a dropped future or a crash, leaves
-//! whatever was at `destination` as it was. A work file a stopped copy
-//! left is removed by the next.
+//! The copy is written to a work file first, `<destination>-new` for the
+//! daily copy and a name of its own for each copy before an update, made
+//! empty with the database's permissions before any row reaches it, and
+//! renamed over `destination` only once it is whole and on the disk: a copy
+//! that stops before the rename, by a failure, a dropped future or a crash,
+//! leaves whatever was at `destination` as it was. A work file a stopped
+//! copy left is removed by a later one.
 
 use std::fs::{self, File};
 use std::io;
@@ -50,33 +50,48 @@ pub(crate) async fn copy_to(
     destination: &Path,
 ) -> Result<(), CopyFailed> {
     let work = beside(destination, WORK);
+    write(conn, database, &work).await?;
+    put_in_place(&work, destination)
+}
+
+/// Writes a copy of the database at `database`, through `conn`, to the
+/// work file `work`, made empty with the database's permissions first.
+/// On an error the work file is gone.
+pub(crate) async fn write(
+    conn: &mut SqliteConnection,
+    database: &Path,
+    work: &Path,
+) -> Result<(), CopyFailed> {
     let target = work
         .to_str()
         .ok_or_else(|| CopyFailed::of(format!("{} isn't UTF-8", work.display())))?;
-    clear(&work).map_err(CopyFailed::of)?;
-    make_empty_like(&work, database).map_err(CopyFailed::of)?;
-    let copied = match sqlx::query("VACUUM INTO ?")
+    clear(work).map_err(CopyFailed::of)?;
+    make_empty_like(work, database).map_err(CopyFailed::of)?;
+    sqlx::query("VACUUM INTO ?")
         .bind(target)
         .execute(conn)
         .await
-    {
-        Ok(_) => put_in_place(&work, destination),
-        Err(error) => Err(CopyFailed::of(error)),
-    };
-    if copied.is_err() {
-        // Best effort: the next copy removes it all the same.
-        let _ = clear(&work);
-    }
-    copied
+        .map(drop)
+        .map_err(|error| {
+            // Best effort: the next copy removes it all the same.
+            let _ = clear(work);
+            CopyFailed::of(error)
+        })
 }
 
-/// The work file on the disk, then in `destination`'s place, the rename on
-/// the disk too.
-fn put_in_place(work: &Path, destination: &Path) -> Result<(), CopyFailed> {
-    File::open(work)
+/// The work file `work` on the disk, then in `destination`'s place, the
+/// rename on the disk too. On an error before the rename the work file is
+/// gone.
+pub(crate) fn put_in_place(work: &Path, destination: &Path) -> Result<(), CopyFailed> {
+    let placed = File::open(work)
         .and_then(|file| file.sync_all())
-        .map_err(CopyFailed::of)?;
-    fs::rename(work, destination).map_err(CopyFailed::of)?;
+        .and_then(|()| fs::rename(work, destination))
+        .map_err(CopyFailed::of);
+    if placed.is_err() {
+        // Best effort: the next copy removes it all the same.
+        let _ = clear(work);
+    }
+    placed?;
     sync_dir(folder(destination)).map_err(|error| CopyFailed::Unsynced {
         detail: cap(format!("its folder couldn't be synced: {error}")),
     })

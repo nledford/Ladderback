@@ -184,6 +184,23 @@ cli-cannot-open-store = cannot open the operation log at { $path }: { $detail }
 # $version (text): the last migration the file holds, a whole number such as 29.
 cli-store-old-schema = the operation log at { $path } is from an earlier version of Ladderback (migration { $version }), but its migrations are not the ones a release shipped, so it can't be copied into this version's schema. It was left as it was.
 
+# The operation log holds a migration this build doesn't ship: a newer release migrated it (§9). Before it did, the newer release kept a copy of the log as it was, which this build can open (#1474), so the message names it and the steps that put it back: the newer log and its journals out of the folder first, or SQLite would apply the newer journal to the copy. The daemon did not start, or the command did nothing, and the file was left as it was. The suffixes are typed as they are: keep them string literals.
+# $path (text): the database file, as the user wrote it.
+# $version (text): the newest migration the file holds that this build doesn't ship, a whole number such as 24.
+# $copy (text): the copy the newer release kept before its update, beside the file.
+cli-store-newer-schema = the operation log at { $path } was migrated by a newer version of { -brand-name } (migration { $version }), which this version can't read, so it was left as it was. To go back to this version with the history up to that update: stop { -brand-name } and its service; move { $path }, and the files beside it whose names end in { "-wal" } and { "-shm" }, out of the folder; rename { $copy }, the copy the newer version kept before its update, to { $path }; then start this version again. The history since the update stays only in the log you moved; to keep it instead, install the newer version again.
+
+# As cli-store-newer-schema, when no copy from before the update that this build can open is beside the file: the newer release is one from before #1474, the copy was removed, or it holds a migration this build doesn't ship either.
+# $path (text): the database file, as the user wrote it.
+# $version (text): the newest migration the file holds that this build doesn't ship, a whole number such as 24.
+cli-store-newer-schema-no-copy = the operation log at { $path } was migrated by a newer version of { -brand-name } (migration { $version }), which this version can't read, so it was left as it was. No copy of it from before that update that this version can read is beside it: install the newer version again, or put back a copy of the data folder you made before the update.
+
+# Before it applies this version's migrations, Ladderback keeps a copy of the operation log as it was, so that the earlier release can start again from it (#1474). That copy couldn't be written, so no migration was applied: the daemon did not start, or the command did nothing, and the file was left as it was.
+# $path (text): the database file, as the user wrote it.
+# $copy (text): the copy that couldn't be written, beside the file.
+# $detail (text): the database's or the operating system's own message. It is shown as it came.
+cli-store-pre-update-copy-failed = the operation log at { $path } needs this version's migrations, but the copy of it { -brand-name } keeps first, { $copy }, couldn't be written: { $detail }. Nothing was migrated and the log was left as it was; the next start tries again.
+
 # The cli-store-baseline-copy-* messages: the operation log an earlier release left could not be copied into the new schema on start (decision 170), each for the reason its name says. The daemon did not start and left the file as it was. A copy that failed on its files or the database (a full disk, a lock) is tried again at each start; one that failed on the log's own rows fails the same way at every start, so it asks for a report instead, at the project's issue tracker (the address is typed as it is: keep it a string literal). Every one takes:
 # $path (text): the database file, as the user wrote it.
 # $version (text): the last migration the file holds, a whole number such as 16.

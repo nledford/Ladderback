@@ -1697,9 +1697,38 @@ pub(crate) fn store_refused(path: &std::path::Path, detail: &str) -> Refused {
 
 /// The operation log a command cannot open: one the migrations before the
 /// baseline schema left is named as such, and so is a copy of one into the
-/// baseline that failed (§16, decisions 165 and 170).
+/// baseline that failed (§16, decisions 165 and 170); one a newer release
+/// migrated names the copy that release kept before its update, and the
+/// steps that put it back, and a copy this build couldn't keep before its
+/// own migrations names that copy (#1474).
 pub(crate) fn log_refused(path: &std::path::Path, error: &OpenError) -> Refused {
     match error {
+        OpenError::NewerSchema {
+            version,
+            copy: Some(copy),
+        } => Refused {
+            message: msg::CLI_STORE_NEWER_SCHEMA,
+            args: vec![
+                ("path", text(path.display())),
+                ("version", text(version)),
+                ("copy", text(copy.display())),
+            ],
+        },
+        OpenError::NewerSchema {
+            version,
+            copy: None,
+        } => Refused {
+            message: msg::CLI_STORE_NEWER_SCHEMA_NO_COPY,
+            args: vec![("path", text(path.display())), ("version", text(version))],
+        },
+        OpenError::PreUpdateCopy { copy, detail } => Refused {
+            message: msg::CLI_STORE_PRE_UPDATE_COPY_FAILED,
+            args: vec![
+                ("path", text(path.display())),
+                ("copy", text(copy.display())),
+                ("detail", text(detail)),
+            ],
+        },
         OpenError::OldSchema { version } => Refused {
             message: msg::CLI_STORE_OLD_SCHEMA,
             args: vec![("path", text(path.display())), ("version", text(version))],

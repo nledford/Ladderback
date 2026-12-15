@@ -395,3 +395,55 @@ fn a_finished_copy_is_said_with_where_the_old_log_is_kept_and_what_it_dropped() 
             == 1
     );
 }
+
+/// The refusal of `error` on `/data/ladderback.db`, as the catalog says it.
+fn said_refusal(error: &store::OpenError) -> (l10n::MessageId, String) {
+    let refused = super::super::startup::log_refused(Path::new("/data/ladderback.db"), error);
+    let said = l10n::Localizer::new(&[])
+        .message(refused.message, &refused.args)
+        .text()
+        .to_owned();
+    (refused.message, said)
+}
+
+/// A log a newer release migrated is refused naming the migration it
+/// holds, the copy that release kept before its update, and the steps that
+/// put that copy back (#1474); with no such copy, what else goes back.
+#[test]
+fn a_log_a_newer_release_migrated_is_refused_naming_the_copy_from_before_the_update() {
+    let (message, said) = said_refusal(&store::OpenError::NewerSchema {
+        version: 24,
+        copy: Some("/data/ladderback.db.pre-update-23".into()),
+    });
+    assert_eq!(message, msg::CLI_STORE_NEWER_SCHEMA);
+    for part in ["/data/ladderback.db.pre-update-23", "24", "-wal", "-shm"] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+
+    let (message, said) = said_refusal(&store::OpenError::NewerSchema {
+        version: 24,
+        copy: None,
+    });
+    assert_eq!(message, msg::CLI_STORE_NEWER_SCHEMA_NO_COPY);
+    assert!(
+        said.contains("/data/ladderback.db") && said.contains("24"),
+        "{said}"
+    );
+}
+
+/// A copy before the migrations that couldn't be written is said naming the
+/// copy, in the system's own words.
+#[test]
+fn a_copy_before_the_migrations_that_failed_is_said_naming_it() {
+    let (message, said) = said_refusal(&store::OpenError::PreUpdateCopy {
+        copy: "/data/ladderback.db.pre-update-23".into(),
+        detail: "No space left on device".to_owned(),
+    });
+    assert_eq!(message, msg::CLI_STORE_PRE_UPDATE_COPY_FAILED);
+    for part in [
+        "/data/ladderback.db.pre-update-23",
+        "No space left on device",
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+}

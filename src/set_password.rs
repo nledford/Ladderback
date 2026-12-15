@@ -134,16 +134,20 @@ async fn set_forgetting_sessions(
     }
     let store = match SqliteStore::open(database).await {
         Ok(store) => store,
-        Err(error @ OpenError::BeforeBaseline { .. }) => {
-            let refusal = startup::log_refused(database, &error);
-            let detail = said(localizer, refusal.message, &refusal.args);
+        Err(error) => {
+            let detail = log_refused(localizer, database, &error);
             return leaving(kept, typed, Some(detail)).await;
         }
-        Err(error) => return leaving(kept, typed, Some(error.to_string())).await,
     };
     let set = set_admin_password(kept, &store, typed).await;
     store.close().await;
     Ok(sessions_left(set?))
+}
+
+/// Why the log at `database` couldn't be opened, as every command says it.
+fn log_refused(localizer: &Localizer, database: &Path, error: &OpenError) -> String {
+    let refusal = startup::log_refused(database, error);
+    said(localizer, refusal.message, &refusal.args)
 }
 
 /// What `set` leaves to say: nothing once the store forgot every session,
@@ -229,7 +233,23 @@ mod tests {
     use app::access::PasswordSet;
     use app::ports::StoreError;
 
-    use super::sessions_left;
+    use super::{log_refused, sessions_left};
+
+    /// A log a newer release migrated is said as every command says it,
+    /// naming the copy to go back to, not in the error's own words.
+    #[test]
+    fn a_log_a_newer_release_migrated_is_said_naming_the_copy() {
+        let said = log_refused(
+            &l10n::Localizer::new(&[]),
+            std::path::Path::new("/data/ladderback.db"),
+            &store::OpenError::NewerSchema {
+                version: 24,
+                copy: Some("/data/ladderback.db.pre-update-23".into()),
+            },
+        );
+        assert!(said.contains("/data/ladderback.db.pre-update-23"), "{said}");
+        assert!(!said.contains("NewerSchema"), "{said}");
+    }
 
     #[test]
     fn sessions_the_store_couldnt_forget_are_said_in_the_database_s_own_words() {

@@ -91,7 +91,13 @@ async fn a_database_from_a_newer_version_is_refused_and_left_untouched() {
          VALUES (9999, 'from the future', 1, X'00', 0)",
     )
     .await;
-    assert_matches!(error, OpenError::NewerSchema { version: 9999 });
+    assert_matches!(
+        error,
+        OpenError::NewerSchema {
+            version: 9999,
+            copy: None
+        }
+    );
 }
 
 #[tokio::test]
