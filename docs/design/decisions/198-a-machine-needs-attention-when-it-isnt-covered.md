@@ -2,6 +2,8 @@
 
 **A machine needs attention when it isn't covered: a plan's last run failed, a plan that counts has no good backup past its grace, or one is overdue (§3.1). One rule in `domain` decides it with the caller's clock, and the hub and the machine run it, so the wire carries the verdict. Being offline alone is never a reason. A machine's last good backup is the oldest of its counted plans' last good backups. This amends [decision 175](175-a-card-per-machine-on-the-hubs-dashboard.md), points 1, 3 and 4 and its known limits** (decided by the maintainer 2026-12-01, #1880; built by #1881).
 
+**Amended by [decision 231](231-repository-damage-is-its-own-answer-beside-coverage.md)** (2026-12-15, #2232): a machine needs attention, too, while one of its repositories does for what it holds, such as an incomplete index. That is its own answer beside coverage, never one of point 5's reasons, so neither hides the other.
+
 ## Why
 
 Decision 175 flagged a machine for a failed run or a run a few minutes late, so the riskiest machines passed as fine: one whose plan never ran, one with nothing scheduled, one whose last good backup was months old. A machine switched off in the evening was flagged at its next planned run (#1750). And **Last good backup** told the newest of its plans' backups, so a plan that backed up yesterday hid a sibling that never had. The dashboard's question is whether each machine is covered, and attention now answers exactly that.
