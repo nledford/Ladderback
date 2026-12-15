@@ -295,7 +295,13 @@ async fn a_read_only_open_refuses_a_database_a_newer_version_wrote() {
     let opened = SqliteStore::open_read_only(&scratch.path()).await;
 
     assert!(
-        matches!(opened, Err(store::OpenError::NewerSchema { version: 9999 })),
+        matches!(
+            opened,
+            Err(store::OpenError::NewerSchema {
+                version: 9999,
+                copy: None
+            })
+        ),
         "{opened:?}"
     );
     assert_eq!(

@@ -24,6 +24,7 @@ mod leases;
 mod locations;
 mod outbox;
 mod ownership;
+mod pre_update_copy;
 mod proposals;
 mod report;
 mod row;
@@ -127,8 +128,15 @@ pub enum OpenError {
     /// The file can't be created or opened as a database. `detail` is SQLite's own message.
     Database { detail: String },
     /// The database was written by a newer version: it holds a migration this
-    /// build doesn't know. Opening it would risk its data.
-    NewerSchema { version: i64 },
+    /// build doesn't know. Opening it would risk its data. `copy` is the
+    /// newest copy a newer version kept beside it before its update that
+    /// this build can open, if there is one (#1474).
+    NewerSchema { version: i64, copy: Option<PathBuf> },
+    /// The copy of the database kept before this build's migrations
+    /// (#1474), at `copy`, couldn't be written, for the `detail` said, in
+    /// SQLite's or the operating system's words. No migration was applied,
+    /// so the database is left as it was.
+    PreUpdateCopy { copy: PathBuf, detail: String },
     /// The database was written by a version before the baseline schema
     /// (§16, decision 165), and its migrations are not ones a release
     /// shipped (decision 170): a checksum that doesn't match, a gap, or one
@@ -254,7 +262,12 @@ impl SqliteStore {
                         detail: cap(error.to_string()),
                     })
                 },
-                |newer| newer.map(|version| OpenError::NewerSchema { version }),
+                |newer| {
+                    newer.map(|version| OpenError::NewerSchema {
+                        version,
+                        copy: None,
+                    })
+                },
             ),
             Ok(Some(version)) => Some(OpenError::BeforeBaseline { version }),
             Err(error) => Some(OpenError::Migration {
@@ -385,7 +398,10 @@ fn database(error: impl Display) -> OpenError {
 /// Brings the database's schema up to date (§8.3).
 async fn migrate(pool: &SqlitePool) -> Result<(), OpenError> {
     MIGRATOR.run(pool).await.map_err(|error| match error {
-        MigrateError::VersionMissing(version) => OpenError::NewerSchema { version },
+        MigrateError::VersionMissing(version) => OpenError::NewerSchema {
+            version,
+            copy: None,
+        },
         other => OpenError::Migration {
             detail: cap(other.to_string()),
         },
