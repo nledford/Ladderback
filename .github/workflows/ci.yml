@@ -309,7 +309,21 @@ jobs:
             os: ${{ needs.changes.outputs.macos == 'false' && 'ubuntu-26.04' || 'macos-26' }}
             skip: ${{ needs.changes.outputs.macos == 'false' && 'true' || 'false' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Above the setup plus both test steps' limits below (at most 7.6 + 28 +
+    # 30 minutes, Linux's setup being the longer), so a hang fails its step,
+    # whose log survives, before GitHub cancels the job and discards it
+    # (#638); the 9 or so left are for the uploads and the cache's save
+    # (development.md §13.8).
+    timeout-minutes: 75
+    # The limits of the two test steps, read by their `timeout-minutes`. Each
+    # is about twice the slowest macOS time on a normal runner (development.md
+    # §13.8): 13.9 for a cold build, 15.0 for the tests. The run a slow runner cut off
+    # (#2383) is left out: a limit sized to it would no longer catch a hang
+    # sooner. Splitting the build off takes the compiler's minutes out of the
+    # tests' limit; it doesn't give the tests more time.
+    env:
+      TEST_BUILD_LIMIT_MINUTES: 28
+      TEST_LIMIT_MINUTES: 30
     steps:
       # Every pull request is checked out: a docs-only one still runs the
       # agent-guidance path check, the paragraph-length check, the American
@@ -422,14 +436,24 @@ jobs:
         run: just architecture
       - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: just test-contrast
+      # The test binaries, built in a step of their own so the build's time
+      # and the tests' each have a limit measured for them (development.md
+      # §13.8): a cold build (after a change to a manifest, the lockfile or
+      # the toolchain, header comment item 3) is slower than a warm one by
+      # minutes that the tests' limit would otherwise have to hold. A hang
+      # fails its step, which keeps its log, where canceling the job at its
+      # limit discarded it (#638).
+      - name: just test-build
+        if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
+        run: just test-build
+        timeout-minutes: ${{ fromJSON(env.TEST_BUILD_LIMIT_MINUTES) }}
       # The ci profile (.config/nextest.toml) retries, reports flaky tests and
-      # writes the JUnit report. The step has a limit of its own, below the
-      # job's 45 minutes: a hang (#638) then fails the step, which keeps its
-      # log, where canceling the job at its limit discarded it. The figure is
-      # measured in development.md §13.8.
-      - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
+      # writes the JUnit report. The binaries are built, so only the doc tests
+      # compile here.
+      - name: just test
+        if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
         run: just test
-        timeout-minutes: 30
+        timeout-minutes: ${{ fromJSON(env.TEST_LIMIT_MINUTES) }}
         env:
           NEXTEST_PROFILE: ci
       # Nothing fails when the build cache saves nothing: every later run just

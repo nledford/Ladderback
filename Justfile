@@ -372,6 +372,21 @@ _test-suites *args:
         exit 1
     fi
 
+# Builds every test binary `test` runs, without running any, so a run of
+# `test` after it compiles nothing: the same `--workspace` (one feature
+# unification) for nextest's binaries and the two cucumber runners. The
+# nextest profile changes how tests run, not what is built. Doc tests can't
+# be built ahead: rustdoc compiles each one when `cargo test --doc` runs it,
+# so that part of `test` still compiles. CI runs this as a step of its own
+# before `test`, so each step's time and limit is the build's or the tests'
+# alone (development.md §13.8).
+[doc('Build every test binary `just test` runs, without running them.')]
+[group('test')]
+test-build:
+    cargo nextest run --workspace --no-run
+    cargo test --workspace --test acceptance --no-run
+    cargo test --workspace --test e2e --no-run
+
 # Arguments go to cucumber-rs as given, so `--name 'a job that runs'` stays
 # one pattern, and narrow this runner's scenarios (as for `test-e2e`). The
 # tests run in a scratch home, as in `test`.
