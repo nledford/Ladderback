@@ -480,13 +480,17 @@ impl HeldLeases {
             );
         }
         self.leases = leases;
-        self.verdicts = self.answered(grants);
+        self.verdicts = self.answered(grants, asked_at);
         refused
     }
 
     /// The verdicts `grants` gives, each refusal that stays refused keeping
     /// whether its notification rules took it.
-    fn answered(&self, grants: &RepoGrants) -> BTreeMap<RepositoryId, KeptVerdict> {
+    fn answered(
+        &self,
+        grants: &RepoGrants,
+        asked_at: Timestamp,
+    ) -> BTreeMap<RepositoryId, KeptVerdict> {
         let refusals = grants.refused.iter().map(|refusal| {
             let told = self
                 .verdicts
@@ -500,7 +504,9 @@ impl HeldLeases {
                 KeptVerdict {
                     verdict,
                     told,
-                    refused_at: Some(grants.signed_at),
+                    // The wire carries the hub's clock; the request instant
+                    // is the machine's corresponding time for this answer.
+                    refused_at: Some(asked_at),
                 },
             )
         });
