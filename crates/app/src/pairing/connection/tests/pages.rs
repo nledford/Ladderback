@@ -2,22 +2,89 @@
 //! that answer it in pages (#2213): nothing is decided or taken until the
 //! last page is in, and a page out of place refuses the whole report.
 
-use api::sync::GrantsPayload;
+use api::sync::{GrantsPayload, MAX_FRAME_BYTES};
 use domain::RepositoryId;
 use domain::fleet::{BindingKind, Connect, IntakeFrom, ShapesRead, release_kind, repos_kind};
 use domain::maintenance::RepositoryReport;
 use domain::planning::Maintenance;
 
+use super::grants::take_grant_at;
 use super::leases::numbered;
 use super::*;
 use crate::pairing::wire::{
-    PageOf, agent_envelope_frame, connect_frame, hello_payload, proof_frame, repos_payload,
+    PageOf, agent_envelope_frame, connect_frame, hello_payload, proof_frame, read_repos,
+    repos_payload,
 };
 use crate::pairing::{ChannelError, HubStep, PROTOCOL_ERROR};
 use crate::ports::OwnershipRegistry as _;
 
+/// The machine asks to maintain each of `ids` itself, and its listings
+/// found no other machine's snapshots on any.
+async fn maintaining(leasing: &Leasing, ids: &[RepositoryId]) {
+    use std::collections::BTreeMap;
+
+    use domain::planning::{
+        AgentConfig, AgentSettings, GroupBy, Hooks, RepositoryConfig, RepositorySettings,
+    };
+    use domain::secrets::{SecretRef, SecretValue};
+
+    use crate::ports::ConfigStore as _;
+
+    let repositories = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            let entry = RepositoryConfig {
+                locations: Default::default(),
+                id: Some(id.clone()),
+                settings: RepositorySettings {
+                    repository: format!("/srv/{n}"),
+                    repo_hot: None,
+                    password: SecretRef::Inline(SecretValue::new("demo-password")),
+                    options: BTreeMap::new(),
+                    options_hot: BTreeMap::new(),
+                    options_cold: BTreeMap::new(),
+                },
+                maintenance: Maintenance::Local,
+                group_by: GroupBy::default(),
+                hooks: Hooks::default(),
+                schedules: Default::default(),
+            };
+            (
+                domain::RepositoryAlias::parse(&format!("local-{n}")).unwrap(),
+                entry,
+            )
+        })
+        .collect();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        Vec::new(),
+    )
+    .unwrap();
+    leasing.configs.save(&config).await.unwrap();
+    for id in ids {
+        leasing
+            .others
+            .listed(id.clone(), agent_id(1), leasing.machine_clock.now(), &[]);
+    }
+}
+
 fn first(count: u8) -> Vec<RepositoryId> {
     (0..count).map(numbered).collect()
+}
+
+/// The repositories the machine holds a lease on, by ID.
+async fn held(leasing: &Leasing) -> Vec<RepositoryId> {
+    leasing
+        .leases
+        .held()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(repository, _)| repository)
+        .collect()
 }
 
 /// The repositories of `ids` the hub holds a lease on now.
@@ -31,6 +98,13 @@ async fn hub_holds(leasing: &Leasing, ids: &[RepositoryId]) -> Vec<RepositoryId>
         }
     }
     held
+}
+
+/// Every frame the machine sent fits [`MAX_FRAME_BYTES`].
+fn every_frame_fits(leasing: &Leasing) {
+    for text in leasing.connector.sent() {
+        assert!(text.len() <= MAX_FRAME_BYTES, "{} bytes", text.len());
+    }
 }
 
 /// Claims of `ids`, each with no floor.
@@ -47,6 +121,70 @@ fn claims(ids: &[RepositoryId]) -> Vec<RepositoryReport> {
 
 fn page(page: usize, pages: usize) -> Option<PageOf> {
     Some(PageOf::new(page, pages).unwrap())
+}
+
+/// A report of more than one page is granted whole: the machine holds a
+/// lease on every repository it asks to maintain, each page within a
+/// frame.
+#[tokio::test]
+async fn a_report_past_nine_goes_in_pages_and_every_claim_is_granted() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    maintaining(&leasing, &first(12)).await;
+    leasing.sync.sync_once().await.unwrap();
+    assert_eq!(held(&leasing).await, first(12));
+    assert_eq!(sent_of(&leasing.connector, &repos_kind()).len(), 2);
+    every_frame_fits(&leasing);
+}
+
+/// A connection that ends once the hub has the first of two pages decides
+/// nothing: neither the hub nor the machine holds a lease (I1).
+#[tokio::test]
+async fn i1_a_connection_ending_between_pages_changes_no_lease() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    maintaining(&leasing, &first(12)).await;
+    leasing.connector.end_after_report_page(1);
+    let _ended = leasing.sync.sync_once().await;
+    assert_eq!(sent_of(&leasing.connector, &repos_kind()).len(), 1);
+    assert_eq!(held(&leasing).await, []);
+    assert_eq!(hub_holds(&leasing, &first(12)).await, []);
+}
+
+/// A connection that ends once the hub has the first of two pages leaves
+/// the leases an earlier sync took as they were, on both sides (I1).
+#[tokio::test]
+async fn i1_a_connection_ending_between_pages_keeps_the_leases_held() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    maintaining(&leasing, &first(12)).await;
+    leasing.sync.sync_once().await.unwrap();
+    let before = leasing.leases.held().await.unwrap();
+    let sent = sent_of(&leasing.connector, &repos_kind()).len();
+    leasing.machine_clock.advance(SignedDuration::from_secs(60));
+    leasing.hub.clock.advance(SignedDuration::from_secs(60));
+    leasing.connector.end_after_report_page(1);
+    let _ended = leasing.sync.sync_once().await;
+    assert_eq!(sent_of(&leasing.connector, &repos_kind()).len(), sent + 1);
+    assert_eq!(leasing.leases.held().await.unwrap(), before);
+    assert_eq!(hub_holds(&leasing, &first(12)).await, first(12));
+}
+
+/// The hub's second grant page lost with its connection leaves the leases
+/// an earlier sync took as they were: the machine got the first page alone
+/// and took nothing from it (I1).
+#[tokio::test]
+async fn i1_a_grant_page_lost_keeps_the_leases_held() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    maintaining(&leasing, &first(30)).await;
+    leasing.sync.sync_once().await.unwrap();
+    // The hub's answer to 30 claims comes in 3 pages, every one delivered.
+    assert_eq!(leasing.connector.grant_pages_delivered(), 3);
+    let before = leasing.leases.held().await.unwrap();
+    assert_eq!(held(&leasing).await, first(30));
+    leasing.machine_clock.advance(SignedDuration::from_secs(60));
+    leasing.hub.clock.advance(SignedDuration::from_secs(60));
+    leasing.connector.lose_grant_pages_from(2);
+    let _lost = leasing.sync.sync_once().await;
+    assert_eq!(leasing.connector.grant_pages_delivered(), 1);
+    assert_eq!(leasing.leases.held().await.unwrap(), before);
 }
 
 /// The hub refuses the whole report, closing `protocol-error` and
@@ -128,6 +266,49 @@ async fn the_hub_refuses_a_repository_named_on_two_pages() {
         (repos_kind(), repos_payload(&claims(&ids[3..]), page(2, 2))),
     ])
     .await;
+}
+
+/// A hub that a recovery holds answers a report in pages with
+/// `GrantsWithheld`, which the machine takes for the whole answer: it
+/// holds no lease, and its sync goes on (decision 185).
+#[tokio::test]
+async fn i1_a_paged_report_to_a_held_hub_is_answered_withheld_whole() {
+    let start = Timestamp::from_second(1_800_000_000).unwrap();
+    let leasing = leasing_held(start, Some(domain::fleet::RecoveryHold::new(start))).await;
+    maintaining(&leasing, &first(12)).await;
+    leasing.sync.sync_once().await.unwrap();
+    assert_eq!(sent_of(&leasing.connector, &repos_kind()).len(), 2);
+    assert_eq!(held(&leasing).await, []);
+    assert_eq!(hub_holds(&leasing, &first(12)).await, []);
+}
+
+/// A hub restored from an older copy hears a floor above its counter on
+/// the second page of a report: it enters recovery mode, each frame within
+/// [`MAX_FRAME_BYTES`] (#1525, decision 137).
+#[tokio::test]
+async fn i1_a_restored_hub_enters_recovery_mode_from_a_floor_on_a_later_page() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    // `photos` sorts after the ten others, so it goes on the second page.
+    let mut ids = first(10);
+    ids.push(photos());
+    maintaining(&leasing, &ids).await;
+    leasing.sync.sync_once().await.unwrap();
+    let keys = leasing.hub.pairing.keys().await.unwrap();
+    take_grant_at(&leasing, &keys, 5).await;
+    assert!(!leasing.hub.pairing.recovering().await.unwrap());
+    leasing.machine_clock.advance(SignedDuration::from_secs(60));
+    leasing.hub.clock.advance(SignedDuration::from_secs(60));
+    leasing.sync.sync_once().await.unwrap();
+    assert!(leasing.hub.pairing.recovering().await.unwrap());
+    let pages = sent_of(&leasing.connector, &repos_kind());
+    let (last, page_of) = read_repos(pages.last().unwrap()).unwrap();
+    assert_eq!(page_of, page(2, 2));
+    assert!(
+        last.iter()
+            .any(|report| report.repository == photos() && report.floor.is_some()),
+        "{last:?}"
+    );
+    every_frame_fits(&leasing);
 }
 
 /// A hub session with machine 1 driven to its `Welcome`, the machine's
@@ -477,4 +658,20 @@ async fn the_answer_names_no_lease_on_a_repository_no_longer_claimed() {
         "{answer:?}"
     );
     assert_eq!(hub_holds(&leasing, &ids).await, ids);
+}
+
+/// A machine that uses no repository reports to a hub that reads pages as
+/// one empty page, which the hub answers, so its sync goes on rather than
+/// wait for an answer to a report it never sent.
+#[tokio::test]
+async fn a_report_of_nothing_goes_as_one_empty_page() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    maintaining(&leasing, &[]).await;
+    leasing.sync.sync_once().await.unwrap();
+    let sent: Vec<_> = sent_of(&leasing.connector, &repos_kind())
+        .iter()
+        .map(|payload| read_repos(payload).unwrap())
+        .collect();
+    assert_eq!(sent, [(Vec::new(), page(1, 1))]);
+    assert_eq!(held(&leasing).await, []);
 }

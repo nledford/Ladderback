@@ -718,6 +718,8 @@ struct Leasing {
     operations: Arc<crate::fakes::InMemoryOperationStore>,
     others: Arc<crate::others_snapshots::OthersSnapshots>,
     drive: Arc<crate::fakes::InMemoryDriveFlush>,
+    /// The connector the sync reaches the hub through.
+    connector: Arc<LoopbackHubConnector>,
 }
 
 async fn leasing(machine_start: Timestamp) -> Leasing {
@@ -795,7 +797,7 @@ async fn leasing_held(
     let others = Arc::new(crate::others_snapshots::OthersSnapshots::default());
     others.listed(photos(), agent_id(1), machine_start, &[]);
     let sync = SyncWithHub::new(
-        connecting(identity.clone(), connector),
+        connecting(identity.clone(), connector.clone()),
         Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
             Uuid::from_u128(0xe1),
         ))),
@@ -824,6 +826,7 @@ async fn leasing_held(
         operations,
         others,
         drive,
+        connector,
     }
 }
 

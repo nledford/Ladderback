@@ -34,7 +34,7 @@ pub const WRONG_PASSWORD: &str = "canary-not-the-password";
 /// that the worker is reading the source, far shorter than the backup.
 const CANCEL_AFTER: Duration = Duration::from_millis(500);
 
-fn credentials() -> Credentials {
+pub(crate) fn credentials() -> Credentials {
     Credentials::password(PASSWORD)
 }
 
@@ -51,7 +51,7 @@ fn text(path: &Path) -> &str {
 
 /// The scratch repository, without a cache: the tests never write into the
 /// developer's own rustic cache.
-fn repository(folders: &Folders) -> Repository<()> {
+pub(crate) fn repository(folders: &Folders) -> Repository<()> {
     let options = BackendOptions::default().repository(text(&folders.cold));
     let options = match &folders.hot {
         Some(hot) => options.repo_hot(text(hot)),
@@ -148,7 +148,7 @@ fn snapshot_id(snapshot: &SnapshotFile) -> SnapshotId {
     SnapshotId::parse(snapshot.id.to_hex().as_str()).expect("rustic's IDs are 64 hex digits")
 }
 
-async fn init(folders: &Folders) {
+pub(crate) async fn init(folders: &Folders) {
     init_with(folders, ConfigOptions::default()).await;
 }
 

@@ -15,7 +15,7 @@ mod page;
 mod proven;
 mod session;
 mod state;
-mod wire;
+pub(crate) mod wire;
 
 pub use agent::{
     AgentHandshake, AgentPairing, AgentPairingError, AwaitingPaired, ChallengeRefused,
@@ -50,7 +50,7 @@ pub use session::{
     SEQUENCE_ERROR, VERSION_MISMATCH,
 };
 pub use state::PairingState;
-pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage};
+pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage, page_fits, weighs_most};
 pub(crate) use wire::{fitted, plans_in_one_frame};
 
 #[cfg(test)]

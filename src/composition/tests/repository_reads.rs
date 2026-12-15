@@ -313,18 +313,22 @@ async fn the_repositories_list_says_since_when_maintenance_here_is_paused() {
     );
 }
 
-/// On a paired machine with 9 repositories of its own, a repository it
-/// gives to the hub is past what a report names, and its row says it is
-/// left out of the report (#2211).
+/// On a paired machine with 72 repositories of its own, as many claims as
+/// a report's 8 pages name, a repository it gives to the hub is past what
+/// the report names, and its row says it is left out of the report (#2211,
+/// #2213).
 #[tokio::test]
 async fn the_repositories_list_says_a_repository_left_out_of_the_report_is() {
     use domain::planning::Maintenance;
     let alias = |name: &str| RepositoryAlias::parse(name).expect("an alias");
-    let repositories = ('1'..='9')
-        .map(|digit| {
+    let repositories = (1..=72_u8)
+        .map(|n| {
             (
-                alias(&format!("local-{digit}")),
-                numbered_entry(digit, Maintenance::Local),
+                alias(&format!("local-{n}")),
+                domain::planning::RepositoryConfig {
+                    id: Some(domain::RepositoryId::parse(&format!("{n:064x}")).expect("an ID")),
+                    ..numbered_entry('1', Maintenance::Local)
+                },
             )
         })
         .chain([(alias("given"), numbered_entry('a', Maintenance::Hub))])

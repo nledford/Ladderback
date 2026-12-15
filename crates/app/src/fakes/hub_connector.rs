@@ -115,6 +115,8 @@ struct Tap {
     /// Whether a garbled answer is a frame holding a field that doesn't
     /// read, rather than text that isn't a frame at all.
     garbled_field: AtomicBool,
+    /// The faults around a report in pages (#2213).
+    pages: pages::PagesTap,
 }
 
 /// How the hub's answers reach an agent that can't read them
@@ -458,6 +460,31 @@ impl LoopbackHubConnector {
         self.tap.down.store(down, Ordering::SeqCst);
     }
 
+    /// The hub's `Welcome` lists no message shapes from now on, signed
+    /// again with its key, as from a hub before pages (#2213). Only for a
+    /// hub whose signing is [`FakeSigning`](crate::fakes::FakeSigning).
+    pub fn before_pages(&self) {
+        todo!("#2213")
+    }
+
+    /// On each link from now on, once the hub took the `page`-th page of a
+    /// report, the link drops before the next reaches it (#2213).
+    pub fn end_after_report_page(&self, page: usize) {
+        todo!("#2213")
+    }
+
+    /// On each link from now on, the hub's `page`-th page of grants and any
+    /// after it are lost, and the link drops (#2213).
+    pub fn lose_grant_pages_from(&self, page: usize) {
+        todo!("#2213")
+    }
+
+    /// How many of the hub's grant pages reached the machine, on every
+    /// link, since [`Self::lose_grant_pages_from`] was last called.
+    pub fn grant_pages_delivered(&self) -> usize {
+        todo!("#2213")
+    }
+
     /// The hub's next `count` acknowledgements are lost, each with the
     /// connection it was sent on, as when the link drops just after the hub
     /// took a report.
@@ -711,6 +738,7 @@ impl LoopbackHubConnector {
             silent,
             frames_sent: 0,
             answers_read: 0,
+            pages: pages::LinkPages::default(),
         }))
     }
 
@@ -781,6 +809,8 @@ struct LoopLink {
     frames_sent: usize,
     /// How many of the hub's answers the agent read on this link.
     answers_read: usize,
+    /// This link's side of the faults around a report in pages.
+    pages: pages::LinkPages,
 }
 
 impl LoopLink {
@@ -923,8 +953,12 @@ impl HubLink for LoopLink {
         // that the hub takes, as the hub's transport has it.
         let syncing = session.syncing_agent();
         let accepts = session.accepts();
+        let ends = self.pages.sent(&self.tap.pages, &read);
         let step = self.hub.step(session, &read).await;
-        let taken = matches!(step, HubStep::Reply(_) | HubStep::Wait);
+        let taken = matches!(
+            step,
+            HubStep::Reply(_) | HubStep::Replies(_) | HubStep::Wait
+        );
         let went_live = syncing.filter(|_| {
             let mut live = self
                 .held
@@ -946,6 +980,38 @@ impl HubLink for LoopLink {
                     .await,
             );
         }
+        if ends {
+            self.closed_by_hub(None).await;
+            return Ok(());
+        }
+        let pages = &mut self.pages;
+        let (tap, hub, exporter) = (&self.tap.pages, &self.hub, self.exporter);
+        let tapped = match step {
+            HubStep::Reply(answer) => pages
+                .answered_all(tap, hub, exporter, vec![answer])
+                .await
+                .map(|mut kept| kept.pop().map_or(HubStep::Wait, HubStep::Reply)),
+            HubStep::Replies(answers) => pages
+                .answered_all(tap, hub, exporter, answers)
+                .await
+                .map(HubStep::Replies),
+            HubStep::Last(answer) => pages
+                .answered_all(tap, hub, exporter, vec![answer])
+                .await
+                .map(|mut kept| kept.pop().map_or(HubStep::Wait, HubStep::Last)),
+            step => Ok(step),
+        };
+        let step = match tapped {
+            Ok(step) => step,
+            Err(kept) => {
+                for answer in kept {
+                    let delivered = self.delivered(answer);
+                    self.inbox.push_back(delivered);
+                }
+                self.closed_by_hub(None).await;
+                return Ok(());
+            }
+        };
         match step {
             HubStep::Reply(answer) => {
                 let lost = matches!(&answer, HubFrame::Signed { kind, .. } if kind == "Ack")
@@ -1127,6 +1193,8 @@ impl LoopLink {
     }
 }
 
+mod pages;
+
 #[cfg(test)]
 mod tests {
     use api::sync::AgentFrame;
@@ -1241,6 +1309,7 @@ mod tests {
             silent: false,
             frames_sent: 0,
             answers_read: 0,
+            pages: pages::LinkPages::default(),
         };
         assert_eq!(link.receive().await, Err(LinkError::Unreadable));
     }

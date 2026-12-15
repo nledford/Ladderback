@@ -77,6 +77,8 @@ mod refused_for_its_build;
 mod removed_new_id;
 #[path = "removing.rs"]
 mod removing;
+#[path = "reports_in_pages.rs"]
+mod reports_in_pages;
 #[path = "scheduler_pulse.rs"]
 mod scheduler_pulse;
 #[path = "second_machine.rs"]
@@ -478,6 +480,9 @@ pub struct PairingWorld {
     /// The machines waiting after a recovery from the Recovery Kit
     /// (`fleet/waiting_after_a_recovery.feature`).
     intake: waiting_after_a_recovery::IntakeWorld,
+    /// The first agent reporting its repositories in pages
+    /// (`fleet/reports_in_pages.feature`).
+    paged: reports_in_pages::PagesWorld,
 }
 
 impl std::fmt::Debug for PairingWorld {

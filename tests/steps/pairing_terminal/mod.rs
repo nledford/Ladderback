@@ -47,6 +47,7 @@ mod one_hub;
 mod recovery_hold;
 mod recovery_kit;
 mod refused;
+mod reports_in_pages;
 mod staying_connected;
 
 /// What the scenarios keep between steps.

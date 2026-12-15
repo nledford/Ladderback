@@ -1011,9 +1011,9 @@ fn alias(name: &str) -> RepositoryAlias {
 
 /// A paired machine says where it stands on each repository its
 /// configuration keeps: one it keeps without maintaining isn't its own,
-/// one with no ID is paused with no date, one past the most a report names
-/// is left out of it, and one whose listing fails says since when
-/// (decision 210).
+/// one with no ID is paused with no date, one past the most a report to a
+/// hub before pages names is left out of it, and one whose listing fails
+/// says since when (decision 210, #2213).
 #[tokio::test]
 async fn a_paired_machine_says_where_it_stands_on_each_repository() {
     use domain::maintenance::{MaintenanceStanding, PauseReason};
@@ -1021,6 +1021,23 @@ async fn a_paired_machine_says_where_it_stands_on_each_repository() {
     let machine = machine(paired().await);
     let config = many(10);
     let failing = std::collections::BTreeMap::from([(numbered(1), start())]);
+    // A hub that reads pages takes all eleven: none is left out.
+    let paged = machine
+        .leases
+        .standings(&config, Some(true), &failing)
+        .await;
+    assert_eq!(
+        paged.get(&alias("kept")),
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
+    );
+    assert!(matches!(
+        paged.get(&alias("repo-9")),
+        Some(MaintenanceStanding::Paused {
+            reason: PauseReason::AwaitingGrant,
+            ..
+        })
+    ));
+    machine.leases.heard_hub_reads_pages(false);
     let standings = machine
         .leases
         .standings(&config, Some(true), &failing)
@@ -2027,15 +2044,16 @@ fn hub_first(local: u8) -> domain::planning::AgentConfig {
     .unwrap()
 }
 
-/// The repositories a machine maintains itself come first in its report:
-/// with 3 it gives to the hub, lowest by ID, and 10 of its own, the first
-/// 9 of its own wait for a grant and only the 10th, and the hub's, are
-/// left out (#2046).
+/// The repositories a machine maintains itself come first in its report
+/// to a hub that doesn't read pages: with 3 it gives to the hub, lowest by
+/// ID, and 10 of its own, the first 9 of its own wait for a grant and only
+/// the 10th, and the hub's, are left out (#2046).
 #[tokio::test]
 async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintains() {
     use domain::maintenance::{MaintenanceStanding, PauseReason};
 
     let machine = machine(paired().await);
+    machine.leases.heard_hub_reads_pages(false);
     let standings = machine
         .leases
         .standings(&hub_first(10), Some(true), &Default::default())
@@ -2054,15 +2072,46 @@ async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintain
     );
 }
 
-/// The plan names the machine's own repositories, by ID, ahead of those it
-/// gives to the hub, and leaves out what's past 9.
+/// To a hub that reads pages, as one of this release does until a
+/// session says otherwise, every one of 13 repositories is in the report,
+/// so none is left out (#2213).
+#[tokio::test]
+async fn to_a_hub_that_reads_pages_no_repository_of_13_is_left_out() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let machine = machine(paired().await);
+    let standings = machine
+        .leases
+        .standings(&hub_first(10), Some(true), &Default::default())
+        .await;
+    for n in 3..13 {
+        assert!(
+            matches!(
+                standings.get(&alias(&format!("local-{n}"))),
+                Some(MaintenanceStanding::Paused {
+                    reason: PauseReason::AwaitingGrant,
+                    ..
+                })
+            ),
+            "local-{n}"
+        );
+    }
+    assert_eq!(
+        standings.get(&alias("hub-0")),
+        Some(&MaintenanceStanding::NotOurs { left_out: false })
+    );
+}
+
+/// To a hub that doesn't read pages, the plan names the machine's own
+/// repositories, by ID, ahead of those it gives to the hub, and leaves out
+/// what's past 9.
 #[test]
 fn the_report_plan_names_the_machines_own_repositories_first() {
     use domain::planning::Maintenance;
 
-    let plan = report_plan(&hub_first(10));
+    let plan = report_plan(&hub_first(10), false, &HeldLeases::default());
     assert_eq!(
-        plan.reported().to_vec(),
+        plan.pages().concat(),
         (3..12)
             .map(|n| (numbered(n), Maintenance::Local))
             .collect::<Vec<_>>()

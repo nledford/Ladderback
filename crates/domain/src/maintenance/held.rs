@@ -446,6 +446,12 @@ impl HeldLeases {
         self.proofs.get(repository)
     }
 
+    /// Whether the machine reports a floor on `repository`: one it keeps
+    /// with its proof, as [`Self::reported_floor`] tells at any time.
+    pub fn has_floor(&self, repository: &RepositoryId) -> bool {
+        todo!("#2213")
+    }
+
     /// What the machine reports of its floor on `repository` at `now`, on
     /// its own clock: the floor's epoch with its proof, and whether it still
     /// holds the lease at that epoch. Nothing for a floor with no proof.

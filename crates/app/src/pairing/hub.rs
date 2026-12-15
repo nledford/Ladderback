@@ -231,6 +231,13 @@ impl HubKeys {
         &self.key
     }
 
+    /// The hub key's seed, which the loopback connector signs a hub's
+    /// answer it changes with.
+    #[cfg(feature = "fakes")]
+    pub(crate) const fn seed(&self) -> &SigningSeed {
+        &self.seed
+    }
+
     /// The recoveries the hub keeps, oldest first.
     #[cfg(test)]
     pub(crate) fn recoveries(&self) -> &[domain::fleet::Recovery] {

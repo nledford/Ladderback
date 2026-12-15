@@ -172,7 +172,7 @@ async fn reported_photos(leasing: &Leasing) -> domain::maintenance::RepositoryRe
 /// `keys` at the hub's time for 7 days, as a hub granted it before the copy
 /// it was restored from lost the grant; under the recovery number of the
 /// floor the machine holds.
-async fn take_grant_at(leasing: &Leasing, keys: &crate::pairing::HubKeys, number: u64) {
+pub(super) async fn take_grant_at(leasing: &Leasing, keys: &crate::pairing::HubKeys, number: u64) {
     use domain::fleet::GENERATION;
     use domain::maintenance::{Lease, LeaseEpoch};
 
