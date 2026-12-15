@@ -8,7 +8,8 @@
 //! The repository folder must not hold a repository yet. Its password is the
 //! canary `demo-password`, the one the `@ui` journeys' repositories have.
 //! Each plan's source folder is written under `<sources>`, and printed on
-//! standard output, one line per plan: its ID, a tab, the folder.
+//! standard output, one line per plan: its ID, a tab, the folder, and the
+//! latest successful snapshot time.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -69,7 +70,16 @@ fn run() -> Result<(), String> {
     plans.sort_unstable();
     plans.dedup();
     for plan in plans {
-        println!("{plan}\t{}", target.sources.join(plan).display());
+        let last_success = built
+            .iter()
+            .rev()
+            .find(|snapshot| snapshot.plan.as_str() == plan && snapshot.id.is_some())
+            .map(|snapshot| snapshot.time.timestamp().to_string())
+            .ok_or_else(|| format!("plan {plan} has no successful snapshot"))?;
+        println!(
+            "{plan}\t{}\t{last_success}",
+            target.sources.join(plan).display()
+        );
     }
     Ok(())
 }

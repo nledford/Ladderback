@@ -533,8 +533,9 @@ serve: build
 # configuration with its plans, a keep policy and the canary password
 # `demo-password` in a file; later runs reuse it. A build that stopped
 # part-way is started again. The fixture's failed run is a missing night and
-# data for prune to reclaim: the daemon's operation log starts empty, so no
-# page lists it as a failed run. Arguments after `--demo` replace `serve` as
+# data for prune to reclaim: the daemon's operation log is seeded with the
+# successful history, so the dashboard agrees with the repository. Arguments
+# after `--demo` replace `serve` as
 # above.
 [doc('Run ladderback on scratch folders and a free port (default: serve; --demo: on a demo history).')]
 [group('dev')]
@@ -585,18 +586,21 @@ _demo-history:
             echo 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b > "$scratch/data/machine-id"
         fi
         echo "try: building the demo history; it takes about a minute" >&2
-        plans="$(cargo run --quiet --manifest-path "{{ root }}/Cargo.toml" --package engine --features history-fixture --example history-fixture -- \
-            "{{ root }}/tests/fixtures/history/rich.toml" "$scratch/repo.partial" "$scratch/sources" "$(cat "$scratch/data/machine-id")")"
+        plans_file="$scratch/plans.tsv"
+        cargo run --quiet --manifest-path "{{ root }}/Cargo.toml" --package engine --features history-fixture --example history-fixture -- \
+            "{{ root }}/tests/fixtures/history/rich.toml" "$scratch/repo.partial" "$scratch/sources" "$(cat "$scratch/data/machine-id")" > "$plans_file"
         # The canary the builder sets, in a file: a password written in
         # config.toml would show the daemon's warning on every page. The
         # machine's host name is the one the declaration's snapshots carry.
         printf %s demo-password > "$scratch/password"
         {
             printf "schema = 1\n\n[agent]\nhostname = \"demo-host\"\n\n[repositories.demo]\nrepository = '%s'\npassword-file = '%s'\nmaintenance = \"local\"\n" "$scratch/repo" "$scratch/password"
-            while IFS=$'\t' read -r plan folder; do
+            while IFS=$'\t' read -r plan folder _; do
                 printf "\n[[plans]]\nid = \"%s\"\nrepository = \"demo\"\nsources = ['%s']\n\n[plans.retention]\nkeep-daily = 14\nkeep-weekly = 8\nkeep-monthly = 6\n" "$plan" "$folder"
-            done <<< "$plans"
+            done < "$plans_file"
         } > "$scratch/config/config.toml"
+        cargo run --quiet --manifest-path "{{ root }}/Cargo.toml" --bin demo-history -- \
+            "$scratch/data/ladderback.db" "$plans_file"
         mv "$scratch/repo.partial" "$scratch/repo"
     fi
     printf '%s\n' "$scratch"
@@ -660,6 +664,7 @@ screenshot *args: build _ui-deps
         demo_dir="$('{{ just_executable() }}' _demo-history)"
         cp "$demo_dir/config/config.toml" "$scratch/config/"
         cp "$demo_dir/data/machine-id" "$scratch/data/"
+        cp "$demo_dir/data/ladderback.db" "$scratch/data/"
     fi
     ui="{{ root }}/crates/adapters/http/../../web/dist"
     if ! strings "$target/debug/ladderback" | grep -F "$ui" > /dev/null; then
