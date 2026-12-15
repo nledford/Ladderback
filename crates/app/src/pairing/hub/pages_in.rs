@@ -34,6 +34,43 @@ impl HubPairing {
         syncing: &mut Syncing,
         payload: &[u8],
     ) -> Result<Result<Vec<(WireName, Vec<u8>)>, MessageRefused>, HubPairingError> {
-        todo!("#2213")
+        let Some(owners) = &self.owners else {
+            return Ok(Ok(Vec::new()));
+        };
+        let Ok((page, paged)) = read_repos(payload) else {
+            return Ok(Err(MessageRefused::Unexpected));
+        };
+        let dense = paged.is_some()
+            && !page_fits(
+                page.iter()
+                    .map(|report| weighs_most(report.request, report.floor.is_some())),
+            );
+        let page_of = paged.unwrap_or(PageOf::WHOLE);
+        let reports = match syncing.report.take() {
+            _ if dense => return Ok(Err(MessageRefused::NotTaken)),
+            None if page_of.is_first() => page,
+            Some(mut before) if page_of.follows(before.last) => {
+                before.reports.extend(page);
+                before.reports
+            }
+            _ => return Ok(Err(MessageRefused::NotTaken)),
+        };
+        let mut named = BTreeSet::<&RepositoryId>::new();
+        if !reports
+            .iter()
+            .all(|report| named.insert(&report.repository))
+        {
+            return Ok(Err(MessageRefused::NotTaken));
+        }
+        if !page_of.is_last() {
+            syncing.report = Some(PagesIn {
+                reports,
+                last: page_of,
+            });
+            return Ok(Ok(Vec::new()));
+        }
+        let reports = RepositoryReports::new(reports);
+        self.grant(owners, keys, syncing.agent_id, &reports, syncing.paged)
+            .await
     }
 }

@@ -187,8 +187,13 @@ pub(super) fn answer_past_pages(
     refused: usize,
     deferred: usize,
 ) -> String {
-    let _ = (agent, grants, refused, deferred);
-    todo!("#2213")
+    format!(
+        "the answer to agent {}'s report, of {grants} grants, {refused} refusals and {deferred} \
+         deferrals, needs more than {} pages: the connection ends, and the hub counts the leases \
+         it granted until they run out",
+        agent.as_uuid(),
+        domain::maintenance::MAX_REPORT_PAGES,
+    )
 }
 
 pub(super) fn held(agent: AgentId) -> String {

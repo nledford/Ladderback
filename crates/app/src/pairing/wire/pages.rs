@@ -29,7 +29,10 @@ impl PageOf {
 
     /// Page `page` of `pages`; none when it isn't one.
     pub fn new(page: usize, pages: usize) -> Option<Self> {
-        todo!("#2213")
+        (page >= 1 && page <= pages && pages <= MAX_REPORT_PAGES).then_some(Self {
+            page: u8::try_from(page).ok()?,
+            pages: u8::try_from(pages).ok()?,
+        })
     }
 
     /// The page a payload's `page` and `pages` name: the whole when it
@@ -94,13 +97,35 @@ const _: () = assert!(MAX_REPORT_PAGES <= u8::MAX as usize);
 /// an entry smaller than a claim's at its largest, so its answer fits as
 /// many pages.
 pub fn page_fits(entries: impl IntoIterator<Item = bool>) -> bool {
-    todo!("#2213")
+    let entry = |floor: bool| RepoPayload {
+        repo_id: "f".repeat(64),
+        requested_maintenance: Maintenance::Local.as_str().to_owned(),
+        others_snapshots: false,
+        floor: floor.then(|| FloorPayload {
+            epoch: i64::MAX.unsigned_abs(),
+            expires_at: Timestamp::MAX.as_second().unsigned_abs(),
+            signature: encoded(&[0; SIGNATURE_BYTES]),
+            held: false,
+        }),
+    };
+    let payload = ReposPayload {
+        repos: entries.into_iter().map(entry).collect(),
+        page: Some(LARGEST.page()),
+        pages: Some(LARGEST.pages()),
+    };
+    let frame = AgentFrame::Signed {
+        kind: repos_kind().as_str().to_owned(),
+        seq: u64::MAX,
+        payload: encoded(&payload.to_bytes()),
+        signature: encoded(&[0; SIGNATURE_BYTES]),
+    };
+    frame.to_text().len() <= MAX_FRAME_BYTES
 }
 
 /// Whether an entry asking `request` counts at its largest in [`page_fits`]: a claim, or an
 /// entry that carries a floor.
 pub fn weighs_most(request: Maintenance, floor: bool) -> bool {
-    todo!("#2213")
+    request == Maintenance::Local || floor
 }
 
 /// The payloads of `grants` in pages, each filled in order, its grants,
@@ -109,7 +134,36 @@ pub fn weighs_most(request: Maintenance, floor: bool) -> bool {
 /// none when they need more than [`MAX_REPORT_PAGES`], which an answer to a
 /// report whose pages [`page_fits`] never does.
 pub fn grant_pages(grants: &RepoGrants) -> Option<Vec<Vec<u8>>> {
-    todo!("#2213")
+    let empty = RepoGrants {
+        generation: grants.generation,
+        signed_at: grants.signed_at,
+        grants: Vec::new(),
+        refused: Vec::new(),
+        deferred: Vec::new(),
+    };
+    let mut pages = vec![empty.clone()];
+    packed(&mut pages, &grants.grants, |page| &mut page.grants, &empty)?;
+    packed(
+        &mut pages,
+        &grants.refused,
+        |page| &mut page.refused,
+        &empty,
+    )?;
+    packed(
+        &mut pages,
+        &grants.deferred,
+        |page| &mut page.deferred,
+        &empty,
+    )?;
+    let count = pages.len();
+    pages
+        .iter()
+        .enumerate()
+        .map(|(at, page)| {
+            let page_of = PageOf::new(at.checked_add(1)?, count)?;
+            Some(grants_payload(page, Some(page_of)))
+        })
+        .collect()
 }
 
 /// Adds each of `items` to the list `list` picks of the last of `pages`
@@ -155,7 +209,13 @@ fn answer_fits(page: &RepoGrants) -> bool {
 /// when the two don't share one generation and signing time, or name a
 /// repository twice between them.
 pub fn joined(mut before: RepoGrants, page: RepoGrants) -> Option<RepoGrants> {
-    todo!("#2213")
+    if before.generation != page.generation || before.signed_at != page.signed_at {
+        return None;
+    }
+    before.grants.extend(page.grants);
+    before.refused.extend(page.refused);
+    before.deferred.extend(page.deferred);
+    named_once(&before).then_some(before)
 }
 
 /// Whether `grants` names each repository once, among its grants, its
