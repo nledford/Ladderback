@@ -32,6 +32,8 @@ const PASSWORD: &str = "e2e-scratch-password";
 pub struct AdoptE2e {
     /// The IDs the snapshots made without Ladderback had before the run.
     originals: Vec<SnapshotId>,
+    /// Whether the optional real-restic fixture was unavailable.
+    restic_unavailable: bool,
 }
 
 /// The two tags a snapshot of this agent's plan carries.
@@ -101,6 +103,7 @@ async fn backed_up_with_tag(agent: &mut Agent, tag: String) {
 async fn backed_up_by_restic(agent: &mut Agent, tag: String) {
     let version = blocking(|| Command::new("restic").arg("version").output()).await;
     let Ok(version) = version else {
+        agent.adopt.restic_unavailable = true;
         testkit::skip!("restic is not on the PATH");
     };
     assert!(
@@ -210,6 +213,9 @@ async fn save_config(agent: &mut Agent) {
 
 #[when(expr = "the owner adopts the unmanaged history that matches the plan {string}")]
 async fn adopt(agent: &mut Agent, plan: String) {
+    if agent.adopt.restic_unavailable {
+        testkit::skip!("restic is not on the PATH");
+    }
     save_config(agent).await;
     let config = FileConfigStore::new(
         agent.scratch().join("config").join("config.toml"),
@@ -302,6 +308,9 @@ async fn originals_gone(agent: &mut Agent) {
 
 #[then(expr = "the adoption reports {int} snapshot(s) rewritten")]
 async fn reports_rewritten(agent: &mut Agent, count: usize) {
+    if agent.adopt.restic_unavailable {
+        testkit::skip!("restic is not on the PATH");
+    }
     let finished = agent.finished.as_ref().expect("the adoption has run");
     let Some(app::ports::EngineResult::Rewrite(summary)) = &finished.result else {
         panic!("a rewrite's result, not {:?}", finished.result)
@@ -322,6 +331,9 @@ async fn reports_rewritten(agent: &mut Agent, count: usize) {
 
 #[then(expr = "the adopted snapshot still carries the tag {string}")]
 async fn keeps_user_tag(agent: &mut Agent, tag: String) {
+    if agent.adopt.restic_unavailable {
+        testkit::skip!("restic is not on the PATH");
+    }
     let finished = agent.finished.as_ref().expect("the adoption has run");
     let Some(app::ports::EngineResult::Rewrite(summary)) = &finished.result else {
         panic!("a rewrite's result, not {:?}", finished.result)
@@ -343,6 +355,9 @@ async fn keeps_user_tag(agent: &mut Agent, tag: String) {
 
 #[then("the adopted snapshot still names the program that made it")]
 async fn keeps_program(agent: &mut Agent) {
+    if agent.adopt.restic_unavailable {
+        testkit::skip!("restic is not on the PATH");
+    }
     let finished = agent.finished.as_ref().expect("the adoption has run");
     let Some(app::ports::EngineResult::Rewrite(summary)) = &finished.result else {
         panic!("a rewrite's result, not {:?}", finished.result)
