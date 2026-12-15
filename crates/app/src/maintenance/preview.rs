@@ -1,3 +1,4 @@
+use super::read::list_with_activity;
 use super::*;
 
 impl RunMaintenance {
@@ -885,7 +886,7 @@ impl RunMaintenance {
         if self.unleased(config, alias).await {
             return Ok(OtherHosts::default());
         }
-        let listed = list(
+        let (listed, locks_present) = list_with_activity(
             self.engine.as_ref(),
             self.clock.as_ref(),
             op,
@@ -906,7 +907,7 @@ impl RunMaintenance {
                 )
             }),
             first_use,
-            listed.iter().any(|snapshot| snapshot.locks_present),
+            locks_present,
         );
         if active {
             return Err(MaintenanceError::ResticActive);

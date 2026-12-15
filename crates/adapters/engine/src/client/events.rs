@@ -86,7 +86,10 @@ enum Absorbed {
     /// A batch, kept; nothing to tell the job's owner yet.
     Kept,
     /// The listing's end: the whole list.
-    Complete(Vec<SnapshotSummary>),
+    Complete {
+        snapshots: Vec<SnapshotSummary>,
+        locks_present: bool,
+    },
     /// A listing that can't be taken, and why.
     Refused(String),
     /// Not part of a listing.
@@ -136,11 +139,17 @@ impl Listing {
                 self.snapshots.extend(batch);
                 Absorbed::Kept
             }
-            WorkerEvent::Result(OpResult::Snapshots { count }) => {
+            WorkerEvent::Result(OpResult::Snapshots {
+                count,
+                locks_present,
+            }) => {
                 let snapshots = std::mem::take(&mut self.snapshots);
                 self.bytes = 0;
                 if u64::try_from(snapshots.len()).is_ok_and(|held| held == count) {
-                    Absorbed::Complete(snapshots)
+                    Absorbed::Complete {
+                        snapshots,
+                        locks_present,
+                    }
                 } else {
                     Absorbed::Refused(format!(
                         "worker listing ended at {count} snapshots after sending {}",
@@ -201,11 +210,17 @@ impl Reading {
             };
             let event = match self.listing.absorb(event) {
                 Absorbed::Kept => continue,
-                Absorbed::Complete(snapshots) => {
+                Absorbed::Complete {
+                    snapshots,
+                    locks_present,
+                } => {
                     self.done = true;
                     let _ = self.commands.send(Order::ResultReported);
                     return Some((
-                        EngineEvent::Succeeded(EngineResult::Snapshots(snapshots)),
+                        EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+                            snapshots,
+                            locks_present,
+                        }),
                         self,
                     ));
                 }

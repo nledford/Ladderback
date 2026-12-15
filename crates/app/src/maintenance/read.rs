@@ -23,8 +23,22 @@ pub(super) async fn list(
     op: OperationId,
     access: RepositoryAccess,
 ) -> Result<Vec<SnapshotSummary>, MaintenanceError> {
+    Ok(list_with_activity(engine, clock, op, access).await?.0)
+}
+
+/// Lists snapshots and preserves the local repository lock observation.
+pub(super) async fn list_with_activity(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    access: RepositoryAccess,
+) -> Result<(Vec<SnapshotSummary>, bool), MaintenanceError> {
     match run_read(engine, clock, op, Job::Ls(access)).await? {
-        EngineResult::Snapshots(snapshots) => Ok(snapshots),
+        EngineResult::Snapshots(snapshots) => Ok((snapshots, false)),
+        EngineResult::SnapshotsWithLocks {
+            snapshots,
+            locks_present,
+        } => Ok((snapshots, locks_present)),
         _ => Err(MaintenanceError::Failed(FailureReason::EngineExited {
             exit_code: None,
         })),

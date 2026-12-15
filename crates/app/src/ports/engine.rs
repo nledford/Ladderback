@@ -846,6 +846,11 @@ pub enum EngineResult {
     Rewrite(RewriteSummary),
     /// A repository's snapshots, newest first.
     Snapshots(Vec<SnapshotSummary>),
+    /// A live repository listing with its local lock observation.
+    SnapshotsWithLocks {
+        snapshots: Vec<SnapshotSummary>,
+        locks_present: bool,
+    },
     /// What a [`Job::Probe`] found at its location.
     Probed(ProbeAnswer),
     /// What a [`Job::Browse`] found.

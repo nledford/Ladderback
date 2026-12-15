@@ -80,7 +80,10 @@ pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError>
     let count = listing::send_with_locks(&snapshots, locks_present, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;
-    Ok(Done::Result(OpResult::Snapshots { count }))
+    Ok(Done::Result(OpResult::Snapshots {
+        count,
+        locks_present,
+    }))
 }
 
 /// Reads one page of one folder of a snapshot (§16, decision 102). A read:

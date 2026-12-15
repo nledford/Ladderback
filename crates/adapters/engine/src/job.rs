@@ -632,6 +632,7 @@ pub enum OpResult {
     /// carried, so a daemon knows it has them all.
     Snapshots {
         count: u64,
+        locks_present: bool,
     },
     /// What a [`JobKind::Probe`] found at a location that answered.
     Probed(ProbeResult),
