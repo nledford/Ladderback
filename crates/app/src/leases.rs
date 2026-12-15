@@ -16,9 +16,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
-    EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MaintenanceStanding, NoLease,
-    OldHubGone, Ownership, PruneHolds, RepoGrants, ReportPlan, ReportedHold, RepositoryReport,
-    StandingFacts,
+    EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MaintenanceNeeds, MaintenanceStanding,
+    NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants, ReportPlan, ReportedHold,
+    RepositoryReport, StandingFacts, maintenance_needs,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -201,26 +201,23 @@ impl MaintenanceLeases {
         // The pin is read before the hold: leaving keeps the hold before it
         // forgets the pin, so a pin read as gone means the hold reads too.
         // A forked recovery is a line of the pin, so it is read with the
-        // pin, before the hold, but judged after the hold: a forked machine
-        // that then left is held after leaving, the stronger fact, as it
-        // has no hub at all, and the hold refuses even a check (decisions
-        // 212 and 213).
-        let pin = self.identity.pin().await;
+        // pin, before the hold, but judged after the hold (decisions 212
+        // and 213).
+        let pinned = match self.identity.pin().await {
+            Ok(None) => PinnedHub::NoHub,
+            Ok(Some(pin)) => PinnedHub::Hub {
+                forked: pin.fork().is_some(),
+            },
+            Err(_) => PinnedHub::Unreadable,
+        };
         let left = self
             .cache
             .hold_after_leaving()
             .await
             .map_err(|_| NoLease::HoldAfterLeavingUnreadable)?;
-        if let Some(until) = left.and_then(|hold| hold.holds(self.now())) {
-            return Err(NoLease::HeldAfterLeaving { until });
-        }
-        match pin {
-            Ok(None) => return Ok(None),
-            Ok(Some(pin)) if pin.fork().is_some() && !reads_only => {
-                return Err(NoLease::HubForked);
-            }
-            Err(_) if !reads_only => return Err(NoLease::NoneHeld),
-            _ => {}
+        match maintenance_needs(left.as_ref(), pinned, reads_only, self.now())? {
+            MaintenanceNeeds::Nothing => return Ok(None),
+            MaintenanceNeeds::Lease => {}
         }
         let repository = repository.ok_or(NoLease::NoneHeld)?;
         let held = self.cache.load().await.map_err(|_| NoLease::NoneHeld)?;

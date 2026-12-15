@@ -34,8 +34,9 @@ mod start_window;
 mod stats;
 
 pub use held::{
-    EpochFloor, EpochLower, FloorProof, Grant, HeldLease, HeldLeases, NAMED_MACHINES, NoLease,
-    PAUSE_ALERT_AFTER, Pause, RepoGrants, named_machines,
+    EpochFloor, EpochLower, FloorProof, Grant, HeldLease, HeldLeases, MaintenanceNeeds,
+    NAMED_MACHINES, NoLease, PAUSE_ALERT_AFTER, Pause, PinnedHub, RepoGrants, maintenance_needs,
+    named_machines,
 };
 pub use lease::{
     ClaimOutcome, ClaimRefused, LEASE_GRACE, LEASE_LIFE, Lease, LeaseEpoch, Others, REPORT_LIFE,

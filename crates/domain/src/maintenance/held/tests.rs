@@ -775,3 +775,82 @@ fn verdicts_go_to_the_wire_as_refusals_and_deferrals_with_each_holder_cut() {
     );
     assert_eq!(with.deferred, vec![repository('b')]);
 }
+
+/// A pin of every kind there is.
+const PINS: [PinnedHub; 4] = [
+    PinnedHub::NoHub,
+    PinnedHub::Hub { forked: false },
+    PinnedHub::Hub { forked: true },
+    PinnedHub::Unreadable,
+];
+
+#[test]
+fn i1_a_hold_after_leaving_refuses_maintenance_whatever_the_pin_reads() {
+    let hold = HoldAfterLeaving::on_leaving(None, hub(0));
+    let before_its_end = hold
+        .until
+        .checked_sub(SignedDuration::from_secs(1))
+        .unwrap();
+    for pinned in PINS {
+        for reads_only in [false, true] {
+            assert_eq!(
+                maintenance_needs(Some(&hold), pinned, reads_only, before_its_end),
+                Err(NoLease::HeldAfterLeaving { until: hold.until }),
+                "{pinned:?}, reads only: {reads_only}"
+            );
+        }
+    }
+}
+
+#[test]
+fn once_the_hold_after_leaving_has_run_the_pin_decides() {
+    let hold = HoldAfterLeaving::on_leaving(None, hub(0));
+    assert_eq!(
+        maintenance_needs(Some(&hold), PinnedHub::NoHub, false, hold.until),
+        Ok(MaintenanceNeeds::Nothing)
+    );
+    assert_eq!(
+        maintenance_needs(
+            Some(&hold),
+            PinnedHub::Hub { forked: false },
+            false,
+            hold.until
+        ),
+        Ok(MaintenanceNeeds::Lease)
+    );
+}
+
+#[test]
+fn a_machine_that_pins_no_hub_needs_nothing_and_a_paired_one_a_lease() {
+    for reads_only in [false, true] {
+        assert_eq!(
+            maintenance_needs(None, PinnedHub::NoHub, reads_only, hub(0)),
+            Ok(MaintenanceNeeds::Nothing)
+        );
+        assert_eq!(
+            maintenance_needs(None, PinnedHub::Hub { forked: false }, reads_only, hub(0)),
+            Ok(MaintenanceNeeds::Lease)
+        );
+    }
+}
+
+#[test]
+fn a_forked_or_unreadable_pin_allows_only_a_check_under_a_lease() {
+    let forked = PinnedHub::Hub { forked: true };
+    assert_eq!(
+        maintenance_needs(None, forked, false, hub(0)),
+        Err(NoLease::HubForked)
+    );
+    assert_eq!(
+        maintenance_needs(None, forked, true, hub(0)),
+        Ok(MaintenanceNeeds::Lease)
+    );
+    assert_eq!(
+        maintenance_needs(None, PinnedHub::Unreadable, false, hub(0)),
+        Err(NoLease::NoneHeld)
+    );
+    assert_eq!(
+        maintenance_needs(None, PinnedHub::Unreadable, true, hub(0)),
+        Ok(MaintenanceNeeds::Lease)
+    );
+}
