@@ -57,6 +57,9 @@ struct Tap {
     /// How many of the hub's next acknowledgements are lost, each with its
     /// connection.
     losing_acks: AtomicUsize,
+    /// How many of the agent's next progresses are lost, each with its
+    /// connection, before the hub reads them.
+    losing_progresses: AtomicUsize,
     /// Whether each refusal reaches the agent with a signature the hub
     /// didn't make.
     forging: AtomicBool,
@@ -460,6 +463,14 @@ impl LoopbackHubConnector {
     /// took a report.
     pub fn lose_acks(&self, count: usize) {
         self.tap.losing_acks.store(count, Ordering::SeqCst);
+    }
+
+    /// The agent's next `count` progresses are lost, each with the
+    /// connection it was sent on, as when the link drops while one is on
+    /// its way: the hub never reads them, and the agent finds the link
+    /// closed at its next frame.
+    pub fn lose_progresses(&self, count: usize) {
+        self.tap.losing_progresses.store(count, Ordering::SeqCst);
     }
 
     /// Each refusal from now on reaches the agent with a signature the hub
@@ -873,6 +884,18 @@ impl HubLink for LoopLink {
         }
         if self.tap.failing_beats.load(Ordering::SeqCst)
             && matches!(frame, AgentFrame::Signed { kind, .. } if kind == "Heartbeat")
+        {
+            self.closed_by_hub(None).await;
+            return Ok(());
+        }
+        if matches!(frame, AgentFrame::Signed { kind, .. } if kind == "Progress")
+            && self
+                .tap
+                .losing_progresses
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
         {
             self.closed_by_hub(None).await;
             return Ok(());

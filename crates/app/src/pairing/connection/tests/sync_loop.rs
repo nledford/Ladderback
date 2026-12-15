@@ -334,8 +334,51 @@ async fn each_session_tells_the_hub_the_plans_again_unchanged() {
 /// they don't change (§7.2, #1699).
 #[tokio::test]
 async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
+    let hub = keeping_reports(1);
+    let (sync, connector, clock) = syncing_plans(&hub).await;
+    told_once_a_connection(
+        sync,
+        &connector,
+        &clock,
+        crate::sync::PLANS_CHECK,
+        plans_snapshots,
+    )
+    .await;
+}
+
+/// The sync loop tells the hub the progress of the operation the agent
+/// runs at each connection's first look, unchanged as it is, and never
+/// again within a connection while it doesn't move, so a hub that missed
+/// it, as with the connection that dropped, shows it again once the agent
+/// reconnects (§7.2, #1703).
+#[tokio::test]
+async fn the_sync_loop_tells_unchanged_progress_once_a_connection() {
+    use domain::fleet::progress_kind;
+
+    let hub = keeping_reports(1);
+    let (sync, connector, clock) = syncing_progress(&hub).await;
+    told_once_a_connection(
+        sync,
+        &connector,
+        &clock,
+        crate::sync::PROGRESS_EVERY,
+        |connector| sent_of(connector, &progress_kind()).len(),
+    )
+    .await;
+}
+
+/// Runs `sync`'s loop on `clock` and checks that the hub was told what
+/// `told` counts in `connector`'s frames once at the first look, not again
+/// on that connection once `unchanged_for` passed, and once more at the
+/// next connection's first look, after the hub dropped the first.
+async fn told_once_a_connection(
+    sync: crate::sync::SyncWithHub,
+    connector: &LoopbackHubConnector,
+    clock: &FakeClock,
+    unchanged_for: SignedDuration,
+    told: impl Fn(&LoopbackHubConnector) -> usize,
+) {
     use crate::ports::Clock as _;
-    use crate::sync::PLANS_CHECK;
 
     /// The loop's next wait passed, once it waits again.
     async fn step(clock: &FakeClock) {
@@ -345,7 +388,7 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
     }
 
     /// Steps through the loop's waits until `done`, for at most 200 of them:
-    /// passing [`PLANS_CHECK`] takes about 30, one every
+    /// passing [`crate::sync::PLANS_CHECK`] takes about 30, one every
     /// [`crate::sync::POLL`], and a reconnection about 16, as a dropped link
     /// is found at the next heartbeat, at most
     /// [`domain::fleet::HEARTBEAT_EVERY`] / [`crate::sync::POLL`] waits away,
@@ -361,8 +404,6 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
         panic!("{what} within 200 of the sync loop's waits");
     }
 
-    let hub = keeping_reports(1);
-    let (sync, connector, clock) = syncing_plans(&hub).await;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let running = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -375,36 +416,70 @@ async fn the_sync_loop_tells_unchanged_plans_once_a_connection() {
             }
         });
     });
-    next_wait(&clock).await;
-    assert_eq!(plans_snapshots(&connector), 1, "the first look");
+    next_wait(clock).await;
+    assert_eq!(told(connector), 1, "the first look");
     let held = clock.monotonic();
     step_until(
-        &clock,
-        || clock.monotonic() - held > PLANS_CHECK,
-        "the plans check never passed",
+        clock,
+        || clock.monotonic() - held > unchanged_for,
+        "the wait never passed",
     )
     .await;
-    assert_eq!(
-        plans_snapshots(&connector),
-        1,
-        "unchanged on one connection"
-    );
+    assert_eq!(told(connector), 1, "unchanged on one connection");
     connector.drop_links().await;
     // Each step ends once the loop waits again, so the next connection's
     // first look is done once it holds.
     step_until(
-        &clock,
+        clock,
         || connector.open_links() > 0,
         "the agent never connected again",
     )
     .await;
-    assert_eq!(
-        plans_snapshots(&connector),
-        2,
-        "the next connection's first look"
-    );
+    assert_eq!(told(connector), 2, "the next connection's first look");
     stop.send(()).unwrap();
     running.join().unwrap();
+}
+
+/// Agent 1, approved on `hub`, syncing with it, the operation it runs at
+/// 40 of 100 bytes, on the loopback connector returned and the agent's
+/// clock.
+async fn syncing_progress(
+    hub: &Hub,
+) -> (
+    crate::sync::SyncWithHub,
+    Arc<LoopbackHubConnector>,
+    Arc<FakeClock>,
+) {
+    use crate::sync::{LiveProgress, SyncWithHub};
+    use api::{OperationStep, ProgressUnit, UiEvent};
+    use domain::fleet::OutboxEpoch;
+
+    let identity = approved(hub).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let progress = Arc::new(LiveProgress::new());
+    progress.hear(&UiEvent::OperationProgress {
+        operation: Uuid::from_u128(0x0d).to_string(),
+        step: Some(OperationStep::BackingUp),
+        unit: ProgressUnit::Bytes,
+        current: 40,
+        total: Some(100),
+        at: Some("2027-01-15T08:00:05Z".to_owned()),
+    });
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_030).unwrap(),
+    ));
+    let sync = SyncWithHub::new(
+        connecting(identity, connector.clone()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe1),
+        ))),
+        clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_progress(progress);
+    (sync, connector, clock)
 }
 
 /// Agent 1, approved on `hub`, syncing with it, its plans read from fakes,
