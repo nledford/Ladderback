@@ -459,7 +459,13 @@ The workflow leaves a run alone, saying why in its log, when a newer push cancel
 - **28 for the build.** On `main` from 2026-12-13 to 15, macOS built in 7.2 to 10.4 minutes warm and 8.7 to 13.9 cold; Linux in 3.8 to 5.6.
 - **30 for the tests.** In the last three runs of 2026-12-15, macOS ran them in 14.0, 15.0 and over 20.0 minutes; Linux in 8.0 to 8.8. The third, run 49640121549, is left out: its runner was the slow one #2383 blames, and the old 30-minute limit of build and tests together cut it off near its end. Over the three days, nextest took 4.9 to 7.2 minutes on macOS, acceptance about 1 and `@e2e` 4.3 to 10.7.
 - **The job's 75.** The test build starts about 4.4 minutes into the macOS job (6 on a runner a third slower) and at most 7.6 into the Linux one, so both limits end by minute 66, leaving about 9 minutes for the uploads and the cache's save.
-- **Retuning.** Retune them from the same measurement when the suite grows.
+
+**Seeing a step near its limit.** Two checks replace retuning "when the suite grows", which nothing triggered.
+
+- **On each push to `main`.** The `Test step margins` step after the tests warns, naming the leg, the step, its minutes and its limit, when either step took more than 60% of its limit, passed or failed.
+- **Weekly.** `step-margins.yml` reads both steps on both legs over the last 7 days of CI runs of pushes to `main`, every attempt of a rerun run included (`scripts/step-margins.ts`). When a step's slowest run took over 60% of its limit, it comments on the open issue labeled `slow-ci-step`, or opens one, with each step's runs, median, slowest run and limit; it skips a comment the same as its last.
+- **Why 60%.** The UI shards warn at 75% of their limit, of a shard already close to it. With limits at about twice the slowest normal time, 60% means a step grew by a fifth: the warning comes weeks before a slow runner can cut it off.
+- **Then.** Shorten or split the step's work, as #2383 weighs for macOS. A limit changes only by the rule above from a new measurement, never to fit one slow run (AGENTS.md, "Checks and evidence").
 
 **The UI jobs' test step.** The `just test-ui-built` step of each Chromium, Firefox and WebKit shard has a `timeout-minutes` of 35, ten below the job's 45: a hang fails the step, and the steps that run after a failure still run, where GitHub cancels a job at its limit and skips them (#1016). The step starts about a minute into the job, after the browsers and the build's download, so 35 leaves about 9 minutes for the steps after it.
 

@@ -315,9 +315,11 @@ jobs:
     # (#638); the 9 or so left are for the uploads and the cache's save
     # (development.md §13.8).
     timeout-minutes: 75
-    # The limits of the two test steps, read by their `timeout-minutes`. Each
-    # is about twice the slowest macOS time on a normal runner (development.md
-    # §13.8): 13.9 for a cold build, 15.0 for the tests. The run a slow runner cut off
+    # The limits of the two test steps, read by their `timeout-minutes`, by
+    # the margin step after them and by scripts/step-margins.ts
+    # (step-margins.yml), so all three use one figure. Each is about twice
+    # the slowest macOS time on a normal runner (development.md §13.8): 13.9
+    # for a cold build, 15.0 for the tests. The run a slow runner cut off
     # (#2383) is left out: a limit sized to it would no longer catch a hang
     # sooner. Splitting the build off takes the compiler's minutes out of the
     # tests' limit; it doesn't give the tests more time.
@@ -440,22 +442,56 @@ jobs:
       # and the tests' each have a limit measured for them (development.md
       # §13.8): a cold build (after a change to a manifest, the lockfile or
       # the toolchain, header comment item 3) is slower than a warm one by
-      # minutes that the tests' limit would otherwise have to hold. A hang
-      # fails its step, which keeps its log, where canceling the job at its
-      # limit discarded it (#638).
+      # minutes that the tests' limit would otherwise have to hold. Each step
+      # notes when it started for the margin step below. A hang fails its
+      # step, which keeps its log, where canceling the job at its limit
+      # discarded it (#638). The names are what scripts/step-margins.ts finds
+      # the steps by.
       - name: just test-build
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
-        run: just test-build
+        run: |
+          echo "TEST_BUILD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          just test-build
         timeout-minutes: ${{ fromJSON(env.TEST_BUILD_LIMIT_MINUTES) }}
       # The ci profile (.config/nextest.toml) retries, reports flaky tests and
       # writes the JUnit report. The binaries are built, so only the doc tests
       # compile here.
       - name: just test
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
-        run: just test
+        run: |
+          echo "TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          just test
         timeout-minutes: ${{ fromJSON(env.TEST_LIMIT_MINUTES) }}
         env:
           NEXTEST_PROFILE: ci
+      # On a push to main, a warning for each of the two steps above that took
+      # more than 60% of its limit, passed or failed, so a slowing suite shows
+      # runs before a slow runner cuts it off; a step cut off at its limit
+      # warns too, beside its timeout. A skipped step started nothing, so a
+      # build that failed ends when this step starts. The weekly
+      # step-margins.yml reads the same steps over 7 days (development.md
+      # §13.8). 60%, below the UI shards' 75%: with limits at about twice the
+      # slowest normal time, a step passes 60% only when it has grown by a
+      # fifth, weeks before a slow runner can cut it off, where the UI's 75%
+      # marks a shard already near its limit.
+      - name: Test step margins
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.changes.outputs.docs-only != 'true' }}
+        env:
+          LEG: ${{ matrix.name }}
+        run: |
+          now=$(date +%s)
+          warn() {
+            local step=$1 seconds=$2 limit=$3
+            if [ $((seconds * 100)) -gt $((limit * 60 * 60)) ]; then
+              echo "::warning title=Slow test step::$step on $LEG took $((seconds / 60)) min $((seconds % 60)) s, over 60% of its $limit-minute limit. development.md §13.8 says what to do before it times out."
+            fi
+          }
+          if [ -n "${TEST_BUILD_STARTED:-}" ]; then
+            warn "just test-build" $((${TEST_STARTED:-$now} - TEST_BUILD_STARTED)) "$TEST_BUILD_LIMIT_MINUTES"
+          fi
+          if [ -n "${TEST_STARTED:-}" ]; then
+            warn "just test" $((now - TEST_STARTED)) "$TEST_LIMIT_MINUTES"
+          fi
       # Nothing fails when the build cache saves nothing: every later run just
       # starts cold (#598 went unseen for that reason). mbx saves only a target
       # dir with a non-empty `target/<profile>/.fingerprint`, so a main push
