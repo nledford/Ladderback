@@ -23,6 +23,7 @@ mod ids;
 pub mod maintenance;
 pub mod notifications;
 pub mod planning;
+pub mod repository_activity;
 #[cfg(test)]
 mod properties;
 pub mod restore;
