@@ -893,9 +893,7 @@ _quick-suites *args:
 # this checkout's `origin` address, so the entry links its pull requests and
 # compares with the last tag as the release PR's does, and the credits to
 # outside contributors (scripts/release-credits.ts) know the repository; they
-# read GitHub through `gh`, which must be signed in. When a release from a
-# branch cut from a tag is newer than the version, release-plz's proposal is
-# wrong (`scripts/release-branch.ts check-main`), so it stops and says why.
+# read GitHub through `gh`, which must be signed in.
 [doc('Preview the next release.')]
 [group('release')]
 release-preview:
@@ -909,7 +907,6 @@ release-preview:
     git clone --quiet --no-local '{{ root }}' "$scratch/ladderback"
     cd "$scratch/ladderback"
     git remote set-url origin "$(git -C '{{ root }}' remote get-url origin)"
-    node scripts/release-branch.ts check-main HEAD
     release-plz update
     git --no-pager diff -- Cargo.toml CHANGELOG.md
 
@@ -1104,12 +1101,10 @@ smoke-image image *args:
 # and the notes redone. When release-plz can't make the release, the recipe
 # makes the PR itself, without the workflow, for a `version` it then needs:
 # when `main`'s version is X.Y.Z-rc.N (release-plz skips pre-release tags, so
-# it opens no PR after a candidate); when a release tagged on a branch cut
-# from a tag is newer than `main`'s version (`scripts/release-branch.ts
-# check-main`: release-plz takes the highest tag as the last release, #2367);
-# and for `branch`, a candidate's soak branch `release/X.Y` (decision 230),
-# for its next candidate or its release; on `main`, a version whose minor
-# soaks on its branch is refused. It sets the version, keeps CHANGELOG.md from
+# it opens no PR after a candidate); and for `branch`, a release branch
+# `release/X.Y` cut at a candidate's tag (#2367), for its next candidate or
+# its release, since release-plz releases only from `main`; on `main`, a
+# version whose minor has such a branch is refused. It sets the version, keeps CHANGELOG.md from
 # set-version and writes the entry with scripts/release-notes.ts, opens the
 # notes in $EDITOR, commits, pushes a new `release-plz-` branch and opens a
 # draft PR into `branch` labeled `release`; with a release PR into `branch`
@@ -1117,10 +1112,9 @@ smoke-image image *args:
 # closed. If the push fails, the edited notes are saved and their path
 # printed. Needs `gh` (signed in, allowed to run workflows), `node` and
 # `release-plz`. Nothing tests it automatically: it acts on the real
-# repository; scripts/release-notes.test.ts tests the notes, and
-# scripts/release-branch.test.ts the check.
+# repository; scripts/release-notes.test.ts tests the notes.
 [confirm('Run the Release workflow and push to the release PR branch?')]
-[doc('Open or update the release PR, on main or a soak branch; optionally set its version and edit its notes.')]
+[doc('Open or update the release PR, on main or a release branch; optionally set its version and edit its notes.')]
 [group('release')]
 release-pr version='' branch='main':
     #!/usr/bin/env bash
@@ -1134,13 +1128,15 @@ release-pr version='' branch='main':
         exit 2
     fi
     if [ "$branch" != main ]; then
-        [[ "$branch" =~ ^release/$part\.$part$ ]] || { echo "error: branch '$branch' is neither main nor a soak branch, release/X.Y" >&2; exit 2; }
+        [[ "$branch" =~ ^release/$part\.$part$ ]] || { echo "error: branch '$branch' is neither main nor a release branch, release/X.Y" >&2; exit 2; }
         [ -n "$version" ] || { echo "error: a release on $branch needs its version: the next candidate or the release" >&2; exit 2; }
+        # A tag is permanent: a version of another line on this branch would hold it for good.
+        [ "release/$(cut -d. -f1,2 <<<"$version")" = "$branch" ] || { echo "error: $version isn't a release of $branch: give $(cut -d/ -f2 <<<"$branch").0-rc.N or $(cut -d/ -f2 <<<"$branch").0" >&2; exit 2; }
     fi
     for tool in gh node release-plz; do
         command -v "$tool" >/dev/null || { echo "error: $tool is not installed (just setup)" >&2; exit 2; }
     done
-    # main, the soak branches and the tags as origin has them: who makes the
+    # main, the release branches and the tags as origin has them: who makes the
     # PR depends on them, and release-notes.ts reads them.
     git -C "$root" fetch --quiet --prune --tags origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*'
     head=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$branch") || { echo "error: origin has no branch $branch" >&2; exit 2; }
@@ -1150,15 +1146,13 @@ release-pr version='' branch='main':
     else
         line="release/$(cut -d. -f1,2 <<<"$version")"
         if [ -n "$version" ] && git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$line" >/dev/null; then
-            echo "error: $version's minor soaks on $line, so its releases are made there: just release-pr $version $line" >&2
+            echo "error: $version's minor has the release branch $line, so its releases are made there: just release-pr $version $line" >&2
             exit 2
         fi
         current=$(git -C "$root" show "$head:Cargo.toml" |
             awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }')
         if [[ $current == *-rc.* ]]; then
             by_hand="main is at the release candidate $current, after which the Release workflow opens no PR"
-        elif ! misread=$(cd "$root" && node scripts/release-branch.ts check-main "$head" 2>&1); then
-            by_hand=${misread#error: }
         fi
     fi
     pr=''
@@ -1281,38 +1275,3 @@ release-pr version='' branch='main':
         gh pr edit "$pr" --title "chore: release v$version" >/dev/null
     fi
     echo "Release PR updated: $(gh pr view "$pr" --json url -q .url)"
-
-# A same-day hotfix from the last release tag, when `main` holds contract
-# changes no candidate has soaked (decision 229, §12.1): `hotfix/X.Y.Z` at
-# `tag`, and `release-plz-hotfix-vX.Y.Z` with the squash commit `pr` merged to
-# `main` picked onto it, the version and the CHANGELOG.md entry. It refuses a
-# pull request not merged to `main`, a pick that conflicts and a fix that
-# breaks the patch contract, and prints the push and the release PR into the
-# hotfix branch rather than making them, so the maintainer checks the commits
-# first. A recipe for the name; the work is in scripts/release-branch.ts,
-# where its tests can reach it. Needs `node` and `release-plz`, and `gh` for
-# the credits.
-[doc('Cut a hotfix from the last release tag with the fix of a pull request merged to main; prints the push.')]
-[group('release')]
-hotfix tag pr:
-    node scripts/release-branch.ts hotfix {{ quote(tag) }} {{ quote(pr) }}
-
-# A release candidate's soak branch, `release/X.Y` at `rc-tag` (decision 230,
-# §12.1), and what comes next: the push, `main`'s next minor, the soak's fixes
-# and the release. It prints the push rather than making it. Thin, as `hotfix`
-# is: scripts/release-branch.ts.
-[doc('Cut the soak branch release/X.Y at a release candidate tag; prints the push and the next steps.')]
-[group('release')]
-soak-branch rc-tag:
-    node scripts/release-branch.ts soak-branch {{ quote(rc-tag) }}
-
-# A fix found during a soak, merged to `main` first, picked onto the soak
-# branch as `hotfix` picks one (decision 230): `soak/X.Y-<pr>` with the squash
-# commit `pr` picked onto `origin`'s `release/X.Y`. It refuses what isn't a
-# fix and a pick that conflicts, names a contract change (the branch's next
-# release is then a candidate), and prints the push and the pull request into
-# the soak branch. Thin, as `hotfix` is: scripts/release-branch.ts.
-[doc('Pick the fix of a pull request merged to main onto the soak branch; prints the push.')]
-[group('release')]
-soak-fix pr:
-    node scripts/release-branch.ts soak-fix {{ quote(pr) }}
