@@ -319,12 +319,14 @@ impl MaintenanceLeases {
         listing_failing: &BTreeMap<RepositoryId, Timestamp>,
     ) -> BTreeMap<RepositoryAlias, MaintenanceStanding> {
         let now = self.now();
+        // The pin is read before the hold: leaving keeps the hold before it
+        // forgets the pin, so a pin read as gone means the hold reads too.
+        let pin = self.identity.pin().await;
+        let reports = matches!(pin.as_ref(), Ok(Some(_)));
         let left = self.cache.hold_after_leaving().await;
         let hold_unreadable = left.is_err();
         let left = left.ok().flatten();
         let holding = hold_unreadable || left.and_then(|hold| hold.holds(now)).is_some();
-        let pin = self.identity.pin().await;
-        let reports = matches!(pin, Ok(Some(_)));
         if !holding && !reports {
             return BTreeMap::new();
         }
