@@ -80,8 +80,9 @@ pub use notifier::{
     Credentials, DELIVERY_TIMEOUT, Destination, Message, Notification, Notifier, NotifyError,
 };
 pub use operation_store::{
-    DEFAULT_PAGE_SIZE, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, OperationDetail, OperationRecord,
-    OperationStore, Owing, PageSize, Recovered, RunsOf, Start, StoreError, maintained_repository,
+    DEFAULT_PAGE_SIZE, HistoryPage, HistoryQuery, IndexNoticed, MAX_PAGE_SIZE, OperationDetail,
+    OperationRecord, OperationStore, Owing, PageSize, Recovered, RepositoryKey, RunsOf, Start,
+    StoreError, maintained_repository,
 };
 pub use outbox::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox};
 pub use ownership_registry::{ClaimDecision, KeptRefusal, OwnershipRegistry};

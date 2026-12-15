@@ -615,6 +615,10 @@ pub struct HubMachineDto {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<crate::CoverageDto>,
+    /// Its repositories that need attention for what they hold, beside its
+    /// coverage (§16, decision 231); left out when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repository_attention: Vec<crate::RepositoryAttentionDto>,
     /// The claims of its last report of its repositories the hub refused
     /// (decision 210); left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

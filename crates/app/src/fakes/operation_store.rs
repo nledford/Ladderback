@@ -9,7 +9,7 @@ use domain::{OperationId, PlanId, Timestamp, Uuid};
 
 use crate::ports::{
     EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationRecord, OperationStore,
-    Owing, Recovered, Start, StoreError,
+    Owing, Recovered, RepositoryKey, Start, StoreError,
 };
 
 /// An operation log that lives in memory, for use-case tests and acceptance
@@ -171,6 +171,14 @@ impl OperationStore for InMemoryOperationStore {
                     OperationStatus::Succeeded | OperationStatus::SucceededWithWarnings
                 )
         }))
+    }
+
+    async fn index_noticed(
+        &self,
+        repository: RepositoryKey<'_>,
+    ) -> Result<Option<crate::ports::IndexNoticed>, StoreError> {
+        let _ = repository;
+        todo!("#2232")
     }
 
     async fn recover(

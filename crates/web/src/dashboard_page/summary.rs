@@ -3,20 +3,26 @@
 
 use std::sync::Arc;
 
-use api::HubMachineDto;
+use api::{HubMachineDto, RepositoryAttentionDto};
 use l10n::{Localizer, MessageId, msg};
 use leptos::prelude::*;
 
 use crate::components::link::rules::{Destination, LinkPlacement, Matching};
 use crate::components::time_text::age_text;
 use crate::components::{Link, say_when_shown};
-use crate::dashboard::{attention_link, summary};
+use crate::dashboard::{attention_link, repository_words, summary};
 use crate::routes::text_with;
 use crate::text;
 
-/// One machine that needs attention, as the sentence's link names it: its
-/// ID, its hostname and why.
-pub(super) type Needing = (String, String, crate::dashboard::Attention);
+/// One machine that needs attention, as the sentence's links name it: its
+/// ID, its hostname, why its coverage needs it, and its repositories that
+/// need it, each a link of its own (§16, decision 231).
+pub(super) type Needing = (
+    String,
+    String,
+    Option<crate::dashboard::Attention>,
+    Vec<RepositoryAttentionDto>,
+);
 
 /// The sentence that says where the machines stand: the label's weight, in
 /// the page's measure ([`MEASURE`](super::MEASURE)'s; Tailwind finds whole
@@ -98,9 +104,11 @@ pub(super) fn summary_view(
     }
 }
 
-/// One item of the sentence's list: while the machine `agent_id` needs
-/// attention, a link to its page, its words read from that machine's
-/// entry in `counted` alone.
+/// The items of the sentence's list for the machine `agent_id`, read from
+/// its entry in `counted` alone: while its coverage needs attention, a link
+/// to its page that says why, then one for each of its repositories that
+/// needs attention, kept by the repository's condition, so a change in one
+/// leaves the others, and their focus, in place.
 fn attention_item(
     localizer: &Arc<Localizer>,
     counted: Memo<(usize, Vec<Needing>)>,
@@ -109,31 +117,71 @@ fn attention_item(
 ) -> impl IntoView + use<> {
     let page = format!("/machines/{agent_id}");
     let say = Arc::clone(localizer);
+    let id = agent_id.clone();
     let words = Memo::new(move |_| {
+        counted.with(|(_, needing)| {
+            needing.iter().find(|(listed, ..)| *listed == id).and_then(
+                |(_, hostname, attention, _)| {
+                    let now = now.get();
+                    let words =
+                        attention_link(hostname, attention.as_ref()?, |at| age_text(&say, at, now));
+                    Some(text_with(&say, words.id, &words.args))
+                },
+            )
+        })
+    });
+    let repositories = Memo::new(move |_| {
         counted.with(|(_, needing)| {
             needing
                 .iter()
-                .find(|(id, ..)| *id == agent_id)
-                .map(|(_, hostname, attention)| {
-                    let now = now.get();
-                    let words = attention_link(hostname, attention, |at| age_text(&say, at, now));
-                    text_with(&say, words.id, &words.args)
+                .find(|(listed, ..)| *listed == agent_id)
+                .map(|(_, hostname, _, repositories)| {
+                    repositories
+                        .iter()
+                        .map(|attention| (hostname.clone(), attention.clone()))
+                        .collect::<Vec<_>>()
                 })
+                .unwrap_or_default()
         })
     });
     let needs = Memo::new(move |_| words.with(Option::is_some));
+    let coverage = {
+        let localizer = Arc::clone(localizer);
+        let page = page.clone();
+        move || {
+            let to = needs
+                .get()
+                .then(|| Destination::route(&page, Matching::Exact))
+                .flatten()?;
+            Some(view! {
+                <li>
+                    <Link to=to localizer=Arc::clone(&localizer) placement=LinkPlacement::InText>
+                        {move || words.get().unwrap_or_default()}
+                    </Link>
+                </li>
+            })
+        }
+    };
     let localizer = Arc::clone(localizer);
-    move || {
-        let to = needs
-            .get()
-            .then(|| Destination::route(&page, Matching::Exact))
-            .flatten()?;
-        Some(view! {
-            <li>
-                <Link to=to localizer=Arc::clone(&localizer) placement=LinkPlacement::InText>
-                    {move || words.get().unwrap_or_default()}
-                </Link>
-            </li>
-        })
+    view! {
+        {coverage}
+        <For
+            each=move || repositories.get()
+            key=Clone::clone
+            children=move |(hostname, attention): (String, RepositoryAttentionDto)| {
+                let words = repository_words(&attention, Some(&hostname));
+                let to = Destination::route(&page, Matching::Exact);
+                let localizer = Arc::clone(&localizer);
+                to.map(move |to| {
+                    view! {
+                        <li>
+                            <Link to=to localizer=Arc::clone(&localizer) placement=LinkPlacement::InText>
+                                {text_with(&localizer, words.id, &words.args)}
+                            </Link>
+                        </li>
+                    }
+                })
+            }
+        />
     }
 }

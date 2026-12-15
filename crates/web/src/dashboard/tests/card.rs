@@ -162,6 +162,7 @@ fn a_card_tells_the_last_backup_the_next_run_and_the_plans() {
                 scheduled: 2,
             }),
             attention: None,
+            repositories: Vec::new(),
             refused: None,
             connection_refused: false,
         }
@@ -246,6 +247,7 @@ fn a_running_machine_reads_running_and_one_that_never_ran_reads_never() {
             next_run: NextRun::NotPlanned,
             plans: None,
             attention: None,
+            repositories: Vec::new(),
             refused: None,
             connection_refused: false,
         }
@@ -315,6 +317,7 @@ fn a_card_tells_the_last_success_while_each_plan_waits_or_runs_again() {
                 scheduled: 1,
             }),
             attention: None,
+            repositories: Vec::new(),
             refused: None,
             connection_refused: false,
         }

@@ -385,6 +385,12 @@ pub(super) const REFUSAL: &str = "canary: the disk of /srv/secret-folder is full
 
 #[async_trait]
 impl OperationStore for RefusingSaves {
+    async fn index_noticed(
+        &self,
+        _repository: app::ports::RepositoryKey<'_>,
+    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+        Ok(None)
+    }
     async fn recover(
         &self,
         reason: &FailureReason,
@@ -446,6 +452,12 @@ pub(super) struct GatedSaves {
 
 #[async_trait]
 impl OperationStore for GatedSaves {
+    async fn index_noticed(
+        &self,
+        _repository: app::ports::RepositoryKey<'_>,
+    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+        Ok(None)
+    }
     async fn recover(
         &self,
         reason: &FailureReason,

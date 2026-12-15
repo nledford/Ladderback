@@ -101,11 +101,13 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
             let needing = machines
                 .iter()
                 .filter_map(|machine| {
-                    card_facts(machine, now).attention.map(|attention| {
+                    let facts = card_facts(machine, now);
+                    (facts.attention.is_some() || !facts.repositories.is_empty()).then(|| {
                         (
                             machine.machine_id.clone(),
                             machine.hostname.clone(),
-                            attention,
+                            facts.attention,
+                            facts.repositories,
                         )
                     })
                 })

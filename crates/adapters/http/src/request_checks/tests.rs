@@ -341,6 +341,7 @@ impl crate::Catalog for EmptyCatalog {
             full_disk_access,
             coverage: None,
             maintained: Vec::new(),
+            repository_attention: Vec::new(),
         })
     }
 

@@ -23,6 +23,7 @@ import {
   attentionMark,
   badgesAtOneHeight,
   markedWith,
+  markedWithEach,
   menuEnds,
   onlyTitleLinks,
   statusComesFirst,
@@ -855,6 +856,13 @@ Then(
   "the hub's own card is marked as needing attention, its words starting {string}",
   async function (this: BrowserWorld, words: string) {
     await markedWith(await hubsCard(this), words);
+  },
+);
+
+Then(
+  "the hub's own card is marked as needing attention twice, its words starting {string} and {string}",
+  async function (this: BrowserWorld, first: string, second: string) {
+    await markedWithEach(await hubsCard(this), [first, second]);
   },
 );
 

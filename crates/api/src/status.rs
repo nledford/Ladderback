@@ -92,6 +92,13 @@ pub struct StatusDto {
     /// Left out by a daemon before decision 184's slice 3, read as none.
     #[serde(default)]
     pub maintained: Vec<MaintainedRepositoryDto>,
+    /// The configured repositories that need attention for what they
+    /// hold, maintained here or not, in alias order (§16, decision 231):
+    /// this machine needs attention while one does, whatever `coverage`
+    /// says. Left out when none does, and by a daemon before #2232, read
+    /// as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repository_attention: Vec<RepositoryAttentionDto>,
     /// Whether this machine is covered (decision 198); left out by a
     /// daemon before decision 198, read as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -431,4 +438,32 @@ pub enum LogLevelDto {
     Info,
     Debug,
     Trace,
+}
+
+/// A repository that needs attention for what it holds (§16, decision
+/// 231), by its alias and, once its entry records one, its ID.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub struct RepositoryAttentionDto {
+    pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
+    pub condition: RepositoryConditionDto,
+    /// Whether this machine maintains the repository and so runs the check
+    /// that ends the condition; otherwise its maintenance owner's does.
+    pub clears_here: bool,
+}
+
+/// What a repository needs attention for (§16, decision 231).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum RepositoryConditionDto {
+    /// Its index lists nowhere data a snapshot uses, until a check that
+    /// began after it was noticed finds the index whole (decision 223).
+    IndexIncomplete,
+    /// A condition of a later release.
+    #[serde(other)]
+    Unknown,
 }

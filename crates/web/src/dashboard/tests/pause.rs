@@ -84,3 +84,20 @@ fn a_paused_dashboard_holds_its_machines_and_the_resume_counts_them() {
     assert_eq!(fleet.pending_untracked(), 0);
     assert!(!fleet.paused());
 }
+
+/// Decision 231: a machine whose only change is a repository that started
+/// needing attention is a change, as its card says so.
+#[test]
+fn a_repository_that_starts_needing_attention_is_a_change() {
+    let held = vec![machine("demo-a", AT)];
+    let damaged = HubMachineDto {
+        repository_attention: vec![api::RepositoryAttentionDto {
+            repository: "nas".to_owned(),
+            repository_id: None,
+            condition: api::RepositoryConditionDto::IndexIncomplete,
+            clears_here: true,
+        }],
+        ..machine("demo-a", AT)
+    };
+    assert_eq!(changes_since(&held, &[damaged]), 1);
+}

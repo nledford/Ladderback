@@ -270,6 +270,41 @@ pub(crate) const EVER_SUCCEEDED: &str = concat!(
     "WHERE plan_id = ? AND status IN ('succeeded', 'succeeded_with_warnings'))"
 );
 
+/// When the operation that noticed a repository's index incomplete ended,
+/// the one that ended last (#2232): its finish, else its start, else when
+/// it was queued. Parameter: the repository's ID. Each half reads through
+/// its partial index of migration 0024, whose literals it repeats, so the
+/// read costs the noticing rows alone, never the log or its warnings: the
+/// warnings' index drives the join (`CROSS JOIN` keeps SQLite from walking
+/// the repository's operations first, as it does without statistics).
+pub(crate) const INDEX_NOTICED_BY_ID: &str = concat!(
+    "SELECT MAX(ended) FROM (",
+    "SELECT COALESCE(o.finished_at, o.started_at, o.queued_at) AS ended ",
+    "FROM op_warnings AS w INDEXED BY op_warnings_index_incomplete ",
+    "CROSS JOIN operations AS o ON o.id = w.op_id ",
+    "WHERE w.code = 'repository-index-incomplete' AND o.repo_uuid = ?1 ",
+    "UNION ALL ",
+    "SELECT COALESCE(finished_at, started_at, queued_at) ",
+    "FROM operations INDEXED BY ops_index_damage ",
+    "WHERE error_code IN ('repository-index-incomplete', 'prune-refused-repository-damaged') ",
+    "AND repo_uuid = ?1)"
+);
+
+/// [`INDEX_NOTICED_BY_ID`] for an entry that recorded no ID, by the alias
+/// the operations recorded. Parameter: the alias.
+pub(crate) const INDEX_NOTICED_BY_ALIAS: &str = concat!(
+    "SELECT MAX(ended) FROM (",
+    "SELECT COALESCE(o.finished_at, o.started_at, o.queued_at) AS ended ",
+    "FROM op_warnings AS w INDEXED BY op_warnings_index_incomplete ",
+    "CROSS JOIN operations AS o ON o.id = w.op_id ",
+    "WHERE w.code = 'repository-index-incomplete' AND o.repo_alias = ?1 ",
+    "UNION ALL ",
+    "SELECT COALESCE(finished_at, started_at, queued_at) ",
+    "FROM operations INDEXED BY ops_index_damage ",
+    "WHERE error_code IN ('repository-index-incomplete', 'prune-refused-repository-damaged') ",
+    "AND repo_alias = ?1)"
+);
+
 /// The newest queued or running backup of a plan. Parameter: the plan.
 /// SQLite walks the plan's rows newest first through `ops_by_plan`, and the
 /// first unfinished backup ends the walk.

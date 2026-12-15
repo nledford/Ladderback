@@ -13,7 +13,8 @@ use crate::components::time_text::age_text;
 use crate::components::{CardFact, FactValue, MachineCard, TitleLevel};
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Telling, attention_words, card_facts, connection_line,
-    instant, last_good_told, plan_count_words, progress_reading, progress_words, version_words,
+    instant, last_good_told, plan_count_words, progress_reading, progress_words, repository_words,
+    version_words,
 };
 use crate::operations_page::badge_of;
 use crate::routes::text_with;
@@ -168,9 +169,21 @@ pub(super) fn card(
         let shown_at = shown_at.clone();
         Signal::derive(move || {
             facts.with(|facts| {
-                let attention = facts.as_ref()?.attention.as_ref()?;
-                let words = attention_words(attention, &shown_at);
-                Some(text_with(&localizer, words.id, &words.args))
+                let Some(facts) = facts.as_ref() else {
+                    return Vec::new();
+                };
+                facts
+                    .attention
+                    .iter()
+                    .map(|attention| attention_words(attention, &shown_at))
+                    .chain(
+                        facts
+                            .repositories
+                            .iter()
+                            .map(|attention| repository_words(attention, None)),
+                    )
+                    .map(|words| text_with(&localizer, words.id, &words.args))
+                    .collect()
             })
         })
     };

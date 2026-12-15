@@ -78,7 +78,7 @@ const FACT: &str = "grid grid-cols-subgrid col-span-full";
 /// hostname alone. Then, in this order:
 ///
 /// - **The status**, the card's status: the status badge (`status`), then,
-///   while `attention` holds the reason, the attention mark that says why.
+///   for each reason `attention` holds, the attention mark that says it.
 /// - **The state**: the connection's line (`connection`), online now or
 ///   when it last connected; then the progress of the operation the machine
 ///   runs, while `progress` holds one, in the shared progress bar named
@@ -117,7 +117,7 @@ pub fn MachineCard(
     #[prop(optional)] this_hub: bool,
     #[prop(optional_no_strip)] to: Option<Destination>,
     #[prop(into)] connection: Signal<String>,
-    #[prop(into)] attention: Signal<Option<String>>,
+    #[prop(into)] attention: Signal<Vec<String>>,
     #[prop(into)] status: Signal<(BadgeState, String)>,
     #[prop(into)] facts: Signal<Vec<CardFact>>,
     #[prop(into)] now: Signal<i64>,

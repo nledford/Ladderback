@@ -43,9 +43,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::{
-    EngineResult, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, PendingRetry,
-    PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, ScheduleStore, Start, StoreError,
-    maintained_repository,
+    EngineResult, HistoryPage, HistoryQuery, IndexNoticed, OperationDetail, OperationStore, Owing,
+    PendingRetry, PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, RepositoryKey,
+    ScheduleStore, Start, StoreError, maintained_repository,
 };
 use async_trait::async_trait;
 use domain::execution::locations::LocationsRecord;
@@ -916,6 +916,14 @@ impl OperationStore for SqliteStore {
             .fetch_one(&self.pool)
             .await
             .map_err(unavailable)
+    }
+
+    async fn index_noticed(
+        &self,
+        repository: RepositoryKey<'_>,
+    ) -> Result<Option<IndexNoticed>, StoreError> {
+        let _ = repository;
+        todo!("#2232")
     }
 
     async fn unfinished_backup(&self, plan: &PlanId) -> Result<Option<OperationId>, StoreError> {

@@ -1584,6 +1584,7 @@ impl app::hub_commands::HubRuns for PlanRunner {
             plan: Some(plan.clone()),
             repository: repository.id.clone(),
         };
+        let alias = planned.repository.clone();
         let place = self
             .queue
             .by_hand(plan, config.agent().concurrency)
@@ -1604,7 +1605,7 @@ impl app::hub_commands::HubRuns for PlanRunner {
         tokio::spawn(async move {
             let (operation, refused) = runner
                 .queued_ends()
-                .queue_backup(id, trigger.clone(), target)
+                .queue_backup(id, trigger.clone(), target, alias)
                 .await;
             if let Some(refused) = &refused {
                 log_refused_write(id, refused);

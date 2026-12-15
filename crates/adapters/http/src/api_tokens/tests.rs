@@ -2135,6 +2135,7 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
         coverage: None,
         maintained: Vec::new(),
+        repository_attention: Vec::new(),
     };
     let code_only = summary_shown(granting(&[Permission::Backups]), failed_on_a_file());
     assert_eq!(
@@ -2224,6 +2225,7 @@ impl crate::Catalog for FailedOnAFile {
             full_disk_access,
             coverage: None,
             maintained: Vec::new(),
+            repository_attention: Vec::new(),
         })
     }
 

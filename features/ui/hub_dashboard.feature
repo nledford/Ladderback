@@ -385,6 +385,30 @@ Feature: The hub's dashboard of its machines
     And the page links to the hub's own page with words starting "Scheduled checks of demo on"
     And the page has no accessibility violations
 
+  # I11 (decisions 223 and 231, #2232): a repository whose index is
+  # incomplete needs attention until a check finds it whole, and nothing
+  # dismisses it.
+  Scenario: The hub's own card is marked when the index of one of its repositories is incomplete
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete
+    When I open the web UI
+    Then the page says "This machine needs attention:"
+    And the hub's own card is marked as needing attention, its words starting "The index of demo doesn't list data a snapshot uses; that snapshot may not restore whole until a check here finds the index whole."
+    And the page links to the hub's own page with words starting "The index of demo on"
+    And the page has no accessibility violations
+
+  # Decision 231: a repository's condition is said beside the machine's
+  # coverage, never in its place: neither hides the other.
+  Scenario: The hub's own card says both a failed plan and an incomplete index
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete and the last run of "demo-home" failed
+    When I open the web UI
+    Then the hub's own card is marked as needing attention twice, its words starting "The last run of demo-home failed." and "The index of demo doesn't list data"
+    And the page links to the hub's own page with words starting "The last run of demo-home on"
+    And the page links to the hub's own page with words starting "The index of demo on"
+
   # Decision 198: the hub decides whether a machine is covered, and the
   # card and the sentence say its reason. A plan scheduled since 2 days ago
   # that never ran is past its first run of the schedule.

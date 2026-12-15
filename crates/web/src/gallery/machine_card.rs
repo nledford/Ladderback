@@ -158,7 +158,7 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
         since: None,
         run: Some(1),
     };
-    let none = Signal::stored(None::<String>);
+    let none = Signal::stored(Vec::<String>::new());
     let now = Signal::stored(NOW_MS);
     let no_progress = Signal::stored(None::<Reading>);
     let menu = ViewFnOnce::from(move || {
@@ -207,7 +207,7 @@ pub(super) fn MachineCardDemo(localizer: Arc<Localizer>) -> impl IntoView {
                         level=TitleLevel::Three
                         to=page("demo-laptop")
                         connection=Signal::stored(laptop_seen)
-                        attention=Signal::stored(Some(failed))
+                        attention=Signal::stored(vec![failed])
                         status=Signal::stored((BadgeState::Failed, failed_badge))
                         facts=Signal::stored(laptop_facts)
                         now=now

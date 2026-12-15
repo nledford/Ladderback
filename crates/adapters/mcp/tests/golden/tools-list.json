@@ -6,7 +6,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the repositories this machine maintains, each with its last check and the kinds of its scheduled runs skipped at least three times in a row; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
+    "description": "Ladderback's state: each plan with its last operation, last successful backup and how long ago, whether it is overdue and its next run; the operations queued or running; the repositories that couldn't be read at their last attempt; the repositories this machine maintains, each with its last check and the kinds of its scheduled runs skipped at least three times in a row; the repositories that need attention for what they hold, such as an incomplete index, and whether this machine's own check ends it; whether this machine is covered; the Full Disk Access state; this program's build and, in connect mode, the daemon's build, sign-in state and exposure.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -894,6 +894,43 @@
           ],
           "type": "object"
         },
+        "RepositoryAttentionDto": {
+          "properties": {
+            "clears-here": {
+              "type": "boolean"
+            },
+            "condition": {
+              "$ref": "#/$defs/RepositoryConditionDto"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "repository-id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "repository",
+            "condition",
+            "clears-here"
+          ],
+          "type": "object"
+        },
+        "RepositoryConditionDto": {
+          "oneOf": [
+            {
+              "const": "index-incomplete",
+              "type": "string"
+            },
+            {
+              "const": "unknown",
+              "type": "string"
+            }
+          ]
+        },
         "RestoredToDto": {
           "oneOf": [
             {
@@ -1106,6 +1143,12 @@
             "string",
             "null"
           ]
+        },
+        "repository-attention": {
+          "items": {
+            "$ref": "#/$defs/RepositoryAttentionDto"
+          },
+          "type": "array"
         },
         "running": {
           "items": {

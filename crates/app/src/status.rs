@@ -4,10 +4,11 @@
 //! agent, the operations queued or running and the repositories that couldn't
 //! be read at their last attempt; and for each repository maintained here,
 //! its last check and its scheduled runs skipped three times in a row
-//! (decision 184, points 6 and 7); and whether the machine is covered, by
-//! the rule its hub runs too (decision 198). Plans and repositories are
-//! named by their IDs and aliases, never by anything a secret could be in
-//! (I4).
+//! (decision 184, points 6 and 7); the repositories whose index is
+//! incomplete (#2232; §16, decision 223); and whether the machine is
+//! covered, by the rule its hub runs too (decision 198). Plans and
+//! repositories are named by their IDs and aliases, never by anything a
+//! secret could be in (I4).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use domain::execution::skipped::{
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
 use domain::fleet::{
     Attention, Coverage, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, ReportedSkips,
-    coverage,
+    RepositoryAttention, RepositoryCondition, coverage,
 };
 use domain::notifications::Untold;
 use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
@@ -26,7 +27,8 @@ use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Tim
 
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
-    OperationRecord, OperationStore, PageSize, PlannedRun, RunsOf, ScheduleStore, StoreError,
+    OperationRecord, OperationStore, PageSize, PlannedRun, RepositoryKey, RunsOf, ScheduleStore,
+    StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -68,6 +70,13 @@ pub struct Status {
     /// Each repository whose entry asks this agent to maintain it, in the
     /// order of their aliases (decision 184, points 6 and 7).
     pub maintained: Vec<MaintainedRepository>,
+    /// Each configured repository that needs attention for what it holds,
+    /// in the order of their aliases, maintained here or not (§16,
+    /// decision 231): beside `coverage`, never ranked with it. Today, an
+    /// index found incomplete: an operation noticed it, and no check that
+    /// began after it ended ran to its end, walked every tree and found
+    /// nothing no index file lists (decision 223). Nothing else ends it.
+    pub repository_attention: Vec<RepositoryAttention>,
     /// Whether this machine is covered (decision 198), on its own clock.
     pub coverage: Coverage,
     /// When it was read, on this machine's clock: what `coverage`'s
@@ -220,6 +229,7 @@ impl ReadStatus {
             .cloned()
             .collect();
         let maintained = self.maintained(&config).await?;
+        let repository_attention = self.repository_attention(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
         // Each plan's next planned run, and when it was first scheduled,
         // which a plan never backed up counts from (decision 198, point 3).
@@ -248,6 +258,7 @@ impl ReadStatus {
             queue,
             unreadable,
             maintained,
+            repository_attention,
             coverage,
             read_at: now,
             untold_failures: config.notifications().untold_failures(config.plans()),
@@ -351,6 +362,58 @@ impl ReadStatus {
             });
         }
         Ok(maintained)
+    }
+
+    /// The configured repositories that need attention for what they hold,
+    /// in alias order: each one's operations that noticed its index
+    /// incomplete are looked up through the store's own lookup, and only a
+    /// repository one noticed has its checks read.
+    async fn repository_attention(
+        &self,
+        config: &AgentConfig,
+    ) -> Result<Vec<RepositoryAttention>, StatusError> {
+        let _ = config;
+        todo!("#2232")
+    }
+
+    /// Whether a check of `repository` that began after `noticed` found
+    /// its index whole ([`finds_index_whole`]). Its checks are read newest
+    /// first, a page at a time, down to the first queued before `noticed`:
+    /// one queued before then most often began before then too, and a
+    /// check that waited its turn past it is left for the next check to
+    /// stand for, which never ends the attention early.
+    async fn found_whole_since(
+        &self,
+        alias: &RepositoryAlias,
+        key: RepositoryKey<'_>,
+        noticed: Timestamp,
+    ) -> Result<bool, StatusError> {
+        let mut after = None;
+        loop {
+            let page = self
+                .list(HistoryQuery {
+                    plan: None,
+                    runs: Some(RunsOf {
+                        repository: alias.clone(),
+                        kind: OperationKind::Check,
+                    }),
+                    after,
+                    limit: PageSize::new(PAGE),
+                })
+                .await?;
+            for record in &page.operations {
+                if record.queued_at < noticed {
+                    return Ok(false);
+                }
+                if finds_index_whole(record, key, noticed) {
+                    return Ok(true);
+                }
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(false),
+            }
+        }
     }
 
     /// `repository`'s last check that ran to its end, however far back the
@@ -589,6 +652,46 @@ fn attention_dto(attention: &Attention) -> api::AttentionDto {
             },
         },
     }
+}
+
+/// The repositories that need attention on the wire (§16, decision 231):
+/// what the status answer carries, and the hub's own card reads.
+pub fn repository_attention_dto(
+    attention: &[RepositoryAttention],
+) -> Vec<api::RepositoryAttentionDto> {
+    attention
+        .iter()
+        .map(|attention| api::RepositoryAttentionDto {
+            repository: attention.repository.as_str().to_owned(),
+            repository_id: attention.id.as_ref().map(|id| id.as_str().to_owned()),
+            condition: match attention.condition {
+                RepositoryCondition::IndexIncomplete => {
+                    api::RepositoryConditionDto::IndexIncomplete
+                }
+            },
+            clears_here: attention.clears_here,
+        })
+        .collect()
+}
+
+/// Whether `record` is a check of `repository` that found its index whole
+/// since `noticed` (#2232; §16, decision 223): it began after then, ran to
+/// its end, walked every snapshot's tree and found no data no index file
+/// lists. A check whose walk stopped read no pack data and may have left
+/// damage out, so it never counts, whatever it read; nor does one that
+/// failed or was canceled, which has no result.
+fn finds_index_whole(record: &OperationRecord, key: RepositoryKey<'_>, noticed: Timestamp) -> bool {
+    let Some(EngineResult::Check(summary)) = &record.result else {
+        return false;
+    };
+    record.names(key)
+        && record.started_at.is_some_and(|started| started > noticed)
+        && matches!(
+            record.status,
+            OperationStatus::Succeeded | OperationStatus::SucceededWithWarnings
+        )
+        && summary.index.trees_walked
+        && summary.index.incomplete == 0
 }
 
 /// Whether `record` is a successful backup, with warnings or without.

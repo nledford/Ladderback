@@ -365,6 +365,12 @@ struct NoLog;
 
 #[async_trait]
 impl OperationStore for NoLog {
+    async fn index_noticed(
+        &self,
+        _repository: app::ports::RepositoryKey<'_>,
+    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+        Ok(None)
+    }
     async fn save(
         &self,
         _operation: &domain::execution::Operation,

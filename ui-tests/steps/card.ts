@@ -105,6 +105,21 @@ export async function markedWith(card: Locator, words: string): Promise<void> {
   assert.equal(order[2], "the attention mark", `the attention mark isn't right after the card's status: ${order.join(", ")}`);
 }
 
+/** That the card is marked as needing attention once for each of `words`,
+ *  each mark's words starting with its own, in that order, the marks right
+ *  after the card's status badge (§16, decision 231). */
+export async function markedWithEach(card: Locator, words: string[]): Promise<void> {
+  const marks = attentionMark(card);
+  await expect(marks).toHaveCount(words.length);
+  const named: Record<string, Locator> = {};
+  for (const [index, said] of words.entries()) {
+    await expect(marks.nth(index)).toHaveText(markPattern(said));
+    named[`attention mark ${index + 1}`] = marks.nth(index);
+  }
+  const order = await wordsInOrder(card, named);
+  assert.deepEqual(order.slice(2, 2 + words.length), Object.keys(named), `the card's words run: ${order.join(", ")}`);
+}
+
 /** That the attention mark of `card` holds one icon, hidden from a screen
  *  reader: the icon is decoration beside the words, which say it all (1.1.1). */
 export async function markIconHidden(card: Locator): Promise<void> {

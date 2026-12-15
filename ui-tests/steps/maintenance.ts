@@ -914,3 +914,43 @@ Given(
     });
   },
 );
+
+// The daemon says the index of a repository it maintains is incomplete
+// (#2232; §16, decisions 223 and 231), and, where `plan` is given, that the
+// plan's last run failed. Damaging a repository and having an operation
+// meet it takes the engine, which the e2e scenario does
+// (features/maintenance/incomplete_index_attention.feature) and the use
+// case's scenarios try the rule over (features/execution/incomplete_index.feature);
+// here the status summary says it in the daemon's stead, as the daemon
+// writes it: the repository's condition beside the machine's coverage.
+function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): void {
+  world.contextRoutes.push(async (context) => {
+    await context.route(
+      (url) => url.pathname === "/api/v1/status",
+      async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          "repository-attention"?: unknown[];
+          coverage?: { attention?: unknown };
+        };
+        body["repository-attention"] = [{ repository: alias, condition: "index-incomplete", "clears-here": true }];
+        if (plan !== undefined && body.coverage) {
+          body.coverage.attention = { reason: "failed", plan };
+        }
+        await route.fulfill({ response, json: body });
+      },
+    );
+  });
+}
+
+Given("the daemon says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
+  sayIndexIncomplete(this, alias);
+});
+
+Given(
+  "the daemon says the index of {string} is incomplete and the last run of {string} failed",
+  function (this: BrowserWorld, alias: string, plan: string) {
+    sayIndexIncomplete(this, alias, plan);
+  },
+);

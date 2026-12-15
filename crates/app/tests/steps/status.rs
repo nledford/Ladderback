@@ -7,16 +7,16 @@ use std::sync::Arc;
 
 use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryScheduleStore};
 use app::ports::{
-    CheckSummary, ConfigStore, EngineResult, OperationStore, PlannedMaintenance, PlannedRun,
-    ScheduleStore,
+    CheckSummary, ConfigStore, EngineResult, IndexFindings, OperationStore, PlannedMaintenance,
+    PlannedRun, ScheduleStore,
 };
 use app::status::{NextMaintenance, ReadStatus, Status};
 use cucumber::{given, then, when};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
-    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger,
+    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
-use domain::fleet::{Attention, LastGoodBackup};
+use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
@@ -281,9 +281,25 @@ fn is_not_unreadable(agent: &mut Agent, repository: String) {
     assert_eq!(unreadable(agent).get(&repository), None);
 }
 
+/// Neither the machine's coverage nor any of its repositories needs
+/// attention (decision 231): one answer alone isn't healthy.
 #[then(expr = "the summary says this machine needs no attention")]
 fn says_no_attention(agent: &mut Agent) {
-    assert_eq!(agent.status.status().coverage.attention, None);
+    let status = agent.status.status();
+    assert_eq!(status.coverage.attention, None);
+    assert_eq!(status.repository_attention, []);
+}
+
+#[then(
+    expr = "the summary says this machine needs attention because the plan {string} last failed"
+)]
+fn says_failed(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        agent.status.status().coverage.attention,
+        Some(Attention::Failed {
+            plan: plan_id(&plan)
+        })
+    );
 }
 
 #[then(
@@ -783,4 +799,204 @@ fn next_checked_only(agent: &mut Agent, repository: String, check: i64) {
         agent.status.maintained_here(&repository).next_runs,
         [next(ScheduledMaintenance::Check, check)]
     );
+}
+
+/// When an operation that noticed an incomplete index ended: each step
+/// names its end, so the end is what the rule compares a check's start to.
+fn hours_ago(hours: i64) -> Timestamp {
+    now() - SignedDuration::from_hours(hours)
+}
+
+/// The words rustic writes for data no index file lists, as the engine
+/// passes them on.
+const NOT_IN_INDEX: &str = "Tree ID `0a1b2c3d` not found in index";
+
+#[given(
+    regex = r#"^a backup of the plan "([^"]+)" (into another repository under its alias )?warned "([^"]+)" (\d+) hours ago$"#
+)]
+async fn backup_warned(agent: &mut Agent, plan: String, other: String, code: String, hours: i64) {
+    let ended = hours_ago(hours);
+    let started = ended - SignedDuration::from_mins(5);
+    let world = &mut agent.status;
+    let config = world
+        .config
+        .as_ref()
+        .expect("the scenario configured its plans");
+    let alias = config
+        .plans()
+        .iter()
+        .find(|configured| configured.id == plan_id(&plan))
+        .expect("the scenario's plan is configured")
+        .repository
+        .clone();
+    let repository = if other.is_empty() {
+        repository_id(alias.as_str())
+    } else {
+        repository_id("another repository")
+    };
+    let mut backup = Operation::queue(
+        world.id_at(started),
+        OperationKind::Backup,
+        Trigger::Schedule,
+        Target {
+            plan: Some(plan_id(&plan)),
+            repository: Some(repository),
+        },
+        started,
+    )
+    // As a backup made from its entry logs it (`Job::logged_alias`).
+    .with_repository_alias(alias);
+    backup.start(started).expect("a queued backup starts");
+    backup
+        .record_warning(Warning {
+            kind: match code.as_str() {
+                "repository-index-incomplete" => WarningKind::RepositoryIndexIncomplete,
+                "repository-data-awaiting-recovery" => WarningKind::RepositoryDataAwaitingRecovery,
+                other => panic!("the scenario names a warning this step doesn't make: {other}"),
+            },
+            item: None,
+            during: "backup".to_owned(),
+            detail: NOT_IN_INDEX.to_owned(),
+        })
+        .expect("a running backup warns");
+    backup.succeed(ended).expect("a running backup succeeds");
+    world.keep(&backup).await;
+}
+
+#[given(
+    regex = r#"^a (restore|download|prune) of the repository "([^"]+)" failed with "([^"]+)" (\d+) hours ago$"#
+)]
+async fn failed_on_damage(
+    agent: &mut Agent,
+    kind: String,
+    repository: String,
+    code: String,
+    hours: i64,
+) {
+    let ended = hours_ago(hours);
+    let started = ended - SignedDuration::from_mins(5);
+    let kind = match kind.as_str() {
+        "restore" => OperationKind::Restore,
+        "download" => OperationKind::Download,
+        _ => OperationKind::Prune,
+    };
+    let detail = NOT_IN_INDEX.to_owned();
+    let reason = match code.as_str() {
+        "repository-index-incomplete" => FailureReason::IndexIncomplete { detail },
+        "prune-refused-repository-damaged" => FailureReason::PruneRefusedDamaged { detail },
+        "repository-data-awaiting-recovery" => FailureReason::DataAwaitingRecovery { detail },
+        other => panic!("the scenario names a failure this step doesn't make: {other}"),
+    };
+    let world = &mut agent.status;
+    let mut run = world.maintenance(kind, Trigger::Manual, &repository, started);
+    run.start(started).expect("a queued run starts");
+    run.fail(reason, ended).expect("a running run fails");
+    world.keep(&run).await;
+}
+
+/// A check of the repository that began `began` hours ago and ended an
+/// hour later, as `outcome` says.
+#[given(
+    regex = r#"^a check of the repository "([^"]+)" began (\d+) hours ago and (walked every tree and found nothing no index file lists|found (\d+) things? no index file lists|stopped walking the trees|failed|was canceled)$"#
+)]
+async fn check_began(
+    agent: &mut Agent,
+    repository: String,
+    began: i64,
+    outcome: String,
+    found: String,
+) {
+    let started = hours_ago(began);
+    let ended = started + SignedDuration::from_hours(1);
+    let world = &mut agent.status;
+    let mut check = world.maintenance(
+        OperationKind::Check,
+        Trigger::Schedule,
+        &repository,
+        started,
+    );
+    check.start(started).expect("a queued check starts");
+    let index = match outcome.as_str() {
+        "failed" => {
+            check
+                .fail(
+                    FailureReason::EngineFailed {
+                        detail: "the repository couldn't be reached".to_owned(),
+                    },
+                    ended,
+                )
+                .expect("a running check fails");
+            world.keep(&check).await;
+            return;
+        }
+        "was canceled" => {
+            check.cancel(ended).expect("a running check is canceled");
+            world.keep(&check).await;
+            return;
+        }
+        "stopped walking the trees" => IndexFindings::default(),
+        _ => IndexFindings {
+            incomplete: found.parse().unwrap_or(0),
+            awaiting_recovery: 0,
+            trees_walked: true,
+        },
+    };
+    check.succeed(ended).expect("a running check succeeds");
+    let summary = CheckSummary {
+        index,
+        repository: repository_id(&repository),
+        errors: 0,
+        warnings: 0,
+        read: DataRead::Structure,
+    };
+    world
+        .store
+        .save(&check, Some(&EngineResult::Check(summary)))
+        .await
+        .expect("the log keeps the check");
+}
+
+#[then(
+    regex = r#"^the summary says the repository "([^"]+)" needs attention because its index is incomplete, until (a check here|this machine maintains it and a check here) finds it whole$"#
+)]
+fn says_index_incomplete(agent: &mut Agent, repository: String, by: String) {
+    let status = agent.status.status();
+    let alias = repository_alias(&repository);
+    let configured = agent
+        .status
+        .config
+        .as_ref()
+        .and_then(|config| config.repository(&alias))
+        .and_then(|entry| entry.id.clone());
+    assert_eq!(
+        status.repository_attention,
+        [RepositoryAttention {
+            repository: alias,
+            id: configured,
+            condition: RepositoryCondition::IndexIncomplete,
+            clears_here: by == "a check here",
+        }]
+    );
+}
+
+#[then(expr = "the summary says the index of {string} is whole")]
+fn says_index_whole(agent: &mut Agent, repository: String) {
+    let status = agent.status.status();
+    assert!(
+        !status
+            .repository_attention
+            .iter()
+            .any(|attention| attention.repository == repository_alias(&repository)),
+        "{:?}",
+        status.repository_attention
+    );
+}
+
+#[given(expr = "the entry of the repository {string} records no repository ID")]
+fn records_no_id(agent: &mut Agent, name: String) {
+    agent.status.change_repositories(|repositories| {
+        if let Some(entry) = repositories.get_mut(&repository_alias(&name)) {
+            entry.id = None;
+        }
+    });
 }
