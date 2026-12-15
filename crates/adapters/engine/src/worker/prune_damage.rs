@@ -52,6 +52,47 @@ pub(crate) fn damaged(error: &RusticError) -> bool {
     })
 }
 
+/// Whether `error` is one of rustic's exact indexed-pack errors, naming the
+/// pack's short ID in its context.
+pub(crate) fn pack_missing(error: &RusticError) -> bool {
+    let detail = error.display_log();
+    let missing = detail.starts_with("Error: Pack `") && detail.contains(" does not exist.");
+    let resized = detail.starts_with("Error: Pack size `") && detail.contains(" does not match");
+    if !missing && !resized {
+        return false;
+    }
+    let debug = format!("{error:?}");
+    let Some(context) = debug
+        .split_once("context: [")
+        .and_then(|(_, rest)| rest.split_once("], source: None, "))
+        .map(|(context, _)| context)
+    else {
+        return false;
+    };
+    let Some(id) = context
+        .split_once("pack_id\", \"")
+        .and_then(|(_, rest)| rest.split_once('"').map(|(id, _)| id))
+    else {
+        return false;
+    };
+    let valid_id = id.len() == 8
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let fields = context.matches("(\"").count();
+    valid_id
+        && if missing {
+            fields == 1
+        } else {
+            fields == 3
+                && context.contains("(\"size_in_index_expected\", \"")
+                && context.contains("(\"size_in_pack_real\", \"")
+                && context
+                    .split(", ")
+                    .all(|field| !field.starts_with("(\"path\","))
+        }
+}
+
 /// The failure of a prune's plan that stopped on `error`, `start` being the
 /// index files the storage held before rustic read the index and `now`
 /// listing them again: `prune-refused-repository-damaged` in rustic's words
@@ -64,6 +105,12 @@ pub(crate) fn refused<E: Display>(
     now: impl FnOnce() -> Result<BTreeSet<Id>, E>,
 ) -> JobError {
     let detail = error.display_log();
+    if pack_missing(error) {
+        return JobError::Failed {
+            code: ErrorCode::PruneRefusedPackMissing,
+            detail: api::without_advice(&detail),
+        };
+    }
     if !damaged(error) {
         // Any other error of the plan stays `operation-failed`, even one a
         // read would judge (review H2).
@@ -97,6 +144,8 @@ mod tests {
 
     const TREE: &str = "Tree ID `{tree_id}` not found in index";
     const BLOB: &str = "Blob ID `{blob_id}` is missing in index files.";
+    const PACK: &str = "Pack `{pack_id}` does not exist.";
+    const SIZE: &str = "Pack size `{size_in_pack_real}` of id `{pack_id}` does not match the expected size `{size_in_index_expected}` in the index file. ";
 
     fn tree(short: &str) -> Box<RusticError> {
         RusticError::new(ErrorKind::Internal, TREE).attach_context("tree_id", short)
@@ -105,6 +154,12 @@ mod tests {
     fn blob(short: &str) -> Box<RusticError> {
         RusticError::new(ErrorKind::Internal, BLOB)
             .attach_context("blob_id", short)
+            .ask_report()
+    }
+
+    fn pack(template: &'static str, id: &str) -> Box<RusticError> {
+        RusticError::new(ErrorKind::Internal, template)
+            .attach_context("pack_id", id)
             .ask_report()
     }
 
@@ -174,6 +229,43 @@ mod tests {
             panic!("not a failure: {failure:?}");
         };
         *code
+    }
+
+    /// An indexed pack missing from storage or at another size gets its own
+    /// refusal code without checking whether the index changed.
+    #[test]
+    fn indexed_pack_errors_refuse_with_their_own_code() {
+        let full = "5ca1ab1e";
+        for error in [
+            pack(PACK, full),
+            RusticError::new(ErrorKind::Internal, SIZE)
+                .attach_context("pack_id", full)
+                .attach_context("size_in_index_expected", "100")
+                .attach_context("size_in_pack_real", "101")
+                .ask_report(),
+        ] {
+            assert!(pack_missing(&error), "{error:?}");
+            assert_eq!(
+                code_of(&refused_with(&error, &["11"], Err("offline"))),
+                ErrorCode::PruneRefusedPackMissing,
+                "{}",
+                error.display_log()
+            );
+        }
+        let extra_context = pack(PACK, full).attach_context("path", "data");
+        assert!(!pack_missing(&extra_context));
+        assert_eq!(
+            code_of(&refused_with(&extra_context, &["11"], Err("offline"))),
+            ErrorCode::OperationFailed
+        );
+        let with_source =
+            RusticError::with_source(ErrorKind::Internal, PACK, std::io::Error::other("backend"))
+                .attach_context("pack_id", full);
+        assert!(!pack_missing(&with_source));
+        assert_eq!(
+            code_of(&refused_with(&with_source, &["11"], Err("offline"))),
+            ErrorCode::OperationFailed
+        );
     }
 
     /// A refused plan fails with the prune's own code in rustic's words

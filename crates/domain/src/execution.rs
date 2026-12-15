@@ -123,6 +123,7 @@ impl OperationStatus {
                 | Why::IndexIncomplete { .. }
                 | Why::DataAwaitingRecovery { .. }
                 | Why::PruneRefusedDamaged { .. }
+                | Why::PruneRefusedPackMissing { .. }
                 | Why::LeaseLapsed
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
@@ -273,6 +274,9 @@ pub enum FailureReason {
     /// the same files before and after the plan (decision 223; #2230).
     /// `detail` is rustic's words, naming the data.
     PruneRefusedDamaged { detail: String },
+    /// A prune or its preview met a pack the index lists that is missing from
+    /// storage or has another size, so nothing was marked, rewritten or deleted.
+    PruneRefusedPackMissing { detail: String },
     /// No location's rule held when the job started (decision 80): each
     /// rule wasn't met on the machine's network link, or couldn't be
     /// evaluated. The operation's locations say which, by position.
@@ -439,6 +443,7 @@ impl FailureReason {
             Self::IndexIncomplete { .. } => "repository-index-incomplete",
             Self::DataAwaitingRecovery { .. } => "repository-data-awaiting-recovery",
             Self::PruneRefusedDamaged { .. } => "prune-refused-repository-damaged",
+            Self::PruneRefusedPackMissing { .. } => "prune-refused-pack-missing",
             Self::NoLocationRuleHolds => "no-location-rule-holds",
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),

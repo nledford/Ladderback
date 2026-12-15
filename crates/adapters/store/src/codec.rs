@@ -267,6 +267,9 @@ pub(crate) fn encode_failure(
         FailureReason::PruneRefusedDamaged { detail } => {
             ("prune-refused-repository-damaged", Vec::new(), Some(detail))
         }
+        FailureReason::PruneRefusedPackMissing { detail } => {
+            ("prune-refused-pack-missing", Vec::new(), Some(detail))
+        }
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
@@ -409,6 +412,9 @@ pub(crate) fn decode_failure(
         }
         "prune-refused-repository-damaged" => {
             Ok(FailureReason::PruneRefusedDamaged { detail: detail()? })
+        }
+        "prune-refused-pack-missing" => {
+            Ok(FailureReason::PruneRefusedPackMissing { detail: detail()? })
         }
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
@@ -1051,6 +1057,23 @@ mod tests {
             Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
         };
         assert_eq!(back, FailureReason::RepositoryReplaced);
+    }
+
+    /// A persisted prune refused for a missing pack reads back with rustic's
+    /// words (#2231).
+    #[test]
+    fn a_prune_refused_for_a_missing_pack_round_trips() {
+        let reason = FailureReason::PruneRefusedPackMissing {
+            detail: "Pack `5ca1ab1e` does not exist.".to_owned(),
+        };
+        let columns = encode_failure(&reason).expect("the failure encodes");
+        assert_eq!(columns.code, "prune-refused-pack-missing");
+        assert_eq!(columns.detail, Some("Pack `5ca1ab1e` does not exist."));
+        let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail) {
+            Ok(reason) => reason,
+            Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+        };
+        assert_eq!(back, reason);
     }
 
     /// A persisted prune refused for a damaged repository reads back with

@@ -760,6 +760,10 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
             code: ErrorCode::PruneRefusedRepositoryDamaged,
             detail,
         },
+        F::PruneRefusedPackMissing { detail } => FailureRefusal::Unprocessable {
+            code: ErrorCode::PruneRefusedPackMissing,
+            detail,
+        },
         F::DataAwaitingRecovery { detail } => unavailable(
             ErrorCode::RepositoryDataAwaitingRecovery,
             Vec::new(),

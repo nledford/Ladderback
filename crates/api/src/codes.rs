@@ -682,6 +682,11 @@ pub enum ErrorCode {
     /// prune could lose more of it (§16, decision 223; #2230). Nothing was
     /// marked, rewritten or deleted.
     PruneRefusedRepositoryDamaged,
+    /// A prune, or its preview, was refused before it wrote anything: a pack
+    /// the repository's index lists is missing from storage or has another
+    /// size, so pruning could lose data. Nothing was marked, rewritten or
+    /// deleted.
+    PruneRefusedPackMissing,
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.
     RestoreRunning,
@@ -2069,6 +2074,7 @@ impl ErrorCode {
             | Self::RepositoryIndexIncomplete
             | Self::RepositoryDataAwaitingRecovery
             | Self::PruneRefusedRepositoryDamaged
+            | Self::PruneRefusedPackMissing
             | Self::MaintenanceHubLeaseLapsed
             | Self::MaintenanceDeletionUnanswered
             | Self::MachineNotCopied

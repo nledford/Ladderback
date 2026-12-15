@@ -267,6 +267,9 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::PruneRefusedDamaged { detail } => {
             ErrorDto::new(ErrorCode::PruneRefusedRepositoryDamaged, [], said(detail))
         }
+        F::PruneRefusedPackMissing { detail } => {
+            ErrorDto::new(ErrorCode::PruneRefusedPackMissing, [], said(detail))
+        }
         F::EngineStartTimedOut => ErrorDto::new(ErrorCode::EngineStartTimedOut, [], None),
         F::EngineExitTimedOut => ErrorDto::new(ErrorCode::EngineExitTimedOut, [], None),
         F::RepositoryExists => ErrorDto::new(ErrorCode::RepositoryExists, [], None),
@@ -1045,6 +1048,20 @@ mod tests {
                 C::PruneRefusedRepositoryDamaged,
                 vec![text("Tree ID `5ca1ab1e` not found in index")],
             ),
+            (
+                F::PruneRefusedDamaged {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                C::PruneRefusedRepositoryDamaged,
+                vec![text("Tree ID `5ca1ab1e` not found in index")],
+            ),
+            (
+                F::PruneRefusedPackMissing {
+                    detail: "Pack `5ca1ab1e` does not exist.".to_owned(),
+                },
+                C::PruneRefusedPackMissing,
+                vec![text("Pack `5ca1ab1e` does not exist.")],
+            ),
             (F::EngineStartTimedOut, C::EngineStartTimedOut, vec![]),
             (F::EngineExitTimedOut, C::EngineExitTimedOut, vec![]),
             (F::RepositoryExists, C::RepositoryExists, vec![]),
@@ -1254,6 +1271,26 @@ mod tests {
                     C::PruneRefusedRepositoryDamaged,
                     [],
                     said("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                F::PruneRefusedDamaged {
+                    detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+                ErrorDto::new(
+                    C::PruneRefusedRepositoryDamaged,
+                    [],
+                    said("Tree ID `5ca1ab1e` not found in index"),
+                ),
+            ),
+            (
+                F::PruneRefusedPackMissing {
+                    detail: "Pack `5ca1ab1e` does not exist.".to_owned(),
+                },
+                ErrorDto::new(
+                    C::PruneRefusedPackMissing,
+                    [],
+                    said("Pack `5ca1ab1e` does not exist."),
                 ),
             ),
             (

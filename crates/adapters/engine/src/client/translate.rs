@@ -219,6 +219,11 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::PruneRefusedRepositoryDamaged => {
                     FailureReason::PruneRefusedDamaged { detail }
                 }
+                // A prune found an indexed pack missing or at another size
+                // before it wrote anything (#2231).
+                ErrorCode::PruneRefusedPackMissing => {
+                    FailureReason::PruneRefusedPackMissing { detail }
+                }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
                 // (decision 53), are the failures the agent reports as codes
@@ -753,6 +758,26 @@ mod tests {
                 "{said:?}"
             );
         }
+    }
+
+    /// A prune that finds an indexed pack missing or resized keeps its code
+    /// and rustic's words (#2231).
+    #[test]
+    fn a_prune_refused_for_a_missing_pack_keeps_its_code_and_rustics_words() {
+        let detail = "Pack `5ca1ab1e` does not exist.";
+        let event = WorkerEvent::Failed {
+            code: ErrorCode::PruneRefusedPackMissing,
+            args: Vec::new(),
+            detail: Some(detail.to_owned()),
+        };
+        assert_eq!(
+            translate(event, &Redactor::default()),
+            Some(EngineEvent::Failed(
+                FailureReason::PruneRefusedPackMissing {
+                    detail: detail.to_owned()
+                }
+            ))
+        );
     }
 
     /// A prune refused for a damaged repository keeps its code and
