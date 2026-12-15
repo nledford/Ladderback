@@ -66,16 +66,16 @@ ui-maintenance-paused-refused = { $dated ->
 # $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
 # $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
 ui-maintenance-paused-refused-shared = { $dated ->
-        [yes] Another { -machine } uses this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
-       *[no] Another { -machine } uses this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+        [yes] Another { -machine } maintains or may still use this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
+       *[no] Another { -machine } maintains or may still use this repository, so only the { -hub } may maintain it, and the { -hub } refused this { -machine }'s claim. Stop maintaining it from this { -machine }, or set its maintenance to { "hub" }.
     }
 
 # A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because its hub put off its answer to the claim: the hub has just started and waits for other machines to report, or waits for this machine to prove the lease it held (technical design §7.3, decision 210).
 # $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
 # $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
 ui-maintenance-paused-deferred = { $dated ->
-        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its { -hub } hasn't decided on its claim yet: the { -hub } waits to hear from its other { -machine(form: "other") } first.
-       *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't decided on its claim yet: the { -hub } waits to hear from its other { -machine(form: "other") } first.
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because its { -hub } hasn't decided on its claim yet: it may be waiting for this { -machine } to prove its lease or for other { -machine(form: "other") } to report.
+       *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't decided on its claim yet: it may be waiting for this { -machine } to prove its lease or for other { -machine(form: "other") } to report.
     }
 
 # A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the machine keeps more repositories than one report to its hub names, so the hub never heard its claim on this one (technical design §7.3, decision 210).

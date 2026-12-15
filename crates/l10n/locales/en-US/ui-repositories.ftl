@@ -60,7 +60,7 @@ ui-repository-maintained-here-paused = Maintained from this { -machine }, but pa
 ui-repository-maintained-here-refused = Maintained from this { -machine }, but paused: its { -hub } refused the claim, because another { -machine } maintains or uses this repository.
 
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine's hub put off its answer to the claim: its start window still holds, or a machine that claims the repository hasn't proved its lease (the Snapshots page says since when; decision 210).
-ui-repository-maintained-here-deferred = Maintained from this { -machine }, but paused: its { -hub } hasn't decided on its claim yet.
+ui-repository-maintained-here-deferred = Maintained from this { -machine }, but paused: its { -hub } hasn't decided on its claim yet; it may be waiting for this { -machine } to prove its lease or for other machines to report.
 
 # What a repository's row says in its Maintenance column when its entry asks this machine to maintain it, but this paired machine keeps more repositories than one report to its hub names, so the hub never heard its claim on this one (the Snapshots page says since when; decision 210).
 ui-repository-maintained-here-left-out-of-report = Maintained from this { -machine }, but paused: it keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
