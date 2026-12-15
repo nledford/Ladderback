@@ -12,8 +12,9 @@
 // (release-plz.toml), the rendered entry on stdin and the credited one on
 // stdout, so CHANGELOG.md, the release PR's body and the GitHub release carry
 // the same text; and scripts/release-notes.ts imports `creditEntry` for the
-// entry `just release-pr` writes after a release candidate. It reads the
-// commits from git in the current directory and asks GitHub through `gh`
+// entry `just release-pr` writes after a release candidate or on a branch cut
+// from a tag. It reads the commits from git in the current directory, or takes
+// the ones release-notes.ts names, and asks GitHub through `gh`
 // (signed in, or `GH_TOKEN`/`GITHUB_TOKEN` set) which pull request and
 // accounts each belongs to. The pure parts are exported for
 // scripts/release-credits.test.ts.
@@ -164,11 +165,8 @@ function graphql<T>(query: string): T {
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-/** The pull requests merged since `from`, with the addresses each account committed under, from git and GitHub. */
-function pullsSince(owner: string, name: string, from: string): { pulls: Pull[]; emails: Map<string, string[]> } {
-  const oids = git("log", "--no-merges", "--format=%H", `${from}..HEAD`)
-    .split("\n")
-    .filter((oid) => /^[0-9a-f]{40}$/.test(oid));
+/** The merged pull requests of the commits `oids`, with the addresses each account committed under, from GitHub. */
+function pullsOf(owner: string, name: string, oids: string[]): { pulls: Pull[]; emails: Map<string, string[]> } {
   const pulls = new Map<number, Pull>();
   const emails = new Map<string, string[]>();
   for (let i = 0; i < oids.length; i += 50) {
@@ -221,12 +219,22 @@ function mergedBy(owner: string, name: string, logins: string[]): Map<string, nu
   return out;
 }
 
-/** The entry credited from the repository's history and GitHub (see the top of this file); unchanged with no compare link. */
-export function creditEntry(entry: string): string {
+/**
+ * The entry credited from the repository's history and GitHub (see the top of
+ * this file); unchanged with no compare link. `oids` are the commits whose
+ * pull requests it credits, by default those since the entry's tag; a commit
+ * picked from `main` onto a branch is known to GitHub by its commit on `main`.
+ */
+export function creditEntry(entry: string, oids?: string[]): string {
   const range = entryRange(entry);
   if (!range) return entry;
   const { repo, owner, name, from } = range;
-  const { pulls, emails } = pullsSince(owner, name, from);
+  const commits =
+    oids ??
+    git("log", "--no-merges", "--format=%H", `${from}..HEAD`)
+      .split("\n")
+      .filter((oid) => /^[0-9a-f]{40}$/.test(oid));
+  const { pulls, emails } = pullsOf(owner, name, commits);
   const logins = [...new Set(pulls.flatMap(contributors))];
   const merged = mergedBy(owner, name, logins);
   const earlier = addresses(git("log", "--format=%ae%n%(trailers:key=Co-authored-by,valueonly)", from));

@@ -893,7 +893,9 @@ _quick-suites *args:
 # this checkout's `origin` address, so the entry links its pull requests and
 # compares with the last tag as the release PR's does, and the credits to
 # outside contributors (scripts/release-credits.ts) know the repository; they
-# read GitHub through `gh`, which must be signed in.
+# read GitHub through `gh`, which must be signed in. When a release from a
+# branch cut from a tag is newer than the version, release-plz's proposal is
+# wrong (`scripts/release-branch.ts check-main`), so it stops and says why.
 [doc('Preview the next release.')]
 [group('release')]
 release-preview:
@@ -907,6 +909,7 @@ release-preview:
     git clone --quiet --no-local '{{ root }}' "$scratch/ladderback"
     cd "$scratch/ladderback"
     git remote set-url origin "$(git -C '{{ root }}' remote get-url origin)"
+    node scripts/release-branch.ts check-main HEAD
     release-plz update
     git --no-pager diff -- Cargo.toml CHANGELOG.md
 
@@ -1098,98 +1101,126 @@ smoke-image image *args:
 # the branch and, with a version, retitles the PR. A later run of the workflow,
 # this recipe's included, closes a release PR that has such a commit and opens
 # a new one from the commits alone, so a rerun needs the same `version` again
-# and the notes redone. After a release candidate the workflow opens no PR
-# (release-plz skips pre-release tags), so when `main`'s version is X.Y.Z-rc.N
-# the recipe makes the PR itself from `main`, for a `version` it then needs:
-# the next candidate or X.Y.Z. It sets the version, keeps CHANGELOG.md from
+# and the notes redone. When release-plz can't make the release, the recipe
+# makes the PR itself, without the workflow, for a `version` it then needs:
+# when `main`'s version is X.Y.Z-rc.N (release-plz skips pre-release tags, so
+# it opens no PR after a candidate); when a release tagged on a branch cut
+# from a tag is newer than `main`'s version (`scripts/release-branch.ts
+# check-main`: release-plz takes the highest tag as the last release, #2367);
+# and for `branch`, a candidate's soak branch `release/X.Y` (decision 230),
+# for its next candidate or its release; on `main`, a version whose minor
+# soaks on its branch is refused. It sets the version, keeps CHANGELOG.md from
 # set-version and writes the entry with scripts/release-notes.ts, opens the
 # notes in $EDITOR, commits, pushes a new `release-plz-` branch and opens a
-# draft PR labeled `release`; with a release PR already open (one it made
-# before, say) it stops and asks for that PR to be closed. If the push fails,
-# the edited notes are saved and their path printed. Needs `gh` (signed in,
-# allowed to run workflows), `node` and `release-plz`. Nothing tests it
-# automatically: it acts on the real repository; scripts/release-notes.test.ts
-# tests the notes.
+# draft PR into `branch` labeled `release`; with a release PR into `branch`
+# already open (one it made before, say) it stops and asks for that PR to be
+# closed. If the push fails, the edited notes are saved and their path
+# printed. Needs `gh` (signed in, allowed to run workflows), `node` and
+# `release-plz`. Nothing tests it automatically: it acts on the real
+# repository; scripts/release-notes.test.ts tests the notes, and
+# scripts/release-branch.test.ts the check.
 [confirm('Run the Release workflow and push to the release PR branch?')]
-[doc('Open or update the release PR; optionally set its version and edit its notes.')]
+[doc('Open or update the release PR, on main or a soak branch; optionally set its version and edit its notes.')]
 [group('release')]
-release-pr version='':
+release-pr version='' branch='main':
     #!/usr/bin/env bash
     set -euo pipefail
     root={{ quote(root) }}
     version={{ quote(version) }}
+    branch={{ quote(branch) }}
     part='(0|[1-9][0-9]*)'
     if [ -n "$version" ] && ! [[ "$version" =~ ^$part\.$part\.$part(-rc\.$part)?$ ]]; then
         echo "error: version '$version' is not X.Y.Z or X.Y.Z-rc.N (no leading zeros)" >&2
         exit 2
     fi
+    if [ "$branch" != main ]; then
+        [[ "$branch" =~ ^release/$part\.$part$ ]] || { echo "error: branch '$branch' is neither main nor a soak branch, release/X.Y" >&2; exit 2; }
+        [ -n "$version" ] || { echo "error: a release on $branch needs its version: the next candidate or the release" >&2; exit 2; }
+    fi
     for tool in gh node release-plz; do
         command -v "$tool" >/dev/null || { echo "error: $tool is not installed (just setup)" >&2; exit 2; }
     done
-    # The run this dispatch starts: from the URL gh prints, else the newest
-    # dispatch run newer than every run before it (run IDs only grow).
-    before=$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')
-    out=$(gh workflow run release.yml --ref main 2>&1)
-    echo "$out"
-    run=$(grep -oE 'actions/runs/[0-9]+' <<<"$out" | grep -oE '[0-9]+$' | head -n 1 || true)
-    for _ in $(seq 1 30); do
-        [ -n "$run" ] && break
-        sleep 2
-        run=$(gh run list --workflow release.yml --event workflow_dispatch --limit 5 \
-            --json databaseId -q "[.[] | select(.databaseId > $before)][0].databaseId // empty")
-    done
-    [ -n "$run" ] || { echo "error: the Release run didn't appear within a minute" >&2; exit 1; }
-    # Poll until the run completes: right after a dispatch the API can answer
-    # with an error, and an unfinished run has no conclusion yet. 45 minutes
-    # covers the job's 30-minute limit and a wait in the queue.
-    state=''
-    for _ in $(seq 1 270); do
-        state=$(gh run view "$run" --json status,conclusion -q '"\(.status) \(.conclusion)"' 2>/dev/null || true)
-        [[ $state == "completed "* ]] && break
-        sleep 10
-    done
-    case $state in
-        "completed success") ;;
-        "completed cancelled") echo "error: the Release run was canceled (a push to main can take its place in the queue); run this again" >&2; exit 1 ;;
-        "completed "*) echo "error: the Release run failed: gh run view $run --log-failed" >&2; exit 1 ;;
-        *) echo "error: the Release run hasn't finished after 45 minutes: gh run view $run" >&2; exit 1 ;;
-    esac
-    # The release PR as release-plz finds it: open, into main, from a
-    # `release-plz-` branch. A plain listing, not search (`--label`), which can
-    # lag behind the PR the run just opened or closed.
+    # main, the soak branches and the tags as origin has them: who makes the
+    # PR depends on them, and release-notes.ts reads them.
+    git -C "$root" fetch --quiet --prune --tags origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*'
+    head=$(git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$branch") || { echo "error: origin has no branch $branch" >&2; exit 2; }
+    by_hand=''
+    if [ "$branch" != main ]; then
+        by_hand="release-plz releases only from main"
+    else
+        line="release/$(cut -d. -f1,2 <<<"$version")"
+        if [ -n "$version" ] && git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$line" >/dev/null; then
+            echo "error: $version's minor soaks on $line, so its releases are made there: just release-pr $version $line" >&2
+            exit 2
+        fi
+        current=$(git -C "$root" show "$head:Cargo.toml" |
+            awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }')
+        if [[ $current == *-rc.* ]]; then
+            by_hand="main is at the release candidate $current, after which the Release workflow opens no PR"
+        elif ! misread=$(cd "$root" && node scripts/release-branch.ts check-main "$head" 2>&1); then
+            by_hand=${misread#error: }
+        fi
+    fi
     pr=''
-    for _ in $(seq 1 6); do
-        pr=$(gh pr list --state open --base main --json number,headRefName \
+    if [ -z "$by_hand" ]; then
+        # The run this dispatch starts: from the URL gh prints, else the newest
+        # dispatch run newer than every run before it (run IDs only grow).
+        before=$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId // 0')
+        out=$(gh workflow run release.yml --ref main 2>&1)
+        echo "$out"
+        run=$(grep -oE 'actions/runs/[0-9]+' <<<"$out" | grep -oE '[0-9]+$' | head -n 1 || true)
+        for _ in $(seq 1 30); do
+            [ -n "$run" ] && break
+            sleep 2
+            run=$(gh run list --workflow release.yml --event workflow_dispatch --limit 5 \
+                --json databaseId -q "[.[] | select(.databaseId > $before)][0].databaseId // empty")
+        done
+        [ -n "$run" ] || { echo "error: the Release run didn't appear within a minute" >&2; exit 1; }
+        # Poll until the run completes: right after a dispatch the API can answer
+        # with an error, and an unfinished run has no conclusion yet. 45 minutes
+        # covers the job's 30-minute limit and a wait in the queue.
+        state=''
+        for _ in $(seq 1 270); do
+            state=$(gh run view "$run" --json status,conclusion -q '"\(.status) \(.conclusion)"' 2>/dev/null || true)
+            [[ $state == "completed "* ]] && break
+            sleep 10
+        done
+        case $state in
+            "completed success") ;;
+            "completed cancelled") echo "error: the Release run was canceled (a push to main can take its place in the queue); run this again" >&2; exit 1 ;;
+            "completed "*) echo "error: the Release run failed: gh run view $run --log-failed" >&2; exit 1 ;;
+            *) echo "error: the Release run hasn't finished after 45 minutes: gh run view $run" >&2; exit 1 ;;
+        esac
+        # The release PR as release-plz finds it: open, into main, from a
+        # `release-plz-` branch. A plain listing, not search (`--label`), which can
+        # lag behind the PR the run just opened or closed.
+        for _ in $(seq 1 6); do
+            pr=$(gh pr list --state open --base main --json number,headRefName \
+                -q '[.[] | select(.headRefName | startswith("release-plz-"))] | max_by(.number) | .number // empty')
+            [ -n "$pr" ] && break
+            sleep 5
+        done
+        if [ -z "$pr" ]; then
+            echo "No open release PR after the run: nothing since the last tag calls for a release (feat, fix, perf, revert or a breaking change)."
+            exit 0
+        fi
+        pr_branch=$(gh pr view "$pr" --json headRefName -q .headRefName)
+        git -C "$root" fetch --quiet origin "$pr_branch"
+        head=$(git -C "$root" rev-parse FETCH_HEAD)
+    else
+        # Setting the version on a release PR open into the branch would rename
+        # the newest entry, a candidate's, so this one starts from the branch.
+        open=$(gh pr list --state open --base "$branch" --json number,headRefName \
             -q '[.[] | select(.headRefName | startswith("release-plz-"))] | max_by(.number) | .number // empty')
-        [ -n "$pr" ] && break
-        sleep 5
-    done
-    # After a release candidate release-plz finds no release to make: in
-    # git-only mode it skips pre-release tags, so it compares with the last
-    # X.Y.Z, whose version and entry are already on main. So main's version
-    # decides who makes the PR.
-    git -C "$root" fetch --quiet origin main
-    head=$(git -C "$root" rev-parse FETCH_HEAD)
-    current=$(git -C "$root" show "$head:Cargo.toml" |
-        awk '/^\[workspace\.package\]/ { s = 1; next } /^\[/ { s = 0 } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }')
-    if [[ $current == *-rc.* ]]; then
-        if [ -n "$pr" ]; then
-            echo "error: release PR #$pr is open while main is at the release candidate $current; its set-version would rename $current's notes. Close it (gh pr close $pr --delete-branch) and run this again" >&2
+        if [ -n "$open" ]; then
+            echo "error: release PR #$open into $branch is open, and this one is made here ($by_hand). Close it (gh pr close $open --delete-branch) and run this again" >&2
             exit 1
         fi
         if [ -z "$version" ]; then
-            echo "error: main is at the release candidate $current and the Release workflow opens no PR after one; give the version: the next candidate or the release" >&2
+            echo "error: $by_hand; give the version" >&2
             exit 2
         fi
-        git -C "$root" fetch --quiet --tags origin
-        branch="release-plz-$(date -u +%Y-%m-%dT%H-%M-%SZ)-v$version"
-    elif [ -z "$pr" ]; then
-        echo "No open release PR after the run: nothing since the last tag calls for a release (feat, fix, perf, revert or a breaking change)."
-        exit 0
-    else
-        branch=$(gh pr view "$pr" --json headRefName -q .headRefName)
-        git -C "$root" fetch --quiet origin "$branch"
-        head=$(git -C "$root" rev-parse FETCH_HEAD)
+        pr_branch="release-plz-$(date -u +%Y-%m-%dT%H-%M-%SZ)-v$version"
     fi
     scratch=$(mktemp -d)
     keep="${TMPDIR:-/tmp}/ladderback-release-notes-${pr:-v$version}.md"
@@ -1233,20 +1264,55 @@ release-pr version='':
     if [ -z "$pr" ]; then
         git commit --quiet -m "chore: release v$version"
         # A new branch: the lease fails if one of that name exists.
-        git push --quiet --force-with-lease="$branch:" origin "HEAD:refs/heads/$branch"
+        git push --quiet --force-with-lease="$pr_branch:" origin "HEAD:refs/heads/$pr_branch"
         # The body carries the entry, credits included, as release-plz's does
         # and as the GitHub release will.
         notes=$(awk -v heading="## [$version]" 'index($0, heading) == 1 { s = 1; print; next } s && /^## \[/ { exit } s { print }' CHANGELOG.md)
-        url=$(gh pr create --draft --base main --head "$branch" --label release --title "chore: release v$version" \
-            --body "Release PR for v$version, made by \`just release-pr\`: after a release candidate the Release workflow opens none (technical design §12.1)."$'\n\n'"$notes")
+        url=$(gh pr create --draft --base "$branch" --head "$pr_branch" --label release --title "chore: release v$version" \
+            --body "Release PR for v$version into $branch, made by \`just release-pr\` since $by_hand (technical design §12.1)."$'\n\n'"$notes")
         echo "Release PR opened: $url"
         exit 0
     fi
     message="chore: ${changed[0]}"
     [ "${#changed[@]}" -eq 2 ] && message="$message and ${changed[1]}"
     git commit --quiet -m "$message"
-    git push --quiet --force-with-lease="$branch:$head" origin "HEAD:refs/heads/$branch"
+    git push --quiet --force-with-lease="$pr_branch:$head" origin "HEAD:refs/heads/$pr_branch"
     if [ -n "$version" ]; then
         gh pr edit "$pr" --title "chore: release v$version" >/dev/null
     fi
     echo "Release PR updated: $(gh pr view "$pr" --json url -q .url)"
+
+# A same-day hotfix from the last release tag, when `main` holds contract
+# changes no candidate has soaked (decision 229, §12.1): `hotfix/X.Y.Z` at
+# `tag`, and `release-plz-hotfix-vX.Y.Z` with the squash commit `pr` merged to
+# `main` picked onto it, the version and the CHANGELOG.md entry. It refuses a
+# pull request not merged to `main`, a pick that conflicts and a fix that
+# breaks the patch contract, and prints the push and the release PR into the
+# hotfix branch rather than making them, so the maintainer checks the commits
+# first. A recipe for the name; the work is in scripts/release-branch.ts,
+# where its tests can reach it. Needs `node` and `release-plz`, and `gh` for
+# the credits.
+[doc('Cut a hotfix from the last release tag with the fix of a pull request merged to main; prints the push.')]
+[group('release')]
+hotfix tag pr:
+    node scripts/release-branch.ts hotfix {{ quote(tag) }} {{ quote(pr) }}
+
+# A release candidate's soak branch, `release/X.Y` at `rc-tag` (decision 230,
+# §12.1), and what comes next: the push, `main`'s next minor, the soak's fixes
+# and the release. It prints the push rather than making it. Thin, as `hotfix`
+# is: scripts/release-branch.ts.
+[doc('Cut the soak branch release/X.Y at a release candidate tag; prints the push and the next steps.')]
+[group('release')]
+soak-branch rc-tag:
+    node scripts/release-branch.ts soak-branch {{ quote(rc-tag) }}
+
+# A fix found during a soak, merged to `main` first, picked onto the soak
+# branch as `hotfix` picks one (decision 230): `soak/X.Y-<pr>` with the squash
+# commit `pr` picked onto `origin`'s `release/X.Y`. It refuses what isn't a
+# fix and a pick that conflicts, names a contract change (the branch's next
+# release is then a candidate), and prints the push and the pull request into
+# the soak branch. Thin, as `hotfix` is: scripts/release-branch.ts.
+[doc('Pick the fix of a pull request merged to main onto the soak branch; prints the push.')]
+[group('release')]
+soak-fix pr:
+    node scripts/release-branch.ts soak-fix {{ quote(pr) }}

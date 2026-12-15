@@ -1,10 +1,13 @@
-// The release notes `just release-pr` writes after a release candidate, when
-// release-plz opens no release PR (technical design §12.1, #1669). In git-only
-// mode release-plz skips pre-release tags when it looks for the last release,
-// so after `vX.Y.Z-rc.N` it finds nothing to release, and its `set-version`
-// renames the newest CHANGELOG.md entry instead of adding one. This adds the
-// entry release-plz would write, from the commits since the last tag of any
-// kind (`release-plz.toml`'s `commit_parsers` and `body`), above the others:
+// The release notes `just release-pr` writes when release-plz can't make the
+// release (technical design §12.1, #1669, #2367): after a release candidate,
+// on a soak or hotfix branch, and on `main` after a release tagged on one. In
+// git-only mode release-plz skips pre-release tags when it looks for the last
+// release, so after `vX.Y.Z-rc.N` it finds nothing to release, and its
+// `set-version` renames the newest CHANGELOG.md entry instead of adding one;
+// and it takes the highest `vX.Y.Z` tag of the repository as the last release,
+// whatever branch holds it. This adds the entry release-plz would write, from
+// the commits since the last tag of any kind in the branch's history
+// (`release-plz.toml`'s `commit_parsers` and `body`), above the others:
 //
 // - for the next candidate, X.Y.Z-rc.N+1, an entry of its own, compared with
 //   vX.Y.Z-rc.N;
@@ -13,7 +16,17 @@
 //   the last one. A section a candidate's notes share is merged, in release
 //   order; a candidate's "Upgrading" notes are left out, except "Upgrading
 //   from <the last release>", and of those only the newest candidate's, which
-//   restates the others. The candidates' own entries stay below it.
+//   restates the others. The candidates' own entries stay below it;
+// - for a new version after a release (a hotfix's patch, `main`'s next minor
+//   after a hotfix), or after a candidate whose line went on on its soak
+//   branch, `release/X.Y` (`main`'s next minor), an entry compared with the
+//   last tag, or for a release with the newest release before it, which may
+//   be tagged on another branch.
+//
+// A commit picked onto the branch from `main` (`git cherry-pick -x`, the
+// `(cherry picked from commit …)` line kept by the squash merge) stands for
+// the commit it was picked from: its line and its credits are that one's, not
+// those of the pull request that picked it.
 //
 // The entry is then credited as release-plz's is (scripts/release-credits.ts):
 // outside contributors thanked on their lines, and a Thanks section for every
@@ -22,7 +35,8 @@
 //
 // Run in a checkout after `release-plz set-version <version>` with
 // CHANGELOG.md as it was: `node scripts/release-notes.ts <version>
-// [--date YYYY-MM-DD]`. The pure parts are exported for
+// [--date YYYY-MM-DD]`. It reads the tags and `origin`'s soak branches
+// (`release/*`) as fetched. The pure parts are exported for
 // scripts/release-notes.test.ts.
 
 import { execFileSync } from "node:child_process";
@@ -30,21 +44,22 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { creditEntry } from "./release-credits.ts";
 
-export type Commit = { message: string };
+/** A commit's message, and the commit GitHub knows it by when that isn't the one in the branch (`oid`). */
+export type Commit = { message: string; oid?: string };
 
-type Version = { major: number; minor: number; patch: number; rc?: number };
+export type Version = { major: number; minor: number; patch: number; rc?: number };
 
 const part = "(0|[1-9][0-9]*)";
 const versionPattern = new RegExp(`^${part}\\.${part}\\.${part}(?:-rc\\.${part})?$`);
 
-function parseVersion(text: string): Version | undefined {
+export function parseVersion(text: string): Version | undefined {
   const m = versionPattern.exec(text);
   if (!m) return undefined;
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), rc: m[4] === undefined ? undefined : Number(m[4]) };
 }
 
 /** Semver order for X.Y.Z and X.Y.Z-rc.N: a candidate sorts before its release. */
-function compare(a: Version, b: Version): number {
+export function compare(a: Version, b: Version): number {
   return (
     a.major - b.major ||
     a.minor - b.minor ||
@@ -99,33 +114,94 @@ export function commitLine(commit: Commit, repo: string): { group: string; line:
   return group ? { group, line: `- ${text}` } : undefined;
 }
 
-/**
- * What the release `version` follows, given the repository's tags: `from`,
- * the tag its compare link starts at; `since`, the tag its commits start
- * after; and for a release after candidates, those `candidates`, oldest
- * first. Throws unless the newest tag is a candidate and `version` is its next
- * candidate or its release.
- */
-export function nextRelease(version: string, tags: string[]): { from: string; since: string; candidates: string[] } {
-  const wanted = parseVersion(version);
-  if (!wanted) throw new Error(`version '${version}' is not X.Y.Z or X.Y.Z-rc.N (no leading zeros)`);
-  const tagged = tags
+/** The release tags among `tags` (`vX.Y.Z`, `vX.Y.Z-rc.N`), oldest first. */
+function releaseTags(tags: string[]): { tag: string; v: Version }[] {
+  return tags
     .map((tag) => ({ tag, v: tag.startsWith("v") ? parseVersion(tag.slice(1)) : undefined }))
     .filter((t): t is { tag: string; v: Version } => t.v !== undefined)
     .sort((a, b) => compare(a.v, b.v));
-  if (tagged.some((t) => compare(t.v, wanted) === 0)) throw new Error(`${version} is already tagged`);
+}
+
+/**
+ * What the release `version` follows, given the tags in the branch's history
+ * (`tags`), the other tags of the repository (`elsewhere`) and the soak
+ * branches on `origin` (`soaking`, as `release/X.Y`): `from`, the tag its
+ * compare link starts at; `since`, the tag its commits start after; and for a
+ * release after candidates, those `candidates`, oldest first.
+ *
+ * After a candidate, `version` is its next candidate or its release; or, once
+ * that candidate's line goes on on its soak branch (the branch exists, or a
+ * tag of that version lies outside this history), a new minor, X.Y.0 or its
+ * first candidate, never a patch of the line that moved. After a release it
+ * is any newer version, a candidate's first. Either way no tag anywhere may
+ * hold it, and a version whose line has a tag elsewhere newer than this
+ * branch's goes on on that branch, not here.
+ *
+ * A release (not a candidate) becomes GitHub's latest release, so it may not
+ * be older than a release tagged elsewhere, nor newer than a line still
+ * soaking on its branch, which would release later and become the latest
+ * in its place. A release compares with the newest release before it,
+ * or before its first candidate, wherever that release is tagged.
+ */
+export function nextRelease(
+  version: string,
+  tags: string[],
+  { elsewhere = [], soaking = [] }: { elsewhere?: string[]; soaking?: string[] } = {},
+): { from: string; since: string; candidates: string[] } {
+  const wanted = parseVersion(version);
+  if (!wanted) throw new Error(`version '${version}' is not X.Y.Z or X.Y.Z-rc.N (no leading zeros)`);
+  const tagged = releaseTags(tags);
+  const other = releaseTags(elsewhere);
+  if ([...tagged, ...other].some((t) => compare(t.v, wanted) === 0)) throw new Error(`${version} is already tagged`);
   const last = tagged.at(-1);
-  if (!last || last.v.rc === undefined) {
-    throw new Error(`the last tag, ${last?.tag ?? "none"}, is not a release candidate: the Release workflow opens this release PR`);
+  if (!last) throw new Error(`no release tag in this branch's history for ${version} to follow`);
+  const ahead = other.find((t) => base(t.v) === base(wanted) && compare(t.v, last.v) > 0);
+  if (ahead) throw new Error(`${base(wanted)}'s releases go on where ${ahead.tag} is, not on this branch`);
+  if (wanted.rc === undefined) {
+    const newer = other.find((t) => t.v.rc === undefined && compare(t.v, wanted) > 0);
+    if (newer) throw new Error(`${newer.tag} is released already: ${version} would become the latest release in its place`);
+    const older = soaking.find((branch) => {
+      const [major, minor] = branch.slice("release/".length).split(".").map(Number);
+      return ((major ?? 0) - wanted.major || (minor ?? 0) - wanted.minor) < 0;
+    });
+    if (older) {
+      throw new Error(
+        `${older} is soaking, and its release would become the latest in place of ${version}: release it and delete the branch first, or give ${base(wanted)}-rc.N`,
+      );
+    }
   }
-  const follows = base(wanted) === base(last.v) && (wanted.rc === undefined || wanted.rc > last.v.rc);
-  if (!follows) {
+  // The newest release before `v`, wherever it is tagged.
+  const releasedBefore = (v: Version) =>
+    [...tagged, ...other]
+      .filter((t) => t.v.rc === undefined && compare(t.v, v) < 0)
+      .sort((a, b) => compare(a.v, b.v))
+      .at(-1);
+  if (last.v.rc === undefined || base(wanted) !== base(last.v)) {
+    const line = `release/${last.v.major}.${last.v.minor}`;
+    if (last.v.rc !== undefined) {
+      const moved = soaking.includes(line) || other.some((t) => base(t.v) === base(last.v));
+      if (!moved) {
+        throw new Error(
+          `${version} doesn't follow ${last.tag.slice(1)}: give ${base(last.v)}-rc.${last.v.rc + 1} or ${base(last.v)}, or cut ${line} first`,
+        );
+      }
+      if (wanted.patch !== 0 || (wanted.major - last.v.major || wanted.minor - last.v.minor) <= 0) {
+        throw new Error(`${version} isn't a new minor, X.Y.0: ${last.v.major}.${last.v.minor}'s releases go on on ${line}`);
+      }
+    }
+    if (compare(wanted, last.v) <= 0) throw new Error(`${version} doesn't follow ${last.tag.slice(1)}: give a newer version`);
+    if (wanted.rc !== undefined && wanted.rc !== 1)
+      throw new Error(`${version} is no first candidate: a new version's is ${base(wanted)}-rc.1`);
+    const from = wanted.rc === undefined ? (releasedBefore(wanted)?.tag ?? last.tag) : last.tag;
+    return { from, since: last.tag, candidates: [] };
+  }
+  if (wanted.rc !== undefined && wanted.rc <= last.v.rc) {
     throw new Error(`${version} doesn't follow ${last.tag.slice(1)}: give ${base(last.v)}-rc.${last.v.rc + 1} or ${base(last.v)}`);
   }
   if (wanted.rc !== undefined) return { from: last.tag, since: last.tag, candidates: [] };
   const candidates = tagged.filter((t) => base(t.v) === base(wanted) && t.v.rc !== undefined);
   const first = candidates[0] ?? last;
-  const before = tagged.filter((t) => compare(t.v, first.v) < 0 && t.v.rc === undefined).at(-1);
+  const before = releasedBefore(first.v);
   if (!before) throw new Error(`no release before ${first.tag} to compare ${version} with`);
   return { from: before.tag, since: last.tag, candidates: candidates.map((t) => t.tag.slice(1)) };
 }
@@ -209,16 +285,18 @@ export function releaseNotes(input: {
   changelog: string;
   version: string;
   tags: string[];
+  elsewhere?: string[];
+  soaking?: string[];
   commits: Commit[];
   date: string;
   credit?: (entry: string) => string;
 }): string {
-  const { changelog, version, tags, commits, date, credit = (entry: string) => entry } = input;
+  const { changelog, version, tags, elsewhere, soaking, commits, date, credit = (entry: string) => entry } = input;
   const repo = /\((https:\/\/github\.com\/[^/\s]+\/[^/\s]+)\/compare\//.exec(changelog)?.[1];
   if (!repo) throw new Error("CHANGELOG.md has no compare link to take the repository's address from");
   const known = entries(changelog);
   if (known.has(version)) throw new Error(`CHANGELOG.md already has an entry for ${version}`);
-  const { from, candidates } = nextRelease(version, tags);
+  const { from, candidates } = nextRelease(version, tags, { elsewhere, soaking });
   const last = from.slice(1);
   const upgrading = `Upgrading from ${last}`;
   const folded = candidates.map((candidate) => {
@@ -239,6 +317,11 @@ export function releaseNotes(input: {
   return `${changelog.slice(0, at).replace(/\n*$/, "\n\n")}${entry}\n${changelog.slice(at)}`;
 }
 
+/** The `(cherry picked from commit …)` lines `git cherry-pick -x` adds, as a squash merge keeps them: the commits picked. */
+export function pickedFrom(message: string): string[] {
+  return [...new Set([...message.matchAll(/^\s*\(cherry picked from commit ([0-9a-f]{40})\)\s*$/gm)].map((m) => m[1] ?? ""))];
+}
+
 function main(args: string[]): void {
   const [version, flag, date] = args;
   if (!version || (flag !== undefined && (flag !== "--date" || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")))) {
@@ -246,18 +329,48 @@ function main(args: string[]): void {
     process.exit(2);
   }
   const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8" });
-  const tags = git("tag", "--list", "v*", "--merged", "HEAD").split("\n").filter(Boolean);
-  const { since } = nextRelease(version, tags);
-  const log = git("log", "--reverse", "--no-merges", "--format=%B%x00", `${since}..HEAD`);
-  const commits = log
-    .split("\0")
-    .map((message) => message.trim())
-    .filter(Boolean)
-    .map((message) => ({ message }));
+  const list = (text: string) => text.split("\n").filter(Boolean);
+  const tags = list(git("tag", "--list", "v*", "--merged", "HEAD"));
+  const elsewhere = list(git("tag", "--list", "v*", "--no-merged", "HEAD"));
+  // As the last fetch saw them (`just release-pr` fetches them with --prune).
+  const soaking = list(git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/release/"));
+  const { from, since } = nextRelease(version, tags, { elsewhere, soaking });
+  /** The commits after `tag`, oldest first, each picked one as the commit it names. */
+  const commitsAfter = (tag: string): Commit[] => {
+    const fields = git("log", "--reverse", "--no-merges", "--format=%H%x00%B%x00", `${tag}..HEAD`).split("\0");
+    const out: Commit[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const oid = (fields[i] ?? "").trim();
+      const message = (fields[i + 1] ?? "").trim();
+      const picked = pickedFrom(message);
+      if (picked.length === 0) out.push({ message, oid });
+      // The picked commit is `main`'s, which the checkout has fetched.
+      for (const original of picked) out.push({ message: git("show", "-s", "--format=%B", original).trim(), oid: original });
+    }
+    return out;
+  };
+  // The lines come from the commits since the last tag; the credits, as
+  // release-plz's, from all since the tag the entry compares with, so a
+  // release after candidates thanks the candidates' contributors too.
+  const commits = commitsAfter(since);
+  const credited = from === since ? commits : commitsAfter(from);
+  const oids = credited.flatMap((commit) => (commit.oid ? [commit.oid] : []));
   const today = new Date();
   const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const changelog = readFileSync("CHANGELOG.md", "utf8");
-  writeFileSync("CHANGELOG.md", releaseNotes({ changelog, version, tags, commits, date: date ?? local, credit: creditEntry }));
+  writeFileSync(
+    "CHANGELOG.md",
+    releaseNotes({
+      changelog,
+      version,
+      tags,
+      elsewhere,
+      soaking,
+      commits,
+      date: date ?? local,
+      credit: (entry) => creditEntry(entry, oids),
+    }),
+  );
 }
 
 if (import.meta.main) {
