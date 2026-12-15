@@ -48,8 +48,7 @@ pub(crate) struct Progress {
 /// The run the operation `id` is: its UUID as a number, or None for an ID
 /// that isn't one (#2330).
 pub(crate) fn run_of(id: &str) -> Option<u128> {
-    let _ = id;
-    todo!("#2330")
+    uuid::Uuid::try_parse(id).ok().map(|run| run.as_u128())
 }
 
 impl Progress {

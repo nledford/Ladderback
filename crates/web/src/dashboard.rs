@@ -341,6 +341,8 @@ pub(crate) fn reads_again(event: &UiEvent) -> bool {
 /// What the shared progress bar draws of a machine's latest `progress`
 /// (decision 83): heard at its `at`, which starts its measure too, since
 /// the hub keeps only the latest; no time for an `at` that can't be read.
+/// Of its operation's run, since that latest can be of another operation
+/// than the one before it (#2330).
 pub(crate) fn progress_reading(progress: &MachineProgressDto) -> Progress {
     let at = progress.at.parse::<jiff::Timestamp>().ok();
     Progress {

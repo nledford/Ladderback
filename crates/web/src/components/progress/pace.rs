@@ -30,16 +30,17 @@ pub(crate) enum Left {
 /// measure to the latest, each timed by the daemon's `at`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Pace {
-    /// The first sample of this measure and the latest: a new step, a new
-    /// total, a count that went back or an `at` that went back is a new
-    /// measure. A report without `at`, or with the latest's `at` and a
-    /// lower count, changes no measure.
+    /// The first sample of this measure and the latest: another run, a new
+    /// step, a new total, a count that went back or an `at` that went back
+    /// is a new measure. A report without `at` or a run, or with the
+    /// latest's `at` and a lower count, changes no measure.
     measure: Option<(Sample, Sample)>,
 }
 
 /// A report, and when the daemon stamped it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Sample {
+    run: u128,
     step: Option<OperationStep>,
     total: Option<u64>,
     current: u64,
@@ -47,16 +48,17 @@ struct Sample {
 }
 
 impl Pace {
-    /// Takes the report `progress`. One with the latest's `at` only raises
-    /// its count, so a reading heard again, or a lower count heard at the
+    /// Takes the report `progress`. One of the latest's run and `at` only
+    /// raises its count, so a reading heard again, or a lower count heard at the
     /// same instant, changes nothing.
     pub(crate) fn observe(&mut self, progress: &Progress) {
-        let Some(at) = progress.reported_at else {
+        let (Some(at), Some(run)) = (progress.reported_at, progress.run) else {
             return;
         };
         let current = match self.measure {
             Some((_, latest))
                 if latest.at == at
+                    && latest.run == run
                     && latest.step == progress.step
                     && latest.total == progress.total =>
             {
@@ -65,6 +67,7 @@ impl Pace {
             _ => progress.current,
         };
         let sample = Sample {
+            run,
             step: progress.step,
             total: progress.total,
             current,
@@ -72,7 +75,8 @@ impl Pace {
         };
         let first = match self.measure {
             Some((first, latest))
-                if latest.step == sample.step
+                if latest.run == sample.run
+                    && latest.step == sample.step
                     && latest.total == sample.total
                     && latest.current <= sample.current
                     && latest.at <= sample.at =>
