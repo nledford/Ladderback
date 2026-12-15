@@ -17,6 +17,9 @@ use crate::ports::{
 #[derive(Default)]
 pub struct InMemoryOperationStore {
     stored: Mutex<BTreeMap<OperationId, OperationDetail>>,
+    /// When the start that ended each operation it ended with no finish
+    /// time ran, as the real store keeps it (#2232).
+    recovered: Mutex<BTreeMap<OperationId, Timestamp>>,
     /// Whether `get` fails, as a database that can't be read does.
     failing_get: AtomicBool,
 }
@@ -49,6 +52,12 @@ impl InMemoryOperationStore {
     // so a panic elsewhere can't leave the map half-written.
     fn stored(&self) -> MutexGuard<'_, BTreeMap<OperationId, OperationDetail>> {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn recovered(&self) -> MutexGuard<'_, BTreeMap<OperationId, Timestamp>> {
+        self.recovered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -177,8 +186,27 @@ impl OperationStore for InMemoryOperationStore {
         &self,
         repository: RepositoryKey<'_>,
     ) -> Result<Option<crate::ports::IndexNoticed>, StoreError> {
-        let _ = repository;
-        todo!("#2232")
+        // Locked in the order `end_owing` locks them.
+        let stored = self.stored();
+        let recovered = self.recovered();
+        // `None`, still running, ends after every time.
+        let ended = |record: &OperationRecord| {
+            record
+                .finished_at
+                .or_else(|| recovered.get(&record.id).copied())
+        };
+        Ok(stored
+            .values()
+            .map(|detail| &detail.record)
+            .filter(|record| record.names(repository) && record.notices_incomplete_index())
+            .max_by_key(|record| {
+                let at = ended(record);
+                (at.is_none(), at)
+            })
+            .map(|record| crate::ports::IndexNoticed {
+                at: ended(record),
+                repository: record.target.repository.clone(),
+            }))
     }
 
     async fn recover(
@@ -209,6 +237,7 @@ impl InMemoryOperationStore {
         owing: &Owing<'_>,
     ) -> Recovered {
         let mut stored = self.stored();
+        let mut ended_with_no_finish = self.recovered();
         let mut recovered = Recovered::default();
         let mut owed_runs = Vec::new();
         // The map is in ID order, which is time order: the oldest first.
@@ -221,6 +250,9 @@ impl InMemoryOperationStore {
                 reason: reason.clone(),
             };
             record.finished_at = finished_at;
+            if finished_at.is_none() {
+                ended_with_no_finish.insert(record.id, owing.at);
+            }
             recovered.ended.push(record.id);
             let owed = OwedRun::of(
                 record.kind,

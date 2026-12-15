@@ -130,8 +130,20 @@ impl Glance {
             || machine
                 .repository_attention
                 .iter()
-                .any(|attention| !self.repositories.contains(attention))
+                .any(|attention| !already_told(&self.repositories, attention))
     }
+}
+
+/// Whether `attention` is among the conditions `repositories` told of: the
+/// same repository in the same condition, whatever else the hub says of it
+/// since (its recorded ID, who ends it), so that never tells it again.
+fn already_told(
+    repositories: &[RepositoryAttentionDto],
+    attention: &RepositoryAttentionDto,
+) -> bool {
+    repositories.iter().any(|then| {
+        then.repository == attention.repository && then.condition == attention.condition
+    })
 }
 
 /// What waits to be told: the machines as the page last told them, the
@@ -285,7 +297,7 @@ impl Heard {
             let repositories = now
                 .repositories
                 .iter()
-                .filter(|attention| !then.repositories.contains(attention))
+                .filter(|attention| !already_told(&then.repositories, attention))
                 .cloned()
                 .map(What::RepositoryNeedsAttention);
             let connection = match (then.online, now.online) {

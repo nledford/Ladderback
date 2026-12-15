@@ -1,9 +1,10 @@
 //! A repository that needs attention for what it holds (§16, decision
 //! 231): its own answer beside a machine's coverage, never ranked with
 //! it. Coverage asks whether this machine's plans back up; a repository's
-//! condition is about the repository, lasts until a check the repository's
-//! maintenance owner runs, and is shown for every machine that backs up to
-//! it. A machine needs attention when its coverage says so or one of its
+//! condition is about the repository and lasts until a check finds it
+//! gone. It is shown on the machine whose own operation met it; relaying it
+//! to every machine that backs up to the repository is a later slice. A
+//! machine needs attention when its coverage says so or one of its
 //! repositories does, neither hiding the other; nothing dismisses a
 //! repository's condition. Rules only.
 
@@ -27,9 +28,10 @@ pub struct RepositoryAttention {
     /// The ID its entry records, `None` before one is recorded.
     pub id: Option<RepositoryId>,
     pub condition: RepositoryCondition,
-    /// Whether this machine maintains the repository, and so can run the
-    /// check that ends the condition; otherwise its maintenance owner's
-    /// check does.
+    /// Whether this machine's settings say it maintains the repository
+    /// (maintenance `local`), so a check it runs ends the condition. When
+    /// not (`hub`, `none`), no other machine's check ends it yet: only one
+    /// this machine runs once its maintenance is `local`.
     pub clears_here: bool,
 }
 
@@ -40,8 +42,12 @@ impl RepositoryAttention {
         entry: &RepositoryConfig,
         condition: RepositoryCondition,
     ) -> Self {
-        let _ = (alias, entry, condition);
-        todo!("#2232")
+        Self {
+            repository: alias.clone(),
+            id: entry.id.clone(),
+            condition,
+            clears_here: entry.maintenance == Maintenance::Local,
+        }
     }
 }
 

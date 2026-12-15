@@ -34,7 +34,7 @@ use leptos_router::components::Redirect;
 use crate::components::card::{CARD_ITEM, CARDS};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{State, first_load, paced, say_when_shown};
-use crate::dashboard::card_facts;
+use crate::dashboard::{card_facts, needs_attention};
 use crate::routes::{NotFound, PageHeading};
 use crate::settings::agents::hub_known;
 use crate::start_page::notices;
@@ -100,16 +100,15 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
         shown.with(|machines| {
             let needing = machines
                 .iter()
-                .filter_map(|machine| {
+                .filter(|machine| needs_attention(machine))
+                .map(|machine| {
                     let facts = card_facts(machine, now);
-                    (facts.attention.is_some() || !facts.repositories.is_empty()).then(|| {
-                        (
-                            machine.machine_id.clone(),
-                            machine.hostname.clone(),
-                            facts.attention,
-                            facts.repositories,
-                        )
-                    })
+                    (
+                        machine.machine_id.clone(),
+                        machine.hostname.clone(),
+                        facts.attention,
+                        facts.repositories,
+                    )
                 })
                 .collect::<Vec<Needing>>();
             (machines.len(), needing)

@@ -432,7 +432,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         progress,
         accepts,
         coverage,
-        repository_attention: _,
+        repository_attention,
         refused_claims,
         refused_connection,
     } = a;
@@ -447,6 +447,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *plans == b.plans
         && *progress == b.progress
         && *accepts == b.accepts
+        && *repository_attention == b.repository_attention
         && *refused_claims == b.refused_claims
         && *refused_connection == b.refused_connection
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
@@ -1104,8 +1105,7 @@ pub(crate) fn attention_count(machines: &[HubMachineDto]) -> usize {
 /// names a reason, or one of its repositories needs attention. Neither
 /// stands for the other.
 pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
-    let _ = machine;
-    todo!("#2232")
+    attention_of(machine).is_some() || !machine.repository_attention.is_empty()
 }
 
 /// Why the repository of `attention` needs attention, in words: on its
@@ -1115,8 +1115,31 @@ pub(crate) fn repository_words(
     attention: &RepositoryAttentionDto,
     hostname: Option<&str>,
 ) -> Words {
-    let _ = (attention, hostname);
-    todo!("#2232")
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let pick = |card, link| if hostname.is_some() { link } else { card };
+    let mut args = vec![("repository", text(&attention.repository))];
+    let id = match attention.condition {
+        RepositoryConditionDto::IndexIncomplete => {
+            args.push((
+                "clears",
+                text(if attention.clears_here {
+                    "here"
+                } else {
+                    "owner"
+                }),
+            ));
+            pick(
+                msg::UI_MACHINE_CARD_INDEX_INCOMPLETE,
+                msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
+            )
+        }
+        RepositoryConditionDto::Unknown => pick(
+            msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
+            msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,
+        ),
+    };
+    args.extend(hostname.map(|hostname| ("hostname", text(hostname))));
+    Words { id, args }
 }
 
 /// The words of a hub's Machines link in the header (decision 200): its
@@ -1404,7 +1427,7 @@ pub(crate) fn own_machine(
         progress,
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
-        repository_attention: Vec::new(),
+        repository_attention: status.repository_attention.clone(),
         refused_claims: Vec::new(),
         refused_connection: None,
     })

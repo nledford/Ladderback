@@ -26,9 +26,9 @@ use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMainte
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
-    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, MAX_PAGE_SIZE,
-    OperationRecord, OperationStore, PageSize, PlannedRun, RepositoryKey, RunsOf, ScheduleStore,
-    StoreError,
+    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, IndexNoticed,
+    MAX_PAGE_SIZE, OperationRecord, OperationStore, PageSize, PlannedRun, RepositoryKey, RunsOf,
+    ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -372,22 +372,46 @@ impl ReadStatus {
         &self,
         config: &AgentConfig,
     ) -> Result<Vec<RepositoryAttention>, StatusError> {
-        let _ = config;
-        todo!("#2232")
+        let mut incomplete = Vec::new();
+        for (alias, entry) in config.repositories() {
+            let key = entry
+                .id
+                .as_ref()
+                .map_or(RepositoryKey::Alias(alias), RepositoryKey::Id);
+            let noticed = self
+                .operations
+                .index_noticed(key)
+                .await
+                .map_err(StatusError::Store)?;
+            let Some(noticed) = noticed else { continue };
+            if !self.found_whole_since(alias, key, &noticed).await? {
+                incomplete.push(RepositoryAttention::of(
+                    alias,
+                    entry,
+                    RepositoryCondition::IndexIncomplete,
+                ));
+            }
+        }
+        Ok(incomplete)
     }
 
     /// Whether a check of `repository` that began after `noticed` found
-    /// its index whole ([`finds_index_whole`]). Its checks are read newest
-    /// first, a page at a time, down to the first queued before `noticed`:
-    /// one queued before then most often began before then too, and a
-    /// check that waited its turn past it is left for the next check to
-    /// stand for, which never ends the attention early.
+    /// its index whole ([`finds_index_whole`]); never while an operation
+    /// that noticed it still runs. Its checks are read newest first, a page
+    /// at a time, down to the first that began by `noticed`: a
+    /// repository's maintenance runs one at a time, in the order queued
+    /// (decision 75, point 8), so each check queued before that one began
+    /// earlier still. A check queued before `noticed` that waited its turn
+    /// past it counts.
     async fn found_whole_since(
         &self,
         alias: &RepositoryAlias,
         key: RepositoryKey<'_>,
-        noticed: Timestamp,
+        noticed: &IndexNoticed,
     ) -> Result<bool, StatusError> {
+        let Some(noticed_at) = noticed.at else {
+            return Ok(false);
+        };
         let mut after = None;
         loop {
             let page = self
@@ -402,11 +426,14 @@ impl ReadStatus {
                 })
                 .await?;
             for record in &page.operations {
-                if record.queued_at < noticed {
-                    return Ok(false);
-                }
                 if finds_index_whole(record, key, noticed) {
                     return Ok(true);
+                }
+                if record
+                    .started_at
+                    .is_some_and(|started| started <= noticed_at)
+                {
+                    return Ok(false);
                 }
             }
             match page.next {
@@ -679,13 +706,30 @@ pub fn repository_attention_dto(
 /// its end, walked every snapshot's tree and found no data no index file
 /// lists. A check whose walk stopped read no pack data and may have left
 /// damage out, so it never counts, whatever it read; nor does one that
-/// failed or was canceled, which has no result.
-fn finds_index_whole(record: &OperationRecord, key: RepositoryKey<'_>, noticed: Timestamp) -> bool {
+/// failed or was canceled, which has no result. A check that names a
+/// repository other than the one the noticing operation named, where both
+/// named one, checked something else under the alias and never counts.
+/// Nothing is found whole since an operation still running noticed it.
+fn finds_index_whole(
+    record: &OperationRecord,
+    key: RepositoryKey<'_>,
+    noticed: &IndexNoticed,
+) -> bool {
     let Some(EngineResult::Check(summary)) = &record.result else {
         return false;
     };
+    // The repository the check opened, as its result says: a maintenance
+    // check of an entry that records no ID names none in its target.
+    let same_repository = noticed
+        .repository
+        .as_ref()
+        .is_none_or(|noticed| *noticed == summary.repository);
     record.names(key)
-        && record.started_at.is_some_and(|started| started > noticed)
+        && same_repository
+        && record
+            .started_at
+            .zip(noticed.at)
+            .is_some_and(|(started, noticed)| started > noticed)
         && matches!(
             record.status,
             OperationStatus::Succeeded | OperationStatus::SucceededWithWarnings

@@ -281,7 +281,11 @@ impl Job {
     /// own, and a dry run is never logged.
     pub fn logged_alias(&self) -> Option<RepositoryAlias> {
         match self {
-            Self::Backup(_) => None,
+            Self::Backup(job) => job
+                .repository
+                .entry
+                .as_ref()
+                .map(|saved| saved.alias.clone()),
             Self::Restore(job) => job
                 .repository
                 .entry

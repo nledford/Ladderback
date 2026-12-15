@@ -450,8 +450,10 @@ pub struct RepositoryAttentionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_id: Option<String>,
     pub condition: RepositoryConditionDto,
-    /// Whether this machine maintains the repository and so runs the check
-    /// that ends the condition; otherwise its maintenance owner's does.
+    /// Whether this machine maintains the repository (maintenance `local`)
+    /// and so runs the check that ends the condition. Otherwise no check
+    /// ends it yet, the maintenance owner's included: only a check on this
+    /// machine, once its maintenance of the repository is `local` here.
     pub clears_here: bool,
 }
 

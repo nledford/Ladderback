@@ -449,12 +449,14 @@ async fn connect(path: &Path) -> Result<SqlitePool, OpenError> {
 }
 
 /// Ends every running row of the log as failed with `reason`, finished at
-/// `at` or with no finish time, inside the caller's transaction, and returns
-/// the rows it ended, each with its `id`.
+/// `at` or with no finish time, then recovered at `start`, the time of the
+/// start that ends it, inside the caller's transaction, and returns the
+/// rows it ended, each with its `id`.
 async fn fail_running(
     conn: &mut SqliteConnection,
     reason: &FailureReason,
     at: Option<Timestamp>,
+    start: Timestamp,
 ) -> Result<Vec<sqlx::sqlite::SqliteRow>, StoreError> {
     let failure = codec::encode_failure(reason).map_err(encoding)?;
     sqlx::query(sql::FAIL_RUNNING)
@@ -463,6 +465,7 @@ async fn fail_running(
         .bind(failure.args.as_str())
         .bind(failure.detail)
         .bind(at.map(Timestamp::as_millisecond))
+        .bind(start.as_millisecond())
         .bind(codec::status_text(&OperationStatus::Running))
         .fetch_all(conn)
         .await
@@ -480,7 +483,7 @@ async fn fail_running_owing(
     at: Option<Timestamp>,
     owing: &Owing<'_>,
 ) -> Result<(Vec<sqlx::sqlite::SqliteRow>, Vec<OperationId>), StoreError> {
-    let ended = fail_running(conn, reason, at).await?;
+    let ended = fail_running(conn, reason, at, owing.at).await?;
     let mut owed = Vec::new();
     for row in &ended {
         let Ok(was) = row::ended(row) else {
@@ -922,8 +925,49 @@ impl OperationStore for SqliteStore {
         &self,
         repository: RepositoryKey<'_>,
     ) -> Result<Option<IndexNoticed>, StoreError> {
-        let _ = repository;
-        todo!("#2232")
+        let _call = self.call().await;
+        let (ended, named) = match repository {
+            RepositoryKey::Id(id) => {
+                let ended = sqlx::query_scalar::<_, Option<i64>>(sql::INDEX_NOTICED_BY_ID)
+                    .bind(id.as_str())
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(unavailable)?;
+                (ended, Some(id.clone()))
+            }
+            RepositoryKey::Alias(alias) => {
+                let (ended, named) =
+                    sqlx::query_as::<_, (Option<i64>, Option<String>)>(sql::INDEX_NOTICED_BY_ALIAS)
+                        .bind(alias.as_str())
+                        .fetch_one(&self.pool)
+                        .await
+                        .map_err(unavailable)?;
+                let named = named
+                    .map(|id| {
+                        RepositoryId::parse(&id).map_err(|_| StoreError::Corrupt {
+                            detail: format!("an operation's repository ID {id:?} isn't one"),
+                        })
+                    })
+                    .transpose()?;
+                (ended, named)
+            }
+        };
+        let Some(millisecond) = ended else {
+            return Ok(None);
+        };
+        let at = if millisecond == sql::STILL_RUNNING {
+            None
+        } else {
+            Some(
+                Timestamp::from_millisecond(millisecond).map_err(|_| StoreError::Corrupt {
+                    detail: format!("an operation's end {millisecond} isn't a time"),
+                })?,
+            )
+        };
+        Ok(Some(IndexNoticed {
+            at,
+            repository: named,
+        }))
     }
 
     async fn unfinished_backup(&self, plan: &PlanId) -> Result<Option<OperationId>, StoreError> {

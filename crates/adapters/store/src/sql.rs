@@ -126,12 +126,13 @@ pub(crate) const LIST_WARNING_KINDS: &str = concat!(
 /// target of each it ended, in no set order, so the run each is owed can be
 /// queued (decision 183). Parameters: `status`, `error_code`, `error_args`,
 /// `error_detail`, `finished_at` (NULL for recovery, which doesn't know when
-/// the daemon stopped), then the status it ends, running. A
-/// running maintenance row stops being one, so the one-maintenance index
-/// stops holding its repository.
+/// the daemon stopped), the time of the start that ends them, kept as
+/// `recovered_at` when `finished_at` is NULL, then the status it ends,
+/// running. A running maintenance row stops being one, so the
+/// one-maintenance index stops holding its repository.
 pub(crate) const FAIL_RUNNING: &str = concat!(
-    "UPDATE operations SET status = ?, error_code = ?, error_args = ?, error_detail = ?, ",
-    "finished_at = ? WHERE status = ? ",
+    "UPDATE operations SET status = ?1, error_code = ?2, error_args = ?3, error_detail = ?4, ",
+    "finished_at = ?5, recovered_at = CASE WHEN ?5 IS NULL THEN ?6 END WHERE status = ?7 ",
     "RETURNING id, kind, plan_id, repo_uuid, \"trigger\", token_id, token_label, hub_session"
 );
 
@@ -271,39 +272,48 @@ pub(crate) const EVER_SUCCEEDED: &str = concat!(
 );
 
 /// When the operation that noticed a repository's index incomplete ended,
-/// the one that ended last (#2232): its finish, else its start, else when
-/// it was queued. Parameter: the repository's ID. Each half reads through
+/// the one that ended last (#2232): its finish, else, ended by recovery,
+/// when the start that ended it ran, else, still running,
+/// [`STILL_RUNNING`], which ends after every time. Parameter: the
+/// repository's ID. Each half reads through
 /// its partial index of migration 0024, whose literals it repeats, so the
 /// read costs the noticing rows alone, never the log or its warnings: the
 /// warnings' index drives the join (`CROSS JOIN` keeps SQLite from walking
 /// the repository's operations first, as it does without statistics).
 pub(crate) const INDEX_NOTICED_BY_ID: &str = concat!(
     "SELECT MAX(ended) FROM (",
-    "SELECT COALESCE(o.finished_at, o.started_at, o.queued_at) AS ended ",
+    "SELECT COALESCE(o.finished_at, o.recovered_at, 9223372036854775807) AS ended ",
     "FROM op_warnings AS w INDEXED BY op_warnings_index_incomplete ",
     "CROSS JOIN operations AS o ON o.id = w.op_id ",
     "WHERE w.code = 'repository-index-incomplete' AND o.repo_uuid = ?1 ",
     "UNION ALL ",
-    "SELECT COALESCE(finished_at, started_at, queued_at) ",
+    "SELECT COALESCE(finished_at, recovered_at, 9223372036854775807) ",
     "FROM operations INDEXED BY ops_index_damage ",
     "WHERE error_code IN ('repository-index-incomplete', 'prune-refused-repository-damaged') ",
     "AND repo_uuid = ?1)"
 );
 
 /// [`INDEX_NOTICED_BY_ID`] for an entry that recorded no ID, by the alias
-/// the operations recorded. Parameter: the alias.
+/// the operations recorded, with the repository ID the last to end named,
+/// if any (SQLite reads a bare column from the row `MAX` picks). Parameter:
+/// the alias.
 pub(crate) const INDEX_NOTICED_BY_ALIAS: &str = concat!(
-    "SELECT MAX(ended) FROM (",
-    "SELECT COALESCE(o.finished_at, o.started_at, o.queued_at) AS ended ",
+    "SELECT MAX(ended), repo_uuid FROM (",
+    "SELECT COALESCE(o.finished_at, o.recovered_at, 9223372036854775807) AS ended, o.repo_uuid ",
     "FROM op_warnings AS w INDEXED BY op_warnings_index_incomplete ",
     "CROSS JOIN operations AS o ON o.id = w.op_id ",
     "WHERE w.code = 'repository-index-incomplete' AND o.repo_alias = ?1 ",
     "UNION ALL ",
-    "SELECT COALESCE(finished_at, started_at, queued_at) ",
+    "SELECT COALESCE(finished_at, recovered_at, 9223372036854775807), repo_uuid ",
     "FROM operations INDEXED BY ops_index_damage ",
     "WHERE error_code IN ('repository-index-incomplete', 'prune-refused-repository-damaged') ",
     "AND repo_alias = ?1)"
 );
+
+/// What [`INDEX_NOTICED_BY_ID`] and [`INDEX_NOTICED_BY_ALIAS`] read for a
+/// noticing operation still running, which has no end yet: the literal
+/// they write, the largest integer SQLite holds.
+pub(crate) const STILL_RUNNING: i64 = i64::MAX;
 
 /// The newest queued or running backup of a plan. Parameter: the plan.
 /// SQLite walks the plan's rows newest first through `ops_by_plan`, and the

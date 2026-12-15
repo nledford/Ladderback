@@ -175,7 +175,11 @@ fn attention_item(
                 to.map(move |to| {
                     view! {
                         <li>
-                            <Link to=to localizer=Arc::clone(&localizer) placement=LinkPlacement::InText>
+                            <Link
+                                to=to
+                                localizer=Arc::clone(&localizer)
+                                placement=LinkPlacement::InText
+                            >
                                 {text_with(&localizer, words.id, &words.args)}
                             </Link>
                         </li>
