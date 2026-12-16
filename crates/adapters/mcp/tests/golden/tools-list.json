@@ -1535,6 +1535,12 @@
                 "reason": {
                   "$ref": "#/$defs/PauseReasonDto"
                 },
+                "refused-at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "since": {
                   "type": [
                     "string",

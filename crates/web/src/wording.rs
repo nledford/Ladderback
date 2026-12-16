@@ -670,15 +670,15 @@ mod tests {
             let paused = both.find("paused since ").expect(&both);
             assert!(refused < paused, "{both:?}");
             assert!(
-                ["Nov 1, 2026", "2026-11-01"]
-                    .iter()
-                    .any(|day| both[refused..paused].contains(day)),
+                ["Nov 1, 2026", "2026-11-01"].iter().any(|day| both
+                    .get(refused..paused)
+                    .is_some_and(|said| said.contains(day))),
                 "{both:?}"
             );
             assert!(
                 ["Oct 1, 2026", "2026-10-01"]
                     .iter()
-                    .any(|day| both[paused..].contains(day)),
+                    .any(|day| both.get(paused..).is_some_and(|said| said.contains(day))),
                 "{both:?}"
             );
             let unread = said(held_by, None, Some("lately"));
