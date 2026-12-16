@@ -342,7 +342,11 @@ pub(crate) enum StartAction {
 impl StartAction {
     /// The button's words, which are its name: what a press does.
     pub(crate) fn label(self) -> MessageId {
-        todo!()
+        match self {
+            Self::Start => msg::UI_START_PLAN,
+            Self::Queue => msg::UI_START_PLAN_QUEUES,
+            Self::Waiting => msg::UI_START_PLAN_WAITING,
+        }
     }
 }
 
@@ -364,7 +368,16 @@ impl SentStart {
     /// The start the daemon answered with `operation`, after a press of the
     /// button of `plan` while it read `pressed`.
     pub(crate) fn new(operation: String, plan: &str, pressed: StartAction) -> Self {
-        todo!()
+        let counts_as = match pressed {
+            StartAction::Start => StartAction::Queue,
+            StartAction::Queue | StartAction::Waiting => StartAction::Waiting,
+        };
+        Self {
+            operation,
+            plan: plan.to_owned(),
+            counts_as,
+            replied: false,
+        }
     }
 
     /// Takes in a reading of the daemon's history, `runs`: the run now counts
@@ -377,7 +390,21 @@ impl SentStart {
         &mut self,
         runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
     ) -> Option<MessageId> {
-        todo!()
+        let (status, behind) = standing(&self.operation, &self.plan, runs);
+        let status = status?;
+        self.counts_as = match status {
+            "queued" => StartAction::Waiting,
+            "running" => StartAction::Queue,
+            _ => StartAction::Start,
+        };
+        if std::mem::replace(&mut self.replied, true) {
+            return None;
+        }
+        Some(if status == "queued" && behind {
+            msg::UI_BACKUP_QUEUED
+        } else {
+            msg::UI_BACKUP_STARTED
+        })
     }
 
     /// Whether the page says it is still waiting for the run's end once its
@@ -387,14 +414,38 @@ impl SentStart {
         &self,
         runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
     ) -> bool {
-        todo!()
+        let (status, behind) = standing(&self.operation, &self.plan, runs);
+        !(status == Some("queued") && behind)
     }
+}
+
+/// Where `operation`, a run of `plan`, stands in `runs`: its status, none
+/// when `runs` don't hold it, and whether another run of the plan runs.
+fn standing<'a>(
+    operation: &str,
+    plan: &str,
+    runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
+) -> (Option<&'a str>, bool) {
+    let mut status = None;
+    let mut behind = false;
+    for run in runs {
+        if run.id == operation {
+            status = Some(run.status.as_str());
+        } else if plan_of(run) == Some(plan) && run.status == "running" {
+            behind = true;
+        }
+    }
+    (status, behind)
 }
 
 /// The start the button of a plan follows, `shown`, now that `start` was
 /// heard again: `start` itself, unless a later start took its place.
 pub(crate) fn follow(shown: &mut Option<SentStart>, start: &SentStart) {
-    todo!()
+    if let Some(shown) = shown.as_mut()
+        && shown.operation == start.operation
+    {
+        start.clone_into(shown);
+    }
 }
 
 /// Lets go of the start the button of a plan follows once the page has
@@ -402,7 +453,12 @@ pub(crate) fn follow(shown: &mut Option<SentStart>, start: &SentStart) {
 /// place: from then on the rows alone decide, so a run the history never
 /// shows, or one gone from its first page, holds no button for good.
 pub(crate) fn settled(shown: &mut Option<SentStart>, operation: &str) {
-    todo!()
+    if shown
+        .as_ref()
+        .is_some_and(|shown| shown.operation == operation)
+    {
+        *shown = None;
+    }
 }
 
 /// What the start button of `plan` does, given the `runs` the page shows and
@@ -415,14 +471,30 @@ pub(crate) fn start_action<'a>(
     runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
     sent: Option<&SentStart>,
 ) -> StartAction {
-    todo!()
+    let mut action = StartAction::Start;
+    let mut sent_seen = false;
+    for run in runs {
+        sent_seen |= sent.is_some_and(|sent| sent.operation == run.id);
+        if plan_of(run) != Some(plan) {
+            continue;
+        }
+        match run.status.as_str() {
+            "queued" => return StartAction::Waiting,
+            "running" => action = StartAction::Queue,
+            _ => {}
+        }
+    }
+    match sent {
+        Some(sent) if !sent_seen => action.max(sent.counts_as),
+        _ => action,
+    }
 }
 
 /// Whether a start refused with `code` has the page read the history
 /// again: a run of the plan waits that the page hadn't heard of, started
 /// elsewhere, so its start button says so from then on (#1518).
 pub(crate) fn refusal_asks_for_the_history(code: ErrorCode) -> bool {
-    todo!()
+    code == ErrorCode::PlanRunWaiting
 }
 
 /// Message `id` with a restore's entry and where it went (`to`: `in-place`,

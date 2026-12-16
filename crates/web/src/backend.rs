@@ -113,7 +113,12 @@ impl OperationsState {
     /// plan's start button says what a press does now (#1518). A run the
     /// history has let go of stays gone.
     pub(crate) fn misses_a_start(&self, event: &UiEvent) -> bool {
-        todo!()
+        matches!(
+            event,
+            UiEvent::OperationStarted { operation, .. }
+                if !self.removed.contains(operation)
+                    && !self.rows.iter().any(|row| row.summary.id == *operation)
+        )
     }
 
     /// Applies one live event. An event about an operation the state doesn't
@@ -596,6 +601,7 @@ pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
         event,
         UiEvent::OperationSucceeded { .. }
             | UiEvent::OperationFailed { .. }
+            | UiEvent::OperationCanceled { .. }
             | UiEvent::OperationRemoved { .. }
     )
 }
@@ -645,7 +651,8 @@ pub(crate) const OPENING_PATIENCE: Duration = REREAD_PATIENCE;
 /// and never answers it so holds the poll no longer than its budget, and a
 /// wall clock set back holds it no longer either (#1518).
 pub(crate) fn settle_patience(ends: Duration, now: Duration) -> Option<Duration> {
-    todo!()
+    let left = ends.checked_sub(now).filter(|left| !left.is_zero())?;
+    Some(REREAD_PATIENCE.min(left))
 }
 
 /// How many times a re-read that got no history is tried again before the

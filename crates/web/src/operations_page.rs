@@ -279,49 +279,99 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
                         plans
                             .into_iter()
                             .map(|plan| {
-                                let started = text_with(
-                                    &start_localizer,
-                                    msg::UI_BACKUP_STARTED,
-                                    &[("plan", MsgArg::Text(plan.id.clone()))],
-                                );
-                                let still_waiting = {
-                                    let words = operations::still_waiting("backup", &plan.id);
-                                    text_with(&start_localizer, words.id, &words.args)
-                                };
+                                let plan_id = plan.id.clone();
+                                let plan_arg = [("plan", MsgArg::Text(plan_id.clone()))];
                                 let url = format!("{}/api/v1/operations", start_base);
                                 let ops = start_ops;
                                 let base = start_base.clone();
                                 let visit = start_visit.clone();
                                 let error_localizer = Arc::clone(&localizer_for_errors);
-                                let label = text_with(
-                                    &start_localizer,
-                                    msg::UI_START_PLAN,
-                                    &[("plan", MsgArg::Text(plan.id.clone()))],
-                                );
+                                let label_localizer = Arc::clone(&start_localizer);
+                                let reply_localizer = Arc::clone(&start_localizer);
+                                let still_waiting = {
+                                    let words = operations::still_waiting("backup", &plan_id);
+                                    text_with(&start_localizer, words.id, &words.args)
+                                };
                                 let starting = RwSignal::new(false);
-                                // `starting` keeps the button busy while the daemon
-                                // answers the start; what the run then does, the
-                                // table shows.
+                                let sent = RwSignal::<Option<operations::SentStart>>::new(None);
+                                let action = Memo::new({
+                                    let plan_id = plan_id.clone();
+                                    move |_| {
+                                        sent.with(|sent| {
+                                            page.with(|state| {
+                                                operations::start_action(
+                                                    &plan_id,
+                                                    state.rows.iter().map(|row| &row.summary),
+                                                    sent.as_ref(),
+                                                )
+                                            })
+                                        })
+                                    }
+                                });
+                                let label = Signal::derive({
+                                    let plan_arg = plan_arg.clone();
+                                    move || text_with(
+                                        &label_localizer,
+                                        action.get().label(),
+                                        &plan_arg,
+                                    )
+                                });
+                                let reserve = [
+                                    operations::StartAction::Start,
+                                    operations::StartAction::Queue,
+                                    operations::StartAction::Waiting,
+                                ]
+                                    .map(|action| text_with(
+                                        &start_localizer,
+                                        action.label(),
+                                        &plan_arg,
+                                    ))
+                                    .to_vec();
+                                let waiting = Signal::derive(move || {
+                                    action.get() == operations::StartAction::Waiting
+                                });
+                                // (Kept here, as leptosfmt drops a comment inside
+                                // this block's statements.) `action` is what a
+                                // press does now, from the rows the table shows,
+                                // so a pause holds the button with them (A3;
+                                // decision 75, point 4). `sent` is the last start
+                                // the daemon took, which counts as the press made
+                                // it until the rows hold it, then as the daemon's
+                                // readings have it, and is let go of once the page
+                                // stops waiting for its end, when the rows alone
+                                // decide again (`operations::SentStart`, #1518).
+                                // Its reply waits for the first reading that holds
+                                // its run, so it says what the daemon did. `starting`
+                                // keeps the button busy only while the daemon
+                                // answers the press (§4.5); what the run then does,
+                                // the table shows. `reserve` keeps the room of its
+                                // longest words, so a run that starts or ends moves
+                                // nothing (1.4.10).
                                 view! {
-                                    // Named with its plan, as a row's Cancel is: a
-                                    // reader tabbing through the plans hears which
-                                    // one each button runs (2.4.6, 4.1.2). When a
-                                    // start gets no answer at all, the page's phase
-                                    // says that its own way.
+                                    // Named with its plan and what a press does, as
+                                    // a row's Cancel is: a reader tabbing through the
+                                    // plans hears which one each button runs (2.4.6,
+                                    // 4.1.2). When a start gets no answer at all, the
+                                    // page's phase says that its own way.
                                     <Button
                                         content=Content::IconAndText {
                                             glyph: LucideGlyph::Play.into(),
-                                            label: label.into(),
+                                            label,
                                         }
                                         tone=Tone::Primary
                                         busy=starting
+                                        disabled=waiting
+                                        reserve=reserve
                                         on_press=Callback::new(move |()| {
                                             let request = StartBackup {
                                                 plan: plan.id.clone(),
                                             };
                                             let url = url.clone();
                                             let base = base.clone();
-                                            let started = started.clone();
+                                            let pressed = action.get_untracked();
+                                            let plan_id = plan_id.clone();
+                                            let plan_arg = plan_arg.clone();
+                                            let reply_localizer = Arc::clone(&reply_localizer);
                                             let visit = visit.clone();
                                             let still_waiting = still_waiting.clone();
                                             let error_localizer = Arc::clone(&error_localizer);
@@ -333,15 +383,59 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
                                                 starting.try_set(false);
                                                 match answer {
                                                     Some(Posted::Done(answer)) => {
-                                                        reply(Politeness::Polite, &started);
-                                                        if let Some(operation) = ws::started_operation(&answer)
-                                                            && visit.during(ws::settle(&base, ops, &operation)).await
-                                                                == Some(false)
+                                                        let Some(operation) = ws::started_operation(&answer) else {
+                                                            return;
+                                                        };
+                                                        let start = std::cell::RefCell::new(
+                                                            operations::SentStart::new(
+                                                                operation.clone(),
+                                                                &plan_id,
+                                                                pressed,
+                                                            ),
+                                                        );
+                                                        sent.try_set(Some(start.borrow().clone()));
+                                                        let heard = || {
+                                                            let replied = ops
+                                                                .with_untracked(|state| {
+                                                                    start
+                                                                        .borrow_mut()
+                                                                        .heard(state.rows.iter().map(|row| &row.summary))
+                                                                });
+                                                            sent.try_update(|shown| operations::follow(
+                                                                shown,
+                                                                &start.borrow(),
+                                                            ));
+                                                            if let Some(replied) = replied {
+                                                                reply(
+                                                                    Politeness::Polite,
+                                                                    &text_with(&reply_localizer, replied, &plan_arg),
+                                                                );
+                                                            }
+                                                        };
+                                                        let settled = visit
+                                                            .during(ws::settle(&base, ops, &operation, heard))
+                                                            .await;
+                                                        sent.try_update(|shown| operations::settled(
+                                                            shown,
+                                                            &operation,
+                                                        ));
+                                                        if settled == Some(false)
+                                                            && ops
+                                                                .with_untracked(|state| {
+                                                                    start
+                                                                        .borrow()
+                                                                        .owes_still_waiting(
+                                                                            state.rows.iter().map(|row| &row.summary),
+                                                                        )
+                                                                })
                                                         {
                                                             toasts.show(ToastTone::Primary, still_waiting);
                                                         }
                                                     }
                                                     Some(Posted::Refused(code, args, detail)) => {
+                                                        let read_again = operations::refusal_asks_for_the_history(
+                                                            code,
+                                                        );
                                                         error
                                                             .set(
                                                                 Some(
@@ -353,6 +447,9 @@ pub(crate) fn Operations(localizer: Arc<Localizer>) -> impl IntoView {
                                                                     ),
                                                                 ),
                                                             );
+                                                        if read_again {
+                                                            visit.during(ws::read_again(&base, ops)).await;
+                                                        }
                                                     }
                                                     None => {}
                                                 }
@@ -727,7 +824,7 @@ fn cancel_view(
                             canceling.try_set(false);
                             match answer {
                                 Some(Posted::Done(_)) => {
-                                    if visit.during(ws::settle(&base, ops, &operation)).await
+                                    if visit.during(ws::settle(&base, ops, &operation, || {})).await
                                         == Some(false)
                                     {
                                         answers.toasts.show(ToastTone::Primary, still_waiting);
