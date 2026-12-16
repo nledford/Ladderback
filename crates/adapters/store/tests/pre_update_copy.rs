@@ -365,20 +365,37 @@ fn sql_of(version: i64) -> &'static str {
         .as_ref()
 }
 
-/// The name of the first table or index migration `version` creates, by
-/// its own SQL: a table of that name stands in the way of either, as
-/// SQLite's tables and indexes share their names.
-fn created_by(version: i64) -> String {
+/// What gets in the way of migration `version`, by its own SQL, and what
+/// clears it again: a table of the name of the first table or index it
+/// creates, as SQLite's tables and indexes share their names, or, for a
+/// migration that only adds a column, that column already there.
+fn obstacle(version: i64) -> (String, String) {
     let sql = sql_of(version);
-    ["CREATE TABLE ", "CREATE INDEX "]
+    let created = ["CREATE TABLE ", "CREATE INDEX "]
         .iter()
         .filter_map(|create| sql.split_once(create).map(|(_, rest)| rest))
         .min_by_key(|rest| std::cmp::Reverse(rest.len()))
-        .expect("the migration creates a table or an index")
+        .and_then(|rest| rest.split_whitespace().next());
+    if let Some(name) = created {
+        return (
+            format!("CREATE TABLE {name} (x)"),
+            format!("DROP TABLE {name}"),
+        );
+    }
+    let words: Vec<&str> = sql
+        .split_once("ALTER TABLE ")
+        .expect("the migration creates a table or an index, or adds a column")
+        .1
         .split_whitespace()
-        .next()
-        .expect("the created name")
-        .to_owned()
+        .map(|word| word.trim_end_matches(';'))
+        .collect();
+    let [table, "ADD", "COLUMN", column, kind, ..] = words.as_slice() else {
+        panic!("the migration adds a column: {words:?}");
+    };
+    (
+        format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"),
+        format!("ALTER TABLE {table} DROP COLUMN {column}"),
+    )
 }
 
 /// Undoes what migration `version` did, by its own SQL: each table and
@@ -406,25 +423,24 @@ async fn undo(raw: &mut sqlx::SqliteConnection, version: i64) {
 }
 
 /// Has the next open fail at migration `version`, after those before it
-/// commit, with a table in the way of what it creates first; undone by the
-/// answer's drop.
+/// commit, with an [`obstacle`] in its way; returns what clears it.
 async fn block(scratch: &Scratch, version: i64) -> String {
-    let table = created_by(version);
+    let (obstacle, clear) = obstacle(version);
     let mut raw = scratch.raw().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {table} (x)")))
+    sqlx::query(sqlx::AssertSqlSafe(obstacle))
         .execute(&mut raw)
         .await
-        .expect("a table in the way");
+        .expect("an obstacle in the way");
     raw.close().await.expect("the connection closes");
-    table
+    clear
 }
 
-async fn unblock(scratch: &Scratch, table: &str) {
+async fn unblock(scratch: &Scratch, clear: &str) {
     let mut raw = scratch.raw().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {table}")))
+    sqlx::query(sqlx::AssertSqlSafe(clear.to_owned()))
         .execute(&mut raw)
         .await
-        .expect("the table is out of the way");
+        .expect("the obstacle is out of the way");
     raw.close().await.expect("the connection closes");
 }
 
@@ -463,18 +479,18 @@ async fn migrations_cut_off_part_way_keep_the_copy_from_before_the_update() {
     let start = three_migrations_behind(&scratch).await;
     fs::write(pre_update(&scratch, start - 1), "an older copy").expect("a copy");
 
-    let table = block(&scratch, start + 2).await;
+    let clear = block(&scratch, start + 2).await;
     open_error(&scratch.path()).await;
-    unblock(&scratch, &table).await;
+    unblock(&scratch, &clear).await;
     assert_eq!(
         migration_of(&scratch.path()).await,
         start + 1,
         "cut after one"
     );
 
-    let table = block(&scratch, start + 3).await;
+    let clear = block(&scratch, start + 3).await;
     open_error(&scratch.path()).await;
-    unblock(&scratch, &table).await;
+    unblock(&scratch, &clear).await;
     assert_eq!(migration_of(&scratch.path()).await, start + 2, "cut again");
 
     let store = scratch.open().await;
