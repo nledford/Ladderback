@@ -12,5 +12,6 @@ export const TEXT_SPACING_CSS = `
   }
 `;
 
-// A reader's 200 % default text size; the page must use relative units.
-export const DOUBLE_FONT_CSS = "html { font-size: 200% !important; }";
+// A reader's default text size, as a percentage of the browser's own; the
+// page must use relative units.
+export const fontSizeCss = (percent: number) => `html { font-size: ${percent}% !important; }`;

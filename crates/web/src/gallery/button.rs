@@ -30,6 +30,13 @@ pub(super) fn ButtonDemo(localizer: Arc<Localizer>) -> impl IntoView {
     let count = Callback::new(move |()| presses.update(|n| *n += 1));
     let working = RwSignal::new(false);
     let hidden_files = RwSignal::new(false);
+    // Whether the relabeling button reads its longer words.
+    let queues = RwSignal::new(false);
+    let (relabel_start, relabel_queue) = (
+        t(msg::UI_GALLERY_BUTTON_RELABEL_START),
+        t(msg::UI_GALLERY_BUTTON_RELABEL_QUEUE),
+    );
+    let relabel_reserve = vec![relabel_start.clone(), relabel_queue.clone()];
     let presses_localizer = Arc::clone(&localizer);
     let form_sent = t(msg::UI_GALLERY_BUTTON_SENT);
     view! {
@@ -185,9 +192,22 @@ pub(super) fn ButtonDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     on_press=count
                 />
             </p>
-            // A button that can't be used, still in the Tab order, and a
-            // toggle, bolder with an inset edge while pressed.
+            // A button whose words change as it is pressed, keeping the room
+            // of both (`reserve`), so the button beside it and the rows
+            // under it stay put; then a button that can't be used, still in
+            // the Tab order, and a toggle, bolder with an inset edge while
+            // pressed.
             <p class=ACTIONS>
+                <Button
+                    content=Content::IconAndText {
+                        glyph: LucideGlyph::Play.into(),
+                        label: Signal::derive(move || {
+                            if queues.get() { relabel_queue.clone() } else { relabel_start.clone() }
+                        }),
+                    }
+                    reserve=relabel_reserve
+                    on_press=Callback::new(move |()| queues.update(|on| *on = !*on))
+                />
                 <Button
                     content=Content::IconAndText {
                         glyph: LucideGlyph::X.into(),

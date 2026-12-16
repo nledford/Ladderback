@@ -77,6 +77,12 @@ impl Content {
 /// button whose words its name only begins with (2.5.3), as a row's
 /// "Cancel" is named "Cancel demo-home".
 ///
+/// `reserve` lists every label a button whose words change can take: the
+/// button keeps the room of the widest and tallest of them, wrapped as the
+/// page wraps them, so a relabel moves nothing beside or below it. They sit
+/// out of sight and out of the accessible name (`aria-hidden`); empty, the
+/// default, the button is as wide as its words.
+///
 /// What the caller owes WCAG 2.2 AA, since the button does none of it:
 ///
 /// - **One `Filled` `Primary` button per action row,** its main action.
@@ -106,6 +112,7 @@ pub fn Button(
     #[prop(optional, into)] fuller_name: Option<Signal<String>>,
     #[prop(optional, into)] expanded: Option<Signal<bool>>,
     #[prop(optional, into)] controls: Option<String>,
+    #[prop(optional)] reserve: Vec<String>,
 ) -> impl IntoView {
     let (shape, glyph, label) = content.parts();
     let press = move |event: web_sys::MouseEvent| {
@@ -152,7 +159,40 @@ pub fn Button(
             {shape
                 .shows_label()
                 .then(|| {
-                    view! { <span class="button-label min-inline-0">{move || label.get()}</span> }
+                    if reserve.is_empty() {
+                        return view! {
+                            <span class="button-label min-inline-0">{move || label.get()}</span>
+                        }
+                            .into_any();
+                    }
+                    // One grid cell holds the words and every label the
+                    // button can take, so it sizes to the largest of them.
+                    // The words are trimmed to their text (`text-box`), so
+                    // the cell centers the text itself on the icon's middle:
+                    // Chromium sets a line's text half a pixel high when its
+                    // leading is odd, as with Linux's fonts. The labels
+                    // keep their whole lines, so the room stays as tall.
+                    view! {
+                        <span class="button-label grid min-inline-0 items-center justify-items-start text-start">
+                            <span class="col-start-1 row-start-1 [text-box:trim-both_text]">
+                                {move || label.get()}
+                            </span>
+                            {reserve
+                                .into_iter()
+                                .map(|reserved| {
+                                    view! {
+                                        <span
+                                            class="invisible col-start-1 row-start-1"
+                                            aria-hidden="true"
+                                        >
+                                            {reserved}
+                                        </span>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </span>
+                    }
+                        .into_any()
                 })}
         </button>
     }

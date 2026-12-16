@@ -456,3 +456,83 @@ Then(
     }
   },
 );
+
+// A button that keeps the room of every label it can take (`reserve`)
+// moves nothing as its words change: its box, and the box of the button
+// beside it, are noted before, and compared after, within half a pixel.
+const notedButtonBoxes = new WeakMap<BrowserWorld, Map<string, { x: number; y: number; width: number; height: number }>>();
+
+async function buttonBox(world: BrowserWorld, name: string) {
+  const button = world.page.getByRole("button", { name: namePattern(name) });
+  await expect(button).toHaveCount(1);
+  const box = await button.boundingBox();
+  assert.ok(box, `the button "${name}" is not shown`);
+  return box;
+}
+
+When("I note where the buttons {string} and {string} lie", async function (this: BrowserWorld, first: string, second: string) {
+  notedButtonBoxes.set(
+    this,
+    new Map([
+      [first, await buttonBox(this, first)],
+      [second, await buttonBox(this, second)],
+    ]),
+  );
+});
+
+Then(
+  "the button {string} takes the room {string} did, and {string} lies where it was",
+  async function (this: BrowserWorld, now: string, before: string, beside: string) {
+    const noted = notedButtonBoxes.get(this);
+    for (const [name, was] of [
+      [now, noted?.get(before)],
+      [beside, noted?.get(beside)],
+    ] as const) {
+      assert.ok(was !== undefined, `the place of the button noted for "${name}" was never noted`);
+      const box = await buttonBox(this, name);
+      for (const side of ["x", "y", "width", "height"] as const) {
+        assert.ok(Math.abs(box[side] - was[side]) < 0.5, `the button "${name}" moved: ${JSON.stringify({ was, box })}`);
+      }
+    }
+  },
+);
+
+// A button that keeps the room of longer labels shows its words beside its
+// icon, at the start of the room, and centered with the icon however many
+// lines the room takes: within half a pixel of the icon's middle, and no
+// further from its icon than the button's own gap.
+Then("the words of the button {string} stand centered beside its icon", async function (this: BrowserWorld, name: string) {
+  const button = this.page.getByRole("button", { name: namePattern(name) });
+  await expect(button).toHaveCount(1);
+  const found = await button.evaluate((element) => {
+    const icon = element.querySelector("svg")?.getBoundingClientRect();
+    // The words a reader sees: every text the button shows, wherever its
+    // markup puts it, but the text hidden from the accessibility tree,
+    // which takes room and is never seen. The words themselves, not a box
+    // around them, which a grid may stretch.
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let words: DOMRect | undefined;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim() || node.parentElement?.closest("[aria-hidden='true']")) continue;
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      words = words
+        ? new DOMRect(
+            Math.min(words.left, box.left),
+            Math.min(words.top, box.top),
+            Math.max(words.right, box.right) - Math.min(words.left, box.left),
+            Math.max(words.bottom, box.bottom) - Math.min(words.top, box.top),
+          )
+        : box;
+    }
+    const rtl = getComputedStyle(element).direction === "rtl";
+    const gap = Number.parseFloat(getComputedStyle(element).columnGap) || 0;
+    return icon && words ? { icon: icon.toJSON(), words: words.toJSON(), rtl, gap } : null;
+  });
+  assert.ok(found, `the button "${name}" has no icon or no words`);
+  const middle = (box: { top: number; height: number }) => box.top + box.height / 2;
+  assert.ok(Math.abs(middle(found.icon) - middle(found.words)) < 0.5, `not centered: ${JSON.stringify(found)}`);
+  const apart = found.rtl ? found.icon.left - found.words.right : found.words.left - found.icon.right;
+  assert.ok(apart >= 0 && apart <= found.gap + 0.5, `not beside its icon: ${JSON.stringify(found)}`);
+});
