@@ -192,9 +192,10 @@ jobs:
   # the steps of `Check (macos-latest)` and the mutation shards run. Until 1.0
   # a pull request runs each of the last four only when its paths name what
   # it checks, and every job when it changes CI itself (a workflow, an
-  # action, the Justfile, a script); its mutation shards test the changed
-  # code of the Justfile's `mutants_pr_packages` alone (`mutants-crates`;
-  # decision 180). A
+  # action, the Justfile); a script runs the lanes whose jobs run it, as its
+  # row in changed-paths.sh's table says, and every job when it has no row
+  # (decision 232). Its mutation shards test the changed code of the
+  # Justfile's `mutants_pr_packages` alone (`mutants-crates`; decision 180). A
   # failure here leaves the outputs empty, and the jobs below run in full:
   # they skip only when this job says "true" (`docs-only`) or "false"
   # (`service`, `ui`, `macos`, `mutants`).
@@ -257,6 +258,8 @@ jobs:
             exit 1
           fi
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/lanes"
+          # Why every job runs, when a script has no row in the table.
+          cat "$RUNNER_TEMP/why" >&2
           # The mutation shards (`mutants-shard`): one to four by the lines
           # the change touches in the source of the crates they mutate
           # (`mutants-crates`; empty is every gated crate). A docs-only
@@ -712,11 +715,12 @@ jobs:
   #
   # A pull request runs them only when `changes` says "true" in `ui`: until
   # 1.0, when it touches the web UI (crates/web/) or the journeys' own code
-  # (ui-tests/), changes CI itself, or carries the `browsers` label (decision
-  # 180). Each job waited a median of 22 (Firefox) and 39 (WebKit) minutes
-  # for a runner in November 2026, and ran about 30 each, before they were
-  # sharded. The jobs also run when `changes` failed or was skipped (a push
-  # to main, a manual run), so main keeps all three engines. A job its `if` skips
+  # (ui-tests/), changes a script they run or CI itself, or carries the
+  # `browsers` label (decisions 180 and 232). Each job waited a median of 22
+  # (Firefox) and 39 (WebKit) minutes for a runner in November 2026, and ran
+  # about 30 each, before they were sharded. The jobs also run when `changes`
+  # failed or was skipped (a push to main, a manual run), so main keeps all
+  # three engines. A job its `if` skips
   # can't expand its matrix, so a pull request that skips them shows one
   # skipped check named `UI journeys (${{ matrix.name }} ${{ matrix.shard }}/3, axe-core, keyboard)`,
   # not one per engine and shard; neither is a required check.
@@ -905,7 +909,7 @@ jobs:
   # a clean record (development.md §13.8). A pull request runs it only when the
   # `changes` job says "true" in `service`: until 1.0, when it touches the
   # platform adapter, scripts/service-contract.sh or src/service.rs, or
-  # changes CI itself (decision 180).
+  # changes CI itself (decisions 180 and 232).
   service:
     name: Service managers (${{ matrix.name }})
     needs: changes
@@ -1081,7 +1085,8 @@ jobs:
   # none, and the check below fails. Until 1.0 they mutate the changed code
   # of the Justfile's `mutants_pr_packages` alone (`mutants-crates`, through cargo-mutants'
   # `--file`), and every gated crate's when the pull request changes CI
-  # itself; the scheduled runs below mutate every gated crate (decision 180).
+  # itself or scripts/estimate-mutant-shards.sh (decision 232); the scheduled
+  # runs below mutate every gated crate (decision 180).
   mutants-shard:
     name: Mutation testing (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.mutant-shard-count || '4' }})
     needs: changes

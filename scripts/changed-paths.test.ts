@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -286,13 +286,112 @@ test("a change to CI itself runs every job", () => {
     ".github/workflows/red-first.yml",
     ".github/actions/setup-rust/action.yml",
     "Justfile",
-    "scripts/new.sh",
-    "scripts/check-crate-graph.ts",
   ]) {
     assert.deepEqual(lanes({ [path]: "x\n" }).lanes, everything, path);
   }
+  assert.deepEqual(lanes({ "scripts/changed-paths.sh": changedSelf }).lanes, everything, "this script");
+});
+
+// This script with a change that leaves it working, since the test runs the
+// copy the change commits.
+const changedSelf = `${readFileSync(script, "utf8")}# a change\n`;
+
+// What a change answers that reaches none of the lanes a pull request can
+// skip: code, but no service, engine, macOS or mutation run.
+const noLane = {
+  "docs-only": "false",
+  guide: "false",
+  service: "false",
+  ui: "false",
+  macos: "false",
+  mutants: "false",
+  "mutants-crates": invariantCrates,
+};
+
+test("a script no skippable job runs, or a script's test, is code that turns on no lane", () => {
+  for (const path of [
+    "scripts/check-crate-graph.ts",
+    "scripts/decision-index.ts",
+    "scripts/red-first.ts",
+    "scripts/last-completed-mutation-run.sh",
+    "scripts/changed-paths.test.ts",
+  ]) {
+    const result = lanes({ [path]: "x\n" });
+    assert.deepEqual(result.lanes, noLane, path);
+    assert.equal(result.why, "", path);
+  }
+});
+
+test("a script that macOS's Check runs turns it on, and nothing else", () => {
+  for (const path of [
+    "scripts/install-rustic.sh",
+    "scripts/with-test-home.sh",
+    "scripts/with-skip-log.sh",
+    "scripts/test-home-runner.sh",
+    "scripts/install.sh",
+    "scripts/install-restart.ts",
+    "scripts/install-signing.ts",
+    "scripts/translations.ts",
+    "scripts/git-env.ts",
+  ]) {
+    assert.deepEqual(lanes({ [path]: "x\n" }).lanes, { ...noLane, macos: "true" }, path);
+  }
+});
+
+test("a script both macOS's Check and the engines run turns on both", () => {
+  for (const path of ["scripts/web-packages.sh", "scripts/build-identity.ts"]) {
+    assert.deepEqual(lanes({ [path]: "x\n" }).lanes, { ...noLane, ui: "true", macos: "true" }, path);
+  }
+});
+
+test("a script the engines' jobs or their build run turns on the engines alone", () => {
+  for (const path of [
+    "scripts/install-browser.sh",
+    "scripts/ui-build.sh",
+    "scripts/ui-shards.ts",
+    "scripts/ui-artifact.ts",
+    "scripts/precompress.ts",
+  ]) {
+    assert.deepEqual(lanes({ [path]: "x\n" }).lanes, { ...noLane, ui: "true" }, path);
+  }
+});
+
+test("the services' script turns on the services alone", () => {
+  assert.deepEqual(lanes({ "scripts/service-contract.sh": "x\n" }).lanes, { ...noLane, service: "true" });
+});
+
+test("the script that sizes the mutation shards runs them over every gated crate, unless no-behavior-change", () => {
+  const sizing = { "scripts/estimate-mutant-shards.sh": "x\n" };
+  assert.deepEqual(lanes(sizing).lanes, { ...noLane, mutants: "true", "mutants-crates": "" });
+  assert.equal(lanes(sizing, {}, "no-behavior-change").lanes.mutants, "false");
+});
+
+test("a script with no row in the table runs every job and says so", () => {
+  for (const path of ["scripts/new.sh", "scripts/tools/check-crate-graph.ts"]) {
+    const result = lanes({ [path]: "x\n" });
+    assert.equal(result.status, 0);
+    assert.deepEqual(result.lanes, everything, path);
+    assert.match(result.why, new RegExp(`^${path} has no row`), path);
+  }
   const withCode = lanes({ "scripts/new.sh": "x\n", "crates/web/src/lib.rs": "fn f() {}\n" });
   assert.deepEqual(withCode.lanes, everything);
+  const withListed = lanes({ "scripts/new.sh": "x\n", "scripts/decision-index.ts": "x\n" });
+  assert.deepEqual(withListed.lanes, everything);
+});
+
+// The table is enforced: a script added under scripts/ without a row would
+// run every job on each pull request that touches it, so it fails here until
+// it says which lanes it feeds.
+test("every script in this folder has a row in the table", () => {
+  // Recursive: a file in a folder below scripts/ needs a row too.
+  const scripts = readdirSync(import.meta.dirname, { withFileTypes: true, recursive: true })
+    .filter((entry) => !entry.isDirectory() && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".md"))
+    .map((entry) => `scripts/${join(entry.parentPath, entry.name).slice(import.meta.dirname.length + 1)}`)
+    .filter((path) => !path.includes("/node_modules/"));
+  assert.ok(scripts.includes("scripts/changed-paths.sh"));
+  const result = lanes(Object.fromEntries(scripts.map((path) => [path, path === "scripts/changed-paths.sh" ? changedSelf : "x\n"])));
+  assert.equal(result.status, 0);
+  assert.equal(result.why, "", "a script with no row in scripts/changed-paths.sh's table of scripts");
 });
 
 test("Markdown among the scripts is docs, not a change to CI", () => {

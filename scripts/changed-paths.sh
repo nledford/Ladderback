@@ -20,9 +20,11 @@
 # Until 1.0 a pull request runs less than `main` does (decision 180): the
 # `service`, `ui`, `macos` and `mutants` lanes are false unless a path names
 # what they check. A change to CI itself (a workflow, an action, the
-# Justfile, a script) and a change with no files run every job. A Rust file
-# is read as it is in the checked-out tree, which is what the jobs run on,
-# and as it was at the merge base.
+# Justfile) and a change with no files run every job. A script under
+# scripts/ turns on the lanes whose jobs run it, as its row in the table
+# below says (decision 232); a script with no row runs every job and says so
+# on stderr. A Rust file is read as it is in the checked-out tree, which is
+# what the jobs run on, and as it was at the merge base.
 #
 # Anything that isn't clearly docs counts as code. The jobs run unless this
 # says "true" (`docs-only`) or "false" (the others). The user guide is docs,
@@ -91,6 +93,60 @@ done < <(git ls-files -- crates | grep '/Cargo\.toml$' || true)
 pr_list_read=true
 if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})); then pr_list_read=false; fi
 
+# The lanes a script under scripts/ feeds (decision 232): the skippable jobs
+# that run it, directly, through a `just` recipe, a test or an import. A
+# script no skippable job runs feeds none: the jobs that run it (`lint` on
+# Linux, the release and scheduled workflows) run on every pull request or
+# never on one. Sets `feeds`, or fails for a script with no row.
+#
+#   all      every job, as a change to CI does: this script, which decides
+#            the pull request's own lanes
+#   macos    `Check (macos-latest)` runs it, in `just test` or before it;
+#            macOS's BSD tools and its bash differ from Linux's
+#   ui       the Firefox and WebKit journeys run it, or the build of the page
+#            they all test does
+#   service  the service-manager jobs run it
+#   mutants  it sizes the mutation shards, so they run, over every gated
+#            crate's changed code, as for a change to CI
+#
+# A new script needs a row: changed-paths.test.ts fails while one has none.
+script_lanes() {
+  case "$1" in
+    changed-paths.sh) feeds=all ;;
+    estimate-mutant-shards.sh) feeds=mutants ;;
+    service-contract.sh) feeds=service ;;
+    # Trunk's pre-build hook, which crates/web/tests/trunk_hook.rs runs in
+    # `just test`; the page's identity, which install-restart.ts and a UI step
+    # read.
+    web-packages.sh | build-identity.ts) feeds='macos ui' ;;
+    # The engines' install, the build every shard unpacks, the shards'
+    # split by each engine's times, and Trunk's post-build hooks.
+    install-browser.sh | ui-build.sh | ui-shards.ts | ui-artifact.ts | precompress.ts) feeds=ui ;;
+    # `just test` and what it runs: the wrappers, and the scripts the
+    # acceptance and @e2e scenarios run (install.sh, install-restart.ts with
+    # its imports, translations.ts with its own); and rustic's install.
+    with-skip-log.sh | with-test-home.sh | test-home-runner.sh | install-rustic.sh) feeds=macos ;;
+    install.sh | install-restart.ts | install-signing.ts | translations.ts | git-env.ts) feeds=macos ;;
+    # `just lint`, `just architecture`, `just fmt-check`, `just test-contrast`,
+    # `just test-release` and `just test-wasm` on Linux, and the docs checks.
+    check-american-spelling.ts | check-architecture.sh | check-contrast.ts | check-crate-graph.ts) feeds='' ;;
+    check-doc-paths.sh | check-mutants-exclusions.ts | check-paragraph-length.ts) feeds='' ;;
+    check-site-links.ts | check-theme-override.ts | component-index.ts | decision-index.ts) feeds='' ;;
+    leptosfmt-comments.ts | test-scripts.sh | install-shellcheck.sh | install-actionlint.sh) feeds='' ;;
+    # The weekly step-margins.yml run, which no pull request lane starts.
+    step-margins.ts) feeds='' ;;
+    release-test-packages.ts | wasm-test-packages.ts) feeds='' ;;
+    # Workflows of their own (the title check, red-first, the re-run of jobs
+    # that never started), the releases, pushes to main and scheduled runs.
+    check-pr-title.ts | red-first.ts | red-first-ui.ts | failure-reason.ts | rerun-never-started.ts) feeds='' ;;
+    install-dist.sh | install-nfpm.sh | release-credits.ts | release-notes.ts | release-packages.ts) feeds='' ;;
+    smoke-image.ts | smoke-release.ts | smoke-report.ts | prune-cache.sh | last-completed-mutation-run.sh) feeds='' ;;
+    # Run by hand alone.
+    gen-go-print-table.py | pr-size.ts | ui-timings.ts) feeds='' ;;
+    *) return 1 ;;
+  esac
+}
+
 # Whether a Rust file names an operating system (`cfg(target_os = …)`, a
 # comment on macOS) as it is in the checked-out tree or as it was at the
 # merge base, so a change that takes a `cfg(target_os = …)` out counts too.
@@ -107,6 +163,7 @@ service=false
 ui=false
 macos=false
 invariant=false
+every_crate=false
 ci=false
 count=0
 while IFS= read -r -d '' file; do
@@ -124,12 +181,29 @@ while IFS= read -r -d '' file; do
   esac
   # A change to CI itself: what the jobs run and how. It runs every job, so
   # the jobs it may alter run before the merge (decision 124's item 7, #1295).
-  # It covers the scripts and actions the lanes below would name too
-  # (scripts/service-contract.sh, scripts/install-browser.sh,
-  # scripts/web-packages.sh, .github/actions/browser/, .github/actions/npm-ci/).
+  # It covers the actions the lanes below would name too
+  # (.github/actions/browser/, .github/actions/npm-ci/). A script runs the
+  # lanes its row names, and every job when it has none (decision 232); the
+  # tests of the scripts run in `just lint` alone.
   case "$file" in
-    *.md) ;;
-    .github/workflows/* | .github/actions/* | Justfile | scripts/*) ci=true ;;
+    *.md | scripts/*.test.ts) ;;
+    .github/workflows/* | .github/actions/* | Justfile) ci=true ;;
+    scripts/*)
+      if script_lanes "${file#scripts/}"; then
+        for lane in $feeds; do
+          case "$lane" in
+            all) ci=true ;;
+            macos) macos=true ;;
+            ui) ui=true ;;
+            service) service=true ;;
+            mutants) every_crate=true ;;
+          esac
+        done
+      else
+        echo "$file has no row in scripts/changed-paths.sh's table of scripts, so every job runs (decision 232)." >&2
+        ci=true
+      fi
+      ;;
   esac
   # What the `service` jobs run (#995): `install-service` against the real
   # service managers, through the platform adapter.
@@ -168,6 +242,7 @@ mutants_crates="${invariant_crates[*]}"
 # A change with no files isn't a docs change, and runs every job, as a change
 # to CI does.
 if ((count == 0)); then docs_only=false ci=true; fi
+if [[ $every_crate == true ]]; then mutants=true mutants_crates=''; fi
 if [[ $ci == true ]]; then
   service=true ui=true macos=true mutants=true mutants_crates=''
 fi

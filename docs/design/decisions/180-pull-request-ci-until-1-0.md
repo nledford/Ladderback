@@ -2,6 +2,8 @@
 
 **Until `1.0.0`, a pull request runs less CI: the Firefox and WebKit journeys only for the web UI and the journeys' own code, or the `browsers` label; the steps of `Check (macos-latest)` only for what macOS builds differently; the service managers only for their adapter, their script and the install-service code; and mutation testing only on changed code in the gated crates that enforce an invariant in §0. A change to CI itself runs everything. Pushes to `main`, the nightly run and manual runs run everything, as before, and every required check still reports on every pull request** (recorded 2026-11-28, §13.1, §13.8; the maintainer's decision). It overturns item 2 and, in part, both options [decision 172](172-three-ui-shards-per-browser.md) rejected: the release-build tests stay. [#1744](https://github.com/nledford/Ladderback/issues/1744) restores full pull-request CI before `1.0.0`.
 
+**Amended by [decision 232](232-a-script-change-runs-only-the-lanes-it-feeds.md)** (2026-12-16): in item 5, a change to a script under `scripts/` runs the lanes whose jobs run that script, as its row in `scripts/changed-paths.sh`'s table says, and every job only for `changed-paths.sh` itself or a script with no row. The scripts items 1 and 3 name keep their lanes: `install-browser.sh` and `web-packages.sh` run Firefox and WebKit, and `service-contract.sh` the service managers.
+
 ## Why
 
 - **The runners are the bottleneck.** GitHub Free runs at most 20 jobs at once. On 2026-11-28 that limit was saturated from 18:40Z until past 21:00Z, with a peak of 21 concurrent jobs, and pull requests queued for runners all that time.
