@@ -4,6 +4,8 @@
 
 **Amended by [decision 232](232-a-script-change-runs-only-the-lanes-it-feeds.md)** (2026-12-16): in item 5, a change to a script under `scripts/` runs the lanes whose jobs run that script, as its row in `scripts/changed-paths.sh`'s table says, and every job only for `changed-paths.sh` itself or a script with no row. The scripts items 1 and 3 name keep their lanes: `install-browser.sh` and `web-packages.sh` run Firefox and WebKit, and `service-contract.sh` the service managers.
 
+**Amended by [decision 236](236-launchd-runs-in-the-macos-check.md)** (2026-12-16): item 3's checks against the real launchd run as the last steps of `Check (macos-latest)`, and a pull request whose `service` lane is on runs that leg too; the `Service managers (launchd)` job is gone.
+
 ## Why
 
 - **The runners are the bottleneck.** GitHub Free runs at most 20 jobs at once. On 2026-11-28 that limit was saturated from 18:40Z until past 21:00Z, with a peak of 21 concurrent jobs, and pull requests queued for runners all that time.
