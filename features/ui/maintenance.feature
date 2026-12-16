@@ -57,12 +57,12 @@ Feature: Maintenance of a repository on the Snapshots page
   Scenario: A paired machine whose claim the hub refused names the machine that maintains the repository, and stops maintaining it by keyboard alone
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 2 times
-    And the daemon says the hub refused this machine's claim of "demo" since "2026-11-01T12:00:00Z", as "Nick's NAS" maintains it
+    And the daemon says the hub refused this machine's claim of "demo" on "2026-11-03T12:00:00Z", paused since "2026-11-01T12:00:00Z", as "Nick's NAS" maintains it
     When I open the address "/snapshots"
     And I skip to the content
     And I press Tab until focus is on the button "Snapshots of demo"
     And I press Enter
-    Then the page shows a warning alert containing "Nick's NAS maintains this repository, so the hub refused this machine's claim, and maintenance from this machine has been paused since Nov 1, 2026. Stop maintaining it from this machine, or set its maintenance to hub."
+    Then the page shows a warning alert containing "Nick's NAS maintains this repository, so the hub refused this machine's claim on Nov 3, 2026. Maintenance from this machine has been paused since Nov 1, 2026. Stop maintaining it from this machine, or set its maintenance to hub."
     And the page has no accessibility violations
     When I press Tab until focus is on the button "Stop maintaining from this machine"
     And I press Enter
