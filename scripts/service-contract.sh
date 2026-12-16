@@ -3,8 +3,9 @@
 # macOS, a systemd user manager on Linux. The stand-ins the tests use take the
 # manager's commands at their word, so #542's race (`launchctl bootout`
 # returns before the program has ended, and a `bootstrap` meanwhile fails)
-# showed only on a real Mac. CI's `Service managers` jobs run both steps
-# (development.md §13.8; decision 64).
+# showed only on a real Mac. CI runs both steps: `Check (macos-latest)`
+# against launchd, after its tests, and `Service managers (systemd)`
+# (development.md §13.8; decisions 64 and 236).
 #
 #   contract  The adapter's contract against the real manager
 #             (`the_real_manager_meets_the_contract`), on a service of a name
