@@ -108,8 +108,9 @@ export class ScriptedDaemon {
   #readsBesideTheHeld = 0;
   /** Whether the next events stream the page asks for is held back. */
   #holdTheOpening = false;
-  /** Opens the events stream held back, once the page has asked for one. */
-  #openTheHeld: (() => void) | null = null;
+  /** Ends the hold on the events stream held back, once the page has asked
+   *  for one: opens it, or, given `false`, closes it unopened. */
+  #settleTheHeld: ((opens: boolean) => void) | null = null;
   /** The readings of the history the page asked for, and was answered,
    *  since its events stream last opened. */
   #readsSinceTheOpening = 0;
@@ -538,10 +539,17 @@ export class ScriptedDaemon {
         // The page sees its stream open once this handler returns.
         if (this.#holdTheOpening) {
           this.#holdTheOpening = false;
-          const { promise, resolve } = Promise.withResolvers<void>();
-          this.#openTheHeld = resolve;
+          const { promise, resolve } = Promise.withResolvers<boolean>();
+          this.#settleTheHeld = resolve;
           this.#changed.notify();
-          await promise;
+          // Closed unopened, the page hears only the close, with no error:
+          // Playwright's stand-in socket tells nothing more, as Firefox tells
+          // nothing more of a stream whose daemon stopped mid-handshake
+          // (#2411). 1006 is the close of a connection that was lost.
+          if (!(await promise)) {
+            await stream.close({ code: 1006 });
+            return;
+          }
         }
         this.#stream = stream;
         this.#readsSinceTheOpening = 0;
@@ -724,17 +732,42 @@ export class ScriptedDaemon {
   /** Waits until the page has asked for the stream held back. */
   async #untilAStreamIsHeld(): Promise<void> {
     await this.#changed.until(
-      () => this.#openTheHeld !== null,
+      () => this.#settleTheHeld !== null,
       () => "the page never asked for an events stream",
     );
   }
 
+  /** Opens the events stream held back, or, given `false`, closes it
+   *  unopened, once the page has asked for it. */
+  async #settleTheHeldStream(opens: boolean): Promise<void> {
+    await this.#untilAStreamIsHeld();
+    const settle = this.#settleTheHeld;
+    this.#settleTheHeld = null;
+    settle?.(opens);
+  }
+
   /** Opens the events stream held back. */
   async openTheHeldStream(): Promise<void> {
+    await this.#settleTheHeldStream(true);
+  }
+
+  /** The daemon goes away while the events stream it held back is still
+   *  opening, once the page has asked for it, and so has read the history:
+   *  each reading of the history from then on gets no answer, and the stream
+   *  closes unopened. */
+  async goAwayBeforeTheHeldStreamOpens(): Promise<void> {
     await this.#untilAStreamIsHeld();
-    const open = this.#openTheHeld;
-    this.#openTheHeld = null;
-    open?.();
+    this.goAway();
+    await this.#settleTheHeldStream(false);
+  }
+
+  /** The daemon goes away once the page has asked for the events stream it
+   *  held back, and so has read the history, and never opens it, as a daemon
+   *  that took the connection and stopped answering: each reading of the
+   *  history from then on gets no answer. */
+  async goAwayAndNeverOpenTheHeldStream(): Promise<void> {
+    await this.#untilAStreamIsHeld();
+    this.goAway();
   }
 
   /** Waits until the page has asked for the history, and been answered, since

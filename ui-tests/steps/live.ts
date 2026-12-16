@@ -615,6 +615,18 @@ When("the daemon opens the events stream it held back", async function (this: Br
   await scripted(this).openTheHeldStream();
 });
 
+// The daemon stops while the page opens its events stream: the stream closes
+// before it opens, and each reading of the history after it gets no answer.
+When("the daemon goes away before the events stream it held back opens", async function (this: BrowserWorld) {
+  await scripted(this).goAwayBeforeTheHeldStreamOpens();
+});
+
+// The daemon took the page's connection and stopped answering: the stream
+// stays opening, and each reading of the history after it gets no answer.
+When("the daemon goes away and never opens the events stream it held back", async function (this: BrowserWorld) {
+  await scripted(this).goAwayAndNeverOpenTheHeldStream();
+});
+
 When(
   "the backup of {string} reports {int} steps of progress before the page's events stream is open",
   async function (this: BrowserWorld, plan: string, steps: number) {

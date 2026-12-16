@@ -12,6 +12,7 @@
 //! page missed, or tells it to read the history again (decision 179).
 
 use std::collections::{HashMap, HashSet};
+use std::task::Poll;
 use std::time::Duration;
 
 use api::{
@@ -532,6 +533,20 @@ impl Connection {
     }
 }
 
+/// Where the opening of an events stream stands: `ready` is the socket's
+/// readiness, which comes once it has opened or failed with an error; `open`
+/// is whether it opened; `heard` is whether the socket's stream has brought
+/// anything yet, asked only while the socket isn't ready, so a stream that
+/// opened keeps its first message for its reader. Before an opening, all a
+/// stream can bring is its end, and it may come with no readiness at all: a
+/// close with no error, as Firefox sends when the daemon goes away
+/// mid-handshake (#2411). Settled, it says whether there is a stream to
+/// read: only one that opened.
+pub(crate) fn opening(ready: Poll<()>, open: bool, heard: impl FnOnce() -> Poll<()>) -> Poll<bool> {
+    let _ = (ready, open, heard);
+    todo!("#2411")
+}
+
 /// Whether `status` is an operation's last: anything but queued or running.
 /// The announcement effect and the settle-poll both ask, so the answer lives
 /// here, host-tested, and not twice.
@@ -811,12 +826,14 @@ mod tests {
     // against the stubs, and the merge and failed/warning tests came with
     // the code that passes them.
 
+    use std::cell::Cell;
+    use std::task::Poll;
     use std::time::Duration;
 
     use super::{
         Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, Progress,
-        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, queued, reconnect_backoff,
-        succeeded,
+        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, opening, queued,
+        reconnect_backoff, succeeded,
     };
     use api::{
         ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
@@ -1491,6 +1508,56 @@ mod tests {
                 Some(&api::EventCursor::new("epoch".to_owned(), 7))
             ),
             "wss://demo.example/api/v1/events?after=epoch.7"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_opened_is_one_to_read() {
+        assert_eq!(
+            opening(Poll::Ready(()), true, || Poll::Pending),
+            Poll::Ready(true)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_failed_before_it_opened_is_none() {
+        // The browser's error, which readiness comes with.
+        assert_eq!(
+            opening(Poll::Ready(()), false, || Poll::Pending),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_closed_before_it_opened_is_none_though_readiness_never_came() {
+        // Firefox's close alone, with no error, when the daemon goes away
+        // mid-handshake (#2411): the socket's stream ends, its readiness
+        // never comes.
+        assert_eq!(
+            opening(Poll::Pending, false, || Poll::Ready(())),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_still_opening_that_has_brought_nothing_is_waited_for() {
+        assert_eq!(
+            opening(Poll::Pending, false, || Poll::Pending),
+            Poll::Pending
+        );
+    }
+
+    #[test]
+    fn a_stream_that_opened_keeps_its_first_message_for_its_reader() {
+        let asked = Cell::new(false);
+        let opened = opening(Poll::Ready(()), true, || {
+            asked.set(true);
+            Poll::Ready(())
+        });
+        assert_eq!(opened, Poll::Ready(true));
+        assert!(
+            !asked.get(),
+            "the opening took the stream's first message, which its reader never sees"
         );
     }
 

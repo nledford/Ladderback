@@ -427,6 +427,30 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the daemon opens the events stream it held back
     Then the row "demo-home" of the table "Operations" shows "Running" in its "Status" column
 
+  # A daemon that stops while the page opens its events stream closes the
+  # stream before it opens, and Firefox tells the page only of the close,
+  # with no error (#2411). The page counts a stream that closed unopened as
+  # one that dropped: it reads the history again, gets no answer, and says
+  # so, as it does when an open stream drops.
+  Scenario: A page whose daemon goes away while its events stream opens says it cannot reach Ladderback
+    Given the daemon reports a queued backup of "demo-home"
+    And the daemon holds back the opening of the page's events stream
+    When I open the address "/operations"
+    And the daemon goes away before the events stream it held back opens
+    Then the page shows the heading "Cannot reach Ladderback"
+
+  # A daemon that took the connection and stopped answering never opens the
+  # stream. The page waits as long for it to open as it waits for a re-read's
+  # history, ten seconds, then counts it as one that dropped (#2411).
+  Scenario: A page whose events stream never opens says it cannot reach Ladderback once it has waited
+    Given the daemon reports a queued backup of "demo-home"
+    And the page's clock can be moved on
+    And the daemon holds back the opening of the page's events stream
+    When I open the address "/operations"
+    And the daemon goes away and never opens the events stream it held back
+    And the page's clock moves on 10 seconds
+    Then the page shows the heading "Cannot reach Ladderback"
+
   # A run can warn before the page listens: a before-hook's warning, which no
   # event tells, is in the history while the run goes on (#328). The page
   # reads the history once its stream is open, and the run ends on the page
