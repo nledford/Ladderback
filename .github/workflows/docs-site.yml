@@ -84,7 +84,7 @@ jobs:
           version=$(sed -n 's/^mdbook_version := "\(.*\)"$/\1/p' Justfile)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: just,mdbook@${{ steps.mdbook.outputs.version }}
       - uses: $/.github/actions/npm-ci

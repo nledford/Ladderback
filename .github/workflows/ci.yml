@@ -375,7 +375,7 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: mdbook@${{ steps.mdbook.outputs.version }}
       # `just docs-site`'s three lines, for a docs-only pull request.
@@ -406,7 +406,7 @@ jobs:
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate leptosfmt_version)" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: leptosfmt@${{ steps.leptosfmt.outputs.version }}
       # cargo-mutants at the version the Justfile pins (its
@@ -416,7 +416,7 @@ jobs:
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
       - if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true' && runner.os == 'Linux'
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # The rustic CLI the profile golden tests compare against (§6.2): the
@@ -613,7 +613,7 @@ jobs:
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: just
       - uses: $/.github/actions/npm-ci
@@ -762,7 +762,7 @@ jobs:
         with:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: just
       - uses: $/.github/actions/npm-ci
@@ -867,7 +867,7 @@ jobs:
           package-manager-cache: false
       - id: wasm-bindgen
         run: echo "version=$(just _wasm-bindgen-version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - run: just test-wasm
@@ -886,7 +886,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: just,zizmor
       # Not in install-action's list: the official release, checked against
@@ -1109,7 +1109,7 @@ jobs:
       # `cargo_mutants_version` line says why); `just mutants` refuses another.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # Two mutants at a time: each builds in its own copy of the tree, and the
@@ -1203,7 +1203,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants
@@ -1320,7 +1320,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants
