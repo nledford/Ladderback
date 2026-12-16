@@ -1,0 +1,13 @@
+# Cargo settings every checkout shares.
+
+[env]
+# The zone the host's tests and the processes they start run in, unless the
+# caller set TZ. With no viewer zone, Ladderback formats an instant in UTC on
+# every host (`l10n::viewer_zone`), never in the process's zone; CI's runners
+# are UTC, so a leak of the process's zone into that path would pass there.
+# This zone isn't UTC, isn't a whole-hour offset and isn't the maintainer's,
+# so such a leak fails a test. It reaches every lane that runs through cargo:
+# `just test`, `quick-ci`, `cargo nextest run`, red-first and the mutants. The
+# wasm lane sets the browser's own zone for the same reason (`test-wasm` in the
+# Justfile). Set TZ yourself to run the tests in another zone.
+TZ = "Asia/Kathmandu"
