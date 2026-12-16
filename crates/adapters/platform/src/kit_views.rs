@@ -5,7 +5,9 @@
 //! [`LOCK_FILE`] and the file is replaced whole by a rename. One line per
 //! view, oldest first: `told` or `untold`, the way, the time, the peer
 //! address or `-`, and `admin` or `user:<name>`; a confirmation of the kit
-//! is a line that ends in `confirmed`. It holds nothing of the seed.
+//! is a line that ends in `confirmed`. It holds nothing of the seed. The
+//! lock is unlocked before its file closes (decision 58, amended
+//! 2026-12-16).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -19,6 +21,7 @@ use domain::fleet::{KitAct, KitView, KitViewer, KitWay, MAX_UNTOLD_KIT_VIEWS, Os
 use uuid::Uuid;
 
 use crate::agent_id::sync_dir;
+use crate::locked_file::LockedFile;
 
 /// The file of views in the data folder.
 pub const VIEWS_FILE: &str = "hub-recovery-kit-views";
@@ -124,11 +127,10 @@ impl KitViews for FileKitViews {
     }
 }
 
-/// The views while this process holds the lock, let go of when dropped,
-/// as closing the file lets go of its lock.
+/// The views while this process holds the lock, let go of when dropped.
 struct Held {
     folder: PathBuf,
-    _lock: File,
+    _lock: LockedFile,
 }
 
 #[async_trait]
@@ -152,8 +154,8 @@ impl HeldKitViews for Held {
 }
 
 /// The lock on the views in `folder`, which is made when missing, held
-/// until the file returned is closed. It waits while another holds it.
-fn locked(folder: &Path) -> Result<File, KitViewsError> {
+/// until the file returned is dropped. It waits while another holds it.
+fn locked(folder: &Path) -> Result<LockedFile, KitViewsError> {
     fs::create_dir_all(folder).map_err(|error| unavailable(&error))?;
     let lock = private()
         .create(true)
@@ -162,7 +164,7 @@ fn locked(folder: &Path) -> Result<File, KitViewsError> {
         .open(folder.join(LOCK_FILE))
         .map_err(|error| unavailable(&error))?;
     lock.lock().map_err(|error| unavailable(&error))?;
-    Ok(lock)
+    Ok(LockedFile::new(lock))
 }
 
 /// Runs `change` on the views in `folder`, whose lock is held, and writes
