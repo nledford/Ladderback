@@ -197,7 +197,7 @@ Feature: A row whose status changes stays marked until it is seen
     And the table "Operations" has 3 rows
     And the page's clock stands still until a step moves it on
     And the page's clock moves on until the page stops waiting for the run's end
-    Then the toast reads "Still waiting for Ladderback to say how the run ended." after its icon "Information"
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
     When I note where the first row's button of the table "Operations" lies
     And the daemon reports that the backup of "demo-docs" has failed
     Then the row "demo-docs" of the table "Operations" is marked as changed, its "Status" in bold and an edge at its start

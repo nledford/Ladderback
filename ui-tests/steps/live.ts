@@ -506,6 +506,21 @@ Given("the daemon reports running backups of {string} and {string}", function (t
   this.scriptedDaemon = daemon;
 });
 
+Given("the daemon reports finished backups of {string} and {string}", function (this: BrowserWorld, first: string, second: string) {
+  const daemon = new ScriptedDaemon();
+  this.scriptedDaemon = daemon;
+  for (const [plan, at] of [
+    [first, "01"],
+    [second, "02"],
+  ] as const) {
+    daemon.addBackup(plan, "succeeded", {
+      queuedAt: `2026-11-09T10:00:${at}Z`,
+      startedAt: `2026-11-09T10:00:${at}Z`,
+      finishedAt: `2026-11-09T10:01:${at}Z`,
+    });
+  }
+});
+
 Given("the daemon reports two finished backups of {string}", function (this: BrowserWorld, plan: string) {
   const daemon = new ScriptedDaemon();
   this.scriptedDaemon = daemon;
