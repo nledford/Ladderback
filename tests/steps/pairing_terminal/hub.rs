@@ -52,14 +52,14 @@ fn ephemeral_port_range() -> (u16, u16) {
                 .parse()
                 .expect("the Linux ephemeral port range is numeric")
         });
-        return (
+        (
             values
                 .next()
                 .expect("the Linux ephemeral range has a first port"),
             values
                 .next()
                 .expect("the Linux ephemeral range has a last port"),
-        );
+        )
     }
     #[cfg(target_os = "macos")]
     {
@@ -75,10 +75,10 @@ fn ephemeral_port_range() -> (u16, u16) {
                 .parse()
                 .expect("macOS ephemeral port range is numeric")
         };
-        return (
+        (
             setting("net.inet.ip.portrange.first"),
             setting("net.inet.ip.portrange.last"),
-        );
+        )
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -145,6 +145,7 @@ pub(super) fn restartable_port() -> RestartablePort {
         let path = directory.join(format!("{port}.lock"));
         let Ok(lock) = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(path)
