@@ -534,17 +534,22 @@ impl Connection {
 }
 
 /// Where the opening of an events stream stands: `ready` is the socket's
-/// readiness, which comes once it has opened or failed with an error; `open`
-/// is whether it opened; `heard` is whether the socket's stream has brought
-/// anything yet, asked only while the socket isn't ready, so a stream that
-/// opened keeps its first message for its reader. Before an opening, all a
-/// stream can bring is its end, and it may come with no readiness at all: a
-/// close with no error, as Firefox sends when the daemon goes away
-/// mid-handshake (#2411). Settled, it says whether there is a stream to
-/// read: only one that opened.
+/// readiness, ready once the socket is no longer connecting; `open` is
+/// whether it opened; `heard` polls the socket's stream, asked only while the
+/// socket isn't ready, so a stream that opened keeps its first message for
+/// its reader. Readiness alone decides. The stream is polled only so that its
+/// close wakes the opening: a close with no error, as Firefox sends when the
+/// daemon goes away mid-handshake (#2411), wakes nothing else, and on the
+/// next poll readiness is ready, with `open` false. Settled, it says whether
+/// there is a stream to read: only one that opened.
 pub(crate) fn opening(ready: Poll<()>, open: bool, heard: impl FnOnce() -> Poll<()>) -> Poll<bool> {
     match ready {
         Poll::Ready(()) => Poll::Ready(open),
+        // gloo never brings an item here: everything the stream brings comes
+        // after the socket has stopped connecting. Kept rather than dropping
+        // the item `heard` might bring, which would silently lose a message
+        // if gloo ever did; a stream that brought something unopened has
+        // nothing to read.
         Poll::Pending => heard().map(|()| false),
     }
 }
@@ -1538,10 +1543,30 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_that_closed_before_it_opened_is_none_though_readiness_never_came() {
+    fn a_stream_still_opening_is_asked_so_that_its_close_wakes_the_opening() {
         // Firefox's close alone, with no error, when the daemon goes away
-        // mid-handshake (#2411): the socket's stream ends, its readiness
-        // never comes.
+        // mid-handshake (#2411), wakes only the stream: the opening must
+        // poll it while it waits. The next poll finds it ready, unopened.
+        let asked = Cell::new(false);
+        let waiting = opening(Poll::Pending, false, || {
+            asked.set(true);
+            Poll::Pending
+        });
+        assert_eq!(waiting, Poll::Pending);
+        assert!(
+            asked.get(),
+            "the opening never polled the stream, so its close wakes nothing"
+        );
+        assert_eq!(
+            opening(Poll::Ready(()), false, || Poll::Pending),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_brought_something_before_it_opened_has_nothing_to_read() {
+        // gloo doesn't do this today (see `opening`); were it to, the item
+        // is no opening.
         assert_eq!(
             opening(Poll::Pending, false, || Poll::Ready(())),
             Poll::Ready(false)
