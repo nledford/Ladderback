@@ -447,7 +447,7 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             None,
         ),
         MaintenanceRefusal::ResticActive => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::CONFLICT,
             ErrorCode::MaintenanceResticActive,
             text("alias", alias.to_owned()),
             None,
