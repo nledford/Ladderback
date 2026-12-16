@@ -77,7 +77,7 @@ Feature: Live updates can be paused
     Then the button "Pause live updates" is not pressed
     When the daemon reports that the backup of "demo-home" has succeeded with 3 files
     Then the row "demo-home" of the table "Operations" shows "Succeeded" in its "Status" column
-    And the polite region comes to contain "Backup finished."
+    And the polite region comes to contain "Backup of demo-home finished."
 
   Scenario: A paused page still answers the reader's own presses
     Given a demo plan "demo-home" with a big scratch repository
@@ -90,7 +90,7 @@ Feature: Live updates can be paused
     And I press Enter
     And I press Tab until focus is on the button "Cancel demo-home"
     And I press Enter
-    Then the polite region comes to contain "Backup canceled."
+    Then the polite region comes to contain "Backup of demo-home canceled."
     And the row "demo-home" of the table "Operations" keeps showing "Running" in its "Status" column
     When I press Shift+Tab until focus is on the button "Sort by started"
     And I press Enter
@@ -116,7 +116,7 @@ Feature: Live updates can be paused
     When I press Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
     Then the table "Operations" has a row "demo-home" that shows "Succeeded"
-    And the polite region comes to contain "Backup finished."
+    And the polite region comes to contain "Backup of demo-home finished."
 
   Scenario Outline: A paused page reflows at <width> pixels with <size> percent text and has no accessibility violations
     Given the daemon reports a running backup of "demo-home"

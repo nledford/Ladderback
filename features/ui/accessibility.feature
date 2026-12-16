@@ -158,7 +158,7 @@ Feature: Accessibility of the app shell
     Then the table "Operations" has a row "demo-home" that shows "Running"
     And the polite region comes to contain "Backup of demo-home started."
     And the table "Operations" has a row "demo-home" that shows "Succeeded"
-    And the polite region comes to contain "Backup finished."
+    And the polite region comes to contain "Backup of demo-home finished."
     And the page has no accessibility violations
 
   # A start button is named with the plan it starts (2.4.6, 4.1.2), so a reader
@@ -189,7 +189,7 @@ Feature: Accessibility of the app shell
     And I press Tab until focus is on the button "Cancel demo-home"
     And I press Enter
     Then the table "Operations" has a row "demo-home" that shows "Canceled"
-    And the polite region comes to contain "Backup canceled."
+    And the polite region comes to contain "Backup of demo-home canceled."
     And the page has no accessibility violations
 
   Scenario: The operations table sorts by keyboard with the sort announced
@@ -237,7 +237,7 @@ Feature: Accessibility of the app shell
     And the daemon reports that the backup of "demo-home" has succeeded with 3 files
     Then the table "Operations" has a row "demo-home" that shows "Succeeded"
     And focus is on the row header "demo-home"
-    And the polite region comes to contain "Backup finished."
+    And the polite region comes to contain "Backup of demo-home finished."
 
   # The page takes no news from a canceled run's event: it reads the
   # history after the press until the run has ended there.
@@ -253,7 +253,7 @@ Feature: Accessibility of the app shell
     And the daemon reports that the backup of "demo-home" has been canceled
     Then the table "Operations" has a row "demo-home" that shows "Canceled"
     And focus is on the row header "demo-home"
-    And the polite region comes to contain "Backup canceled."
+    And the polite region comes to contain "Backup of demo-home canceled."
 
   Scenario: Focus moves to the Operations heading when the focused row leaves and other rows stay
     Given the daemon reports queued checks of "demo" and "other"

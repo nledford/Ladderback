@@ -296,9 +296,33 @@ pub(crate) fn end(operation: &OperationSummaryDto) -> (Politeness, Words) {
             msg::UI_OPERATION_RESTORE_FINISHED,
         ),
     };
-    let words = restore_to(operation, restore_id)
-        .unwrap_or_else(|| fact(id, "kind", text(&operation.kind)));
+    let words = restore_to(operation, restore_id).unwrap_or_else(|| Words {
+        id,
+        args: named_kind(&operation.kind, &operation.plan, "unnamed-backup"),
+    });
     (politeness, words)
+}
+
+/// The sentence a start's or a cancel's settle-poll says when it runs out
+/// (#1518): of a backup, by its plan; of anything else, a backup the log
+/// keeps no plan for included, of the run. `kind` is the wire text of what
+/// ran, `plan` its plan's ID, empty for none.
+pub(crate) fn still_waiting(kind: &str, plan: &str) -> Words {
+    Words {
+        id: msg::UI_STILL_WAITING,
+        args: named_kind(kind, plan, "other"),
+    }
+}
+
+/// The `kind` and `plan` arguments of a sentence about a run's end: a backup
+/// with its plan, a backup with none as `unnamed`, so no sentence is left
+/// with a hole where its plan goes, and anything else as what ran.
+fn named_kind(kind: &str, plan: &str, unnamed: &str) -> Vec<(&'static str, MsgArg)> {
+    match (kind, plan) {
+        ("backup", "") => vec![("kind", text(unnamed))],
+        ("backup", plan) => vec![("kind", text(kind)), ("plan", text(plan))],
+        _ => vec![("kind", text(kind))],
+    }
 }
 
 /// Message `id` with a restore's entry and where it went (`to`: `in-place`,
@@ -925,12 +949,16 @@ mod tests {
     #[test]
     fn the_end_of_a_run_is_announced_as_what_ran() {
         let ended = |kind: &str, status: &str| {
-            let mut run = summary(kind, "", Some("demo"), None);
+            let plan = if kind == "backup" { "home" } else { "" };
+            let mut run = summary(kind, plan, Some("demo"), None);
             status.clone_into(&mut run.status);
             end(&run)
         };
         for kind in ["backup", "check", "prune", "forget", "adopt"] {
-            let kind_arg = [("kind", text(kind))];
+            let mut kind_arg = vec![("kind", text(kind))];
+            if kind == "backup" {
+                kind_arg.push(("plan", text("home")));
+            }
             for (status, politeness, id) in [
                 ("succeeded", Politeness::Polite, msg::UI_OPERATION_FINISHED),
                 (
@@ -951,7 +979,50 @@ mod tests {
         let english_of = |kind, status| english(&ended(kind, status).1);
         assert_eq!(english_of("check", "succeeded"), "Check finished.");
         assert_eq!(english_of("prune", "failed"), "Prune failed.");
-        assert_eq!(english_of("backup", "cancelled"), "Backup canceled.");
+        assert_eq!(
+            english_of("backup", "cancelled"),
+            "Backup of home canceled."
+        );
+    }
+
+    /// The end of a backup names its plan, and one the log keeps no plan
+    /// for is told as a backup's, with no hole where its plan would go
+    /// (#1518).
+    #[test]
+    fn the_end_of_a_backup_names_its_plan_or_none() {
+        for (status, named, unnamed) in [
+            ("succeeded", "Backup of home finished.", "Backup finished."),
+            ("cancelled", "Backup of home canceled.", "Backup canceled."),
+            ("failed", "Backup of home failed.", "Backup failed."),
+        ] {
+            for (plan, english_end) in [("home", named), ("", unnamed)] {
+                let mut run = summary("backup", plan, Some("demo"), None);
+                status.clone_into(&mut run.status);
+                assert_eq!(english(&end(&run).1), english_end, "{status} {plan:?}");
+            }
+        }
+    }
+
+    /// The still-waiting sentence names a backup's plan, and only a
+    /// backup's, and only when it has one (#1518).
+    #[test]
+    fn the_still_waiting_sentence_names_a_backups_plan_only() {
+        let general = "Still waiting for Ladderback to say how the run ended.";
+        for (kind, plan, english_waiting) in [
+            (
+                "backup",
+                "home",
+                "Still waiting for Ladderback to say how the backup of home ended.",
+            ),
+            ("backup", "", general),
+            ("check", "home", general),
+        ] {
+            assert_eq!(
+                english(&still_waiting(kind, plan)),
+                english_waiting,
+                "{kind} {plan:?}"
+            );
+        }
     }
 
     /// The end of a restore or a download the page watched is told as a

@@ -472,8 +472,8 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the page has read the history again since its events stream opened
     And the daemon reports that the backup of "demo-home" has succeeded with 3 files
     Then the row "demo-home" of the table "Operations" shows "Succeeded with warnings" in its "Status" column
-    And the polite region reads "Backup finished."
-    And the polite region keeps reading "Backup finished."
+    And the polite region reads "Backup of demo-home finished."
+    And the polite region keeps reading "Backup of demo-home finished."
 
   # A before-hook's warning is told to an open page as the hook ends, as an
   # engine's warning is (#369): the run ends on the page with its warnings
@@ -488,8 +488,8 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the before-hooks of the plan "home" are let go
     Then the row "home" of the table "Operations" shows "Succeeded with warnings" in its "Status" column
     And the page's reading of the history is still held back
-    And the polite region reads "Backup finished."
-    And the polite region keeps reading "Backup finished."
+    And the polite region reads "Backup of home finished."
+    And the polite region keeps reading "Backup of home finished."
 
   # A backup a before-hook stopped says which hook it was, by its place in
   # the plan's run-before list, and how it ended, never what the hook wrote:
@@ -524,7 +524,8 @@ Feature: Each row of the Operations page names its operation and says what it di
 
   # A start's wait for the run's end lasts two minutes of the page's clock;
   # once they run out with the run still queued, the page says it is still
-  # waiting, in a toast, since the row still shows the run as it was.
+  # waiting, in a toast naming the plan, since the row still shows the run as
+  # it was.
   Scenario: A start whose end the page stops waiting for is answered in a toast, said once, and focus stays on its button
     Given the page's clock can be moved on
     And the daemon reports a running backup of "demo-home"
@@ -535,11 +536,11 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I press Enter
     And the polite region comes to contain "Backup of demo-home started."
     And the page's clock moves on until the page stops waiting for the run's end
-    Then the toast reads "Still waiting for Ladderback to say how the run ended." after its icon "Information"
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
     And the toast is no live region, nor holds one
     And focus stays on the button "Start backup of demo-home"
-    And the polite region reads "Still waiting for Ladderback to say how the run ended."
-    And the polite region keeps reading "Still waiting for Ladderback to say how the run ended."
+    And the polite region reads "Still waiting for Ladderback to say how the backup of demo-home ended."
+    And the polite region keeps reading "Still waiting for Ladderback to say how the backup of demo-home ended."
     And the page has no accessibility violations
 
   # The page keeps the toast's room above the table from its first paint,
@@ -560,7 +561,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And I note where the first row's button of the table "Operations" lies
     And the page's clock stands still until a step moves it on
     And the page's clock moves on until the page stops waiting for the run's end
-    Then the toast reads "Still waiting for Ladderback to say how the run ended." after its icon "Information"
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
     And the first row's button of the table "Operations" lies where it was
     When the page's clock moves on 7 seconds
     Then the page shows no toast
@@ -593,7 +594,7 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the table "Operations" has 2 rows
     And the page's clock stands still until a step moves it on
     And the page's clock moves on until the page stops waiting for the run's end
-    Then the toast reads "Still waiting for Ladderback to say how the run ended." after its icon "Information"
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
     When I note where the first row's button of the table "Operations" lies
     And the page's clock moves on 7 seconds
     Then the page shows no toast
@@ -609,6 +610,29 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the page shows no toast
     And the first row's button of the table "Operations" lies where it was
     And the page doesn't scroll sideways
+
+  # Each answer the page gives about a backup names its plan (#1518): two
+  # plans started a minute apart are each said by name as they start and as
+  # they end, a failed end and a canceled end included.
+  Scenario: Two plans started a minute apart are each named as they start and as they end
+    Given the page's clock can be moved on
+    And the daemon reports finished backups of "demo-home" and "demo-work"
+    And the daemon queues each backup the page starts
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the polite region comes to contain "Backup of demo-home started."
+    When the page's clock moves on 60 seconds
+    And I press Shift+Tab until focus is on the button "Start backup of demo-work"
+    And I press Enter
+    Then the polite region comes to contain "Backup of demo-work started."
+    When the daemon reports that the backup of "demo-home" has started
+    And the daemon reports that the backup of "demo-home" has failed
+    Then the assertive region comes to contain "Backup of demo-home failed."
+    When the daemon reports that the backup of "demo-work" has started
+    And the daemon reports that the backup of "demo-work" has been canceled
+    Then the polite region comes to contain "Backup of demo-work canceled."
 
   Scenario: Leaving the Operations page while it waits on a run and on its events stream ends both waits
     Given the daemon reports a running backup of "demo-home"
