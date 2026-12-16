@@ -8,6 +8,12 @@
 # limit over a week, before a slow runner cuts it off and stops the merge
 # train.
 # scripts/step-margins.ts decides and writes the report; this file only runs it.
+#
+# Beside it, scripts/runner-usage.ts reports how full the runner pool was over
+# the same 7 days (decision 233): the most jobs at once against GitHub Free's
+# caps of 20 and 5 macOS, the hours at the cap, and Linux jobs' wait by how
+# many jobs ran. It only reads, and writes the run's summary; a count over a
+# cap is a counting error and fails its step.
 name: Test step margins
 
 on:
@@ -29,10 +35,12 @@ jobs:
     name: Report test steps near their limits
     runs-on: ubuntu-26.04
     # A week of main is about 110 runs, one jobs call each: about 4 minutes
-    # under `act` on 2026-12-15.
-    timeout-minutes: 15
+    # under `act` on 2026-12-15. The runner report reads every workflow's
+    # runs but the skipped ones, about 690 jobs calls in 9 minutes on
+    # 2026-12-16; with the 110 that is under the token's 1,000 calls an hour.
+    timeout-minutes: 30
     permissions:
-      actions: read # to read the CI runs and their jobs' steps
+      actions: read # to read the workflow runs, their jobs and the jobs' steps
       contents: read # to check out the script and ci.yml, whose limits it reads
       issues: write # to comment on the open issue, or open one with its label
     steps:
@@ -43,6 +51,7 @@ jobs:
           # workflow uses.
           sparse-checkout: |
             scripts/step-margins.ts
+            scripts/runner-usage.ts
             .github/workflows/ci.yml
             ui-tests/.nvmrc
           sparse-checkout-cone-mode: false
@@ -52,6 +61,13 @@ jobs:
           node-version-file: ui-tests/.nvmrc
           package-manager-cache: false
       - run: node scripts/step-margins.ts "$REPO"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+      # After the margins, and run even when they failed: the two reports
+      # don't depend on each other.
+      - if: ${{ !cancelled() }}
+        run: node scripts/runner-usage.ts "$REPO"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
