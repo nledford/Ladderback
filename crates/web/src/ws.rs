@@ -7,13 +7,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::time::Duration;
 
 use crate::backend::{
-    Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, REREAD_PATIENCE,
-    Rereads, Stamp, ended, events_url, queued, reconnect_backoff, succeeded,
+    Connection, Heard, HistoryReads, Landed, Next, OPENING_PATIENCE, OperationsState, PageStep,
+    REREAD_PATIENCE, Rereads, Stamp, ended, events_url, opening, queued, reconnect_backoff,
+    succeeded,
 };
 use crate::maintenance::{self, Awaited, Beat, Kind, Pace, Watched};
 use crate::repositories::Sentence;
@@ -27,6 +28,7 @@ use api::{
     SignInDto, SignInStateDto, UiEvent,
 };
 use futures::channel::oneshot;
+use futures::future::{Either, select};
 use futures::{FutureExt, Sink, StreamExt};
 use gloo_net::http::{Request, RequestBuilder};
 use gloo_net::websocket::futures::WebSocket;
@@ -999,12 +1001,26 @@ pub(crate) fn listen(
     );
 }
 
-/// The events stream at `url`, once it has opened; `None` when it failed to.
+/// The events stream at `url`, once it has opened; `None` when it failed to:
+/// an error or a close before it opened, or no opening within
+/// `OPENING_PATIENCE` (#2411). `backend::opening` decides when an opening
+/// has settled, and whether it gave a stream.
 async fn opened_stream(url: &str) -> Option<WebSocket> {
     let mut socket = WebSocket::open(url).ok()?;
-    // Ready once the socket has opened or failed: gloo wakes it on either.
-    let _ = poll_fn(|cx| Pin::new(&mut socket).poll_ready(cx)).await;
-    if matches!(socket.state(), State::Open) {
+    // gloo wakes the socket's readiness on its opening and on an error, but
+    // not on a close, which Firefox sends alone when the daemon goes away
+    // mid-handshake. The close reaches the socket's stream, so the stream,
+    // read while the socket isn't ready, is what wakes this on it.
+    let settled = poll_fn(|cx| {
+        let ready = Pin::new(&mut socket).poll_ready(cx).map(|_| ());
+        let open = matches!(socket.state(), State::Open);
+        opening(ready, open, || socket.poll_next_unpin(cx).map(|_| ()))
+    });
+    let opened = match select(pin!(settled), pin!(sleep(OPENING_PATIENCE))).await {
+        Either::Left((opened, _)) => opened,
+        Either::Right(((), _)) => false,
+    };
+    if opened {
         spawn_local(check_artifact());
         spawn_local(refresh_told());
         Some(socket)

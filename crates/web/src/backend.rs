@@ -543,8 +543,10 @@ impl Connection {
 /// mid-handshake (#2411). Settled, it says whether there is a stream to
 /// read: only one that opened.
 pub(crate) fn opening(ready: Poll<()>, open: bool, heard: impl FnOnce() -> Poll<()>) -> Poll<bool> {
-    let _ = (ready, open, heard);
-    todo!("#2411")
+    match ready {
+        Poll::Ready(()) => Poll::Ready(open),
+        Poll::Pending => heard().map(|()| false),
+    }
 }
 
 /// Whether `status` is an operation's last: anything but queued or running.
@@ -610,6 +612,13 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
 /// How long a re-read waits for the history before it counts as no answer: a
 /// fetch that hangs would otherwise keep the one re-read out for good.
 pub(crate) const REREAD_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the page waits for its events stream to open before it counts
+/// as one that never opened: as long as it waits for a re-read's history. A
+/// daemon that took the connection and stopped answering would otherwise
+/// hold the page's connection for good, the page reading nothing again and
+/// never saying it can't reach the daemon (#2411).
+pub(crate) const OPENING_PATIENCE: Duration = REREAD_PATIENCE;
 
 /// How many times a re-read that got no history is tried again before the
 /// page waits for the next end, or the stream's re-fetch, to read it.
