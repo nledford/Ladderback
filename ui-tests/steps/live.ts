@@ -736,7 +736,7 @@ When("the daemon reports that the restore of {string} has succeeded", async func
 // The page's clock, which a Given installed, moves on: its timers that fall
 // due meanwhile run, and what it reads as the time has moved on with them.
 // Nothing else changes: the daemon tells the page nothing meanwhile.
-When("the page's clock moves on {int} seconds", async function (this: BrowserWorld, seconds: number) {
+When("the page's clock moves on {int} second(s)", async function (this: BrowserWorld, seconds: number) {
   assert.ok(this.fakeClock, "the page's clock can't be moved on: no Given installed it");
   await this.page.clock.fastForward(seconds * 1000);
 });

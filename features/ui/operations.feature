@@ -441,14 +441,21 @@ Feature: Each row of the Operations page names its operation and says what it di
 
   # A daemon that took the connection and stopped answering never opens the
   # stream. The page waits as long for it to open as it waits for a re-read's
-  # history, ten seconds, then counts it as one that dropped (#2411).
+  # history, ten seconds, then counts it as one that dropped (#2411): it
+  # waits the first back-off, a second, reads the history again and gets no
+  # answer. The clock stands still so that only the steps move it on, and
+  # nine seconds in, the page still waits.
   Scenario: A page whose events stream never opens says it cannot reach Ladderback once it has waited
     Given the daemon reports a queued backup of "demo-home"
     And the page's clock can be moved on
     And the daemon holds back the opening of the page's events stream
     When I open the address "/operations"
     And the daemon goes away and never opens the events stream it held back
-    And the page's clock moves on 10 seconds
+    And the page's clock stands still until a step moves it on
+    And the page's clock moves on 9 seconds
+    Then the page doesn't show "Cannot reach Ladderback"
+    When the page's clock moves on 1 second
+    And the page's clock moves on 1 second
     Then the page shows the heading "Cannot reach Ladderback"
 
   # A run can warn before the page listens: a before-hook's warning, which no
