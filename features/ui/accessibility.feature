@@ -161,6 +161,34 @@ Feature: Accessibility of the app shell
     And the polite region comes to contain "Backup of demo-home finished."
     And the page has no accessibility violations
 
+  # A plan's start button says what a press does, its words its name (2.5.3,
+  # 4.1.2; decision 75, point 4): with a backup of the plan running, a press
+  # queues one after it, and with one waiting, the button is unavailable, in
+  # the Tab order still, and a press sends the daemon nothing. It is busy only
+  # while the daemon answers a press, never while the run it started goes on,
+  # and the reply says what the daemon did.
+  Scenario: A plan's start button queues a backup behind the running one, and says when one is already waiting
+    Given the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And I press Enter
+    Then the polite region comes to contain "Backup of demo-home started."
+    And focus stays on the button "Queue backup of demo-home"
+    And the daemon was asked for 1 start of "demo-home", and queued 0
+    And the page has no accessibility violations
+    When I press Enter
+    Then the polite region comes to contain "Backup of demo-home queued; it starts when the running one ends."
+    And the daemon was asked for 2 starts of "demo-home", and queued 1
+    And the button "Backup of demo-home waiting" says it is unavailable, and is not disabled
+    And the table "Operations" has 3 rows
+    When I press Enter
+    Then the button "Backup of demo-home waiting" says it is unavailable, and is not disabled
+    And the daemon was asked for 2 starts of "demo-home", and queued 1
+    And the table "Operations" has 3 rows
+    And the page has no accessibility violations
+
   # A start button is named with the plan it starts (2.4.6, 4.1.2), so a reader
   # who tabs through the plans hears which one each button runs, and each
   # button starts that plan and no other.

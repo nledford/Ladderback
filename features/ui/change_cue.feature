@@ -185,8 +185,8 @@ Feature: A row whose status changes stays marked until it is seen
   # so the row's place is noted after it.
   Scenario Outline: Mark all as seen and a toast come and go together and move none of the table's rows, at <width> pixels wide with text at <size> percent
     Given the page's clock can be moved on
-    And the daemon reports running backups of "demo-home" and "demo-docs"
-    And the daemon queues each backup the page starts
+    And the daemon reports a finished backup of "demo-home" and a running backup of "demo-docs"
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     And a viewport of <width> by <height> pixels
     And the reader sets the text size to <size> percent
     When I open the address "/operations"

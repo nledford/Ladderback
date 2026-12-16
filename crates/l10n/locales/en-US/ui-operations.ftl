@@ -30,6 +30,18 @@ ui-column-actions = Actions
 # $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
 ui-start-plan = Start backup of { $plan }
 
+# A plan's start button while a backup of the plan runs and none waits: a
+# press queues one more, which starts when the running one ends (decision 75,
+# point 4). Its words are its name, so they say what a press does.
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-start-plan-queues = Queue backup of { $plan }
+
+# A plan's start button while a backup of the plan waits for its turn: it
+# starts nothing then, as the daemon would refuse another (decision 75,
+# point 4).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-start-plan-waiting = Backup of { $plan } waiting
+
 # The button that cancels a plan's running or queued backup, named with its
 # row's plan. It begins with the button's visible text, ui-cancel.
 ui-cancel-plan = Cancel { $plan }
@@ -508,6 +520,11 @@ ui-status-canceled = Canceled
 # Announced politely when a backup has been asked for, and shown beside the Back up button of the hub's own card once the hub answered (#1953).
 # $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
 ui-backup-started = Backup of { $plan } started.
+
+# Announced politely when a backup has been asked for while one of its plan
+# runs: it waits for that one to end (decision 75, point 4).
+# $plan (text): the plan's ID, as config.toml names it. It is shown as it came.
+ui-backup-queued = Backup of { $plan } queued; it starts when the running one ends.
 
 # An instant, as the page's locale writes it.
 ui-instant = { DATETIME($when, dateStyle: "short", timeStyle: "medium") }

@@ -523,13 +523,14 @@ Feature: Each row of the Operations page names its operation and says what it di
     Then the row "demo-home" of the table "Operations" shows "Succeeded" in its "Status" column
 
   # A start's wait for the run's end lasts two minutes of the page's clock;
-  # once they run out with the run still queued, the page says it is still
+  # once they run out with the run still going, the page says it is still
   # waiting, in a toast naming the plan, since the row still shows the run as
-  # it was.
+  # it was. The button, now offering to queue a backup behind the running
+  # one, keeps focus.
   Scenario: A start whose end the page stops waiting for is answered in a toast, said once, and focus stays on its button
     Given the page's clock can be moved on
-    And the daemon reports a running backup of "demo-home"
-    And the daemon queues each backup the page starts
+    And the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     When I open the address "/operations"
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
@@ -538,19 +539,60 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the page's clock moves on until the page stops waiting for the run's end
     Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
     And the toast is no live region, nor holds one
-    And focus stays on the button "Start backup of demo-home"
+    And focus stays on the button "Queue backup of demo-home"
     And the polite region reads "Still waiting for Ladderback to say how the backup of demo-home ended."
     And the polite region keeps reading "Still waiting for Ladderback to say how the backup of demo-home ended."
     And the page has no accessibility violations
+
+  # The wait keeps to its two minutes when the daemon takes the start and then
+  # answers no reading of the history: no reading waits longer than a re-read
+  # does, nor past the wait's end. Until then the button counts the run the
+  # press started as running; the page never hears whether it started or
+  # waits, so the toast is its answer. Once the wait is over, the button says
+  # what a press does by the rows the page shows, which never held the run,
+  # so it offers to start one again, and the daemon decides.
+  Scenario: A start whose readings of the history the daemon never answers is waited for no longer, and its button offers to start again
+    Given the page's clock can be moved on
+    And the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And the table "Operations" has 1 rows
+    And I skip to the content
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And the daemon takes each reading of the history from now on and never answers it
+    And I press Enter
+    And the daemon was asked for 1 start of "demo-home", and queued 0
+    And the page shows the button "Queue backup of demo-home"
+    And focus stays on the button "Queue backup of demo-home"
+    And the page's clock moves on, its readings of the history unanswered, until the page stops waiting for the run's end
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
+    And focus stays on the button "Start backup of demo-home"
+
+  # The wait keeps to its two minutes by the page's own running time, so a
+  # computer's clock set back while it waits stretches it no further.
+  Scenario: A start's wait for its end keeps to its two minutes when the computer's clock is set back
+    Given the page's clock can be moved on
+    And the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And the table "Operations" has 1 rows
+    And I skip to the content
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And the daemon takes each reading of the history from now on and never answers it
+    And I press Enter
+    And the daemon was asked for 1 start of "demo-home", and queued 0
+    And the computer's clock is set back an hour
+    And the page's clock moves on, its readings of the history unanswered, until the page stops waiting for the run's end
+    Then the toast reads "Still waiting for Ladderback to say how the backup of demo-home ended." after its icon "Information"
 
   # The page keeps the toast's room above the table from its first paint,
   # one line of a toast tall, and never gives it back while the page is
   # open, so a toast coming or going never moves a row's button under the
   # reader's pointer.
   Scenario: A toast moves none of the operations table's rows when it comes, when it goes by itself, nor when it is dismissed
-    Given the page's clock can be moved on
-    And the daemon reports a running backup of "demo-home"
-    And the daemon queues each backup the page starts
+    Given the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the page's clock can be moved on
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     And a viewport of 1280 by 800 pixels
     When I open the address "/operations"
     And I skip to the content
@@ -566,7 +608,8 @@ Feature: Each row of the Operations page names its operation and says what it di
     When the page's clock moves on 7 seconds
     Then the page shows no toast
     And the first row's button of the table "Operations" lies where it was
-    When I press Shift+Tab until focus is on the button "Start backup of demo-home"
+    When the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    And I press Shift+Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
     And the table "Operations" has 3 rows
     And I note where the first row's button of the table "Operations" lies
@@ -581,9 +624,9 @@ Feature: Each row of the Operations page names its operation and says what it di
   # more than the one the page keeps; the first toast moves the table down
   # once, by those lines, and from then on the page keeps that room.
   Scenario: On a small screen with larger text, a toast moves none of the operations table's rows when it goes by itself, when it comes again, nor when it is dismissed
-    Given the page's clock can be moved on
-    And the daemon reports a running backup of "demo-home"
-    And the daemon queues each backup the page starts
+    Given the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the page's clock can be moved on
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     And a viewport of 320 by 256 pixels
     And the reader sets the text size to 200 percent
     When I open the address "/operations"
@@ -599,7 +642,8 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the page's clock moves on 7 seconds
     Then the page shows no toast
     And the first row's button of the table "Operations" lies where it was
-    When I press Shift+Tab until focus is on the button "Start backup of demo-home"
+    When the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    And I press Shift+Tab until focus is on the button "Start backup of demo-home"
     And I press Enter
     And the table "Operations" has 3 rows
     And I note where the first row's button of the table "Operations" lies
@@ -617,7 +661,7 @@ Feature: Each row of the Operations page names its operation and says what it di
   Scenario: Two plans started a minute apart are each named as they start and as they end
     Given the page's clock can be moved on
     And the daemon reports finished backups of "demo-home" and "demo-work"
-    And the daemon queues each backup the page starts
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     When I open the address "/operations"
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
@@ -634,9 +678,118 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the daemon reports that the backup of "demo-work" has been canceled
     Then the polite region comes to contain "Backup of demo-work canceled."
 
-  Scenario: Leaving the Operations page while it waits on a run and on its events stream ends both waits
+  # A paused page's start buttons hold with its table (A3, §4.5 "Live
+  # updates"): a button says what a press does by the rows the reader sees.
+  # The daemon still decides (decision 75, point 4): just after it starts
+  # again it refuses a start while the runs it held from before take their
+  # places, with no waiting run a page can show, and the page says why.
+  Scenario: A paused page's start button holds with its table, and a start the daemon refuses as a backup of the plan waits says why
     Given the daemon reports a running backup of "demo-home"
-    And the daemon queues each backup the page starts
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    And the daemon refuses each start as a backup of its plan waits, as just after it starts again
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    Then the row "demo-home" of the table "Operations" keeps showing "Running" in its "Status" column
+    And the page shows the button "Queue backup of demo-home"
+    When I press Tab until focus is on the button "Queue backup of demo-home"
+    And I press Enter
+    Then the page shows an error alert containing "A backup of plan demo-home is already waiting for its turn, so no other was started."
+    And the assertive region comes to contain "A backup of plan demo-home is already waiting for its turn, so no other was started."
+    And the daemon was asked for 1 start of "demo-home", and queued 0
+    And focus stays on the button "Queue backup of demo-home"
+    When I press Shift+Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    Then the row "demo-home" of the table "Operations" shows "Succeeded" in its "Status" column
+    And the page shows the button "Start backup of demo-home"
+
+  # The reply to a start says what the daemon did, never what the page
+  # guessed (decision 75, point 4): a scheduled backup that started while the
+  # page was open shows at once, as the page reads the history on hearing of
+  # a run it didn't hold, and a press then queues one behind it.
+  Scenario: A press after a scheduled backup of its plan started is answered as queued
+    Given the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Start backup of demo-home"
+    And the daemon starts a scheduled backup of "demo-home"
+    Then the table "Operations" has 2 rows
+    And focus stays on the button "Queue backup of demo-home"
+    When I press Enter
+    Then the polite region comes to contain "Backup of demo-home queued; it starts when the running one ends."
+    And the daemon was asked for 1 start of "demo-home", and queued 1
+    And the button "Backup of demo-home waiting" says it is unavailable, and is not disabled
+
+  # A paused page's button says what a press does by the rows the reader
+  # sees, but the reply says what the daemon did: the run it showed running
+  # ended while the page was paused, so a press starts a backup at once.
+  Scenario: A press on a paused page whose plan's backup ended meanwhile is answered as started
+    Given the daemon reports a running backup of "demo-home"
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Pause live updates"
+    And I press Enter
+    And the daemon reports that the backup of "demo-home" has succeeded with 3 files
+    Then the row "demo-home" of the table "Operations" keeps showing "Running" in its "Status" column
+    When I press Tab until focus is on the button "Queue backup of demo-home"
+    And I press Enter
+    Then the polite region comes to contain "Backup of demo-home started."
+    And the daemon was asked for 1 start of "demo-home", and queued 0
+    And focus stays on the button "Queue backup of demo-home"
+
+  # A start the daemon refuses as a backup of the plan waits, one queued in
+  # another tab the page never heard of, has the page read the history: the
+  # waiting backup shows, and the button says a press starts nothing.
+  Scenario: A start refused as a backup of its plan waits shows the waiting backup
+    Given the daemon reports a running backup of "demo-home"
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Queue backup of demo-home"
+    And a backup of "demo-home" is queued elsewhere, and the page isn't told
+    And I press Enter
+    Then the page shows an error alert containing "A backup of plan demo-home is already waiting for its turn, so no other was started."
+    And the table "Operations" has 2 rows
+    And focus stays on the button "Backup of demo-home waiting"
+    And the button "Backup of demo-home waiting" says it is unavailable, and is not disabled
+
+  # A waiting backup canceled elsewhere (another tab, a client, the hub) ends
+  # on the page as the daemon tells of the cancel, and its plan's button
+  # offers to queue a backup again (decision 75, point 7).
+  Scenario: A waiting backup canceled elsewhere frees its plan's start button
+    Given the daemon reports a running and a waiting backup of "demo-home"
+    When I open the address "/operations"
+    And the table "Operations" has 2 rows
+    And I skip to the content
+    And I press Tab until focus is on the button "Backup of demo-home waiting"
+    And the waiting backup of "demo-home" is canceled elsewhere
+    Then the polite region comes to contain "Backup of demo-home canceled."
+    And focus stays on the button "Queue backup of demo-home"
+
+  # A backup queued behind a running one of its plan waits by design: the
+  # page's wait for its end runs out with no toast, as nothing stopped
+  # moving that should have moved.
+  Scenario: A start queued behind its plan's running backup ends the page's wait with no toast
+    Given the page's clock can be moved on
+    And the daemon reports a running backup of "demo-home"
+    And the daemon starts each backup the page asks for, or queues it behind a running one
+    When I open the address "/operations"
+    And I skip to the content
+    And I press Tab until focus is on the button "Queue backup of demo-home"
+    And I press Enter
+    And the polite region comes to contain "Backup of demo-home queued; it starts when the running one ends."
+    And the page's clock stands still until a step moves it on
+    And the page's clock moves on past the end of the page's wait for the run's end
+    Then the page shows no toast
+    And the polite region reads "Backup of demo-home queued; it starts when the running one ends."
+
+  Scenario: Leaving the Operations page while it waits on a run and on its events stream ends both waits
+    Given the daemon reports a finished backup of "demo-home" that went through 152.1 GiB
+    And the daemon starts each backup the page asks for, or queues it behind a running one
     When I open the address "/operations"
     And I skip to the content
     And I press Tab until focus is on the button "Start backup of demo-home"
@@ -772,14 +925,15 @@ Feature: Each row of the Operations page names its operation and says what it di
   # controls of every other row of actions do, so a reader aiming at one plan's
   # button doesn't press the other's. On a small screen with larger text their
   # labels grow with the text, and the buttons wrap, one under the other, and
-  # still stand apart.
+  # still stand apart, in their longest words too: a plan whose backup runs
+  # offers to queue one after it.
 
   Scenario: Each plan's start button stands apart from the next one's
     Given the daemon reports running backups of "demo-home" and "demo-docs"
     And a viewport of 1280 by 800 pixels
     When I open the address "/operations"
     And the table "Operations" has 2 rows
-    Then the buttons "Start backup of demo-home" and "Start backup of demo-docs" stand apart
+    Then the buttons "Queue backup of demo-home" and "Queue backup of demo-docs" stand apart
     And the page has no accessibility violations
 
   Scenario: The start buttons' labels grow on a small screen with larger text and the buttons stand apart
@@ -788,8 +942,8 @@ Feature: Each row of the Operations page names its operation and says what it di
     And the reader sets the text size to 200 percent
     When I open the address "/operations"
     And the table "Operations" has 2 rows
-    Then the label of the button "Start backup of demo-home" is as large as the page's text
-    And the buttons "Start backup of demo-home" and "Start backup of demo-docs" stand apart
+    Then the label of the button "Queue backup of demo-home" is as large as the page's text
+    And the buttons "Queue backup of demo-home" and "Queue backup of demo-docs" stand apart
     And the page doesn't scroll sideways
     And no text is clipped
     And the page has no accessibility violations

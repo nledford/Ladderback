@@ -9,7 +9,7 @@ pub(crate) mod first_read;
 pub(crate) mod hub_log;
 pub(crate) mod run_log;
 
-use api::{ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
+use api::{ErrorCode, ErrorDto, MsgArg, OperationResultDto, OperationSummaryDto, RestoredToDto};
 use l10n::{Localizer, MessageId, msg};
 
 use crate::announcer::Politeness;
@@ -323,6 +323,106 @@ fn named_kind(kind: &str, plan: &str, unnamed: &str) -> Vec<(&'static str, MsgAr
         ("backup", plan) => vec![("kind", text(kind)), ("plan", text(plan))],
         _ => vec![("kind", text(kind))],
     }
+}
+
+/// What a plan's start button does now, from the runs of the history the
+/// page shows (decision 75, point 4; #1518): a run started by hand waits
+/// behind a running run of its plan, and is refused while one waits. The
+/// order is how far a plan's runs go: a waiting run wins over a running one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum StartAction {
+    /// No run of the plan is going: a press starts one.
+    Start,
+    /// A run of the plan runs and none waits: a press queues one after it.
+    Queue,
+    /// A run of the plan waits for its turn: a press starts nothing.
+    Waiting,
+}
+
+impl StartAction {
+    /// The button's words, which are its name: what a press does.
+    pub(crate) fn label(self) -> MessageId {
+        todo!()
+    }
+}
+
+/// A start of `plan` the daemon took, which the page follows while it waits
+/// for the run's end (#1518). Until the history the page shows holds the
+/// run, the run counts as the press made it, a run that runs after a press
+/// that started one and a waiting one after a press that queued one, then as
+/// the daemon's latest reading has it, so a paused page's button answers its
+/// reader's own press too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SentStart {
+    operation: String,
+    plan: String,
+    counts_as: StartAction,
+    replied: bool,
+}
+
+impl SentStart {
+    /// The start the daemon answered with `operation`, after a press of the
+    /// button of `plan` while it read `pressed`.
+    pub(crate) fn new(operation: String, plan: &str, pressed: StartAction) -> Self {
+        todo!()
+    }
+
+    /// Takes in a reading of the daemon's history, `runs`: the run now counts
+    /// as the reading has it, and the first reading that holds it gives the
+    /// reply, which says what the daemon did, never what the button guessed.
+    /// A run that waits behind a running run of its plan was queued; any
+    /// other was started, one that waits for the daemon to take it up
+    /// included, as a run's turn comes at once when its plan has none running.
+    pub(crate) fn heard<'a>(
+        &mut self,
+        runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
+    ) -> Option<MessageId> {
+        todo!()
+    }
+
+    /// Whether the page says it is still waiting for the run's end once its
+    /// wait ran out with `runs` the last reading: not while the run waits
+    /// behind a running run of its plan, which is what it was queued to do.
+    pub(crate) fn owes_still_waiting<'a>(
+        &self,
+        runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
+    ) -> bool {
+        todo!()
+    }
+}
+
+/// The start the button of a plan follows, `shown`, now that `start` was
+/// heard again: `start` itself, unless a later start took its place.
+pub(crate) fn follow(shown: &mut Option<SentStart>, start: &SentStart) {
+    todo!()
+}
+
+/// Lets go of the start the button of a plan follows once the page has
+/// stopped waiting for the end of `operation`, unless a later start took its
+/// place: from then on the rows alone decide, so a run the history never
+/// shows, or one gone from its first page, holds no button for good.
+pub(crate) fn settled(shown: &mut Option<SentStart>, operation: &str) {
+    todo!()
+}
+
+/// What the start button of `plan` does, given the `runs` the page shows and
+/// the start it follows (`sent`): a queued run of the plan waits, and wins
+/// over a running one; else a running run queues the next; else a press
+/// starts one. A start the rows don't hold yet counts as it stands
+/// (`SentStart`), so a run it started counts as running, never as waiting.
+pub(crate) fn start_action<'a>(
+    plan: &str,
+    runs: impl IntoIterator<Item = &'a OperationSummaryDto>,
+    sent: Option<&SentStart>,
+) -> StartAction {
+    todo!()
+}
+
+/// Whether a start refused with `code` has the page read the history
+/// again: a run of the plan waits that the page hadn't heard of, started
+/// elsewhere, so its start button says so from then on (#1518).
+pub(crate) fn refusal_asks_for_the_history(code: ErrorCode) -> bool {
+    todo!()
 }
 
 /// Message `id` with a restore's entry and where it went (`to`: `in-place`,
@@ -1022,6 +1122,255 @@ mod tests {
                 english_waiting,
                 "{kind} {plan:?}"
             );
+        }
+    }
+
+    /// A run of `plan` with the ID numbered `n`, of `kind`, in `status`.
+    fn run_of(n: u32, kind: &str, plan: &str, status: &str) -> OperationSummaryDto {
+        let mut run = summary(kind, plan, Some("demo"), None);
+        run.id = format!("018f0000-0000-7000-8000-{n:012}");
+        status.clone_into(&mut run.status);
+        run
+    }
+
+    /// A plan's start button starts a run when none of the plan is going,
+    /// queues one behind a running run, and starts nothing while one waits,
+    /// whatever order the rows come in (decision 75, point 4; #1518).
+    #[test]
+    fn a_start_button_starts_queues_or_waits_by_the_plans_runs() {
+        use StartAction::{Queue, Start, Waiting};
+        let ended = run_of(1, "backup", "home", "succeeded");
+        let running = run_of(2, "backup", "home", "running");
+        let queued = run_of(3, "backup", "home", "queued");
+        let others = [
+            run_of(4, "backup", "docs", "running"),
+            run_of(5, "backup", "docs", "queued"),
+            run_of(6, "check", "home", "queued"),
+            run_of(7, "backup", "", "queued"),
+        ];
+        for (runs, action) in [
+            (vec![], Start),
+            (vec![&ended], Start),
+            (others.iter().collect(), Start),
+            (vec![&running], Queue),
+            (vec![&running, &ended], Queue),
+            (vec![&queued], Waiting),
+            (vec![&queued, &running], Waiting),
+            (vec![&running, &queued], Waiting),
+        ] {
+            assert_eq!(start_action("home", runs.clone(), None), action, "{runs:?}");
+        }
+    }
+
+    /// A start the rows the page shows don't hold yet counts as the press
+    /// made it: a run that runs after a Start, so the focused button never
+    /// says a run waits that doesn't, and a waiting one after a Queue. Once
+    /// the rows hold it, they decide (#1518).
+    #[test]
+    fn a_start_the_rows_dont_hold_yet_counts_as_the_press_made_it() {
+        use StartAction::{Queue, Start, Waiting};
+        let ended = run_of(1, "backup", "home", "succeeded");
+        let running = run_of(2, "backup", "home", "running");
+        let queued = run_of(3, "backup", "home", "queued");
+        let started = SentStart::new(running.id.clone(), "home", Start);
+        let queued_start = SentStart::new(queued.id.clone(), "home", Queue);
+        for (runs, sent, action) in [
+            (vec![&ended], &started, Queue),
+            (vec![&ended], &queued_start, Waiting),
+            (vec![&running, &ended], &started, Queue),
+            (vec![&queued, &running], &queued_start, Waiting),
+        ] {
+            assert_eq!(
+                start_action("home", runs.clone(), Some(sent)),
+                action,
+                "{runs:?} {sent:?}"
+            );
+        }
+        let mut done = run_of(2, "backup", "home", "succeeded");
+        assert_eq!(
+            start_action("home", [&done], Some(&started)),
+            Start,
+            "the rows hold it, ended"
+        );
+        "queued".clone_into(&mut done.status);
+        assert_eq!(
+            start_action("home", [&done], Some(&started)),
+            Waiting,
+            "the rows hold it, waiting, whatever the press made of it"
+        );
+        let other = run_of(4, "backup", "home", "queued");
+        assert_eq!(
+            start_action("home", [&other], Some(&started)),
+            Waiting,
+            "another run of the plan waits"
+        );
+    }
+
+    /// A start the rows don't hold counts as the daemon's latest reading has
+    /// it, as on a paused page, whose rows hold still (#1518).
+    #[test]
+    fn a_start_counts_as_the_daemons_latest_reading_has_it() {
+        let mut start = SentStart::new(
+            run_of(5, "backup", "home", "").id,
+            "home",
+            StartAction::Queue,
+        );
+        let shown = run_of(1, "backup", "home", "succeeded");
+        for (status, action) in [
+            ("running", StartAction::Queue),
+            ("queued", StartAction::Waiting),
+            ("succeeded", StartAction::Start),
+            ("cancelled", StartAction::Start),
+        ] {
+            let read = run_of(5, "backup", "home", status);
+            let _reply = start.heard([&read]);
+            assert_eq!(
+                start_action("home", [&shown], Some(&start)),
+                action,
+                "{status}"
+            );
+        }
+        let _reply = start.heard([&run_of(5, "backup", "home", "running")]);
+        let _reply = start.heard([&shown]);
+        assert_eq!(
+            start_action("home", [&shown], Some(&start)),
+            StartAction::Queue,
+            "a reading that doesn't hold it changes nothing"
+        );
+    }
+
+    /// The reply to a start says what the daemon did, from the first reading
+    /// that holds the run, and only once: queued when it waits behind a
+    /// running run of its plan, started otherwise (#1518).
+    #[test]
+    fn the_reply_to_a_start_says_what_the_daemon_did() {
+        let plan = [("plan", text("home"))];
+        let reply = |runs: Vec<&OperationSummaryDto>| {
+            let mut start = SentStart::new(
+                run_of(5, "backup", "home", "").id,
+                "home",
+                StartAction::Start,
+            );
+            start.heard(runs).map(|id| english(&said(id, &plan)))
+        };
+        let running = run_of(1, "backup", "home", "running");
+        let elsewhere = run_of(2, "backup", "docs", "running");
+        let queued = run_of(5, "backup", "home", "queued");
+        let started = "Backup of home started.";
+        assert_eq!(reply(vec![&running]), None, "not held yet");
+        assert_eq!(
+            reply(vec![&queued, &running]).as_deref(),
+            Some("Backup of home queued; it starts when the running one ends.")
+        );
+        assert_eq!(
+            reply(vec![&running, &queued]).as_deref(),
+            Some("Backup of home queued; it starts when the running one ends.")
+        );
+        assert_eq!(
+            reply(vec![&queued]).as_deref(),
+            Some(started),
+            "its turn comes at once"
+        );
+        assert_eq!(
+            reply(vec![&queued, &elsewhere]).as_deref(),
+            Some(started),
+            "another plan's run"
+        );
+        for status in ["running", "succeeded", "failed"] {
+            let read = run_of(5, "backup", "home", status);
+            assert_eq!(
+                reply(vec![&read, &running]).as_deref(),
+                Some(started),
+                "{status}"
+            );
+        }
+        let mut start = SentStart::new(queued.id.clone(), "home", StartAction::Queue);
+        assert_eq!(start.heard([&running]), None, "not held yet");
+        assert_eq!(
+            start.heard([&queued, &running]),
+            Some(msg::UI_BACKUP_QUEUED)
+        );
+        assert_eq!(start.heard([&queued, &running]), None, "said once");
+    }
+
+    /// A start a later one took the place of is neither followed nor let go
+    /// of: the later one's button keeps it (#1518).
+    #[test]
+    fn a_button_follows_and_lets_go_of_its_latest_start_only() {
+        let first = SentStart::new(
+            run_of(1, "backup", "home", "").id,
+            "home",
+            StartAction::Start,
+        );
+        let second = SentStart::new(
+            run_of(2, "backup", "home", "").id,
+            "home",
+            StartAction::Queue,
+        );
+        let mut heard = first.clone();
+        let _reply = heard.heard([&run_of(1, "backup", "home", "queued")]);
+        let mut shown = Some(first.clone());
+        follow(&mut shown, &heard);
+        assert_eq!(shown.as_ref(), Some(&heard), "followed");
+        let mut shown = Some(second.clone());
+        follow(&mut shown, &heard);
+        assert_eq!(shown.as_ref(), Some(&second), "a later start's kept");
+        let mut shown = None;
+        follow(&mut shown, &heard);
+        assert_eq!(shown, None, "one let go of stays let go of");
+        let mut shown = Some(second.clone());
+        settled(&mut shown, &first.operation);
+        assert_eq!(shown.as_ref(), Some(&second), "a later start's kept");
+        settled(&mut shown, &second.operation);
+        assert_eq!(shown, None, "let go of");
+    }
+
+    /// Once its wait ran out, a start owes the still-waiting toast unless
+    /// its run waits behind a running run of its plan, as it was queued to
+    /// (#1518).
+    #[test]
+    fn a_start_queued_behind_its_plans_running_run_owes_no_still_waiting() {
+        let start = SentStart::new(
+            run_of(5, "backup", "home", "").id,
+            "home",
+            StartAction::Queue,
+        );
+        let running = run_of(1, "backup", "home", "running");
+        let elsewhere = run_of(2, "backup", "docs", "running");
+        let queued = run_of(5, "backup", "home", "queued");
+        let its_own = run_of(5, "backup", "home", "running");
+        assert!(!start.owes_still_waiting([&queued, &running]));
+        assert!(!start.owes_still_waiting([&running, &queued]));
+        assert!(
+            start.owes_still_waiting([&queued]),
+            "nothing runs before it"
+        );
+        assert!(
+            start.owes_still_waiting([&queued, &elsewhere]),
+            "another plan's run"
+        );
+        assert!(start.owes_still_waiting([&its_own, &running]), "it runs");
+        assert!(start.owes_still_waiting([&running]), "not held");
+    }
+
+    /// Only a start refused as a run of its plan waits has the page read
+    /// the history again (#1518).
+    #[test]
+    fn a_start_refused_as_a_run_of_its_plan_waits_reads_the_history_again() {
+        assert!(refusal_asks_for_the_history(ErrorCode::PlanRunWaiting));
+        assert!(!refusal_asks_for_the_history(ErrorCode::EngineUnavailable));
+    }
+
+    /// Each state's words name the plan and say what a press does (#1518).
+    #[test]
+    fn a_start_buttons_words_say_what_a_press_does() {
+        let plan = [("plan", text("home"))];
+        for (action, label) in [
+            (StartAction::Start, "Start backup of home"),
+            (StartAction::Queue, "Queue backup of home"),
+            (StartAction::Waiting, "Backup of home waiting"),
+        ] {
+            assert_eq!(english(&said(action.label(), &plan)), label);
         }
     }
 

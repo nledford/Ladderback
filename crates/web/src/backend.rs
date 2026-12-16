@@ -107,6 +107,15 @@ impl OperationsState {
         }
     }
 
+    /// Whether `event` tells of a run starting that the state doesn't hold,
+    /// as a scheduled run or one started elsewhere: the page reads the
+    /// history again to show it, since `apply` invents no row, and so a
+    /// plan's start button says what a press does now (#1518). A run the
+    /// history has let go of stays gone.
+    pub(crate) fn misses_a_start(&self, event: &UiEvent) -> bool {
+        todo!()
+    }
+
     /// Applies one live event. An event about an operation the state doesn't
     /// hold is ignored: the missed part of the story is what the next
     /// initial fetch brings back, never a half-invented row. Nor does an
@@ -210,7 +219,9 @@ impl OperationsState {
             // The fleet's comings and goings, a machine's approval and
             // reports, a retry planned and a proposal's status are no row of
             // this table: the retry is one once it is queued. A cancel is
-            // the settle-poll's, which the page that canceled runs (§4.4).
+            // the history's: the page reads it again on hearing one
+            // (`asks_for_a_reread`), and the page that canceled runs its
+            // settle-poll (§4.4).
             UiEvent::MachineOnline { .. }
             | UiEvent::MachineOffline { .. }
             | UiEvent::MachinePending { .. }
@@ -574,10 +585,12 @@ pub(crate) fn succeeded(status: u16) -> bool {
 }
 
 /// Whether `event` asks the page to read its operations again: the end of a
-/// run. The event carries no result, and the run tells of its end only after
-/// its last write to the log (§4.4), so the re-read finds the end there with
-/// what the run produced, and the row's Result shows without a reload. A run
-/// started elsewhere, which the page did not hold, comes in with it.
+/// run, a cancel's included. The event carries no result, and the run tells
+/// of its end only after its last write to the log (§4.4), so the re-read
+/// finds the end there with what the run produced, and the row's Result
+/// shows without a reload. A run canceled elsewhere, a waiting one above all,
+/// so ends on the page too, and its plan's start button with it (#1518). A
+/// run started elsewhere, which the page did not hold, comes in with it.
 pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
     matches!(
         event,
@@ -624,6 +637,16 @@ pub(crate) const REREAD_PATIENCE: Duration = Duration::from_secs(10);
 /// hold the page's connection for good, the page reading nothing again and
 /// never saying it can't reach the daemon (#2411).
 pub(crate) const OPENING_PATIENCE: Duration = REREAD_PATIENCE;
+
+/// How long the next reading of a settle-poll (`ws::settle`) waits for the
+/// history at `now`, when the poll's budget ends at `ends`, both on the
+/// page's monotonic clock: as long as a re-read's, never past that end; none
+/// once the end has come, and the poll stops. A daemon that takes a reading
+/// and never answers it so holds the poll no longer than its budget, and a
+/// wall clock set back holds it no longer either (#1518).
+pub(crate) fn settle_patience(ends: Duration, now: Duration) -> Option<Duration> {
+    todo!()
+}
 
 /// How many times a re-read that got no history is tried again before the
 /// page waits for the next end, or the stream's re-fetch, to read it.
@@ -846,8 +869,8 @@ mod tests {
 
     use super::{
         Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, Progress,
-        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, opening, queued,
-        reconnect_backoff, succeeded,
+        REFUSAL_RECHECK, REREAD_PATIENCE, Rereads, asks_for_a_reread, ended, events_url, opening,
+        queued, reconnect_backoff, settle_patience, succeeded,
     };
     use api::{
         ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
@@ -1963,9 +1986,17 @@ mod tests {
             operation: operation.clone(),
             code: ErrorCode::EngineUnavailable,
             args: Vec::new(),
-            finished_at,
+            finished_at: finished_at.clone(),
             warnings: Vec::new(),
         }));
+        assert!(
+            asks_for_a_reread(&UiEvent::OperationCanceled {
+                operation: operation.clone(),
+                finished_at,
+                warnings: Vec::new(),
+            }),
+            "a cancel, made elsewhere as much as here (#1518)"
+        );
         for event in [
             UiEvent::OperationStarted {
                 operation: operation.clone(),
@@ -2038,6 +2069,58 @@ mod tests {
             "with nothing owed, the reading stops"
         );
         assert!(rereads.ask(), "and the next end starts it again");
+    }
+
+    /// A settle-poll's reading waits for the history as long as a re-read's
+    /// does, never past the poll's end, and none is sent once the end has
+    /// come (#1518).
+    #[test]
+    fn a_settle_polls_reading_waits_no_longer_than_a_reread_nor_past_its_end() {
+        let millis = Duration::from_millis;
+        let ends = millis(120_000);
+        assert_eq!(settle_patience(ends, Duration::ZERO), Some(REREAD_PATIENCE));
+        assert_eq!(
+            settle_patience(ends, millis(110_000)),
+            Some(REREAD_PATIENCE)
+        );
+        assert_eq!(settle_patience(ends, millis(110_001)), Some(millis(9_999)));
+        assert_eq!(settle_patience(ends, millis(119_999)), Some(millis(1)));
+        assert_eq!(settle_patience(ends, ends), None);
+        assert_eq!(settle_patience(ends, millis(120_001)), None);
+    }
+
+    /// A start the page doesn't hold, as a scheduled run's, has the page read
+    /// the history again; one it holds, one the history let go of, and any
+    /// other news don't (#1518).
+    #[test]
+    fn a_start_the_page_doesnt_hold_asks_for_a_reread() {
+        let started = |short: &str| UiEvent::OperationStarted {
+            operation: id(short),
+            repository: None,
+            started_at: "2026-11-09T10:00:01Z".to_owned(),
+        };
+        let mut state = OperationsState::from_history(
+            vec![
+                summary(SECOND, "queued", false, false),
+                succeeded_backup(FIRST),
+            ],
+            None,
+        );
+        state.apply(&UiEvent::OperationRemoved {
+            operation: id("000000000003"),
+        });
+        assert!(state.misses_a_start(&started("000000000004")));
+        assert!(!state.misses_a_start(&started(SECOND)), "held");
+        assert!(!state.misses_a_start(&started(FIRST)), "held, ended");
+        assert!(!state.misses_a_start(&started("000000000003")), "let go of");
+        assert!(
+            !state.misses_a_start(&UiEvent::OperationSucceeded {
+                operation: id("000000000004"),
+                finished_at: "2026-11-09T10:05:00Z".to_owned(),
+                warnings: Vec::new(),
+            }),
+            "not a start"
+        );
     }
 
     #[test]

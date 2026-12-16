@@ -126,6 +126,14 @@ export class ScriptedDaemon {
   #historyReads = 0;
   /** Whether this daemon answers the page's starts itself (`answerStarts`). */
   #answersStarts = false;
+  /** The starts of each plan the page asked this daemon for, and those it
+   *  queued, by the plan. */
+  #startsAsked = new Map<string, number>();
+  #startsQueued = new Map<string, number>();
+  /** Whether this daemon refuses every start as if a run of its plan waited,
+   *  as the daemon does while the runs it held from before take their places
+   *  (`refuseStartsAsWaiting`; decision 75, point 4). */
+  #resuming = false;
   /** Whether this daemon accepts the page's cancels itself
    *  (`acceptCancels`), and the operations whose cancel it has accepted. */
   #acceptsCancels = false;
@@ -143,9 +151,10 @@ export class ScriptedDaemon {
   #readsRefused = 0;
   /** What this daemon does with each reading of the history from now on:
    *  answers it; refuses it with `#refusal`, as a daemon that can't read its
-   *  store or its history does (`refuseReads`); or gives it no answer, as
-   *  one that has gone (`goAway`). */
-  #reads: "answered" | "refused" | "unanswered" = "answered";
+   *  store or its history does (`refuseReads`); gives it no answer, as one
+   *  that has gone (`goAway`); or takes it and never answers, as one that
+   *  hangs (`fallSilent`). */
+  #reads: "answered" | "refused" | "unanswered" | "silent" = "answered";
   #refusal: HistoryRefusal = "store-unavailable";
   /** Whether the daemon serves a different UI artifact on the next check. */
   #updatedUi = false;
@@ -470,6 +479,9 @@ export class ScriptedDaemon {
         return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: this.#refusal }) });
       }
       if (this.#reads === "unanswered") return route.abort("connectionrefused");
+      // Neither answered nor refused: the request stays open until the page
+      // gives up on it.
+      if (this.#reads === "silent") return;
       const json = { operations: structuredClone(this.#operations), next: null };
       if (this.#holdNext) {
         this.#holdNext = false;
@@ -609,14 +621,26 @@ export class ScriptedDaemon {
     this.#told = [];
   }
 
-  /** Has this daemon answer each start the page asks for: the backup is
-   *  queued, and it never starts unless a step says so. */
+  /** Has this daemon answer each start the page asks for, as the daemon
+   *  does (decision 75, point 4): the backup starts at once when its plan
+   *  has none running, and is queued behind the running one otherwise; it
+   *  ends only when a step says so. */
   answerStarts(): void {
     this.#answersStarts = true;
   }
 
-  /** Queues a backup of the plan the start names and answers with it, as the
-   *  daemon answers a start. */
+  /** Has this daemon refuse every start as if a run of its plan waited, as
+   *  the daemon does just after it starts again. */
+  refuseStartsAsWaiting(): void {
+    this.#resuming = true;
+  }
+
+  /** How many starts of `plan` the page has asked for, and how many of them
+   *  this daemon queued. */
+  startsOf(plan: string): { asked: number; queued: number } {
+    return { asked: this.#startsAsked.get(plan) ?? 0, queued: this.#startsQueued.get(plan) ?? 0 };
+  }
+
   /** Refuses a read of the operation `id`, which the history doesn't know,
    *  as the daemon does. */
   async #unknown(route: Route, id: string): Promise<void> {
@@ -627,9 +651,34 @@ export class ScriptedDaemon {
     });
   }
 
+  /** Starts a backup of the plan the start names, or queues it behind a
+   *  running backup of the plan, and answers with it, as the daemon answers
+   *  a start; refuses it while a backup of the plan waits (decision 75,
+   *  point 4), queuing nothing. */
   async #start(route: Route): Promise<void> {
     const { plan } = route.request().postDataJSON() as { plan: string };
-    this.addBackup(plan, "queued", { queuedAt: "2026-11-09T10:00:10Z" });
+    this.#startsAsked.set(plan, (this.#startsAsked.get(plan) ?? 0) + 1);
+    this.#changed.notify();
+    const waiting = this.#operations.some(
+      (operation) => operation.kind === "backup" && operation.plan === plan && operation.status === "queued",
+    );
+    if (waiting || this.#resuming) {
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "plan-run-waiting", args: { plan: { type: "text", value: plan } } }),
+      });
+      return;
+    }
+    const running = this.#operations.some(
+      (operation) => operation.kind === "backup" && operation.plan === plan && operation.status === "running",
+    );
+    if (running) {
+      this.addBackup(plan, "queued", { queuedAt: "2026-11-09T10:00:10Z" });
+      this.#startsQueued.set(plan, (this.#startsQueued.get(plan) ?? 0) + 1);
+    } else {
+      this.addBackup(plan, "running", { queuedAt: "2026-11-09T10:00:10Z", startedAt: "2026-11-09T10:00:10Z" });
+    }
     await route.fulfill({ status: 202, json: { operation: this.#backupOf(plan).id } });
   }
 
@@ -692,6 +741,12 @@ export class ScriptedDaemon {
    *  answer. */
   goAway(): void {
     this.#reads = "unanswered";
+  }
+
+  /** The daemon hangs: it takes each reading of the history from now on and
+   *  never answers it, while it still answers the page's starts. */
+  fallSilent(): void {
+    this.#reads = "silent";
   }
 
   /** Waits until the real daemon has refused a reading of the history
@@ -1005,6 +1060,36 @@ export class ScriptedDaemon {
       args: [],
       finished_at: finishedAt,
     });
+  }
+
+  /** A scheduled backup of `plan` starts, as one started elsewhere does: its
+   *  log has it running before the page is told, and the page, which never
+   *  held it, is told only that it started. */
+  async startsScheduled(plan: string, startedAt: string): Promise<void> {
+    this.addBackup(plan, "running", { queuedAt: startedAt, startedAt });
+    await this.#tell({
+      type: "operation-started",
+      operation: this.#backupOf(plan).id,
+      repository: "demo",
+      started_at: startedAt,
+    });
+  }
+
+  /** A backup of `plan` is queued elsewhere, as another tab or a client
+   *  queues one: its log has it waiting, and the page is told nothing, as
+   *  the daemon tells of a run only once it starts. */
+  queuesUnheard(plan: string): void {
+    this.addBackup(plan, "queued", { queuedAt: "2026-11-09T10:00:20Z" });
+  }
+
+  /** The newest backup of `plan`, a waiting one, is canceled elsewhere: its
+   *  log has the end, and the page is told of it, as the daemon tells of
+   *  each cancel (decision 75, point 7). */
+  async cancelsElsewhere(plan: string, finishedAt: string): Promise<void> {
+    const backup = this.#backupOf(plan);
+    backup.status = "cancelled";
+    backup["finished-at"] = finishedAt;
+    await this.#tell({ type: "operation-cancelled", operation: backup.id, finished_at: finishedAt });
   }
 
   /** The backup of `plan` ends canceled: its log has the end, and the page
