@@ -90,7 +90,10 @@ Feature: The button
   # A button whose words change keeps the room of every label it can take,
   # named by its visible words alone, so a relabel moves neither it nor what
   # stands beside it, wrapped on a small screen with larger text too; its
-  # words stay beside its icon and centered with it in the room.
+  # words stay beside its icon and centered with it in the room. At 106
+  # percent the text is 16.96 pixels, whose lines Chromium leads unevenly
+  # with macOS's fonts and Linux's alike, so words half a pixel off their
+  # icon's middle show on either, not on CI's fonts alone.
   Scenario Outline: A button that keeps the room of its labels moves nothing as its words change, at <width> pixels wide with text at <size> percent
     Given a viewport of <width> by <height> pixels
     And the reader sets the text size to <size> percent
@@ -110,6 +113,7 @@ Feature: The button
     Examples:
       | width | height | size |
       | 1280  | 800    | 100  |
+      | 1280  | 800    | 106  |
       | 320   | 640    | 200  |
 
   Scenario: A busy button keeps its name and its place in the Tab order, shows a spinner a screen reader skips, and ignores presses

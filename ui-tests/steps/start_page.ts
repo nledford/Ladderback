@@ -10,7 +10,7 @@ import { checkoutBuild, shown } from "../../scripts/build-identity.ts";
 import { expect } from "../support/expect.ts";
 import { journey, namePattern } from "../support/keyboard.ts";
 import { patienceMs, untilStepLimit } from "../support/patience.ts";
-import { DOUBLE_FONT_CSS, TEXT_SPACING_CSS } from "../support/reader-styles.ts";
+import { fontSizeCss, TEXT_SPACING_CSS } from "../support/reader-styles.ts";
 import { type BrowserWorld, repoRoot } from "../support/world.ts";
 
 // WCAG 2.2 A and AA, including the 2.0 and 2.1 criteria (§4.5).
@@ -44,8 +44,8 @@ Given("the browser asks for {string}", function (this: BrowserWorld, setting: st
 });
 
 Given("the reader sets the text size to {int} percent", function (this: BrowserWorld, percent: number) {
-  assert.ok(percent === 100 || percent === 200, "only 100 percent, the browser's own size, and 200 percent are defined");
-  if (percent === 200) this.readerStyles.push(DOUBLE_FONT_CSS);
+  assert.ok(percent >= 100 && percent <= 200, "only 100 percent, the browser's own size, to 200 percent are defined");
+  if (percent !== 100) this.readerStyles.push(fontSizeCss(percent));
 });
 
 Given("the reader increases the text spacing", function (this: BrowserWorld) {
