@@ -409,6 +409,13 @@ test("a shard size given in MUTANT_LINES_PER_SHARD replaces the 250, as the dail
   const big = sized("590", { "crates/domain/src/lib.rs": lines(5000) });
   assert.equal(big.count, 8, big.why);
   assert.equal(big.needed, 9);
+  const one = sized("1", { "crates/domain/src/lib.rs": lines(5) });
+  assert.equal(one.count, 5, one.why);
+  assert.equal(one.needed, 5);
+  const most = sized("9999", { "crates/domain/src/lib.rs": lines(9999) });
+  assert.equal(most.count, 1, most.why);
+  const past = sized("9999", { "crates/domain/src/lib.rs": lines(10000) });
+  assert.equal(past.count, 2, past.why);
   for (const n of ["0", "abc", "10000", "18446744073709551616"]) {
     const bad = sized(n, { "crates/domain/src/lib.rs": lines(3) });
     assert.equal(bad.status, 2, `a shard of ${n} lines is refused`);

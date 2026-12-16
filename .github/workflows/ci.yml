@@ -257,20 +257,20 @@ jobs:
             exit 1
           fi
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/lanes"
-          # The mutation shards (`mutants-shard`): one to four by the lines
+          # The mutation shards (`mutants-shard`): one to eight by the lines
           # the change touches in the source of the crates they mutate
           # (`mutants-crates`; empty is every gated crate). A docs-only
           # change, one labeled `no-behavior-change`, and one that touches
           # no invariant crate's source skip them. If the estimate fails, it
-          # writes nothing, and the shards fall back to four, the most there
-          # are.
+          # writes nothing, and the shards fall back to eight, the most there
+          # are (decision 233).
           if grep -qx 'mutants=true' "$RUNNER_TEMP/lanes"; then
             crates=$(sed -n 's/^mutants-crates=//p' "$RUNNER_TEMP/lanes")
             # shellcheck disable=SC2086 # the crates' folders are words
             if estimate=$(scripts/estimate-mutant-shards.sh "$BASE_SHA" "$HEAD_SHA" $crates); then
               echo "$estimate" >> "$GITHUB_OUTPUT"
             else
-              echo "::warning::The mutation shard estimate failed, so the pull request runs four shards."
+              echo "::warning::The mutation shard estimate failed, so the pull request runs eight shards."
             fi
           fi
 
@@ -1007,11 +1007,12 @@ jobs:
           title: Nightly dependency check failed
           body: "The nightly dependency check (`just deny`, then `just npm-audit`) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. A new RustSec or npm advisory is the usual cause; the job's log names it."
 
-  # The pull request's mutants, split over one to four runners by how many
+  # The pull request's mutants, split over one to eight runners by how many
   # there are, which `changes` estimates from the diff alone
-  # (scripts/estimate-mutant-shards.sh, development.md §13.1). A runner's wait
-  # for a job to start is far longer than a shard's run, so a small change
-  # gets one shard, not four. One runner, even two mutants at a time, outran
+  # (scripts/estimate-mutant-shards.sh, development.md §13.1). The shards set
+  # a pull request's wall time when they finish last, and Linux runners
+  # aren't scarce, so a shard holds about 250 changed lines (decision 233).
+  # One runner, even two mutants at a time, outran
   # the 60-minute limit on a large change (#443: 371 mutants), so a shard
   # takes every nth mutant (round-robin, which spreads the slow `app` mutants
   # evenly) within that limit. If `changes` gives no estimate, the matrix is
