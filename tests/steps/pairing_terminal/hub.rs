@@ -2,17 +2,22 @@
 //! and moving, the hub keys its first start makes, what its log says, and
 //! what its store holds once it stops.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use app::ports::AgentRegistry as _;
 use cucumber::{given, then, when};
 use domain::Timestamp;
 use domain::fleet::{AgentStatus, MachineCheck, MachineFingerprint};
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg, OFlag};
+use nix::unistd::Uid;
 use store::SqliteStore;
 use testkit::children::Owned;
 
@@ -64,7 +69,7 @@ fn ephemeral_port_range() -> (u16, u16) {
     #[cfg(target_os = "macos")]
     {
         let setting = |name| {
-            let output = Command::new("sysctl")
+            let output = Command::new("/usr/sbin/sysctl")
                 .args(["-n", name])
                 .output()
                 .expect("macOS sysctl");
@@ -86,7 +91,10 @@ fn ephemeral_port_range() -> (u16, u16) {
     }
 }
 
-/// A range outside the host's ephemeral ports, with no privileged ports.
+/// A range outside the host's ephemeral ports, with no privileged ports,
+/// worked out once per process.
+static RESTARTABLE_RANGE: LazyLock<(u16, u16)> = LazyLock::new(restartable_range);
+
 fn restartable_range() -> (u16, u16) {
     let (ephemeral_first, ephemeral_last) = ephemeral_port_range();
     assert!(
@@ -115,7 +123,7 @@ fn restartable_range() -> (u16, u16) {
 #[derive(Debug)]
 pub(super) struct RestartablePort {
     address: SocketAddr,
-    _lock: nix::fcntl::Flock<File>,
+    _lock: Flock<File>,
 }
 
 impl RestartablePort {
@@ -124,38 +132,42 @@ impl RestartablePort {
     }
 }
 
-/// A loopback port for a hub that may stop and serve again on it. Ports below
-/// the ephemeral range are never handed to `:0` listeners or outgoing
+/// A loopback port for a hub that may stop and serve again on it. Ports
+/// outside the ephemeral range are never handed to `:0` listeners or outgoing
 /// connections; the lock also coordinates explicit listeners across e2e
 /// processes.
 pub(super) fn restartable_port() -> RestartablePort {
-    const LOCKS: &str = "ladderback-e2e-port-locks";
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let (first, last) = restartable_range();
+    let (first, last) = *RESTARTABLE_RANGE;
     let span = u32::from(last) - u32::from(first) + 1;
     let start = std::process::id() % span;
-    let directory = std::env::temp_dir().join(LOCKS);
-    std::fs::create_dir_all(&directory)
-        .unwrap_or_else(|error| panic!("creating {}: {error}", directory.display()));
+    let directory = lock_directory();
 
     for _ in 0..span {
         let port =
             u16::try_from(u32::from(first) + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % span)
                 .expect("the selected port is valid");
         let path = directory.join(format!("{port}.lock"));
-        let Ok(lock) = OpenOptions::new()
+        // The lock files stay empty and are never deleted, on purpose: a run
+        // deleting one another run holds would let a third lock a new file of
+        // the same name, and both would take the port. `O_NOFOLLOW` refuses a
+        // symbolic link in a lock file's place.
+        let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(path)
-        else {
-            continue;
+            .mode(0o600)
+            .custom_flags(OFlag::O_NOFOLLOW.bits())
+            .open(&path)
+            .unwrap_or_else(|error| panic!("opening {}: {error}", path.display()));
+        let lock = match Flock::lock(lock, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => lock,
+            // Another run holds this port.
+            Err((_, Errno::EWOULDBLOCK)) => continue,
+            Err((_, error)) => panic!("locking {}: {error}", path.display()),
         };
-        let Ok(lock) = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusiveNonblock)
-        else {
-            continue;
-        };
+        // A port something outside the e2e runs listens on is skipped.
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return RestartablePort {
                 address: SocketAddr::from(([127, 0, 0, 1], port)),
@@ -164,6 +176,44 @@ pub(super) fn restartable_port() -> RestartablePort {
         }
     }
     panic!("no free loopback port from {first} to {last}");
+}
+
+/// The folder of port lock files, private to the user running the tests: in
+/// a shared temporary folder, another user could plant files or links in it.
+fn lock_directory() -> PathBuf {
+    let uid = Uid::current();
+    let directory = std::env::temp_dir().join(format!("ladderback-e2e-port-locks-{uid}"));
+    if let Err(error) = DirBuilder::new().mode(0o700).create(&directory)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        panic!("creating {}: {error}", directory.display());
+    }
+    check_private(&directory, uid);
+    directory
+}
+
+/// Panics unless `directory` is a directory, not a link, owned by `uid` and
+/// writable by nobody else.
+fn check_private(directory: &Path, uid: Uid) {
+    let metadata = std::fs::symlink_metadata(directory)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", directory.display()));
+    assert!(
+        metadata.is_dir(),
+        "{} isn't a directory",
+        directory.display()
+    );
+    assert!(
+        metadata.uid() == uid.as_raw(),
+        "{} is owned by uid {}, not {uid}",
+        directory.display(),
+        metadata.uid()
+    );
+    assert!(
+        metadata.mode() & 0o022 == 0,
+        "{} is writable by its group or others (mode {:o})",
+        directory.display(),
+        metadata.mode() & 0o7777
+    );
 }
 
 #[given("another hub is serving on loopback")]

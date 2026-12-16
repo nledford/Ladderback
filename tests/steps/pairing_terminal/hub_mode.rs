@@ -53,9 +53,9 @@ fn write_config(agent: &Agent) {
     .expect("the hub's config.toml");
 }
 
-/// A port nothing listens on just now, on loopback, from below the
-/// ephemeral range, so no other scenario's listener takes it before the
-/// hub serves on it.
+/// A loopback port outside the ephemeral range, reserved across e2e
+/// processes until the scenario ends, so no other scenario's listener takes
+/// it before or while the hub serves on it.
 fn free_port(agent: &mut Agent) -> SocketAddr {
     let reservation = restartable_port();
     let address = reservation.address();
