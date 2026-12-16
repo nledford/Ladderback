@@ -14,7 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{accept_async, connect_async};
 
-use super::hub::{restartable_address, serve_hub};
+use super::hub::{restartable_port, serve_hub};
 use super::{hub_address, hub_root, said};
 use crate::Agent;
 
@@ -40,7 +40,10 @@ async fn behind_stand_in(agent: &mut Agent, version: String) {
     // Dropping the daemon ends it and waits for it, so its address is free
     // for the stand-in.
     agent.pairing_terminal.hub = None;
-    let (child, behind, log) = serve_hub(agent, hub_root(agent), &restartable_address()).await;
+    let reservation = restartable_port();
+    let listen = reservation.address().to_string();
+    agent.pairing_terminal.restartable_ports.push(reservation);
+    let (child, behind, log) = serve_hub(agent, hub_root(agent), &listen).await;
     agent.pairing_terminal.hub = Some(child);
     agent.pairing_terminal.hub_log = Some(log);
     let listener = TcpListener::bind(front)

@@ -58,6 +58,8 @@ pub struct PairingTerminal {
     /// The hub's daemon, ended when the scenario ends or a step stops it.
     hub: Option<Owned>,
     address: Option<SocketAddr>,
+    /// Ports reserved below the ephemeral range for hubs that restart.
+    restartable_ports: Vec<hub::RestartablePort>,
     /// What the hub's daemon wrote to its standard error, its log among it.
     hub_log: Option<PathBuf>,
     /// Another hub's daemon, on folders of its own, and its address.
