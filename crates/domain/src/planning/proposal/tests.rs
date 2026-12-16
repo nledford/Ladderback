@@ -853,7 +853,6 @@ fn snapshot(n: u8) -> crate::maintenance::Snapshot {
         offset: crate::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
-        program_version: String::new(),
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }

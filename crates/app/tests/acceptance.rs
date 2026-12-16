@@ -90,6 +90,8 @@ mod recent_log_steps;
 mod recovery_steps;
 #[path = "steps/repositories.rs"]
 mod repositories_steps;
+#[path = "steps/restic_active.rs"]
+mod restic_active_steps;
 #[path = "steps/restore.rs"]
 mod restore_steps;
 #[path = "steps/run_log.rs"]

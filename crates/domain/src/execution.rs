@@ -379,6 +379,9 @@ pub enum TurnRefusal {
     },
     /// The hub holds the prune of the repository `alias` (§7.3, layer 2).
     PruneHeld { alias: RepositoryAlias },
+    /// Restic still writes to the repository `alias`, so a prune whose turn
+    /// came was refused (#2173).
+    ResticActive { alias: RepositoryAlias },
     /// Another maintenance operation, `running`, holds the repository (I7).
     Busy { running: OperationId },
 }
@@ -401,6 +404,7 @@ impl TurnRefusal {
             Self::HubForked { .. } => "maintenance-hub-forked",
             Self::HeldForMachineThatLeft { .. } => "maintenance-held-for-machine-that-left",
             Self::PruneHeld { .. } => "maintenance-prune-held",
+            Self::ResticActive { .. } => "maintenance-restic-active",
             Self::Busy { .. } => "maintenance-busy",
         }
     }
@@ -628,6 +632,11 @@ pub enum WarningKind {
     /// the first five of them by name, separated by `, `
     /// ([`OtherHosts`](crate::maintenance::OtherHosts)).
     OtherHosts,
+    /// A prune ran without knowing whether restic held a lock on the
+    /// repository: its backend can't be looked into, as a remote one, or
+    /// its `locks/` couldn't be read (#2173). `during` is `prune`; `detail`
+    /// is empty.
+    ResticLocksUnchecked,
     /// A location of the repository was skipped where it shouldn't have
     /// been (decision 80): it held another repository, a secret of it was
     /// unavailable, or its rule held and it couldn't be used all the same.
@@ -689,6 +698,7 @@ impl WarningKind {
             Self::RepositoryIndexIncomplete => "repository-index-incomplete",
             Self::RepositoryDataAwaitingRecovery => "repository-data-awaiting-recovery",
             Self::OtherHosts => "maintenance-other-hosts",
+            Self::ResticLocksUnchecked => "maintenance-restic-locks-unchecked",
             Self::LocationSkipped => "location-skipped",
             Self::SecretFileReadable => "secret-file-readable",
             Self::SecretFileWritable => "secret-file-writable",

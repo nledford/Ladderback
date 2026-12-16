@@ -159,8 +159,6 @@ pub(crate) struct Snapshot {
     pub label: String,
     #[serde(default)]
     pub program_version: String,
-    #[serde(default)]
-    pub locks_present: bool,
     pub tags: Vec<String>,
     pub paths: Vec<String>,
     #[serde(default)]
@@ -237,7 +235,6 @@ impl From<&EngineResult> for Summary {
                         hostname: s.hostname.clone(),
                         label: s.label.clone(),
                         program_version: s.program_version.clone(),
-                        locks_present: s.locks_present,
                         tags: s.tags.clone(),
                         paths: s.paths.clone(),
                         paths_truncated: s.paths_truncated,
@@ -397,7 +394,6 @@ impl From<Summary> for EngineResult {
                         hostname: s.hostname,
                         label: s.label,
                         program_version: s.program_version,
-                        locks_present: s.locks_present,
                         tags: s.tags,
                         paths: s.paths,
                         paths_truncated: s.paths_truncated,
@@ -462,7 +458,6 @@ mod tests {
             hostname: "demo-host".to_owned(),
             label: String::new(),
             program_version: String::new(),
-            locks_present: false,
             tags: Vec::new(),
             paths: Vec::new(),
             paths_truncated: false,

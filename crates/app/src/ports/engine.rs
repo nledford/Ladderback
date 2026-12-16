@@ -849,7 +849,7 @@ pub enum EngineResult {
     /// A live repository listing with its local lock observation.
     SnapshotsWithLocks {
         snapshots: Vec<SnapshotSummary>,
-        locks_present: bool,
+        locks: domain::repository_activity::LockCheck,
     },
     /// What a [`Job::Probe`] found at its location.
     Probed(ProbeAnswer),
@@ -1033,7 +1033,6 @@ pub struct SnapshotSummary {
     pub hostname: String,
     pub label: String,
     pub program_version: String,
-    pub locks_present: bool,
     pub tags: Vec<String>,
     /// The snapshot's paths, capped (an input-derived size).
     pub paths: Vec<String>,

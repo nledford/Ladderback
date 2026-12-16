@@ -35,7 +35,10 @@ fn list(texts: &[String]) -> StringList {
 
 async fn listed(location: &Location) -> Vec<SnapshotSummary> {
     let events = run_to_end(&engine(), Job::Ls(location.access(PASSWORD))).await;
-    let EngineResult::Snapshots(listed) = succeeded(&events) else {
+    let EngineResult::SnapshotsWithLocks {
+        snapshots: listed, ..
+    } = succeeded(&events)
+    else {
         panic!("not a snapshots result: {events:?}");
     };
     listed.clone()

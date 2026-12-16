@@ -1,6 +1,8 @@
 //! Repository activity from another backup program: whether restic still
 //! writes to a repository Ladderback maintains, so a prune must wait (#2173).
 
+use serde::{Deserialize, Serialize};
+
 use crate::{SignedDuration, Timestamp};
 
 /// How a snapshot Ladderback wrote names its program: `ladderback <version>`,
@@ -15,7 +17,8 @@ pub const RESTIC_PROGRAM_PREFIX: &str = "restic ";
 pub const RESTIC_RECENCY: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// What a look in the repository's `locks/` found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum LockCheck {
     /// No lock that restic refreshed in the last 30 minutes.
     Absent,
@@ -48,28 +51,26 @@ pub fn restic_activity<'a>(
     lock: LockCheck,
     now: Timestamp,
 ) -> ResticActivity {
-    let _ = (snapshots, lock, now);
-    todo!("#2173")
-}
-
-/// Whether a repository still shows activity from restic after Ladderback's
-/// first use of it.
-#[must_use]
-pub fn restic_is_active(
-    snapshots: impl IntoIterator<Item = (Timestamp, String, Vec<String>)>,
-    first_use: Option<Timestamp>,
-    lock_present: bool,
-) -> bool {
-    if lock_present {
-        return true;
+    if lock == LockCheck::Fresh {
+        return ResticActivity::Active;
     }
-    snapshots.into_iter().any(|(time, program, _tags)| {
-        program.starts_with("restic ")
-            && match first_use {
-                Some(first_use) => time > first_use,
-                None => true,
-            }
-    })
+    let first_use = snapshots
+        .clone()
+        .into_iter()
+        .filter(|(_, program)| program.starts_with(LADDERBACK_PROGRAM_PREFIX))
+        .map(|(time, _)| time)
+        .min();
+    let recent = now - RESTIC_RECENCY;
+    let restic_recent = snapshots.into_iter().any(|(time, program)| {
+        program.starts_with(RESTIC_PROGRAM_PREFIX)
+            && time >= recent
+            && first_use.is_none_or(|first_use| time > first_use)
+    });
+    match (restic_recent, lock) {
+        (true, _) => ResticActivity::Active,
+        (false, LockCheck::Unchecked) => ResticActivity::LocksUnchecked,
+        (false, _) => ResticActivity::Quiet,
+    }
 }
 
 #[cfg(test)]
@@ -87,7 +88,9 @@ mod tests {
 
     fn activity(snapshots: &[(i64, &str)], lock: LockCheck) -> ResticActivity {
         restic_activity(
-            snapshots.iter().map(|(time, program)| (at(*time), *program)),
+            snapshots
+                .iter()
+                .map(|(time, program)| (at(*time), *program)),
             lock,
             at(NOW),
         )
@@ -96,7 +99,10 @@ mod tests {
     #[test]
     fn a_recent_restic_snapshot_after_ladderbacks_first_is_active() {
         assert_eq!(
-            activity(&[(NOW - 10 * DAY, LADDERBACK), (NOW - DAY, RESTIC)], LockCheck::Absent),
+            activity(
+                &[(NOW - 10 * DAY, LADDERBACK), (NOW - DAY, RESTIC)],
+                LockCheck::Absent
+            ),
             ResticActivity::Active
         );
     }
@@ -104,7 +110,10 @@ mod tests {
     #[test]
     fn a_restic_snapshot_before_ladderbacks_first_is_quiet() {
         assert_eq!(
-            activity(&[(NOW - 2 * DAY, LADDERBACK), (NOW - 3 * DAY, RESTIC)], LockCheck::Absent),
+            activity(
+                &[(NOW - 2 * DAY, LADDERBACK), (NOW - 3 * DAY, RESTIC)],
+                LockCheck::Absent
+            ),
             ResticActivity::Quiet
         );
     }
@@ -112,7 +121,10 @@ mod tests {
     #[test]
     fn a_restic_snapshot_at_ladderbacks_first_is_quiet() {
         assert_eq!(
-            activity(&[(NOW - DAY, LADDERBACK), (NOW - DAY, RESTIC)], LockCheck::Absent),
+            activity(
+                &[(NOW - DAY, LADDERBACK), (NOW - DAY, RESTIC)],
+                LockCheck::Absent
+            ),
             ResticActivity::Quiet
         );
     }
@@ -131,7 +143,10 @@ mod tests {
     #[test]
     fn a_restic_snapshot_exactly_seven_days_old_is_active() {
         assert_eq!(
-            activity(&[(NOW - 30 * DAY, LADDERBACK), (NOW - 7 * DAY, RESTIC)], LockCheck::Absent),
+            activity(
+                &[(NOW - 30 * DAY, LADDERBACK), (NOW - 7 * DAY, RESTIC)],
+                LockCheck::Absent
+            ),
             ResticActivity::Active
         );
     }

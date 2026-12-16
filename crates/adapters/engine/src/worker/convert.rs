@@ -83,7 +83,6 @@ pub(crate) fn snapshot_ref(snapshot: &SnapshotFile) -> Result<SnapshotRef, JobEr
         time: crate::timestamp_from_rustic(snapshot.time.timestamp()),
         host: snapshot.hostname.clone(),
         label: snapshot.label.clone(),
-        program_version: snapshot.program_version.clone(),
         paths,
         tags: snapshot.tags.iter().cloned().collect(),
     })

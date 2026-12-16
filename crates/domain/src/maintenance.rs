@@ -72,8 +72,6 @@ pub struct Snapshot {
     pub offset: Offset,
     pub hostname: String,
     pub label: String,
-    /// The program that wrote the snapshot, as the repository records it.
-    pub program_version: String,
     /// The snapshot's tags, as the listing reports them.
     pub tags: Vec<String>,
     pub paths: Vec<String>,

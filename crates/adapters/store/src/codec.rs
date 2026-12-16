@@ -131,7 +131,7 @@ pub(crate) fn unfailed_status_from_text(text: &str) -> Option<OperationStatus> {
 /// Every kind of warning but [`WarningKind::Other`], the table the
 /// `op_warnings.code` column is read through, each by the code the domain
 /// writes for it ([`WarningKind::code`]).
-pub(crate) const WARNING_KINDS: [WarningKind; 18] = [
+pub(crate) const WARNING_KINDS: [WarningKind; 19] = [
     WarningKind::SourceUnreadable,
     WarningKind::Hook,
     WarningKind::MaintenancePartial,
@@ -143,6 +143,7 @@ pub(crate) const WARNING_KINDS: [WarningKind; 18] = [
     WarningKind::RepositoryIndexIncomplete,
     WarningKind::RepositoryDataAwaitingRecovery,
     WarningKind::OtherHosts,
+    WarningKind::ResticLocksUnchecked,
     WarningKind::LocationSkipped,
     WarningKind::SecretFileReadable,
     WarningKind::SecretFileWritable,
@@ -477,6 +478,9 @@ pub(crate) fn decode_failure(
         "maintenance-prune-held" => Ok(FailureReason::TurnRefused(TurnRefusal::PruneHeld {
             alias: alias(&args)?,
         })),
+        "maintenance-restic-active" => Ok(FailureReason::TurnRefused(TurnRefusal::ResticActive {
+            alias: alias(&args)?,
+        })),
         "maintenance-busy" => Ok(FailureReason::TurnRefused(TurnRefusal::Busy {
             running: operation(&args)?,
         })),
@@ -695,7 +699,8 @@ fn turn_refusal_args(refusal: &TurnRefusal) -> Vec<(&'static str, MsgArg)> {
         | TurnRefusal::HeldByRemovedMachine { alias }
         | TurnRefusal::HubRecovering { alias }
         | TurnRefusal::HubForked { alias }
-        | TurnRefusal::PruneHeld { alias } => {
+        | TurnRefusal::PruneHeld { alias }
+        | TurnRefusal::ResticActive { alias } => {
             vec![("alias", MsgArg::Text(alias.as_str().to_owned()))]
         }
         TurnRefusal::HeldByMachine { alias, machine } => vec![
@@ -970,6 +975,7 @@ mod tests {
             WarningKind::RepositoryIndexIncomplete => "repository-index-incomplete",
             WarningKind::RepositoryDataAwaitingRecovery => "repository-data-awaiting-recovery",
             WarningKind::OtherHosts => "maintenance-other-hosts",
+            WarningKind::ResticLocksUnchecked => "maintenance-restic-locks-unchecked",
             WarningKind::LocationSkipped => "location-skipped",
             WarningKind::SecretFileReadable => "secret-file-readable",
             WarningKind::SecretFileWritable => "secret-file-writable",
@@ -1224,6 +1230,11 @@ mod tests {
             (
                 TurnRefusal::PruneHeld { alias: alias() },
                 "maintenance-prune-held",
+                r#"[["alias",{"type":"text","value":"nas"}]]"#,
+            ),
+            (
+                TurnRefusal::ResticActive { alias: alias() },
+                "maintenance-restic-active",
                 r#"[["alias",{"type":"text","value":"nas"}]]"#,
             ),
             (

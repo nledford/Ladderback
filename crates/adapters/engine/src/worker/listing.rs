@@ -103,7 +103,6 @@ pub(crate) fn snapshot_result(snapshot: &SnapshotFile) -> Result<SnapshotResult,
         hostname: cut(&snapshot.hostname).0,
         label: cut(&snapshot.label).0,
         program_version: cut(&snapshot.program_version).0,
-        locks_present: false,
         tags,
         paths,
         paths_truncated,
@@ -122,19 +121,8 @@ fn clock_offset(time: &rustic_core::jiff::Zoned) -> i32 {
 /// one snapshot is as long as that snapshot is). Refuses a repository with
 /// more than [`MAX_LISTED_SNAPSHOTS`] snapshots rather than send part of its
 /// list. Returns how many were sent.
-#[cfg(test)]
 pub(crate) fn send(
     snapshots: &[SnapshotFile],
-    emit: impl FnMut(Vec<SnapshotResult>) -> io::Result<()>,
-) -> Result<u64, JobError> {
-    send_with_locks(snapshots, false, emit)
-}
-
-/// Sends a listing and records whether a local repository lock existed while
-/// the repository was opened.
-pub(crate) fn send_with_locks(
-    snapshots: &[SnapshotFile],
-    locks_present: bool,
     emit: impl FnMut(Vec<SnapshotResult>) -> io::Result<()>,
 ) -> Result<u64, JobError> {
     if snapshots.len() > MAX_LISTED_SNAPSHOTS {
@@ -147,9 +135,6 @@ pub(crate) fn send_with_locks(
         .iter()
         .map(snapshot_result)
         .collect::<Result<_, JobError>>()?;
-    for snapshot in &mut listed {
-        snapshot.locks_present = locks_present;
-    }
     listed.sort_by_key(|snapshot| std::cmp::Reverse(snapshot.time));
     Ok(batches(listed, emit)?)
 }
@@ -196,7 +181,6 @@ mod tests {
             hostname: "demo-host".to_owned(),
             label: label.to_owned(),
             program_version: String::new(),
-            locks_present: false,
             tags: Vec::new(),
             paths: Vec::new(),
             paths_truncated: false,

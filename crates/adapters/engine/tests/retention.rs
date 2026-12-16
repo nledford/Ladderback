@@ -27,7 +27,9 @@ testkit::guard_entry!();
 async fn listed(engine: &WorkerEngine, access: &RepositoryAccess) -> Vec<Snapshot> {
     let events = run_to_end(engine, Job::Ls(access.clone())).await;
     let list = events.into_iter().find_map(|event| match event {
-        EngineEvent::Succeeded(EngineResult::Snapshots(list)) => Some(list),
+        EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+            snapshots: list, ..
+        }) => Some(list),
         _ => None,
     });
     let Some(list) = list else {
@@ -41,7 +43,6 @@ async fn listed(engine: &WorkerEngine, access: &RepositoryAccess) -> Vec<Snapsho
             offset: snapshot.offset,
             hostname: snapshot.hostname.clone(),
             label: snapshot.label.clone(),
-            program_version: snapshot.program_version.clone(),
             tags: snapshot.tags.clone(),
             paths: snapshot.paths.clone(),
         })
@@ -180,7 +181,6 @@ async fn an_error_never_carries_the_repository_credentials() {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
-        program_version: String::new(),
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }];
@@ -213,7 +213,6 @@ fn one_snapshot() -> Vec<Snapshot> {
         offset: domain::Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
-        program_version: String::new(),
         tags: Vec::new(),
         paths: vec!["/home/demo".to_owned()],
     }]

@@ -123,6 +123,11 @@ ui-machine-warnings-maintenance-other-hosts = { $count ->
    *[other] { $count } warnings about other machines' snapshots
 }
 # $count (number): how many warnings of this kind.
+ui-machine-warnings-maintenance-restic-locks-unchecked = { $count ->
+    [one] { $count } prune that couldn't look for restic's locks
+   *[other] { $count } prunes that couldn't look for restic's locks
+}
+# $count (number): how many warnings of this kind.
 ui-machine-warnings-profile-key-ignored = { $count ->
     [one] { $count } profile setting left out
    *[other] { $count } profile settings left out

@@ -1545,7 +1545,6 @@ impl contract::retention::RetentionHarness for FakeRetentionHarness {
                 offset: domain::Offset::UTC,
                 hostname: "demo-host".to_owned(),
                 label: String::new(),
-                program_version: String::new(),
                 tags: Vec::new(),
                 paths: vec!["/srv/demo".to_owned()],
             })

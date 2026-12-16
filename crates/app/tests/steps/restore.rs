@@ -161,7 +161,6 @@ impl Engine for Scripted {
                         hostname: host.clone(),
                         label: String::new(),
                         program_version: String::new(),
-                        locks_present: false,
                         tags: Vec::new(),
                         paths: vec!["/home".to_owned()],
                         paths_truncated: false,

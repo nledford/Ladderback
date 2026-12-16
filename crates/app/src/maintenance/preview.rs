@@ -1,5 +1,6 @@
 use super::read::list_with_activity;
 use super::*;
+use domain::repository_activity::{ResticActivity, restic_activity};
 
 impl RunMaintenance {
     /// Whether a manual check reads every pack's data. It doesn't: a check a
@@ -72,7 +73,7 @@ impl RunMaintenance {
         // Only reads run before the slot is taken, and none before this
         // agent is found to maintain the repository.
         let config = self.maintained(alias).await?;
-        let (access, secret_warnings) = self.identified(op, &config, alias).await?;
+        let (access, mut warnings) = self.identified(op, &config, alias).await?;
         let reads_only = matches!(kind, MaintenanceKind::Check);
         self.leased(alias, access.id.as_ref(), Claim::Judge, reads_only)
             .await?;
@@ -123,7 +124,12 @@ impl RunMaintenance {
                 )
             }
             MaintenanceKind::Prune => (
-                self.listed_other_hosts(op, &config, alias, &access).await?,
+                {
+                    let (other_hosts, unchecked) =
+                        self.listed_other_hosts(op, &config, alias, &access).await?;
+                    warnings.extend(unchecked);
+                    other_hosts
+                },
                 None,
                 Job::Prune(PruneJob {
                     repository: access,
@@ -147,7 +153,7 @@ impl RunMaintenance {
             job,
             partition,
             other_hosts,
-            secret_warnings,
+            warnings,
             trigger: scheduled.unwrap_or(Trigger::Manual),
         })
     }
@@ -166,7 +172,7 @@ impl RunMaintenance {
         kind: &MaintenanceKind,
     ) -> Result<Previewed, MaintenanceError> {
         self.machine_maintains(kind)?;
-        let (preview, other_hosts) = match kind {
+        let (preview, other_hosts, warnings) = match kind {
             MaintenanceKind::Check => {
                 // A check needs nothing of the repository to say what it
                 // does, only that this agent maintains it. It only reads, so
@@ -177,6 +183,7 @@ impl RunMaintenance {
                         read_data: Self::CHECK_READS_DATA,
                     }),
                     OtherHosts::default(),
+                    Vec::new(),
                 ))
             }
             MaintenanceKind::Forget => {
@@ -186,6 +193,7 @@ impl RunMaintenance {
                 Ok((
                     MaintenancePreview::Forget(forget),
                     self.other_hosts_in(&config, alias, &partition).await,
+                    Vec::new(),
                 ))
             }
             MaintenanceKind::Adopt(adoption) => {
@@ -200,13 +208,15 @@ impl RunMaintenance {
                         snapshots,
                     }),
                     self.other_hosts_in(&config, alias, &partition).await,
+                    Vec::new(),
                 ))
             }
             MaintenanceKind::Prune => {
                 // Opened as the prune opens it, so through the cache.
                 let config = self.maintained(alias).await?;
                 let (access, _) = self.identified(op, &config, alias).await?;
-                let other_hosts = self.listed_other_hosts(op, &config, alias, &access).await?;
+                let (other_hosts, unchecked) =
+                    self.listed_other_hosts(op, &config, alias, &access).await?;
                 let keep_delete = default_keep_delete();
                 let job = Job::PrunePlan(PruneJob {
                     repository: access,
@@ -228,12 +238,14 @@ impl RunMaintenance {
                         keep_delete,
                     }),
                     other_hosts,
+                    unchecked.into_iter().collect(),
                 ))
             }
         }?;
         Ok(Previewed {
             preview,
             other_hosts,
+            warnings,
         })
     }
 
@@ -873,7 +885,9 @@ impl RunMaintenance {
     }
 
     /// The other hosts of the repository `alias`, for a run that lists
-    /// nothing of its own (a prune): a listing of it. Only a repository this
+    /// nothing of its own (a prune): a listing of it, which also refuses
+    /// the prune while restic still writes to the repository (#2173) and
+    /// warns when its locks couldn't be looked at. Only a repository this
     /// agent maintains gets this far. A paired machine that holds no lease
     /// on it lists nothing and warns of no other host.
     async fn listed_other_hosts(
@@ -882,45 +896,70 @@ impl RunMaintenance {
         config: &AgentConfig,
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
-    ) -> Result<OtherHosts, MaintenanceError> {
+    ) -> Result<(OtherHosts, Option<Warning>), MaintenanceError> {
         if self.unleased(config, alias).await {
-            return Ok(OtherHosts::default());
+            return Ok((OtherHosts::default(), None));
         }
-        let (listed, locks_present) = list_with_activity(
+        let (listed, warning) = self.restic_quiet(op, alias, access).await?;
+        let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
+        Ok((
+            OtherHosts::of(
+                config,
+                alias,
+                &self.agent,
+                &self.hostname,
+                self.clock.now(),
+                &snapshots,
+            ),
+            warning,
+        ))
+    }
+
+    /// Lists the repository and refuses a prune of it while restic still
+    /// writes to it (#2173): a lock restic refreshed in the last 30
+    /// minutes, or a restic snapshot newer than Ladderback's first and
+    /// within 7 days of now. Locks that couldn't be looked at, as a remote
+    /// backend's, let it go ahead with a warning. The listing comes back.
+    pub(super) async fn restic_quiet(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        access: &RepositoryAccess,
+    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), MaintenanceError> {
+        let (listed, locks) = list_with_activity(
             self.engine.as_ref(),
             self.clock.as_ref(),
             op,
             access.clone(),
         )
         .await?;
-        let first_use = listed
-            .iter()
-            .filter(|snapshot| !snapshot.program_version.starts_with("restic "))
-            .map(|snapshot| snapshot.time)
-            .min();
-        let active = domain::repository_activity::restic_is_active(
-            listed.iter().map(|snapshot| {
-                (
-                    snapshot.time,
-                    snapshot.program_version.clone(),
-                    snapshot.tags.clone(),
-                )
-            }),
-            first_use,
-            locks_present,
-        );
-        if active {
-            return Err(MaintenanceError::ResticActive);
-        }
-        let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
-        Ok(OtherHosts::of(
-            config,
-            alias,
-            &self.agent,
-            &self.hostname,
+        let activity = restic_activity(
+            listed
+                .iter()
+                .map(|snapshot| (snapshot.time, snapshot.program_version.as_str())),
+            locks,
             self.clock.now(),
-            &snapshots,
-        ))
+        );
+        match activity {
+            ResticActivity::Active => {
+                log::warn!(
+                    "prune of {} refused (maintenance-restic-active): restic is still writing \
+                     to the repository",
+                    alias.as_str()
+                );
+                Err(MaintenanceError::ResticActive)
+            }
+            ResticActivity::LocksUnchecked => Ok((
+                listed,
+                Some(Warning {
+                    kind: WarningKind::ResticLocksUnchecked,
+                    item: None,
+                    during: "prune".to_owned(),
+                    detail: String::new(),
+                }),
+            )),
+            ResticActivity::Quiet => Ok((listed, None)),
+        }
     }
 }
 
@@ -970,7 +1009,6 @@ fn selected(summary: &SnapshotSummary) -> Snapshot {
         offset: summary.offset,
         hostname: summary.hostname.clone(),
         label: summary.label.clone(),
-        program_version: summary.program_version.clone(),
         tags: summary.tags.clone(),
         paths: summary.paths.clone(),
     }
@@ -983,6 +1021,10 @@ mod config_tests;
 #[cfg(test)]
 #[cfg(feature = "fakes")]
 mod secret_tests;
+
+#[cfg(test)]
+#[cfg(feature = "fakes")]
+mod restic_tests;
 
 /// How long a prune of `alias` keeps what it marks: its entry's `[prune]`
 /// table's `keep-delete` for a `scheduled` run (decision 184), the default

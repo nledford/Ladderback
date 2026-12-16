@@ -228,7 +228,6 @@ mod tests {
             offset: crate::Offset::UTC,
             hostname: hostname.to_owned(),
             label: String::new(),
-            program_version: String::new(),
             tags: Vec::new(),
             paths: vec!["/home/demo".to_owned()],
         }

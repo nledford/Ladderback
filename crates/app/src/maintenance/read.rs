@@ -1,4 +1,5 @@
 use super::*;
+use domain::repository_activity::LockCheck;
 
 /// Opens the repository and reports its ID, as a read: no operation, no
 /// log row, no slot.
@@ -26,19 +27,17 @@ pub(super) async fn list(
     Ok(list_with_activity(engine, clock, op, access).await?.0)
 }
 
-/// Lists snapshots and preserves the local repository lock observation.
+/// Lists the repository's snapshots, as a read, with what its `locks/`
+/// showed: a listing that tells nothing of them couldn't look.
 pub(super) async fn list_with_activity(
     engine: &dyn Engine,
     clock: &dyn Clock,
     op: OperationId,
     access: RepositoryAccess,
-) -> Result<(Vec<SnapshotSummary>, bool), MaintenanceError> {
+) -> Result<(Vec<SnapshotSummary>, LockCheck), MaintenanceError> {
     match run_read(engine, clock, op, Job::Ls(access)).await? {
-        EngineResult::Snapshots(snapshots) => Ok((snapshots, false)),
-        EngineResult::SnapshotsWithLocks {
-            snapshots,
-            locks_present,
-        } => Ok((snapshots, locks_present)),
+        EngineResult::Snapshots(snapshots) => Ok((snapshots, LockCheck::Unchecked)),
+        EngineResult::SnapshotsWithLocks { snapshots, locks } => Ok((snapshots, locks)),
         _ => Err(MaintenanceError::Failed(FailureReason::EngineExited {
             exit_code: None,
         })),

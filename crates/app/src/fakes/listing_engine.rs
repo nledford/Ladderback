@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::FailureReason;
+use domain::repository_activity::LockCheck;
 use domain::{OperationId, RepositoryId, SignedDuration, Timestamp};
 use futures::stream::{self, StreamExt};
 
@@ -105,7 +106,11 @@ impl Engine for ListingEngine {
                 .get(&repository)
                 .cloned()
                 .unwrap_or_default();
-            EngineEvent::Succeeded(EngineResult::Snapshots(snapshots))
+            // A listing finds no lock in the repository's `locks/`.
+            EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+                snapshots,
+                locks: LockCheck::Absent,
+            })
         };
         let started = EngineEvent::Started {
             index_read_at: Timestamp::UNIX_EPOCH,

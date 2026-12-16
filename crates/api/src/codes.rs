@@ -461,7 +461,10 @@ pub enum ErrorCode {
     /// decision 166). Refused before anything was stored; nothing in the
     /// repository was changed. The argument `alias` names it.
     MaintenancePruneHeld,
-    /// Restic is still writing to the repository. The argument `alias` names it.
+    /// Restic still writes to the repository: a lock it refreshed in the last
+    /// 30 minutes, or a snapshot of it newer than Ladderback's first and
+    /// within 7 days (#2173). Refused before anything was stored; nothing in
+    /// the repository was changed. The argument `alias` names it.
     MaintenanceResticActive,
     /// A prune came to its first delete and was told that this machine may
     /// no longer maintain the repository: it is paired with a hub and its
@@ -1244,6 +1247,11 @@ pub enum WarningCode {
     /// a prune. The argument `count` is how many other hosts there are and
     /// `hosts` names the first five of them, separated by `, `.
     MaintenanceOtherHosts,
+    /// A prune went ahead without knowing whether restic held a lock on the
+    /// repository: its backend can't be looked into, as a remote one, or its
+    /// `locks/` couldn't be read (#2173). Said on the review of a prune and
+    /// on its run. Takes no argument.
+    MaintenanceResticLocksUnchecked,
     #[serde(other)]
     Unknown,
 }
@@ -2358,6 +2366,7 @@ impl WarningCode {
                 kind: ArgKind::Count,
                 optional: false,
             }],
+            Self::MaintenanceResticLocksUnchecked => &[],
             Self::MaintenanceOtherHosts => &[
                 ArgSpec {
                     name: "count",

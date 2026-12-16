@@ -23,7 +23,6 @@ fn snapshot(number: i64, tags: &[String]) -> Snapshot {
         offset: Offset::UTC,
         hostname: "demo-host".to_owned(),
         label: String::new(),
-        program_version: String::new(),
         tags: tags.to_vec(),
         paths: vec!["/home/demo".to_owned()],
     }

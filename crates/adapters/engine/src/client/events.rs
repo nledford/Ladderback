@@ -88,7 +88,7 @@ enum Absorbed {
     /// The listing's end: the whole list.
     Complete {
         snapshots: Vec<SnapshotSummary>,
-        locks_present: bool,
+        locks: domain::repository_activity::LockCheck,
     },
     /// A listing that can't be taken, and why.
     Refused(String),
@@ -120,7 +120,6 @@ impl Listing {
                         hostname: s.hostname,
                         label: s.label,
                         program_version: s.program_version,
-                        locks_present: s.locks_present,
                         tags: s.tags,
                         paths: s.paths,
                         paths_truncated: s.paths_truncated,
@@ -139,17 +138,11 @@ impl Listing {
                 self.snapshots.extend(batch);
                 Absorbed::Kept
             }
-            WorkerEvent::Result(OpResult::Snapshots {
-                count,
-                locks_present,
-            }) => {
+            WorkerEvent::Result(OpResult::Snapshots { count, locks }) => {
                 let snapshots = std::mem::take(&mut self.snapshots);
                 self.bytes = 0;
                 if u64::try_from(snapshots.len()).is_ok_and(|held| held == count) {
-                    Absorbed::Complete {
-                        snapshots,
-                        locks_present,
-                    }
+                    Absorbed::Complete { snapshots, locks }
                 } else {
                     Absorbed::Refused(format!(
                         "worker listing ended at {count} snapshots after sending {}",
@@ -210,16 +203,13 @@ impl Reading {
             };
             let event = match self.listing.absorb(event) {
                 Absorbed::Kept => continue,
-                Absorbed::Complete {
-                    snapshots,
-                    locks_present,
-                } => {
+                Absorbed::Complete { snapshots, locks } => {
                     self.done = true;
                     let _ = self.commands.send(Order::ResultReported);
                     return Some((
                         EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
                             snapshots,
-                            locks_present,
+                            locks,
                         }),
                         self,
                     ));
@@ -584,7 +574,6 @@ mod tests {
             hostname: "demo-host".to_owned(),
             label: format!("label {n}"),
             program_version: String::new(),
-            locks_present: false,
             tags: vec!["tag".to_owned()],
             paths: vec!["/home/demo".to_owned()],
             paths_truncated: n.is_multiple_of(2),
@@ -614,14 +603,14 @@ mod tests {
             batch(2, 3),
             WorkerEvent::Result(OpResult::Snapshots {
                 count: 3,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }),
         ]))
         .await;
         let [
             EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
                 snapshots: all,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }),
         ] = events.as_slice()
         else {
@@ -636,7 +625,7 @@ mod tests {
             batch(0, 2),
             WorkerEvent::Result(OpResult::Snapshots {
                 count: 3,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }),
         ]))
         .await;
@@ -655,7 +644,7 @@ mod tests {
         let Absorbed::Complete { snapshots: all, .. } =
             listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
                 count: 5,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }))
         else {
             panic!("the listing is complete");
@@ -678,7 +667,7 @@ mod tests {
         let Absorbed::Complete { snapshots: all, .. } =
             listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
                 count: 0,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }))
         else {
             panic!("the listing is complete");
@@ -694,7 +683,7 @@ mod tests {
             let Absorbed::Refused(detail) =
                 listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
                     count,
-                    locks_present: false,
+                    locks: domain::repository_activity::LockCheck::Absent,
                 }))
             else {
                 panic!("a listing that disagrees with its count is refused");
@@ -771,7 +760,7 @@ mod tests {
         let Absorbed::Complete { snapshots: all, .. } =
             listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
                 count: 4,
-                locks_present: false,
+                locks: domain::repository_activity::LockCheck::Absent,
             }))
         else {
             panic!("the listing is complete");

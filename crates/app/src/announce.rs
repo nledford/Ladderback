@@ -111,6 +111,7 @@ pub fn warning_code(kind: WarningKind) -> WarningCode {
         WarningKind::RepositoryIndexIncomplete => WarningCode::RepositoryIndexIncomplete,
         WarningKind::RepositoryDataAwaitingRecovery => WarningCode::RepositoryDataAwaitingRecovery,
         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
+        WarningKind::ResticLocksUnchecked => WarningCode::MaintenanceResticLocksUnchecked,
         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,
@@ -402,6 +403,9 @@ pub fn turn_refused(refusal: &TurnRefusal) -> (ErrorCode, Vec<(&'static str, Msg
             (ErrorCode::MaintenanceHeldForMachineThatLeft, args)
         }
         TurnRefusal::PruneHeld { alias: name } => alias(ErrorCode::MaintenancePruneHeld, name),
+        TurnRefusal::ResticActive { alias: name } => {
+            alias(ErrorCode::MaintenanceResticActive, name)
+        }
         TurnRefusal::Busy { running } => (
             ErrorCode::MaintenanceBusy,
             vec![(
