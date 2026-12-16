@@ -12,6 +12,7 @@
 //! page missed, or tells it to read the history again (decision 179).
 
 use std::collections::{HashMap, HashSet};
+use std::task::Poll;
 use std::time::Duration;
 
 use api::{
@@ -532,6 +533,27 @@ impl Connection {
     }
 }
 
+/// Where the opening of an events stream stands: `ready` is the socket's
+/// readiness, ready once the socket is no longer connecting; `open` is
+/// whether it opened; `heard` polls the socket's stream, asked only while the
+/// socket isn't ready, so a stream that opened keeps its first message for
+/// its reader. Readiness alone decides. The stream is polled only so that its
+/// close wakes the opening: a close with no error, as Firefox sends when the
+/// daemon goes away mid-handshake (#2411), wakes nothing else, and on the
+/// next poll readiness is ready, with `open` false. Settled, it says whether
+/// there is a stream to read: only one that opened.
+pub(crate) fn opening(ready: Poll<()>, open: bool, heard: impl FnOnce() -> Poll<()>) -> Poll<bool> {
+    match ready {
+        Poll::Ready(()) => Poll::Ready(open),
+        // gloo never brings an item here: everything the stream brings comes
+        // after the socket has stopped connecting. Kept rather than dropping
+        // the item `heard` might bring, which would silently lose a message
+        // if gloo ever did; a stream that brought something unopened has
+        // nothing to read.
+        Poll::Pending => heard().map(|()| false),
+    }
+}
+
 /// Whether `status` is an operation's last: anything but queued or running.
 /// The announcement effect and the settle-poll both ask, so the answer lives
 /// here, host-tested, and not twice.
@@ -595,6 +617,13 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
 /// How long a re-read waits for the history before it counts as no answer: a
 /// fetch that hangs would otherwise keep the one re-read out for good.
 pub(crate) const REREAD_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the page waits for its events stream to open before it counts
+/// as one that never opened: as long as it waits for a re-read's history. A
+/// daemon that took the connection and stopped answering would otherwise
+/// hold the page's connection for good, the page reading nothing again and
+/// never saying it can't reach the daemon (#2411).
+pub(crate) const OPENING_PATIENCE: Duration = REREAD_PATIENCE;
 
 /// How many times a re-read that got no history is tried again before the
 /// page waits for the next end, or the stream's re-fetch, to read it.
@@ -811,12 +840,14 @@ mod tests {
     // against the stubs, and the merge and failed/warning tests came with
     // the code that passes them.
 
+    use std::cell::Cell;
+    use std::task::Poll;
     use std::time::Duration;
 
     use super::{
         Connection, Heard, HistoryReads, Landed, Next, OperationsState, PageStep, Progress,
-        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, queued, reconnect_backoff,
-        succeeded,
+        REFUSAL_RECHECK, Rereads, asks_for_a_reread, ended, events_url, opening, queued,
+        reconnect_backoff, succeeded,
     };
     use api::{
         ErrorCode, EventResyncReason, EventStreamControl, OperationResultDto, OperationSummaryDto,
@@ -1491,6 +1522,76 @@ mod tests {
                 Some(&api::EventCursor::new("epoch".to_owned(), 7))
             ),
             "wss://demo.example/api/v1/events?after=epoch.7"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_opened_is_one_to_read() {
+        assert_eq!(
+            opening(Poll::Ready(()), true, || Poll::Pending),
+            Poll::Ready(true)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_failed_before_it_opened_is_none() {
+        // The browser's error, which readiness comes with.
+        assert_eq!(
+            opening(Poll::Ready(()), false, || Poll::Pending),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_still_opening_is_asked_so_that_its_close_wakes_the_opening() {
+        // Firefox's close alone, with no error, when the daemon goes away
+        // mid-handshake (#2411), wakes only the stream: the opening must
+        // poll it while it waits. The next poll finds it ready, unopened.
+        let asked = Cell::new(false);
+        let waiting = opening(Poll::Pending, false, || {
+            asked.set(true);
+            Poll::Pending
+        });
+        assert_eq!(waiting, Poll::Pending);
+        assert!(
+            asked.get(),
+            "the opening never polled the stream, so its close wakes nothing"
+        );
+        assert_eq!(
+            opening(Poll::Ready(()), false, || Poll::Pending),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_that_brought_something_before_it_opened_has_nothing_to_read() {
+        // gloo doesn't do this today (see `opening`); were it to, the item
+        // is no opening.
+        assert_eq!(
+            opening(Poll::Pending, false, || Poll::Ready(())),
+            Poll::Ready(false)
+        );
+    }
+
+    #[test]
+    fn a_stream_still_opening_that_has_brought_nothing_is_waited_for() {
+        assert_eq!(
+            opening(Poll::Pending, false, || Poll::Pending),
+            Poll::Pending
+        );
+    }
+
+    #[test]
+    fn a_stream_that_opened_keeps_its_first_message_for_its_reader() {
+        let asked = Cell::new(false);
+        let opened = opening(Poll::Ready(()), true, || {
+            asked.set(true);
+            Poll::Ready(())
+        });
+        assert_eq!(opened, Poll::Ready(true));
+        assert!(
+            !asked.get(),
+            "the opening took the stream's first message, which its reader never sees"
         );
     }
 
