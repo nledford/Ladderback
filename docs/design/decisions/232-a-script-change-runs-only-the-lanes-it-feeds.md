@@ -4,7 +4,7 @@
 
 ## Why
 
-A script reaches few jobs, and most of the jobs a pull request can skip run none of them. #2402 changed four shell scripts that only `just lint` and its own jobs run, and still paid for `Check (macos-latest)`, the Firefox and WebKit journeys, the service managers and every gated crate's mutation shards, because decision 180 counted every script as a change to CI.
+A script reaches few jobs, and most of the jobs a pull request can skip run none of them. Decision 180 counted every script as a change to CI, so a change to a lint-only script such as `scripts/check-crate-graph.ts` paid for `Check (macos-latest)`, the Firefox and WebKit journeys, the service managers and the mutation shards. #2402 changed four scripts: three of them feed the UI, service and mutation lanes, which would still run under this table, but none feeds the macOS leg, which would have been skipped.
 
 ## Decided
 

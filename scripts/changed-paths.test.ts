@@ -383,9 +383,11 @@ test("a script with no row in the table runs every job and says so", () => {
 // run every job on each pull request that touches it, so it fails here until
 // it says which lanes it feeds.
 test("every script in this folder has a row in the table", () => {
-  const scripts = readdirSync(import.meta.dirname, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".md"))
-    .map((entry) => `scripts/${entry.name}`);
+  // Recursive: a file in a folder below scripts/ needs a row too.
+  const scripts = readdirSync(import.meta.dirname, { withFileTypes: true, recursive: true })
+    .filter((entry) => !entry.isDirectory() && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".md"))
+    .map((entry) => `scripts/${join(entry.parentPath, entry.name).slice(import.meta.dirname.length + 1)}`)
+    .filter((path) => !path.includes("/node_modules/"));
   assert.ok(scripts.includes("scripts/changed-paths.sh"));
   const result = lanes(Object.fromEntries(scripts.map((path) => [path, path === "scripts/changed-paths.sh" ? changedSelf : "x\n"])));
   assert.equal(result.status, 0);
