@@ -142,8 +142,8 @@ warning-maintenance-other-hosts = { $count ->
    *[other] This repository holds snapshots from { $count } other hosts, including { $hosts }. { -brand-name } forgets and prunes it from here, and cannot tell whether any of them does too. Make sure only one machine maintains it.
   }
 
-# A prune went ahead without knowing whether the separate backup program restic held a lock on the repository: the repository is on a server the program can't look into, or its folder of locks couldn't be read. Keep "restic" as it is.
-warning-maintenance-restic-locks-unchecked = { -brand-name } couldn't look for { "restic" }'s locks on this repository, so it can't tell whether { "restic" } is writing to it right now. Make sure { "restic" } isn't running against it while it's pruned.
+# A prune went ahead without knowing whether the separate backup program restic is writing to the repository: the repository is on a server the program can't look into, its folder of locks couldn't be read, or its snapshots couldn't be listed again when the prune started. Keep "restic" as it is.
+warning-maintenance-restic-locks-unchecked = { -brand-name } couldn't check whether { "restic" } is writing to this { -repository } right now: its locks couldn't be looked at, or its snapshots couldn't be listed again when the prune started. Make sure { "restic" } isn't running against it while it's pruned.
 
 # A warning this version of the program has no message for, such as one from a machine running a newer version.
 # $detail (text): the sender's own message. It is shown as it came.

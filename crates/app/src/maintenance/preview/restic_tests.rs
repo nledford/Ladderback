@@ -480,3 +480,13 @@ async fn the_start_lists_the_repository_with_the_configuration_free() {
     use_case.start(assessment).await.expect("the prune starts");
     assert_eq!(engine.listed_with_writes_free(), [true, true]);
 }
+
+#[tokio::test]
+async fn a_listing_that_fails_with_no_fresh_lock_fails_the_review_as_the_listing_did() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    engine.fails_listing();
+    assert!(matches!(
+        previewed(&engine).await,
+        Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
+    ));
+}

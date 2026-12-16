@@ -1,3 +1,4 @@
+use super::preview::{ResticRefusal, restic_unchecked};
 use super::*;
 
 impl RunMaintenance {
@@ -83,30 +84,33 @@ impl RunMaintenance {
         .with_repository_alias(assessment.alias.clone())
     }
 
-    /// Refuses a prune whose turn came while restic writes to the
-    /// repository again, judged as its assessment judged it (#2173): a
-    /// queued prune may wait long after it was assessed. A listing that
-    /// fails refuses nothing here; the prune's own open of the repository
-    /// tells why.
+    /// Judges again whether restic writes to the repository of a prune
+    /// whose slot is to be taken, as its assessment judged it (#2173): a
+    /// queued prune may wait long after it was assessed. Refuses it while
+    /// restic does; otherwise says the warning the run carries, if any:
+    /// restic's locks couldn't be looked at, or the listing failed having
+    /// seen no fresh lock, so the prune goes ahead without knowing, as it
+    /// does where locks can't be looked at.
     async fn restic_still_quiet(
         &self,
         op: OperationId,
         alias: &RepositoryAlias,
         job: &Job,
-    ) -> Result<(), SlotRefused> {
+    ) -> Result<Option<Warning>, SlotRefused> {
         let Some(access) = job.access() else {
-            return Ok(());
+            return Ok(None);
         };
         match self.restic_quiet(op, alias, access).await {
-            Err(MaintenanceError::ResticActive) => Err(SlotRefused::ResticActive),
-            Err(error) => {
+            Ok((_, warning)) => Ok(warning),
+            Err(ResticRefusal::Active) => Err(SlotRefused::ResticActive),
+            Err(ResticRefusal::Unlisted(error)) => {
                 log::warn!(
-                    "prune of {} couldn't list the repository to judge restic again: {error:?}",
+                    "prune of {} couldn't list the repository to judge restic again, so it goes \
+                     ahead without knowing whether restic writes to it: {error:?}",
                     alias.as_str()
                 );
-                Ok(())
+                Ok(Some(restic_unchecked()))
             }
-            Ok(_) => Ok(()),
         }
     }
 
@@ -125,9 +129,21 @@ impl RunMaintenance {
             job,
             partition,
             other_hosts,
-            warnings,
+            mut warnings,
             trigger: _,
         } = assessment;
+        let prune = matches!(job, Job::Prune(_));
+        // A prune lists the repository to judge restic again, a read as
+        // long as a read may take, so before the configuration's write
+        // lock: no edit of a plan and no other repository's start waits for
+        // it. Its judgement is applied once the lock is held, after the
+        // refusals that come before it, and is as old as the wait for the
+        // lock, no older.
+        let restic = if prune {
+            self.restic_still_quiet(operation.id(), &alias, &job).await
+        } else {
+            Ok(None)
+        };
         // Read again under the configuration's write lock, held until the
         // slot is taken: maintenance turned off after the assessment, or
         // while this waits, refuses the run with nothing stored, and a
@@ -139,10 +155,14 @@ impl RunMaintenance {
         let opened = job.access().and_then(|access| access.id.as_ref());
         // A held prune is refused before the hub claims anything, so the
         // claim is the last refusal (decision 207).
-        if matches!(job, Job::Prune(_)) {
+        if prune {
             self.unheld(&alias, opened).await?;
-            self.restic_still_quiet(operation.id(), &alias, &job)
-                .await?;
+        }
+        // Said once, though the assessment may have said it too.
+        if let Some(warning) = restic?
+            && !warnings.contains(&warning)
+        {
+            warnings.push(warning);
         }
         let reads_only = matches!(job, Job::Check(_));
         let lease = self.leased(&alias, opened, Claim::Take, reads_only).await?;

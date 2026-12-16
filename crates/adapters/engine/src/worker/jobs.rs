@@ -67,14 +67,19 @@ pub(crate) fn probe(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobErr
 }
 
 /// Lists the repository's snapshots, newest first. A read: it emits `Started`
-/// after the open, as `identify` does, then the listing as a series of
-/// `snapshots` events, then one final result that counts them (§4.1).
+/// after the open, as `identify` does, then what restic's locks showed, then
+/// the listing as a series of `snapshots` events, then one final result that
+/// counts them (§4.1).
 pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError> {
     let repository = open(ctx, spec)?;
     ctx.start(None, Some(&repository_id(&repository)?))?;
-    let snapshots = repository.get_all_snapshots()?;
+    // The locks before the snapshots (#2173): restic saves a backup's
+    // snapshot before it drops the backup's lock, so a backup that ends
+    // between the two looks is seen in one or the other, and a read of the
+    // snapshots that fails can't lose a lock already seen.
     let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
     ctx.events.emit(&WorkerEvent::Locks { locks })?;
+    let snapshots = repository.get_all_snapshots()?;
     let count = listing::send(&snapshots, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;

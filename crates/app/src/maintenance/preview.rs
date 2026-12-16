@@ -1,6 +1,6 @@
 use super::read::list_with_activity;
 use super::*;
-use domain::repository_activity::{ResticActivity, restic_activity};
+use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
 impl RunMaintenance {
     /// Whether a manual check reads every pack's data. It doesn't: a check a
@@ -900,7 +900,13 @@ impl RunMaintenance {
         if self.unleased(config, alias).await {
             return Ok((OtherHosts::default(), None));
         }
-        let (listed, warning) = self.restic_quiet(op, alias, access).await?;
+        let (listed, warning) = self
+            .restic_quiet(op, alias, access)
+            .await
+            .map_err(|refused| match refused {
+                ResticRefusal::Active => MaintenanceError::ResticActive,
+                ResticRefusal::Unlisted(error) => error,
+            })?;
         let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
         Ok((
             OtherHosts::of(
@@ -920,12 +926,14 @@ impl RunMaintenance {
     /// minutes, or a restic snapshot newer than Ladderback's first and
     /// within 7 days of now. Locks that couldn't be looked at, as a remote
     /// backend's, let it go ahead with a warning. The listing comes back.
+    /// A listing that fails after it saw a fresh lock refuses all the same;
+    /// one that fails otherwise leaves restic unjudged, and says why.
     pub(super) async fn restic_quiet(
         &self,
         op: OperationId,
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
-    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), MaintenanceError> {
+    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), ResticRefusal> {
         let (listed, locks) = list_with_activity(
             self.engine.as_ref(),
             self.clock.as_ref(),
@@ -933,7 +941,12 @@ impl RunMaintenance {
             access.clone(),
         )
         .await;
-        let listed = listed?;
+        let listed = match listed {
+            Ok(listed) => listed,
+            // A lock restic holds refuses whatever the snapshots say.
+            Err(_) if locks == LockCheck::Fresh => return Err(restic_active(alias)),
+            Err(error) => return Err(ResticRefusal::Unlisted(error)),
+        };
         let activity = restic_activity(
             listed
                 .iter()
@@ -942,25 +955,40 @@ impl RunMaintenance {
             self.clock.now(),
         );
         match activity {
-            ResticActivity::Active => {
-                log::warn!(
-                    "prune of {} refused (maintenance-restic-active): restic is still writing \
-                     to the repository",
-                    alias.as_str()
-                );
-                Err(MaintenanceError::ResticActive)
-            }
-            ResticActivity::LocksUnchecked => Ok((
-                listed,
-                Some(Warning {
-                    kind: WarningKind::ResticLocksUnchecked,
-                    item: None,
-                    during: "prune".to_owned(),
-                    detail: String::new(),
-                }),
-            )),
+            ResticActivity::Active => Err(restic_active(alias)),
+            ResticActivity::LocksUnchecked => Ok((listed, Some(restic_unchecked()))),
             ResticActivity::Quiet => Ok((listed, None)),
         }
+    }
+}
+
+/// Why a prune's look at restic (#2173) didn't let it go ahead.
+pub(super) enum ResticRefusal {
+    /// Restic still writes to the repository.
+    Active,
+    /// The listing failed, having seen no lock restic holds, so restic
+    /// couldn't be judged.
+    Unlisted(MaintenanceError),
+}
+
+/// Logs the prune of `alias` refused while restic still writes to it.
+fn restic_active(alias: &RepositoryAlias) -> ResticRefusal {
+    log::warn!(
+        "prune of {} refused (maintenance-restic-active): restic is still writing to the \
+         repository",
+        alias.as_str()
+    );
+    ResticRefusal::Active
+}
+
+/// That a prune goes ahead without knowing whether restic writes to its
+/// repository (#2173).
+pub(super) fn restic_unchecked() -> Warning {
+    Warning {
+        kind: WarningKind::ResticLocksUnchecked,
+        item: None,
+        during: "prune".to_owned(),
+        detail: String::new(),
     }
 }
 
