@@ -2,6 +2,8 @@
 
 **Until `1.0.0`, a pull request runs less CI: the Firefox and WebKit journeys only for the web UI and the journeys' own code, or the `browsers` label; the steps of `Check (macos-latest)` only for what macOS builds differently; the service managers only for their adapter, their script and the install-service code; and mutation testing only on changed code in the gated crates that enforce an invariant in §0. A change to CI itself runs everything. Pushes to `main`, the nightly run and manual runs run everything, as before, and every required check still reports on every pull request** (recorded 2026-11-28, §13.1, §13.8; the maintainer's decision). It overturns item 2 and, in part, both options [decision 172](172-three-ui-shards-per-browser.md) rejected: the release-build tests stay. [#1744](https://github.com/nledford/Ladderback/issues/1744) restores full pull-request CI before `1.0.0`.
 
+**Amended 2026-12-16 ([decision 233](233-pull-request-mutation-shards-of-250-lines-up-to-eight.md)):** the 20-job limit below doesn't match what ran: the CI audit of 12-02 to 12-16 counted up to 57 Linux jobs at once. A pull request's mutation shards now hold 250 changed lines, up to eight.
+
 ## Why
 
 - **The runners are the bottleneck.** GitHub Free runs at most 20 jobs at once. On 2026-11-28 that limit was saturated from 18:40Z until past 21:00Z, with a peak of 21 concurrent jobs, and pull requests queued for runners all that time.

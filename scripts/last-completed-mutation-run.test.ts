@@ -81,7 +81,7 @@ const run45999292635: [string, string][] = [
   ["Mutation testing (full, shard 22 of 32)", "success"],
   ["Prune superseded caches", "skipped"],
   // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub keeps a skipped matrix job's expression in its name.
-  ["Mutation testing (shard ${{ matrix.shard }} of ${{ (needs.changes.outputs.mutant-shard-count || '4') }})", "skipped"],
+  ["Mutation testing (shard ${{ matrix.shard }} of ${{ (needs.changes.outputs.mutant-shard-count || '8') }})", "skipped"],
   ["Mutation testing (full, shard 23 of 32)", "success"],
   ["Mutation testing (full, shard 27 of 32)", "success"],
   ["Mutation testing (full, shard 26 of 32)", "success"],

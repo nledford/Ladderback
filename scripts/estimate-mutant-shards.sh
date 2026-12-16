@@ -18,12 +18,14 @@
 #   mutant-shard-count=2
 #   mutant-shards-needed=2
 #
-# `mutant-shards-needed` is the count before the cap, four unless
-# `MUTANT_SHARD_CAP` gives another. A pull request's shards stop at four;
-# ci.yml's daily mutation run gives eight, the full run's limit of shards at
-# once, and fails rather than start shards that can't finish when a range
-# needs more (decision 208). A change that gets the most shards for what it
-# can change (below) needs the cap, or more when its lines need more.
+# `mutant-shards-needed` is the count before the cap, eight unless
+# `MUTANT_SHARD_CAP` gives another (decision 233). A shard holds 250 changed
+# lines unless `MUTANT_LINES_PER_SHARD` gives another: ci.yml's daily
+# mutation run, whose shards have three hours, gives 590, keeps the cap of
+# eight, the full run's limit of shards at once, and fails rather than start
+# shards that can't finish when a range needs more (decision 208). A change
+# that gets the most shards for what it can change (below) needs the cap, or
+# more when its lines need more.
 #
 # What it counts: the lines added and deleted in the Rust source of the crates
 # `just mutants` gates (the `mutants_packages` list in the Justfile, read at
@@ -47,12 +49,12 @@
 # The ratio. Of the last 460 merged pull requests (those with fewer than
 # 1,000 mutants), 186 changed lines of gated source. Their mutants per
 # changed line had a median of 0.05 and a 90th percentile of 0.12, and 97 in
-# 100 were at most 0.17. A shard of 100 mutants is then 590 lines (100 /
-# 0.17): one shard per 590 lines, rounded up, at most four. The five of them
-# that had more than 100 mutants and were sized by this rule got two to four
-# shards, and none a shard of more than 93 mutants. development.md §13.1
-# gives the rule; recompute the ratio if the gate or the exclusions change a
-# lot.
+# 100 were at most 0.17. A shard of 100 mutants would be 590 lines (100 /
+# 0.17); a pull request's shard holds 250 lines, about 43 mutants at that
+# rate, so its shards finish in about 15 minutes rather than 35 (decision
+# 233): one shard per 250 lines, rounded up, at most eight. development.md
+# §13.1 gives the rule; recompute the ratio if the gate or the exclusions
+# change a lot.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -66,8 +68,13 @@ head=$2
 shift 2
 given=" $* "
 
-lines_per_shard=590
-max_shards=${MUTANT_SHARD_CAP:-4}
+lines_per_shard=${MUTANT_LINES_PER_SHARD:-250}
+# At most four digits, for the same reason as the cap below.
+if ! [[ $lines_per_shard =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "MUTANT_LINES_PER_SHARD must be a whole number of lines from 1 to 9999, not '$lines_per_shard'" >&2
+  exit 2
+fi
+max_shards=${MUTANT_SHARD_CAP:-8}
 # At most two digits: a cap past 99 is no run's, and a longer number would
 # wrap in Bash's 64-bit arithmetic into a count of none or below.
 if ! [[ $max_shards =~ ^[1-9][0-9]?$ ]]; then

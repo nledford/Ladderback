@@ -91,9 +91,10 @@ function repo(setup: Files = {}, env: NodeJS.ProcessEnv = {}) {
       git("add", "-A");
       git("commit", "-q", "-m", "change");
       const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD", ...crates], {
-        // A cap set in the shell that runs the tests is left out, so a
-        // fixture gives the script's own four unless `env` says otherwise.
-        env: { ...gitEnv(), MUTANT_SHARD_CAP: undefined, ...env },
+        // A cap or a shard size set in the shell that runs the tests is left
+        // out, so a fixture gives the script's own eight shards of 250 lines
+        // unless `env` says otherwise.
+        env: { ...gitEnv(), MUTANT_SHARD_CAP: undefined, MUTANT_LINES_PER_SHARD: undefined, ...env },
         encoding: "utf8",
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
@@ -122,11 +123,11 @@ function estimate(files: Files, setup: Files = {}, ...crates: string[]) {
 
 test("crates given after BASE and HEAD narrow the count to their source", () => {
   const web = { "crates/web/src/lib.rs": lines(5000) };
-  assert.equal(estimate(web).count, 4, "every gated crate by default");
+  assert.equal(estimate(web).count, 8, "every gated crate by default");
   const narrowed = estimate(web, {}, "crates/domain");
   assert.equal(narrowed.count, 1, narrowed.why);
-  assert.equal(estimate({ ...web, "crates/domain/src/lib.rs": lines(1200) }, {}, "crates/domain").count, 3);
-  assert.equal(estimate({ "crates/web/src/lib.rs": lines(1200) }, {}, "crates/domain", "crates/web").count, 3);
+  assert.equal(estimate({ ...web, "crates/domain/src/lib.rs": lines(1200) }, {}, "crates/domain").count, 5);
+  assert.equal(estimate({ "crates/web/src/lib.rs": lines(1200) }, {}, "crates/domain", "crates/web").count, 5);
 });
 
 test("a given crate outside the gate adds nothing", () => {
@@ -139,9 +140,9 @@ test("a given crate outside the gate adds nothing", () => {
   assert.equal(prefix.count, 1, "a folder that only starts like a gated one is no match");
 });
 
-test("given crates still get four shards when the gate can't be read", () => {
+test("given crates still get eight shards when the gate can't be read", () => {
   const result = estimate({ "crates/domain/src/lib.rs": lines(3) }, { Justfile: "fmt:\n    cargo fmt\n" }, "crates/domain");
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
 });
 
 test("a change with no gated Rust gets one shard", () => {
@@ -160,38 +161,39 @@ test("a change with no gated Rust gets one shard", () => {
   assert.equal(result.shards, "[0]");
 });
 
-test("one shard holds up to 590 changed lines, counting added and deleted lines", () => {
-  // 100 lines deleted and 490 added are 590 changed lines; one more is 591.
+test("one shard holds up to 250 changed lines, counting added and deleted lines", () => {
+  // 100 lines deleted and 150 added are 250 changed lines; one more is 251.
   const base = { "crates/domain/src/lib.rs": lines(100) };
   const rewrite = (added: number) => estimate({ "crates/domain/src/lib.rs": "let z = 2;\n".repeat(added) }, base);
-  assert.equal(rewrite(490).count, 1);
-  assert.equal(rewrite(491).count, 2);
+  assert.equal(rewrite(150).count, 1);
+  assert.equal(rewrite(151).count, 2);
 });
 
-test("the shards grow with the changed lines to a most of four", () => {
+test("the shards grow with the changed lines to a most of eight", () => {
   const count = (n: number) => estimate({ "crates/domain/src/lib.rs": lines(n) }).count;
-  assert.equal(count(1180), 2);
-  assert.equal(count(1181), 3);
-  assert.equal(count(1770), 3);
-  assert.equal(count(1771), 4);
-  assert.equal(count(50000), 4);
+  assert.equal(count(500), 2);
+  assert.equal(count(501), 3);
+  assert.equal(count(1750), 7);
+  assert.equal(count(1751), 8);
+  assert.equal(count(2001), 8);
+  assert.equal(count(50000), 8);
 });
 
-test("past four shards' lines it says how many shards the change needs, beside the four it gets", () => {
+test("past eight shards' lines it says how many shards the change needs, beside the eight it gets", () => {
   const big = estimate({ "crates/domain/src/lib.rs": lines(2951) });
-  assert.equal(big.count, 4);
-  assert.equal(big.needed, 6, big.why);
-  const within = estimate({ "crates/domain/src/lib.rs": lines(1771) });
-  assert.equal(within.needed, 4);
+  assert.equal(big.count, 8);
+  assert.equal(big.needed, 12, big.why);
+  const within = estimate({ "crates/domain/src/lib.rs": lines(2000) });
+  assert.equal(within.needed, 8);
   const toml = estimate({ ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
-  assert.equal(toml.needed, 4, "a change that gets the most shards for what it can change needs no more");
+  assert.equal(toml.needed, 8, "a change that gets the most shards for what it can change needs no more");
 });
 
-test("a change that gets four shards for what it can change still counts its lines in what it needs", () => {
+test("a change that gets eight shards for what it can change still counts its lines in what it needs", () => {
   const toml = { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) };
   const big = estimate({ ...toml, "crates/domain/src/lib.rs": lines(2951) });
-  assert.equal(big.count, 4);
-  assert.equal(big.needed, 6, big.why);
+  assert.equal(big.count, 8);
+  assert.equal(big.needed, 12, big.why);
   assert.match(big.why, /mutants\.toml/);
   const recipe = estimate({
     Justfile: justfile("--package domain --package web-ui").replace(
@@ -200,43 +202,43 @@ test("a change that gets four shards for what it can change still counts its lin
     ),
     "crates/web/src/lib.rs": lines(3000),
   });
-  assert.equal(recipe.count, 4);
-  assert.equal(recipe.needed, 6, recipe.why);
+  assert.equal(recipe.count, 8);
+  assert.equal(recipe.needed, 12, recipe.why);
 });
 
 test("the list of shards matches the count", () => {
   const result = estimate({ "crates/domain/src/lib.rs": lines(1200) });
-  assert.equal(result.count, 3);
-  assert.equal(result.shards, "[0,1,2]");
+  assert.equal(result.count, 5);
+  assert.equal(result.shards, "[0,1,2,3,4]");
 });
 
 test("an exclude glob's * stays in its folder, its ** does not", () => {
   const nested = estimate({ "crates/web/src/components/tree/rules.rs": lines(600) });
-  assert.equal(nested.count, 2, "a component's rules are mutated");
+  assert.equal(nested.count, 3, "a component's rules are mutated");
   const generated = estimate({ "crates/domain/src/generated/deep/table.rs": lines(5000) });
   assert.equal(generated.count, 1, "** crosses folders");
 });
 
-test("a change to .cargo/mutants.toml gets four shards", () => {
+test("a change to .cargo/mutants.toml gets eight shards", () => {
   const result = estimate({ ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
   assert.match(result.why, /mutants\.toml/);
 });
 
-test("a change to the gate's list gets four shards", () => {
+test("a change to the gate's list gets eight shards", () => {
   const result = estimate({ Justfile: justfile("--package domain --package web-ui --package other") });
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
   assert.match(result.why, /Justfile/);
 });
 
-test("a change to the mutants recipe gets four shards", () => {
+test("a change to the mutants recipe gets eight shards", () => {
   const result = estimate({
     Justfile: justfile("--package domain --package web-ui").replace(
       "cargo mutants {{ mutants_packages }}\n\nmutants-all",
       "cargo mutants --jobs 2 {{ mutants_packages }}\n\nmutants-all",
     ),
   });
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
 });
 
 test("a change to another recipe is not a change of the gate", () => {
@@ -246,10 +248,10 @@ test("a change to another recipe is not a change of the gate", () => {
   assert.equal(result.count, 1);
 });
 
-test("a Justfile with no gate list gets four shards, not one", () => {
+test("a Justfile with no gate list gets eight shards, not one", () => {
   const result = estimate({ "crates/domain/src/lib.rs": lines(3) }, { Justfile: "fmt:\n    cargo fmt\n" });
-  // The base has no list either, so only the unreadable gate says four.
-  assert.equal(result.count, 4);
+  // The base has no list either, so only the unreadable gate says eight.
+  assert.equal(result.count, 8);
   assert.match(result.why, /don.t match/);
 });
 
@@ -277,10 +279,10 @@ test("a change to mutants.toml that only adds a comment or a list entry is sized
   assert.equal(excluded.count, 1, excluded.why);
 });
 
-test("a change to mutants.toml that edits or removes a line gets four shards", () => {
+test("a change to mutants.toml that edits or removes a line gets eight shards", () => {
   const base = mutantsToml(["crates/web/src/components/*.rs", "crates/domain/src/generated/**"]);
-  assert.equal(estimate({ ".cargo/mutants.toml": base.replace('exclude_re = ["Display"]', 'exclude_re = ["Debug"]') }).count, 4);
-  assert.equal(estimate({ ".cargo/mutants.toml": base.replace("# comment\n", "") }).count, 4);
+  assert.equal(estimate({ ".cargo/mutants.toml": base.replace('exclude_re = ["Display"]', 'exclude_re = ["Debug"]') }).count, 8);
+  assert.equal(estimate({ ".cargo/mutants.toml": base.replace("# comment\n", "") }).count, 8);
 });
 
 test("a recipe with a blank line in its body is still watched", () => {
@@ -291,7 +293,7 @@ test("a recipe with a blank line in its body is still watched", () => {
     );
   const r = repo({ Justfile: blank("cargo mutants {{ mutants_packages }}") });
   try {
-    assert.equal(r.estimate({ Justfile: blank("cargo mutants --jobs 2 {{ mutants_packages }}") }).count, 4);
+    assert.equal(r.estimate({ Justfile: blank("cargo mutants --jobs 2 {{ mutants_packages }}") }).count, 8);
   } finally {
     r.done();
   }
@@ -300,13 +302,13 @@ test("a recipe with a blank line in its body is still watched", () => {
 test("an exclude glob's other regex characters are literal", () => {
   const toml = mutantsToml(["crates/domain/src/a?.rs"]);
   const result = estimate({ "crates/domain/src/a.rs": lines(3000) }, { ".cargo/mutants.toml": toml });
-  // `a.rs` is no `a?.rs`, so its 3000 lines are counted: four shards.
-  assert.equal(result.count, 4, result.why);
+  // `a.rs` is no `a?.rs`, so its 3000 lines are counted: eight shards.
+  assert.equal(result.count, 8, result.why);
 });
 
-test("a gated package that is no crate under crates/ gets four shards", () => {
+test("a gated package that is no crate under crates/ gets eight shards", () => {
   const result = estimate({ "crates/domain/src/lib.rs": lines(3) }, { Justfile: justfile("--package domain --package ladderback") });
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
 });
 
 test("the branch's own lines count, not what main gained since it was cut", () => {
@@ -324,8 +326,8 @@ test("a renamed file counts as deleted and added", () => {
   const r = repo({ "crates/domain/src/old.rs": lines(400) });
   try {
     r.rename("crates/domain/src/old.rs", "crates/domain/src/new.rs");
-    // 400 deleted and 400 added: 800 lines, two shards.
-    assert.equal(r.estimate({}).count, 2);
+    // 400 deleted and 400 added: 800 lines, four shards.
+    assert.equal(r.estimate({}).count, 4);
   } finally {
     r.done();
   }
@@ -333,7 +335,7 @@ test("a renamed file counts as deleted and added", () => {
 
 test("a file with a non-ASCII name counts", () => {
   const result = estimate({ "crates/domain/src/caf\u00e9.rs": lines(600) });
-  assert.equal(result.count, 2, result.why);
+  assert.equal(result.count, 3, result.why);
 });
 
 test("a binary file has no lines", () => {
@@ -343,14 +345,14 @@ test("a binary file has no lines", () => {
   assert.equal(result.why, "0 changed lines in the gated crates' source, so 1 shard(s)", "no error on stderr");
 });
 
-test("a change to the mutants-all recipe gets four shards", () => {
+test("a change to the mutants-all recipe gets eight shards", () => {
   const result = estimate({
     Justfile: justfile("--package domain --package web-ui").replace(
       "mutants-all *args:\n    cargo mutants {{ mutants_packages }}",
       "mutants-all *args:\n    cargo mutants --jobs 2 {{ mutants_packages }}",
     ),
   });
-  assert.equal(result.count, 4);
+  assert.equal(result.count, 8);
 });
 
 test("mutants.toml is compared with where the branch was cut, not with main's tip", () => {
@@ -369,7 +371,7 @@ test("mutants.toml is compared with where the branch was cut, not with main's ti
   }
 });
 
-test("a cap given in MUTANT_SHARD_CAP replaces the four, as the daily run's eight", () => {
+test("a cap given in MUTANT_SHARD_CAP replaces the eight", () => {
   const capped = (n: number | string, files: Files) => {
     const r = repo({}, { MUTANT_SHARD_CAP: String(n) });
     try {
@@ -378,14 +380,11 @@ test("a cap given in MUTANT_SHARD_CAP replaces the four, as the daily run's eigh
       r.done();
     }
   };
-  const five = capped(8, { "crates/domain/src/lib.rs": lines(2416) });
-  assert.equal(five.count, 5, five.why);
-  assert.equal(five.needed, 5);
-  const big = capped(8, { "crates/domain/src/lib.rs": lines(5000) });
-  assert.equal(big.count, 8, big.why);
-  assert.equal(big.needed, 9);
-  const toml = capped(8, { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
-  assert.equal(toml.count, 8, "a change that gets the most shards gets the cap given");
+  const four = capped(4, { "crates/domain/src/lib.rs": lines(2416) });
+  assert.equal(four.count, 4, four.why);
+  assert.equal(four.needed, 10);
+  const toml = capped(4, { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
+  assert.equal(toml.count, 4, "a change that gets the most shards gets the cap given");
   for (const n of ["0", "100", "18446744073709551616"]) {
     const bad = capped(n, { "crates/domain/src/lib.rs": lines(3) });
     assert.equal(bad.status, 2, `a cap of ${n} is refused`);
@@ -393,4 +392,26 @@ test("a cap given in MUTANT_SHARD_CAP replaces the four, as the daily run's eigh
   }
   const ninetyNine = capped(99, { "crates/domain/src/lib.rs": lines(3) });
   assert.equal(ninetyNine.count, 1, ninetyNine.why);
+});
+
+test("a shard size given in MUTANT_LINES_PER_SHARD replaces the 250, as the daily run's 590", () => {
+  const sized = (n: string, files: Files) => {
+    const r = repo({}, { MUTANT_LINES_PER_SHARD: n });
+    try {
+      return r.estimate(files);
+    } finally {
+      r.done();
+    }
+  };
+  const five = sized("590", { "crates/domain/src/lib.rs": lines(2416) });
+  assert.equal(five.count, 5, five.why);
+  assert.equal(five.needed, 5);
+  const big = sized("590", { "crates/domain/src/lib.rs": lines(5000) });
+  assert.equal(big.count, 8, big.why);
+  assert.equal(big.needed, 9);
+  for (const n of ["0", "abc", "10000", "18446744073709551616"]) {
+    const bad = sized(n, { "crates/domain/src/lib.rs": lines(3) });
+    assert.equal(bad.status, 2, `a shard of ${n} lines is refused`);
+    assert.equal(bad.count, undefined, `a shard of ${n} lines plans no shards`);
+  }
 });

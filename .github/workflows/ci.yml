@@ -1015,7 +1015,7 @@ jobs:
   # the 60-minute limit on a large change (#443: 371 mutants), so a shard
   # takes every nth mutant (round-robin, which spreads the slow `app` mutants
   # evenly) within that limit. If `changes` gives no estimate, the matrix is
-  # the four shards this job always ran. A docs-only pull request, one
+  # the cap, eight shards (decision 233). A docs-only pull request, one
   # labeled `no-behavior-change`, and until 1.0 one that changes no invariant
   # crate's source, skip them ("false" in `mutants`); a failed `changes` runs
   # none, and the check below fails. Until 1.0 they mutate the changed code
@@ -1023,7 +1023,7 @@ jobs:
   # `--file`), and every gated crate's when the pull request changes CI
   # itself; the scheduled runs below mutate every gated crate (decision 180).
   mutants-shard:
-    name: Mutation testing (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.mutant-shard-count || '4' }})
+    name: Mutation testing (shard ${{ matrix.shard }} of ${{ needs.changes.outputs.mutant-shard-count || '8' }})
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.mutants == 'true' }}
     runs-on: ubuntu-26.04
@@ -1031,7 +1031,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.mutant-shards || '[0,1,2,3]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.mutant-shards || '[0,1,2,3,4,5,6,7]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1057,7 +1057,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ needs.changes.outputs.mutant-shard-count || '4' }}
+          SHARDS: ${{ needs.changes.outputs.mutant-shard-count || '8' }}
           CRATES: ${{ needs.changes.outputs.mutants-crates }}
       # On a timeout too, which GitHub reports as a cancel, not a failure.
       - if: failure() || cancelled()
@@ -1169,8 +1169,9 @@ jobs:
   # read-only token; HEAD~1 when there is none, as the script says why), and
   # the shards for the code changed since, sized by
   # scripts/estimate-mutant-shards.sh over every gated crate, one to eight
-  # (`MUTANT_SHARD_CAP`, the full run's limit of shards at once; a pull
-  # request's stop at four). When main is still at that commit, nothing
+  # (`MUTANT_SHARD_CAP`, the full run's limit of shards at once) of 590
+  # changed lines (`MUTANT_LINES_PER_SHARD`; a pull request's hold 250,
+  # decision 233). When main is still at that commit, nothing
   # changed: `run` says "false", the shards skip and the run passes. When the
   # code needs more than eight shards, eight would run out of time and the
   # next run would start from the same commit with more code, so the plan
@@ -1208,7 +1209,7 @@ jobs:
             echo run=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          estimate=$(MUTANT_SHARD_CAP=8 scripts/estimate-mutant-shards.sh "$base" HEAD)
+          estimate=$(MUTANT_SHARD_CAP=8 MUTANT_LINES_PER_SHARD=590 scripts/estimate-mutant-shards.sh "$base" HEAD)
           count=$(sed -n 's/^mutant-shard-count=//p' <<< "$estimate")
           needed=$(sed -n 's/^mutant-shards-needed=//p' <<< "$estimate")
           if [ "$needed" -gt "$count" ]; then
@@ -1226,7 +1227,8 @@ jobs:
   # tested every mutant moves the next run's base on, whatever they found,
   # which `mutants-report` files; one with a shard that ran out of time or
   # failed to set up leaves it where it was. A shard holds up to 590 changed
-  # lines, as a pull request's does, and the plan refuses more than eight;
+  # lines (a pull request's 250: its limit is 60 minutes, not 180), and the
+  # plan refuses more than eight;
   # the time limits and the limit of shards at once are the full run's.
   mutants-daily:
     name: Mutation testing (daily, shard ${{ matrix.shard }} of ${{ needs.mutants-daily-plan.outputs.mutant-shard-count }})
