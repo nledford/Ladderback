@@ -135,7 +135,9 @@ manager_has() {
 
 # Whether a Ladderback daemon answers on ADDRESS: its session names a build.
 answers() {
-  curl -fsS --max-time 5 "http://$ADDRESS/api/v1/session" 2>/dev/null | grep -q '"version"'
+  # A here-string, not a pipe: `grep -q` stops at the first match, and under
+  # pipefail curl's SIGPIPE would fail the check (SC2337).
+  grep -q '"version"' <<<"$(curl -fsS --max-time 5 "http://$ADDRESS/api/v1/session" 2>/dev/null)"
 }
 
 # Whether anything at all listens on ADDRESS, whatever it speaks.

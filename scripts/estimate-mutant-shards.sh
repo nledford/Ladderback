@@ -109,7 +109,9 @@ else
   # dropped, a timeout changed) can bring mutants back; an added comment or
   # an added bare entry of a list can only take them away.
   toml_diff=$(git diff -U0 "$merge_base" "$head" -- .cargo/mutants.toml | tail -n +5 || true)
-  if printf '%s\n' "$toml_diff" | grep -v -E '^@@|^\+[[:space:]]*(#.*)?$|^\+[[:space:]]*("[^"]*"|'"'"'[^'"'"']*'"'"'),?[[:space:]]*(#.*)?$' | grep -q .; then
+  # Not piped into `grep -q`: it stops reading at the first match, and under
+  # pipefail the writer's SIGPIPE would fail the test (SC2337).
+  if grep -q . < <(grep -v -E '^@@|^\+[[:space:]]*(#.*)?$|^\+[[:space:]]*("[^"]*"|'"'"'[^'"'"']*'"'"'),?[[:space:]]*(#.*)?$' <<<"$toml_diff"); then
     most=".cargo/mutants.toml changed"
   fi
 fi

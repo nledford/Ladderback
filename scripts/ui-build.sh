@@ -41,7 +41,9 @@ check_binary() {
         *"+${head:0:7}") ;;
         *+*) die "$1 says '$version', not a build of $head with no change to the tree" ;;
         *)
-            git -C "$root" tag --points-at HEAD | grep -qxF "v${version##* }" ||
+            # A here-string, not a pipe: under pipefail, git's SIGPIPE when
+            # `grep -q` stops early would read as no tag (SC2337).
+            grep -qxF "v${version##* }" <<<"$(git -C "$root" tag --points-at HEAD)" ||
                 die "$1 says '$version', not a build of $head with no change to the tree"
             ;;
     esac
