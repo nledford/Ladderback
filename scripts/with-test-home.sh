@@ -65,6 +65,9 @@ if [[ -n ${!runner_var:-} ]]; then
 fi
 export "$runner_var=$scratch/runner"
 export LADDERBACK_TEST_HOME=$home
+# Host tests format timestamps through the local zone when no viewer zone is
+# supplied. Keep that fallback deterministic, as the wasm test lane does.
+export TZ=America/New_York
 
 "$@"
 status=$?
