@@ -583,6 +583,27 @@ async fn a_counter_at_the_most_it_holds_starts_no_attempt() {
     );
 }
 
+/// A child another thread starts holds a copy of every descriptor of the
+/// process until its `exec` (decision 58), the counter's lock file's too, and
+/// the copy shares the open file description that holds the lock: an attempt
+/// dropped meanwhile must still leave the lock free, as a duplicate here
+/// stands in for the copy.
+#[test]
+fn a_dropped_attempt_frees_its_lock_while_a_duplicate_is_open() {
+    let (data, identity) = identity();
+    // Held as `begin_attempt` holds it, which needs a runtime only to get
+    // off the runtime's threads.
+    let in_process = Arc::clone(&identity.attempts).try_lock_owned().unwrap();
+    let (counter, lock) = next_counter(data.path()).unwrap();
+    let _duplicate = lock.try_clone().unwrap();
+    drop(Attempt::new(counter, Box::new((lock, in_process))));
+    let lock_file = File::open(data.path().join(COUNTER_LOCK_FILE)).unwrap();
+    assert!(
+        lock_file.try_lock().is_ok(),
+        "the dropped attempt's lock stayed held through the duplicate"
+    );
+}
+
 #[tokio::test]
 async fn concurrent_first_starts_agree_on_one_seed() {
     let (data, _identity) = identity();

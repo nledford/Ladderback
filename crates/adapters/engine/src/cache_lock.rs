@@ -124,6 +124,21 @@ mod tests {
         acquire_soon(&dir);
     }
 
+    /// A child another thread starts holds a copy of every descriptor of
+    /// the process until its `exec` (decision 58), the folder's too, and the
+    /// copy shares the open file description that holds the lock: a lock
+    /// dropped meanwhile must still be free once the drop returns, as a
+    /// duplicate here stands in for the copy.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_duplicate_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("0");
+        let lock = CacheLock::acquire(&dir).unwrap();
+        let _duplicate = lock._directory.try_clone().unwrap();
+        drop(lock);
+        CacheLock::acquire(&dir).expect("the dropped lock is free");
+    }
+
     #[test]
     fn locks_on_different_directories_do_not_meet() {
         let root = tempfile::tempdir().unwrap();
@@ -179,6 +194,25 @@ mod tests {
         let swapped = CacheLock::lock(&dir, opened).expect_err("a link is at the path");
 
         assert_eq!(swapped.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    /// A folder refused once locked, as one swapped for a link is, is let
+    /// go of at once too, even while a copy of its file is open.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_refused_once_locked_is_left_free_while_a_duplicate_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("0");
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&dir).unwrap();
+        let opened = File::open(&dir).unwrap();
+        let _duplicate = opened.try_clone().unwrap();
+        fs::rename(&dir, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+
+        CacheLock::lock(&dir, opened).expect_err("a link is at the path");
+
+        CacheLock::hold(&elsewhere).expect("the refused folder is free");
     }
 
     #[cfg(unix)]

@@ -171,6 +171,21 @@ mod tests {
         DataDirLock::acquire(dir.path()).expect("the data dir is free again");
     }
 
+    /// A child another thread starts holds a copy of every descriptor of
+    /// the process until its `exec` (decision 58), the lock file's too, and
+    /// the copy shares the open file description that holds the `flock`: a
+    /// lock dropped meanwhile must still be free once the drop returns, for
+    /// the next daemon in the same process (a headless session's, a test's)
+    /// takes it at once. A duplicate here stands in for the copy.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_duplicate_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = DataDirLock::acquire(dir.path()).unwrap();
+        let _duplicate = lock._file.try_clone().unwrap();
+        drop(lock);
+        DataDirLock::acquire(dir.path()).expect("the dropped lock is free");
+    }
+
     #[test]
     fn a_lock_file_a_dead_holder_left_behind_is_taken_over() {
         let dir = tempfile::tempdir().unwrap();
