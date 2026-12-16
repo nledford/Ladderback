@@ -296,8 +296,10 @@ pub(crate) fn end(operation: &OperationSummaryDto) -> (Politeness, Words) {
             msg::UI_OPERATION_RESTORE_FINISHED,
         ),
     };
-    let words = restore_to(operation, restore_id)
-        .unwrap_or_else(|| fact(id, "kind", text(&operation.kind)));
+    let words = restore_to(operation, restore_id).unwrap_or_else(|| Words {
+        id,
+        args: named_kind(&operation.kind, &operation.plan, "unnamed-backup"),
+    });
     (politeness, words)
 }
 
@@ -305,8 +307,22 @@ pub(crate) fn end(operation: &OperationSummaryDto) -> (Politeness, Words) {
 /// (#1518): of a backup, by its plan; of anything else, a backup the log
 /// keeps no plan for included, of the run. `kind` is the wire text of what
 /// ran, `plan` its plan's ID, empty for none.
-pub(crate) fn still_waiting(_kind: &str, _plan: &str) -> Words {
-    todo!()
+pub(crate) fn still_waiting(kind: &str, plan: &str) -> Words {
+    Words {
+        id: msg::UI_STILL_WAITING,
+        args: named_kind(kind, plan, "other"),
+    }
+}
+
+/// The `kind` and `plan` arguments of a sentence about a run's end: a backup
+/// with its plan, a backup with none as `unnamed`, so no sentence is left
+/// with a hole where its plan goes, and anything else as what ran.
+fn named_kind(kind: &str, plan: &str, unnamed: &str) -> Vec<(&'static str, MsgArg)> {
+    match (kind, plan) {
+        ("backup", "") => vec![("kind", text(unnamed))],
+        ("backup", plan) => vec![("kind", text(kind)), ("plan", text(plan))],
+        _ => vec![("kind", text(kind))],
+    }
 }
 
 /// Message `id` with a restore's entry and where it went (`to`: `in-place`,

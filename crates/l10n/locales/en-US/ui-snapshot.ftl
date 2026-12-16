@@ -238,7 +238,16 @@ ui-review-adopt-caption = Snapshots adopted into plan { $plan }
 
 # Announced politely when the settle-poll after a start or a cancel ran out
 # of its budget without the store ever saying how the run ended.
-ui-still-waiting = Still waiting for Ladderback to say how the run ended.
+# $kind (text): "backup" for a backup with a plan, which the sentence names;
+#   any other value says "the run": the wire text of what ran for anything
+#   but a backup (check, prune, forget, adopt, restore, download), or "other"
+#   for a backup the log keeps no plan for.
+# $plan (text): the backup plan's ID; used for a backup only.
+ui-still-waiting =
+    { $kind ->
+        [backup] Still waiting for Ladderback to say how the backup of { $plan } ended.
+       *[other] Still waiting for Ladderback to say how the run ended.
+    }
 
 ## Restoring an entry of a snapshot from its page (§10.4): the Restore
 ## button beside the tree, its dialog and what is said as it runs.

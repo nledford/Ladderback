@@ -108,9 +108,12 @@ ui-cancel-operation =
 # Announced politely on the Operations page when a run it watched ended well,
 # warnings or not. $kind is the wire text of what ran: backup, forget, prune,
 # check, adopt, restore or download; any other kind is an operation.
+# unnamed-backup is a backup the log keeps no plan for.
+# $plan (text): the backup plan's ID; used for backup only.
 ui-operation-finished =
     { $kind ->
-        [backup] Backup finished.
+        [backup] Backup of { $plan } finished.
+        [unnamed-backup] Backup finished.
         [forget] Forget finished.
         [prune] Prune finished.
         [check] Check finished.
@@ -123,9 +126,12 @@ ui-operation-finished =
 # Announced politely on the Operations page when a run it watched was
 # canceled. $kind is the wire text of what ran: backup, forget, prune, check,
 # adopt, restore or download; any other kind is an operation.
+# unnamed-backup is a backup the log keeps no plan for.
+# $plan (text): the backup plan's ID; used for backup only.
 ui-operation-canceled =
     { $kind ->
-        [backup] Backup canceled.
+        [backup] Backup of { $plan } canceled.
+        [unnamed-backup] Backup canceled.
         [forget] Forget canceled.
         [prune] Prune canceled.
         [check] Check canceled.
@@ -138,9 +144,12 @@ ui-operation-canceled =
 # Announced assertively on the Operations page when a run it watched ended
 # badly. $kind is the wire text of what ran: backup, forget, prune, check,
 # adopt, restore or download; any other kind is an operation.
+# unnamed-backup is a backup the log keeps no plan for.
+# $plan (text): the backup plan's ID; used for backup only.
 ui-operation-failed =
     { $kind ->
-        [backup] Backup failed.
+        [backup] Backup of { $plan } failed.
+        [unnamed-backup] Backup failed.
         [forget] Forget failed.
         [prune] Prune failed.
         [check] Check failed.
