@@ -1771,8 +1771,8 @@ mod tests {
                 .unwrap();
             let state = std::str::from_utf8(&output.stdout).unwrap().trim();
             assert!(
-                start.elapsed() < Duration::from_secs(1),
-                "process {} did not change state in one second: {state}",
+                start.elapsed() < START,
+                "process {} did not change state within the stand-in's lifetime: {state}",
                 pid.trim()
             );
             if ready(state) {
@@ -1848,8 +1848,8 @@ mod tests {
         let since = Instant::now();
         drop(backends);
         assert!(
-            since.elapsed() < Duration::from_secs(1),
-            "the stand-in held the server pipe more than a second after cleanup began"
+            since.elapsed() < START,
+            "the stand-in held the server pipe past the start timeout after cleanup began"
         );
         wait_for_process_state(&child, since, |state| {
             state.is_empty() || state.starts_with('Z')

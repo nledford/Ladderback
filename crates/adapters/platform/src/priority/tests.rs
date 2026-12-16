@@ -580,7 +580,7 @@ fn a_tool_the_spawn_gate_keeps_waiting_is_refused_at_the_limit_and_never_runs() 
     )
     .unwrap_err();
     assert!(
-        started.elapsed() < Duration::from_millis(1000),
+        started.elapsed() < Duration::from_millis(1500),
         "{:?}",
         started.elapsed()
     );

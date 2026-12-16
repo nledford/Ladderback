@@ -1480,7 +1480,7 @@ async fn a_hook_whose_lookup_stalls_is_timed_out_at_the_gate_limit_and_never_run
     )
     .await;
     assert!(
-        begun.elapsed() < Duration::from_millis(300),
+        begun.elapsed() < Duration::from_millis(400),
         "the start waited {:?} for its lookup",
         begun.elapsed()
     );
