@@ -133,6 +133,8 @@ script_lanes() {
     check-doc-paths.sh | check-mutants-exclusions.ts | check-paragraph-length.ts) feeds='' ;;
     check-site-links.ts | check-theme-override.ts | component-index.ts | decision-index.ts) feeds='' ;;
     leptosfmt-comments.ts | test-scripts.sh | install-shellcheck.sh | install-actionlint.sh) feeds='' ;;
+    # The weekly step-margins.yml run, which no pull request lane starts.
+    step-margins.ts) feeds='' ;;
     release-test-packages.ts | wasm-test-packages.ts) feeds='' ;;
     # Workflows of their own (the title check, red-first, the re-run of jobs
     # that never started), the releases, pushes to main and scheduled runs.
