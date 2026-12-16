@@ -1025,6 +1025,11 @@ ui-gallery-button-refresh = Refresh the demo
 # pressed, and lets them go when it is pressed again.
 ui-gallery-button-working = Demo work in progress
 
+# A demo button whose words change each time it is pressed, from the first
+# to the second and back, keeping the room of the longer.
+ui-gallery-button-relabel-start = Start a demo backup
+ui-gallery-button-relabel-queue = Queue a demo backup after the one that runs now
+
 # A demo button that can't be used: it stays in the Tab order and ignores
 # presses.
 ui-gallery-button-delete = Delete the demo snapshot

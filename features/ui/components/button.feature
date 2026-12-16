@@ -87,6 +87,31 @@ Feature: The button
     Then focus stays on the button "Delete the demo snapshot"
     And the "Button" demo shows the sentence "The demo buttons haven't been pressed yet."
 
+  # A button whose words change keeps the room of every label it can take,
+  # named by its visible words alone, so a relabel moves neither it nor what
+  # stands beside it, wrapped on a small screen with larger text too; its
+  # words stay beside its icon and centered with it in the room.
+  Scenario Outline: A button that keeps the room of its labels moves nothing as its words change, at <width> pixels wide with text at <size> percent
+    Given a viewport of <width> by <height> pixels
+    And the reader sets the text size to <size> percent
+    When I open the component gallery
+    And I skip to the content
+    And I press Tab until focus is on the button "Open the modal stand-in"
+    And I press Tab until focus is on the button "Filled Primary"
+    And I press Tab until focus is on the button "Start a demo backup"
+    And the words of the button "Start a demo backup" stand centered beside its icon
+    And I note where the buttons "Start a demo backup" and "Delete the demo snapshot" lie
+    And I press Enter
+    Then focus stays on the button "Queue a demo backup after the one that runs now"
+    And the words of the button "Queue a demo backup after the one that runs now" stand centered beside its icon
+    And the button "Queue a demo backup after the one that runs now" takes the room "Start a demo backup" did, and "Delete the demo snapshot" lies where it was
+    And the page doesn't scroll sideways
+
+    Examples:
+      | width | height | size |
+      | 1280  | 800    | 100  |
+      | 320   | 640    | 200  |
+
   Scenario: A busy button keeps its name and its place in the Tab order, shows a spinner a screen reader skips, and ignores presses
     When I open the component gallery
     And the widths of the buttons "Check the demo repository" and "Refresh the demo" are noted

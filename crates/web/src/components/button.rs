@@ -106,7 +106,10 @@ pub fn Button(
     #[prop(optional, into)] fuller_name: Option<Signal<String>>,
     #[prop(optional, into)] expanded: Option<Signal<bool>>,
     #[prop(optional, into)] controls: Option<String>,
+    #[prop(optional)] reserve: Vec<String>,
 ) -> impl IntoView {
+    // Red stub: the room of the labels isn't kept yet.
+    let _ = reserve;
     let (shape, glyph, label) = content.parts();
     let press = move |event: web_sys::MouseEvent| {
         if !rules::takes_press(disabled.get_untracked(), busy.get_untracked()) {

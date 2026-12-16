@@ -516,6 +516,7 @@ const SNAPSHOTS: Record<string, string> = {
   - button "Check the demo repository"
   - button "Refresh the demo"
 - paragraph:
+  - button "Start a demo backup"
   - button "Delete the demo snapshot" [disabled]
   - button "Show the demo's hidden files"
 - paragraph:
