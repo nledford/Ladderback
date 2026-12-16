@@ -1,0 +1,57 @@
+# Every week, reads the time of the `Check` jobs' test steps (`just
+# test-build`, `just test`) over the CI runs of pushes to `main` in the last 7
+# days, every attempt of each, and when the slowest run of a step on a leg
+# took more than 60% of its limit, comments on the open issue labeled
+# `slow-ci-step` (unless its last comment says the same), or opens one,
+# naming the step, its numbers and development.md §13.8 (#2383). The run on
+# each push to main warns of one slow run; this shows a step closing on its
+# limit over a week, before a slow runner cuts it off and stops the merge
+# train.
+# scripts/step-margins.ts decides and writes the report; this file only runs it.
+name: Test step margins
+
+on:
+  schedule:
+    - cron: "29 6 * * 1" # Mondays, apart from ci.yml's 03:17 and release-builds.yml's 04:43
+  workflow_dispatch:
+
+permissions: {}
+
+# One report at a time, across refs: two runs (a manual one beside the
+# schedule) could each find no open issue and open two, or post the same
+# comment twice. The later run waits and reads what the first wrote.
+concurrency:
+  group: step-margins
+  cancel-in-progress: false
+
+jobs:
+  margins:
+    name: Report test steps near their limits
+    runs-on: ubuntu-26.04
+    # A week of main is about 110 runs, one jobs call each: about 4 minutes
+    # under `act` on 2026-12-15.
+    timeout-minutes: 15
+    permissions:
+      actions: read # to read the CI runs and their jobs' steps
+      contents: read # to check out the script and ci.yml, whose limits it reads
+      issues: write # to comment on the open issue, or open one with its label
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The script, the limits in ci.yml, and the Node version every
+          # workflow uses.
+          sparse-checkout: |
+            scripts/step-margins.ts
+            .github/workflows/ci.yml
+            ui-tests/.nvmrc
+          sparse-checkout-cone-mode: false
+      # Node runs the TypeScript directly, stripping its types.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui-tests/.nvmrc
+          package-manager-cache: false
+      - run: node scripts/step-margins.ts "$REPO"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
