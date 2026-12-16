@@ -1171,7 +1171,10 @@ jobs:
   # so the run leaves 12 of GitHub Free's 20 runners to the pull requests
   # and pushes it runs into: a pull request's mutation gate comes first,
   # then main's CI, then this safety net (decision 208).
-  # It runs on Saturdays and by hand, never on the daily schedule.
+  # It runs on Saturdays and by hand on main, never on the daily schedule
+  # and never on a manual run of another branch: the merge train dispatches
+  # this workflow on `train/*` branches to test a combined tree, and 64
+  # shards there would take the runners from the pull requests.
   # The step's own limit is under the job's, so running out of time fails
   # the step rather than canceling the job, which `mutants-report` would
   # not report. `--caught --unviable` print every outcome as it comes, so a
@@ -1180,7 +1183,7 @@ jobs:
   # tested every mutant (the daily run's base, decision 208).
   mutants-full:
     name: Mutation testing (full, shard ${{ matrix.shard }} of 64)
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 3 * * 6'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event.schedule == '17 3 * * 6'
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
