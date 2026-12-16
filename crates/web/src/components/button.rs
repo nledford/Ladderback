@@ -77,6 +77,12 @@ impl Content {
 /// button whose words its name only begins with (2.5.3), as a row's
 /// "Cancel" is named "Cancel demo-home".
 ///
+/// `reserve` lists every label a button whose words change can take: the
+/// button keeps the room of the widest and tallest of them, wrapped as the
+/// page wraps them, so a relabel moves nothing beside or below it. They sit
+/// out of sight and out of the accessible name (`aria-hidden`); empty, the
+/// default, the button is as wide as its words.
+///
 /// What the caller owes WCAG 2.2 AA, since the button does none of it:
 ///
 /// - **One `Filled` `Primary` button per action row,** its main action.
@@ -108,8 +114,6 @@ pub fn Button(
     #[prop(optional, into)] controls: Option<String>,
     #[prop(optional)] reserve: Vec<String>,
 ) -> impl IntoView {
-    // Red stub: the room of the labels isn't kept yet.
-    let _ = reserve;
     let (shape, glyph, label) = content.parts();
     let press = move |event: web_sys::MouseEvent| {
         if !rules::takes_press(disabled.get_untracked(), busy.get_untracked()) {
@@ -155,7 +159,33 @@ pub fn Button(
             {shape
                 .shows_label()
                 .then(|| {
-                    view! { <span class="button-label min-inline-0">{move || label.get()}</span> }
+                    if reserve.is_empty() {
+                        return view! {
+                            <span class="button-label min-inline-0">{move || label.get()}</span>
+                        }
+                            .into_any();
+                    }
+                    // One grid cell holds the words and every label the
+                    // button can take, so it sizes to the largest of them.
+                    view! {
+                        <span class="button-label grid min-inline-0 items-center justify-items-start text-start">
+                            <span class="col-start-1 row-start-1">{move || label.get()}</span>
+                            {reserve
+                                .into_iter()
+                                .map(|reserved| {
+                                    view! {
+                                        <span
+                                            class="invisible col-start-1 row-start-1"
+                                            aria-hidden="true"
+                                        >
+                                            {reserved}
+                                        </span>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </span>
+                    }
+                        .into_any()
                 })}
         </button>
     }
