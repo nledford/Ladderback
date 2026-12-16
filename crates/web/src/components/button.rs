@@ -167,9 +167,16 @@ pub fn Button(
                     }
                     // One grid cell holds the words and every label the
                     // button can take, so it sizes to the largest of them.
+                    // The words are trimmed to their text (`text-box`), so
+                    // the cell centers the text itself on the icon's middle:
+                    // Chromium sets a line's text half a pixel high when its
+                    // leading is odd, as with Linux's fonts. The labels
+                    // keep their whole lines, so the room stays as tall.
                     view! {
                         <span class="button-label grid min-inline-0 items-center justify-items-start text-start">
-                            <span class="col-start-1 row-start-1">{move || label.get()}</span>
+                            <span class="col-start-1 row-start-1 [text-box:trim-both_text]">
+                                {move || label.get()}
+                            </span>
                             {reserve
                                 .into_iter()
                                 .map(|reserved| {
