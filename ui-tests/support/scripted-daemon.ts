@@ -541,15 +541,26 @@ export class ScriptedDaemon {
           this.#holdTheOpening = false;
           const { promise, resolve } = Promise.withResolvers<boolean>();
           this.#settleTheHeld = resolve;
+          // The page gives up on a stream that doesn't open in ten seconds
+          // of its time and closes it (#2411): nothing is left to settle,
+          // and a later `openTheHeldStream` adopts nothing dead.
+          let closed = false;
+          stream.onClose(() => {
+            closed = true;
+            if (this.#settleTheHeld === resolve) this.#settleTheHeld = null;
+            resolve(false);
+            this.#changed.notify();
+          });
           this.#changed.notify();
           // Closed unopened, the page hears only the close, with no error:
           // Playwright's stand-in socket tells nothing more, as Firefox tells
           // nothing more of a stream whose daemon stopped mid-handshake
           // (#2411). 1006 is the close of a connection that was lost.
           if (!(await promise)) {
-            await stream.close({ code: 1006 });
+            if (!closed) await stream.close({ code: 1006 });
             return;
           }
+          if (closed) return;
         }
         this.#stream = stream;
         this.#readsSinceTheOpening = 0;
