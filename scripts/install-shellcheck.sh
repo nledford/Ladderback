@@ -12,7 +12,7 @@
 # reports the new version.
 set -euo pipefail
 
-version=0.11.0
+version=0.12.0
 dest=${1:-"$HOME/.cargo/bin"}
 
 have=$(shellcheck --version 2>/dev/null | sed -n 's/^version: //p' || true)
@@ -22,10 +22,10 @@ if [[ $have == "$version" ]]; then
 fi
 
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) target=linux.x86_64 sha=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 ;;
-  Linux-aarch64) target=linux.aarch64 sha=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 ;;
-  Darwin-x86_64) target=darwin.x86_64 sha=3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6 ;;
-  Darwin-arm64) target=darwin.aarch64 sha=56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79 ;;
+  Linux-x86_64) target=linux.x86_64 sha=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 ;;
+  Linux-aarch64) target=linux.aarch64 sha=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491 ;;
+  Darwin-x86_64) target=darwin.x86_64 sha=31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a ;;
+  Darwin-arm64) target=darwin.aarch64 sha=4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a ;;
   *)
     echo "error: no pinned shellcheck $version build for $(uname -s) $(uname -m)" >&2
     exit 1
