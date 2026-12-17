@@ -1046,6 +1046,52 @@ async fn a_missing_pack_only_marked_for_deletion_refuses_no_prune() {
     succeeded(&run_to_end(&engine(), prune_job(&location)).await);
 }
 
+/// A pack marked for deletion that a snapshot uses again, lost from
+/// storage, refuses only once a prune brings it back into the index: the
+/// first prune marks it for recovery without looking for it and succeeds,
+/// and the next one past keep-delete recovers it, so needs it, and is
+/// refused (I11, I2; #2231). rustic's own plan, with no keep-delete, stands
+/// in for that later prune, since the worker's is never under 23 h.
+#[tokio::test]
+async fn a_lost_marked_pack_a_snapshot_uses_again_refuses_only_the_prune_after_it_comes_back() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    saved_after_a_prune_marked_its_packs(&scratch, &location).await;
+    let mut lost = Vec::new();
+    for file in location.open().stream_files::<IndexFile>().unwrap() {
+        lost.extend(
+            file.unwrap()
+                .1
+                .packs_to_delete
+                .iter()
+                .filter(|pack| pack.blob_type() == BlobType::Data)
+                .map(|pack| pack.id.to_hex().to_string()),
+        );
+    }
+    assert!(!lost.is_empty(), "the prune marked a data pack");
+    for pack in &lost {
+        remove_pack(&scratch, pack);
+    }
+
+    succeeded(&run_to_end(&engine(), prune_job(&location)).await);
+
+    let options = rustic_core::PruneOptions::default()
+        .instant_delete(false)
+        .early_delete_index(false)
+        .keep_marked(rustic_core::jiff::Span::new());
+    let repository = location.open();
+    let Err(refused) = off_runtime(|| repository.prune_plan(&options)) else {
+        panic!("the prune after the recovery mark is not refused");
+    };
+    let said = format!("{refused:?}");
+    assert!(said.contains("does not exist"), "{said}");
+    assert!(
+        lost.iter()
+            .any(|pack| said.contains(pack.get(..8).unwrap())),
+        "{said}"
+    );
+}
+
 /// A pack the index lists that no snapshot uses, younger than `keep-pack`,
 /// is one a prune keeps, so one the storage lost refuses the prune and its
 /// preview the same way, and they write nothing (I11, I2; #2186, #2231).
