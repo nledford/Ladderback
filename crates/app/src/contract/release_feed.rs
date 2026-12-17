@@ -30,8 +30,9 @@ pub enum Answer {
 
 /// Serves a feed for the reader under test.
 pub trait ReleaseFeedHarness: Send + Sync {
-    /// A feed reader asking a feed that answers as `answer`, with a timeout
-    /// short enough for the hang check.
+    /// A feed reader asking a feed that answers as `answer`. A reader with a
+    /// deadline gets a short one only for [`Answer::Hangs`], so that check is
+    /// quick, and one that doesn't race the reading for every other answer.
     fn feed(&self, answer: Answer) -> Arc<dyn ReleaseFeed>;
 }
 

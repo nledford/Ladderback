@@ -7,15 +7,23 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use app::contract::release_feed::{Answer, ReleaseFeedHarness};
-use app::ports::{ReleaseFeed, ReleaseFeedError};
+use app::ports::{RELEASE_TIMEOUT, ReleaseFeed, ReleaseFeedError};
 use domain::updates::{Release, Version};
 use releases_adapter::{ClientError, GitHubReleases, LATEST_RELEASE};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-/// How long a request may take here: long enough for loopback, short enough
-/// that the check of a feed that never answers is quick.
-const TIMEOUT: Duration = Duration::from_millis(500);
+/// How long the request to a feed that never answers may take: short, so
+/// that check is quick. Every other answer gets the product's
+/// [`RELEASE_TIMEOUT`], so reading it never races the clock (#2407).
+const HANG_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How long a slow feed waits between an answer's head and its body, as a
+/// loaded runner can: longer than the hang check's deadline, so a reader
+/// whose deadline races the body reads `TimedOut` (#2407).
+const SLOW_BODY: Duration = Duration::from_millis(750);
+const _: () = assert!(SLOW_BODY.as_millis() > HANG_TIMEOUT.as_millis());
+const _: () = assert!(SLOW_BODY.as_millis() < RELEASE_TIMEOUT.as_millis());
 
 /// The most of a request the server reads.
 const MAX_REQUEST: usize = 64 * 1024;
@@ -39,13 +47,18 @@ struct LoopbackFeeds {
 
 impl LoopbackFeeds {
     async fn start() -> Self {
+        Self::start_pausing(Duration::ZERO).await
+    }
+
+    /// A server that waits `pause` between each answer's head and its body.
+    async fn start_pausing(pause: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let port = listener.local_addr().expect("an address").port();
         let received = Arc::new(Mutex::new(Vec::new()));
         let recording = received.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(answer(stream, port, recording.clone()));
+                tokio::spawn(answer(stream, port, pause, recording.clone()));
             }
         });
         Self { port, received }
@@ -53,10 +66,6 @@ impl LoopbackFeeds {
 
     fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.port)
-    }
-
-    fn reader(&self, url: &str) -> GitHubReleases {
-        GitHubReleases::new(url, &version("0.2.0"), TIMEOUT).expect("a client")
     }
 
     fn received(&self) -> Vec<Received> {
@@ -85,8 +94,22 @@ impl ReleaseFeedHarness for LoopbackFeeds {
                 format!("http://127.0.0.1:{port}/release/v0.3.0/false")
             }
         };
-        Arc::new(self.reader(&url))
+        if answer == Answer::Hangs {
+            Arc::new(reader_within(&url, HANG_TIMEOUT))
+        } else {
+            Arc::new(reader(&url))
+        }
     }
+}
+
+/// A reader of `url`, as Ladderback 0.2.0, with the product's deadline.
+fn reader(url: &str) -> GitHubReleases {
+    reader_within(url, RELEASE_TIMEOUT)
+}
+
+/// [`reader`], each request ending within `timeout`.
+fn reader_within(url: &str, timeout: Duration) -> GitHubReleases {
+    GitHubReleases::new(url, &version("0.2.0"), timeout).expect("a client")
 }
 
 fn version(text: &str) -> Version {
@@ -133,7 +156,12 @@ fn release_json(tag: &str, prerelease: bool, draft: bool, notes: &str) -> String
     .to_string()
 }
 
-async fn answer(mut stream: TcpStream, port: u16, received: Arc<Mutex<Vec<Received>>>) {
+async fn answer(
+    mut stream: TcpStream,
+    port: u16,
+    pause: Duration,
+    received: Arc<Mutex<Vec<Received>>>,
+) {
     let Some(request) = read_request(&mut stream).await else {
         return;
     };
@@ -173,6 +201,8 @@ async fn answer(mut stream: TcpStream, port: u16, received: Arc<Mutex<Vec<Receiv
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.flush().await;
+    tokio::time::sleep(pause).await;
     let _ = stream.write_all(body.as_bytes()).await;
     let _ = stream.shutdown().await;
 }
@@ -186,10 +216,7 @@ async fn github_releases_meets_the_release_feed_contract() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_draft_counts_as_a_prerelease() {
     let feeds = LoopbackFeeds::start().await;
-    let read = feeds
-        .reader(&feeds.url("/release/v0.3.0/draft"))
-        .newest()
-        .await;
+    let read = reader(&feeds.url("/release/v0.3.0/draft")).newest().await;
     assert_eq!(
         read,
         Ok(Release {
@@ -202,9 +229,26 @@ async fn a_draft_counts_as_a_prerelease() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_that_fills_the_cap_is_read() {
     let feeds = LoopbackFeeds::start().await;
-    let read = feeds.reader(&feeds.url("/at-cap")).newest().await;
+    let read = reader(&feeds.url("/at-cap")).newest().await;
     assert_eq!(
         read,
+        Ok(Release {
+            version: version("0.3.0"),
+            prerelease: false
+        })
+    );
+}
+
+/// A large answer slow to arrive, as on a loaded runner, is judged by its
+/// size, never by the clock: only the hang check's deadline is short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_large_answer_slow_to_arrive_is_judged_by_its_size() {
+    let feeds = LoopbackFeeds::start_pausing(SLOW_BODY).await;
+    let past_the_cap = feeds.feed(Answer::Oversized).newest().await;
+    assert_eq!(past_the_cap, Err(ReleaseFeedError::Unreadable));
+    let filling_the_cap = reader(&feeds.url("/at-cap")).newest().await;
+    assert_eq!(
+        filling_the_cap,
         Ok(Release {
             version: version("0.3.0"),
             prerelease: false
@@ -215,10 +259,7 @@ async fn an_answer_that_fills_the_cap_is_read() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_request_carries_only_what_the_docs_say() {
     let feeds = LoopbackFeeds::start().await;
-    let read = feeds
-        .reader(&feeds.url("/release/v0.3.0/false"))
-        .newest()
-        .await;
+    let read = reader(&feeds.url("/release/v0.3.0/false")).newest().await;
     assert!(read.is_ok(), "{read:?}");
     let received = feeds.received();
     let [request] = received.as_slice() else {
@@ -235,7 +276,7 @@ async fn the_request_carries_only_what_the_docs_say() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_redirect_is_not_followed() {
     let feeds = LoopbackFeeds::start().await;
-    let read = feeds.reader(&feeds.url("/status/302")).newest().await;
+    let read = reader(&feeds.url("/status/302")).newest().await;
     assert_eq!(read, Err(ReleaseFeedError::Rejected { status: 302 }));
     assert_eq!(feeds.received().len(), 1, "only the one request was sent");
 }
@@ -251,12 +292,12 @@ fn only_an_http_or_https_address_is_a_feed() {
     ] {
         assert!(
             matches!(
-                GitHubReleases::new(url, &running, TIMEOUT),
+                GitHubReleases::new(url, &running, RELEASE_TIMEOUT),
                 Err(ClientError)
             ),
             "{url:?}"
         );
     }
-    assert!(GitHubReleases::new(LATEST_RELEASE, &running, TIMEOUT).is_ok());
-    assert!(GitHubReleases::new("http://127.0.0.1:9/", &running, TIMEOUT).is_ok());
+    assert!(GitHubReleases::new(LATEST_RELEASE, &running, RELEASE_TIMEOUT).is_ok());
+    assert!(GitHubReleases::new("http://127.0.0.1:9/", &running, RELEASE_TIMEOUT).is_ok());
 }
