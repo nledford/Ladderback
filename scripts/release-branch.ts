@@ -20,6 +20,10 @@
 //     on `soak/X.Y-<pr>`, the fix of pull request <pr> picked onto `origin`'s
 //     one `release/X.Y`. Only a fix; one that changes the contract makes the
 //     branch's next release a candidate, so that is named, not refused.
+//   node scripts/release-branch.ts released-tag <releases>
+//     Prints the tag of the `ladderback` release in <releases>, release-plz's
+//     `releases` output, or nothing when the push released no version of it
+//     (`releasedTag`). The Release workflow runs it after `release`.
 //   node scripts/release-branch.ts check-main <rev> [--pulls]
 //     Fails, saying why, when release-plz would make the wrong release PR
 //     from `main` at <rev>: a release tag outside its history is newer than
@@ -145,6 +149,17 @@ export function releasePlzMisreads(input: {
     );
   }
   return reasons;
+}
+
+/**
+ * The tag of the `ladderback` release that release-plz's `release` just made,
+ * from its `releases` output, or `""` when the push released none because
+ * `v<version>`, the workspace version's tag, is among `tags` already. Throws
+ * when it released none and that tag doesn't exist.
+ */
+export function releasedTag(input: { releases: { package_name: string; tag: string }[]; version: string; tags: string[] }): string {
+  void input;
+  throw new Error("todo");
 }
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -356,6 +371,11 @@ function checkMain(rev: string, withPulls: boolean): void {
   }
 }
 
+function releasedTagOf(releases: string): void {
+  void releases;
+  throw new Error("todo");
+}
+
 function main(args: string[]): void {
   const [command, first, second, ...rest] = args;
   if (command === "hotfix" && first && second && rest.length === 0) hotfix(first, second);
@@ -363,9 +383,11 @@ function main(args: string[]): void {
   else if (command === "soak-fix" && first && second === undefined) soakFix(first);
   else if (command === "check-main" && first && (second === undefined || second === "--pulls") && rest.length === 0) {
     checkMain(first, second === "--pulls");
+  } else if (command === "released-tag" && first && second === undefined) {
+    releasedTagOf(first);
   } else {
     console.error(
-      "usage: node scripts/release-branch.ts hotfix <tag> <pr> | soak-branch <rc tag> | soak-fix <pr> | check-main <rev> [--pulls]",
+      "usage: node scripts/release-branch.ts hotfix <tag> <pr> | soak-branch <rc tag> | soak-fix <pr> | check-main <rev> [--pulls] | released-tag <releases>",
     );
     process.exit(2);
   }
