@@ -133,9 +133,12 @@ impl RunMaintenance {
         // A prune lists the repository to judge restic again, a read as
         // long as a read may take, so before the configuration's write
         // lock: no edit of a plan and no other repository's start waits for
-        // it. Its judgement is applied once the lock is held, after the
-        // refusals that come before it, and is as old as the wait for the
-        // lock, no older.
+        // it. Its judgment is applied once the lock is held, after the
+        // refusals that come before it. It is as old as the listing's read
+        // of the snapshots and the wait for the lock together, and that
+        // wait may be long: another holder of the lock, as an approval's
+        // read of a forget, may keep it for up to `READ_TIMEOUT`, and the
+        // lock isn't fair, so a lock restic takes meanwhile goes unseen.
         let restic = if prune {
             self.restic_still_quiet(operation.id(), &job).await
         } else {
