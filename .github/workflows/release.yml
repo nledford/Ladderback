@@ -20,7 +20,9 @@
 #   release PR into one, from a `release-plz-` branch as on main, tags its
 #   head and publishes it with everything above. Such a branch runs the
 #   workflows of the tag it was cut from, so only a tag that has this file's
-#   `hotfix/*` and `release/*` can be cut (scripts/release-branch.ts).
+#   `hotfix/*` and `release/*` can be cut (scripts/release-branch.ts). The
+#   branch's first push, at that tag's release commit, releases nothing and
+#   passes (#2441).
 name: Release
 
 on:
@@ -140,15 +142,22 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.release-plz.outputs.releases_created == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui-tests/.nvmrc
+          package-manager-cache: false
       # The tag of the release just made, for the archives; none when this
-      # push released nothing.
+      # push released nothing. A push of a release commit already tagged, as
+      # a branch cut from a tag first is, has release-plz report the crates it
+      # never tags as released; that passes with no tag, and only a missing
+      # `v<version>` fails (#2441, scripts/release-branch.ts released-tag).
       - id: tag
         if: steps.release-plz.outputs.releases_created == 'true'
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
         run: |
-          tag=$(jq -r '.[] | select(.package_name == "ladderback") | .tag' <<<"$RELEASES")
-          if [ -z "$tag" ]; then echo "::error::release-plz released no ladderback tag: $RELEASES"; exit 1; fi
+          tag=$(node scripts/release-branch.ts released-tag "$RELEASES")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       # The install script the docs fetch from releases/latest (#2272), the
       # tag's own copy, so it always matches the release it installs. Here,

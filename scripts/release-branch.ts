@@ -158,8 +158,14 @@ export function releasePlzMisreads(input: {
  * when it released none and that tag doesn't exist.
  */
 export function releasedTag(input: { releases: { package_name: string; tag: string }[]; version: string; tags: string[] }): string {
-  void input;
-  throw new Error("todo");
+  const released = input.releases.find((release) => release.package_name === "ladderback");
+  if (released) return released.tag;
+  // A push of a release commit already tagged, as the first push of a branch
+  // cut from a tag is: release-plz reports the crates release-plz.toml never
+  // tags as released every time (#2441).
+  const tag = `v${input.version}`;
+  if (input.tags.includes(tag)) return "";
+  throw new Error(`release-plz released no ladderback tag, and ${tag} doesn't exist: ${JSON.stringify(input.releases)}`);
 }
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -372,8 +378,13 @@ function checkMain(rev: string, withPulls: boolean): void {
 }
 
 function releasedTagOf(releases: string): void {
-  void releases;
-  throw new Error("todo");
+  const version = manifestVersion(git("show", "HEAD:Cargo.toml"));
+  // Origin's tags, not the checkout's, which may predate the push.
+  const tags = lines(git("ls-remote", "--tags", "--refs", "origin", `refs/tags/v${version}`)).map((line) =>
+    line.replace(/^\S+\trefs\/tags\//, ""),
+  );
+  const tag = releasedTag({ releases: JSON.parse(releases) as { package_name: string; tag: string }[], version, tags });
+  if (tag) console.log(tag);
 }
 
 function main(args: string[]): void {
