@@ -6,6 +6,8 @@
 
 **Amended by decision 230** (2026-12-15, #2367): a release candidate soaks on a short-lived `release/X.Y` branch cut at its tag, `X.Y.0` is tagged there, and `main` keeps taking contract changes meanwhile (points 1 and 4).
 
+**Amended by decision 241** (2026-12-17): a release goes through named stages, an optional beta and then candidates on `release/X.Y`, and a candidate's soak ends when its exit criteria are met, not after "a few days"; Tuesday ships the candidate that has met them (point 1).
+
 ## The rule
 
 1. **Cadence.** Every Tuesday a release PR opens from whatever is on `main`, and the maintainer approves and merges it. A scheduled workflow opens it; that workflow comes in a `ci:` pull request of its own, after this decision.
