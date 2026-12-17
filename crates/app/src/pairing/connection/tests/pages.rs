@@ -132,8 +132,9 @@ async fn the_hub_refuses_a_repository_named_on_two_pages() {
 
 /// A machine before pages, whose `Hello` lists no shapes, sends its report
 /// as one message naming no page, and the hub answers with its grants as
-/// one message naming no page; a report in pages after it is answered only
-/// once its last page is in.
+/// one message naming no page; a report in pages after it is refused, as a
+/// machine that doesn't read the hub's answer in pages has no reason to send
+/// one, and that answer could be larger than a frame.
 #[tokio::test]
 async fn an_older_machines_single_unpaged_report_is_granted() {
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
@@ -234,8 +235,7 @@ async fn an_older_machines_single_unpaged_report_is_granted() {
     assert_eq!((grants.page, grants.pages), (None, None));
     assert_eq!(grants.grants.len(), 9);
     assert_eq!(hub_holds(&leasing, &first(9)).await, first(9));
-    // A report's page before its last is answered with nothing yet.
-    let ids = first(6);
+    // A report in pages from a machine whose Hello lists no pages is refused.
     let step = hub
         .pairing
         .step(
@@ -243,23 +243,14 @@ async fn an_older_machines_single_unpaged_report_is_granted() {
             &signed(
                 3,
                 repos_kind(),
-                repos_payload(&claims(&ids[..3]), page(1, 2)),
+                repos_payload(&claims(&first(3)), page(1, 2)),
             ),
         )
         .await;
-    assert!(matches!(step, HubStep::Wait), "{step:?}");
-    let step = hub
-        .pairing
-        .step(
-            &mut session,
-            &signed(
-                4,
-                repos_kind(),
-                repos_payload(&claims(&ids[3..]), page(2, 2)),
-            ),
-        )
-        .await;
-    assert!(matches!(step, HubStep::Reply(_)), "{step:?}");
+    assert!(
+        matches!(&step, HubStep::Close(reason) if reason.as_str() == PROTOCOL_ERROR),
+        "{step:?}"
+    );
 }
 
 /// Whether the hub's grant pages reach the machine rewritten, one flag a
