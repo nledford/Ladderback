@@ -2,6 +2,8 @@
 
 **A release candidate soaks on a short-lived `release/X.Y` branch cut at its tag, `X.Y.0` is tagged there, and `main` reopens to every change the moment the branch is cut** (recorded 2026-12-15, the maintainer's decision). It amends [decision 224](224-releases-follow-a-weekly-cadence.md), point 1 ("a release candidate first") and point 4, which turned release branches down before `1.0.0`; it uses the same branch-from-a-tag tooling as [decision 229](229-hotfixes-ship-the-same-day-from-the-last-tag-when-main-isnt-soaked.md).
 
+**Amended by decision 241** (2026-12-17): only a fix touching I1 to I11, the wire contract, a store migration or the worker protocol makes a new candidate and restarts the soak, which ends on exit criteria rather than a date (point 2); 0.9.0-rc.3 on `release/0.9` is the first soak branch (point 5).
+
 ## The rule
 
 1. **Cut.** When `X.Y.0-rc.1` is tagged, `just soak-branch <rc tag>` makes `release/X.Y` at that tag (#2367). From then on, `main` takes contract changes again, and its next release is the next minor.
