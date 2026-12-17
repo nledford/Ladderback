@@ -258,6 +258,16 @@ fn clock() -> Arc<FakeClock> {
 }
 
 async fn maintaining_on(engine: Arc<Repository>, clock: Arc<FakeClock>) -> RunMaintenance {
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&maintained_by(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    maintaining_from(engine, clock, configs)
+}
+
+/// The configuration of the one repository, maintained by `maintenance`.
+fn maintained_by(maintenance: Maintenance) -> AgentConfig {
     let repository = RepositoryConfig {
         locations: Default::default(),
         id: None,
@@ -269,23 +279,25 @@ async fn maintaining_on(engine: Arc<Repository>, clock: Arc<FakeClock>) -> RunMa
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
         },
-        maintenance: Maintenance::Local,
+        maintenance,
         group_by: GroupBy::default(),
         hooks: Hooks::default(),
         schedules: Default::default(),
     };
-    let config = AgentConfig::new(
+    AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),
         BTreeMap::from([(alias(), repository)]),
         Vec::new(),
     )
-    .expect("a valid configuration");
-    let configs = InMemoryConfigStore::new();
-    configs
-        .save(&config)
-        .await
-        .expect("the configuration saves");
+    .expect("a valid configuration")
+}
+
+fn maintaining_from(
+    engine: Arc<Repository>,
+    clock: Arc<FakeClock>,
+    configs: Arc<InMemoryConfigStore>,
+) -> RunMaintenance {
     let writes: Arc<ConfigWrites> = Arc::default();
     *engine.writes.lock().unwrap_or_else(PoisonError::into_inner) = Some(writes.clone());
     RunMaintenance::new(
@@ -294,7 +306,7 @@ async fn maintaining_on(engine: Arc<Repository>, clock: Arc<FakeClock>) -> RunMa
         Arc::new(InMemoryOperationStore::new()),
         ResolveRepository::new(Arc::new(FakeSecrets::default())),
         Arc::new(FakeRetention),
-        Arc::new(configs),
+        configs,
         writes,
         AgentId::from_uuid(Uuid::from_u128(1)),
         "demo-host".to_owned(),
@@ -648,4 +660,102 @@ async fn a_listing_that_fails_with_no_fresh_lock_fails_the_review_as_the_listing
         previewed(&engine).await,
         Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
     ));
+}
+
+/// Whether `app::maintenance` logged a prune refused for restic since the
+/// log was last read.
+fn logged_restic_refusal() -> bool {
+    crate::test_log::logged_by("app::maintenance")
+        .iter()
+        .any(|(_, line)| line.contains("(maintenance-restic-active)"))
+}
+
+/// A prune of a repository this agent no longer maintains is refused for
+/// that, as the start's refusals come in their order, though restic holds
+/// a lock: the log says nothing of restic.
+#[tokio::test]
+async fn a_prune_no_longer_maintained_here_is_refused_for_that_though_restic_writes() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&maintained_by(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    let use_case = maintaining_from(engine.clone(), clock(), configs.clone());
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Fresh);
+    configs
+        .save(&maintained_by(Maintenance::None))
+        .await
+        .expect("the configuration saves");
+    crate::test_log::capture_the_log();
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::NotOwner)
+    ));
+    assert!(!logged_restic_refusal());
+}
+
+/// A prune its hub holds is refused for the hold, as the start's refusals
+/// come in their order, though restic holds a lock: the log says nothing
+/// of restic (decision 166).
+#[tokio::test]
+async fn a_held_prune_is_refused_for_its_hold_though_restic_writes() {
+    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
+    use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::Identity as _;
+
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let clock = clock();
+    let now = clock.now();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+    identity
+        .write_pin(&HubPin::new(
+            key(7),
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://hub.example:9898").expect("an address"),
+        ))
+        .await
+        .expect("the pin is kept");
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    ));
+    leases
+        .take(
+            &RepoGrants {
+                generation: 1,
+                signed_at: now,
+                grants: vec![Grant {
+                    repository: repository_id(),
+                    epoch: LeaseEpoch::new(1).expect("an epoch"),
+                    expires_at: now + domain::SignedDuration::from_hours(7 * 24),
+                    signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
+                }],
+                refused: Vec::new(),
+                deferred: Vec::new(),
+            },
+            0,
+            now,
+        )
+        .await
+        .expect("the grants are kept");
+    let use_case = maintaining_on(engine.clone(), clock)
+        .await
+        .with_leases(leases.clone());
+    leases.heard_holds(Some(Vec::new()));
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Fresh);
+    leases.heard_holds(Some(vec![repository_id()]));
+    crate::test_log::capture_the_log();
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::PruneHeld)
+    ));
+    assert!(!logged_restic_refusal());
 }
