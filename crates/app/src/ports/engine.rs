@@ -640,6 +640,10 @@ pub enum EngineEvent {
     },
     Progress(ProgressEvent),
     Warning(Warning),
+    /// What a [`Job::Ls`] found in the repository's `locks/` (#2173),
+    /// before its result or its failure. A listing that tells none
+    /// couldn't look.
+    Locks(domain::repository_activity::LockCheck),
     Succeeded(EngineResult),
     Failed(FailureReason),
     /// Which location of a repository reached at several the job opens, and

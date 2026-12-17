@@ -372,8 +372,10 @@ impl Downloads {
                             .record_locations(record, |position| ruled.contains(&position));
                     }
                     // Only a prune asks before it deletes: dropped, the
-                    // question refuses.
-                    EngineEvent::Progress(_) | EngineEvent::DeletionAsked(_) => {}
+                    // question refuses. Only a listing looks at locks.
+                    EngineEvent::Progress(_)
+                    | EngineEvent::DeletionAsked(_)
+                    | EngineEvent::Locks(_) => {}
                     // Nothing else comes before what the dump found.
                     EngineEvent::Succeeded(_) | EngineEvent::Piece(_) => break,
                 }
@@ -503,7 +505,8 @@ impl Handing {
                     EngineEvent::Progress(_)
                     | EngineEvent::Started { .. }
                     | EngineEvent::Dumping(_)
-                    | EngineEvent::DeletionAsked(_),
+                    | EngineEvent::DeletionAsked(_)
+                    | EngineEvent::Locks(_),
                 ) => {}
                 Some(EngineEvent::Failed(reason)) => return Step::Failed(reason),
                 // A dump that ends otherwise didn't hand everything over.

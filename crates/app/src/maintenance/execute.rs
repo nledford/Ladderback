@@ -167,11 +167,13 @@ impl RunMaintenance {
                     match event {
                         // The operation started before the engine did; its
                         // own `Started` is news from someone else's run.
-                        // A dump's header and pieces are a download's,
-                        // never a maintenance run's.
+                        // A dump's header and pieces are a download's, and
+                        // a look at locks a listing's, never a maintenance
+                        // run's.
                         EngineEvent::Started { .. }
                         | EngineEvent::Dumping(_)
-                        | EngineEvent::Piece(_) => {}
+                        | EngineEvent::Piece(_)
+                        | EngineEvent::Locks(_) => {}
                         // A prune at its first delete asks, and is answered
                         // as the run started, under the same lease. A cancel
                         // there before the answer is given, already or once

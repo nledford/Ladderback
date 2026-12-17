@@ -4,7 +4,8 @@
 
 mod support;
 
-use app::ports::{EngineResult, Job, SnapshotSummary};
+use app::ports::{EngineEvent, EngineResult, Job, SnapshotSummary};
+use domain::repository_activity::LockCheck;
 use rustic_core::StringList;
 use rustic_core::jiff::{Timestamp, tz::TimeZone};
 use rustic_core::repofile::SnapshotFile;
@@ -106,4 +107,32 @@ async fn a_snapshot_with_more_tags_than_a_listing_shows_says_so() {
     assert_eq!(one.tags, many[..64]);
     assert!(one.tags_truncated, "{one:?}");
     assert!(!one.paths_truncated);
+}
+
+/// A listing looks at the repository's `locks/` before it reads the
+/// snapshots (#2173), so a restic backup that saves its snapshot and drops
+/// its lock in between is seen by one or the other, and a listing that
+/// fails reading the snapshots still tells of the lock restic holds.
+#[tokio::test]
+async fn a_listing_that_fails_reading_the_snapshots_still_tells_of_a_lock_restic_holds() {
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    let repo = scratch.repo_dir();
+    write_file(repo.join("locks").join("5f".repeat(32)), b"");
+    write_file(
+        repo.join("snapshots").join("ab".repeat(32)),
+        b"not a snapshot",
+    );
+    let events = run_to_end(&engine(), Job::Ls(location.access(PASSWORD))).await;
+    assert!(
+        matches!(events.last(), Some(EngineEvent::Failed(_))),
+        "the listing fails: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Locks(LockCheck::Fresh))),
+        "{events:?}"
+    );
 }

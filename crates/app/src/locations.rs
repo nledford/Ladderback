@@ -781,7 +781,8 @@ async fn answered(
             | EngineEvent::Located(_)
             | EngineEvent::Dumping(_)
             | EngineEvent::Piece(_)
-            | EngineEvent::DeletionAsked(_) => {}
+            | EngineEvent::DeletionAsked(_)
+            | EngineEvent::Locks(_) => {}
         }
     }
     None

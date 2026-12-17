@@ -38,11 +38,15 @@ fn repository_id() -> RepositoryId {
 /// An engine of one repository holding `snapshots`, whose `locks/` shows
 /// `locks`. It answers an identify, a listing and a prune's plan, the last
 /// failed with `plan` when it is set, and keeps the kind of each job it was
-/// sent.
+/// sent. A listing tells of the locks first, then fails when `failing` says
+/// so; each notes whether the configuration's writes were free while it ran.
 struct Repository {
     snapshots: Mutex<Vec<SnapshotSummary>>,
     locks: Mutex<LockCheck>,
     plan: Mutex<Option<FailureReason>>,
+    failing: Mutex<bool>,
+    writes: Mutex<Option<Arc<ConfigWrites>>>,
+    listed_with_writes_free: Mutex<Vec<bool>>,
     sent: Mutex<Vec<&'static str>>,
 }
 
@@ -58,6 +62,9 @@ impl Repository {
             ),
             locks: Mutex::new(locks),
             plan: Mutex::default(),
+            failing: Mutex::new(false),
+            writes: Mutex::default(),
+            listed_with_writes_free: Mutex::default(),
             sent: Mutex::default(),
         })
     }
@@ -70,6 +77,18 @@ impl Repository {
 
     fn shows(&self, locks: LockCheck) {
         *self.locks.lock().unwrap_or_else(PoisonError::into_inner) = locks;
+    }
+
+    /// From now on, each listing fails once it has told of the locks.
+    fn fails_listing(&self) {
+        *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    fn listed_with_writes_free(&self) -> Vec<bool> {
+        self.listed_with_writes_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn sent(&self) -> Vec<&'static str> {
@@ -105,17 +124,43 @@ impl Engine for Repository {
                     id: repository_id(),
                 },
             ),
-            Job::Ls(_) => (
-                "ls",
-                EngineResult::SnapshotsWithLocks {
-                    snapshots: self
-                        .snapshots
+            Job::Ls(_) => {
+                self.sent
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push("ls");
+                if let Some(writes) = self
+                    .writes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                {
+                    let free = writes.try_lock().is_some();
+                    self.listed_with_writes_free
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .clone(),
-                    locks: *self.locks.lock().unwrap_or_else(PoisonError::into_inner),
-                },
-            ),
+                        .push(free);
+                }
+                let locks = *self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+                let end = if *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
+                    EngineEvent::Failed(FailureReason::EngineFailed {
+                        detail: "the repository couldn't be read".to_owned(),
+                    })
+                } else {
+                    EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+                        snapshots: self
+                            .snapshots
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .clone(),
+                        locks,
+                    })
+                };
+                return Ok(RunningJob {
+                    events: stream::iter([EngineEvent::Locks(locks), end]).boxed(),
+                    control: Box::new(Gone),
+                });
+            }
             Job::PrunePlan(_) => {
                 let failure = self
                     .plan
@@ -196,6 +241,8 @@ async fn maintaining(engine: Arc<Repository>) -> RunMaintenance {
         .save(&config)
         .await
         .expect("the configuration saves");
+    let writes: Arc<ConfigWrites> = Arc::default();
+    *engine.writes.lock().unwrap_or_else(PoisonError::into_inner) = Some(writes.clone());
     RunMaintenance::new(
         engine,
         Arc::new(FakeClock::new(Timestamp::from_second(NOW).expect("a time"))),
@@ -203,7 +250,7 @@ async fn maintaining(engine: Arc<Repository>) -> RunMaintenance {
         ResolveRepository::new(Arc::new(FakeSecrets::default())),
         Arc::new(FakeRetention),
         Arc::new(configs),
-        Arc::default(),
+        writes,
         AgentId::from_uuid(Uuid::from_u128(1)),
         "demo-host".to_owned(),
         Arc::new(FakeSources),
@@ -370,4 +417,68 @@ fn a_prune_refused_at_its_turn_for_restic_ends_under_its_code() {
         failure,
         FailureReason::TurnRefused(domain::execution::TurnRefusal::ResticActive { alias: alias() })
     );
+}
+
+fn unchecked() -> Warning {
+    Warning {
+        kind: WarningKind::ResticLocksUnchecked,
+        item: None,
+        during: "prune".to_owned(),
+        detail: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_fresh_lock_refuses_the_review_though_its_listing_fails() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+    engine.fails_listing();
+    assert!(matches!(
+        previewed(&engine).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+}
+
+#[tokio::test]
+async fn a_fresh_lock_refuses_the_prune_at_its_start_though_its_listing_fails() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Fresh);
+    engine.fails_listing();
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+}
+
+#[tokio::test]
+async fn a_listing_that_fails_at_the_start_lets_the_prune_go_ahead_saying_restic_went_unchecked() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.fails_listing();
+    let prepared = use_case.start(assessment).await.expect("the prune starts");
+    assert_eq!(prepared.operation().warnings(), [unchecked()]);
+}
+
+#[tokio::test]
+async fn locks_that_cant_be_looked_at_by_the_start_warn_on_the_run() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Unchecked);
+    let prepared = use_case.start(assessment).await.expect("the prune starts");
+    assert_eq!(prepared.operation().warnings(), [unchecked()]);
+}
+
+/// The start lists the repository again, which may take as long as a
+/// read may, without holding the configuration's writes: a plan's edit
+/// and another repository's start don't wait for it.
+#[tokio::test]
+async fn the_start_lists_the_repository_with_the_configuration_free() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    use_case.start(assessment).await.expect("the prune starts");
+    assert_eq!(engine.listed_with_writes_free(), [true, true]);
 }

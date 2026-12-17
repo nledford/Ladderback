@@ -315,7 +315,8 @@ async fn identified(
             | EngineEvent::Located(_)
             | EngineEvent::Dumping(_)
             | EngineEvent::Piece(_)
-            | EngineEvent::DeletionAsked(_) => {}
+            | EngineEvent::DeletionAsked(_)
+            | EngineEvent::Locks(_) => {}
         }
     }
     Err(FailureReason::EngineExited { exit_code: None })

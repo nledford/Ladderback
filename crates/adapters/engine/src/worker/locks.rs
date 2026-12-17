@@ -178,9 +178,9 @@ mod tests {
         let unreadable = fs::read_dir(&locks).is_err();
         let checked = checked(folder.path(), SystemTime::now());
         fs::set_permissions(&locks, fs::Permissions::from_mode(0o755)).expect("readable");
-        // Run as root, the folder is readable all the same.
-        if unreadable {
-            assert_eq!(checked, LockCheck::Unchecked);
+        if !unreadable {
+            testkit::skip!("running as root: permissions don't stop reading a folder");
         }
+        assert_eq!(checked, LockCheck::Unchecked);
     }
 }
