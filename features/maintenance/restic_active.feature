@@ -8,7 +8,8 @@ Feature: A prune waits while restic still writes to the repository
   last 7 days. Once restic stops, the refusal ends by itself. A snapshot
   restic made before Ladderback's first one is history, not activity. Only
   a repository in a local folder shows its locks; for one whose locks can't
-  be looked at, the prune goes ahead and says so.
+  be looked at, the prune goes ahead and says so. A lock restic holds
+  refuses the prune even when the listing then fails.
 
   Background:
     Given a plan "home" keeping the last 1 snapshot
@@ -42,6 +43,12 @@ Feature: A prune waits while restic still writes to the repository
     When the owner prunes the repository
     Then the prune is refused because restic is still writing to the repository
     And the engine was never asked to prune the repository
+
+  Scenario: A lock restic holds refuses the review of a prune though the repository's listing fails
+    Given restic holds a lock on the repository
+    And the repository's listing fails
+    When the owner previews pruning the repository
+    Then the prune is refused because restic is still writing to the repository
 
   Scenario: A prune whose repository's locks can't be looked at goes ahead and says so
     Given the repository's locks can't be looked at

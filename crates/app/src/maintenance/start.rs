@@ -1,4 +1,4 @@
-use super::preview::{ResticRefusal, restic_unchecked};
+use super::preview::ResticRefusal;
 use super::*;
 
 impl RunMaintenance {
@@ -87,10 +87,10 @@ impl RunMaintenance {
     /// Judges again whether restic writes to the repository of a prune
     /// whose slot is to be taken, as its assessment judged it (#2173): a
     /// queued prune may wait long after it was assessed. Refuses it while
-    /// restic does; otherwise says the warning the run carries, if any:
-    /// restic's locks couldn't be looked at, or the listing failed having
-    /// seen no fresh lock, so the prune goes ahead without knowing, as it
-    /// does where locks can't be looked at.
+    /// restic does, and when the listing fails, as the review of a prune
+    /// does: restic went unjudged. Otherwise says the warning the run
+    /// carries, if any: restic's locks couldn't be looked at, so the prune
+    /// goes ahead without knowing.
     async fn restic_still_quiet(
         &self,
         op: OperationId,
@@ -105,11 +105,11 @@ impl RunMaintenance {
             Err(ResticRefusal::Active) => Err(SlotRefused::ResticActive),
             Err(ResticRefusal::Unlisted(error)) => {
                 log::warn!(
-                    "prune of {} couldn't list the repository to judge restic again, so it goes \
-                     ahead without knowing whether restic writes to it: {error:?}",
+                    "prune of {} refused: the repository couldn't be listed to judge again \
+                     whether restic writes to it: {error:?}",
                     alias.as_str()
                 );
-                Ok(Some(restic_unchecked()))
+                Err(SlotRefused::Unlisted(Box::new(error)))
             }
         }
     }
