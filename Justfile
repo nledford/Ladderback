@@ -486,7 +486,8 @@ test-wasm *args:
     done
     export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
     # Node reads this as the viewer's zone: not UTC, so a host that read no zone
-    # as the viewer's would fail the tests that expect UTC.
+    # as the viewer's would fail the tests that expect UTC. The host's tests
+    # run in a zone of their own for the same reason (.cargo/config.toml).
     export TZ=America/New_York
     # With CARGO_TERM_QUIET set, cargo passes `--quiet` on to the test binary,
     # and wasm-bindgen-test-runner refuses it.
