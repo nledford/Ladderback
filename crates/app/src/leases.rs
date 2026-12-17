@@ -67,8 +67,8 @@ pub struct MaintenanceLeases {
     /// runs, the hub's own maintenance waits for it (§7.3, decision 185).
     hold: Option<Arc<CountedHold>>,
     /// Whether the hub, at this process's last session, read reports in
-    /// pages; until a session says, it is taken to, as a hub of this
-    /// release does (#2213).
+    /// pages; until a session says, it is taken not to, so the standings
+    /// err toward warning of a repository left out (#2213).
     hub_reads_pages: AtomicBool,
 }
 
@@ -85,7 +85,7 @@ impl MaintenanceLeases {
             taken: Mutex::new(None),
             holds: Mutex::new(None),
             hold: None,
-            hub_reads_pages: AtomicBool::new(true),
+            hub_reads_pages: AtomicBool::new(false),
         }
     }
 
