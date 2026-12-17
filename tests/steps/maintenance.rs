@@ -1009,3 +1009,47 @@ fn preview_refused_with(agent: &mut Agent, status: u16, code: String) {
         "the answer: {json}"
     );
 }
+
+/// The status summary the daemon answers, as an AI agent reads it.
+async fn status_summary(agent: &mut Agent) -> api::StatusDto {
+    api_get(agent, "/api/v1/status").await;
+    let body = ok_body(agent, "the status summary");
+    serde_json::from_str(&body).unwrap_or_else(|error| {
+        panic!("the status summary is the documented JSON: {error}: {body}")
+    })
+}
+
+#[then("the status summary says the repository needs attention because its index is incomplete")]
+async fn status_says_index_incomplete(agent: &mut Agent) {
+    let status = status_summary(agent).await;
+    assert_eq!(
+        status
+            .repository_attention
+            .iter()
+            .map(|attention| (
+                attention.repository.as_str(),
+                attention.condition,
+                attention.clears_here
+            ))
+            .collect::<Vec<_>>(),
+        [(ALIAS, api::RepositoryConditionDto::IndexIncomplete, true)]
+    );
+}
+
+#[then("the status summary says the repository's index is whole")]
+async fn status_says_index_whole(agent: &mut Agent) {
+    let status = status_summary(agent).await;
+    assert_eq!(status.repository_attention, []);
+}
+
+/// rustic's `repair index` lists again every pack the repository holds,
+/// which brings back the data the lost index file listed.
+#[when("the repository's index is repaired")]
+async fn index_repaired(agent: &mut Agent) {
+    with_repository(agent, |repository| {
+        repository
+            .repair_index(&rustic_core::RepairIndexOptions::default(), false)
+            .expect("rustic lists every pack again");
+    })
+    .await;
+}

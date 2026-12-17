@@ -36,11 +36,11 @@ pub(super) fn CardDemo(localizer: Arc<Localizer>) -> impl IntoView {
     );
     let plain_status = CardStatus {
         badge: (BadgeState::Succeeded, t(msg::UI_STATUS_SUCCEEDED)),
-        attention: None,
+        attention: Vec::new(),
     };
     let controls_status = CardStatus {
         badge: (BadgeState::Failed, t(msg::UI_STATUS_FAILED)),
-        attention: Some(t(msg::UI_GALLERY_CARD_ATTENTION)),
+        attention: vec![t(msg::UI_GALLERY_CARD_ATTENTION)],
     };
     let (level_two, level_two_words) = (
         t(msg::UI_GALLERY_CARD_LEVEL_TWO),
@@ -51,7 +51,7 @@ pub(super) fn CardDemo(localizer: Arc<Localizer>) -> impl IntoView {
             BadgeState::SucceededWithWarnings,
             t(msg::UI_STATUS_SUCCEEDED_WITH_WARNINGS),
         ),
-        attention: None,
+        attention: Vec::new(),
     };
     let action = t(msg::UI_GALLERY_CARD_ACTION);
     let (menu_label, menu_row) = (

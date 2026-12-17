@@ -11,7 +11,7 @@ use domain::execution::{
     Target, Trigger, Warning, WarningKind,
 };
 use domain::planning::{HookEntry, OnFailure, Source};
-use domain::{OperationId, RepositoryId, SignedDuration, SnapshotId};
+use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId};
 use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
 
@@ -274,15 +274,19 @@ impl RunOperation {
     /// machine has answered (decision 176). One write, within the log's
     /// bound: the operation, and why the log didn't take it when it
     /// didn't, for the run goes on without it as any run does (§9).
-    /// [`Queued::resumed`] runs it once it is built.
+    /// [`Queued::resumed`] runs it once it is built. It records the alias of
+    /// the plan's repository, as [`Job::logged_alias`] does for a backup
+    /// built first.
     pub async fn queue_backup(
         &self,
         id: OperationId,
         trigger: Trigger,
         target: Target,
+        alias: RepositoryAlias,
     ) -> (Operation, Option<StoreError>) {
         let operation =
-            Operation::queue(id, OperationKind::Backup, trigger, target, self.clock.now());
+            Operation::queue(id, OperationKind::Backup, trigger, target, self.clock.now())
+                .with_repository_alias(alias);
         let refused = save_within_bound(&*self.clock, &*self.store, &operation, None)
             .await
             .err();

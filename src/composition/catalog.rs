@@ -151,6 +151,9 @@ impl Catalog for ConfigCatalog {
                 .collect(),
             full_disk_access,
             maintained: status.maintained.iter().map(maintained_dto).collect(),
+            repository_attention: app::status::repository_attention_dto(
+                &status.repository_attention,
+            ),
             coverage: Some(app::status::coverage_dto(&status.coverage)),
             read_at: Some(status.read_at.to_string()),
             untold_failures: Some(app::status::untold_failures_dto(&status.untold_failures)),

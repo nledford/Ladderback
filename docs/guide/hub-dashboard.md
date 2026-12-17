@@ -33,6 +33,8 @@ The hub decides whether each machine is covered, and the card and the sentence a
 - When none of the machine's plans runs on a schedule, a plan has no backup yet, or its last good backup is more than a week old.
 - A repository's scheduled checks or prunes were skipped three times or more in a row.
 
+A machine needs attention, too, while one of its repositories does for what it holds: its index doesn't list data a snapshot uses, which a backup, a check, a restore, a download or a prune met. The card says it in its own mark, beside any reason above, and the sentence above the cards links to the machine once for each; nothing dismisses it, and only a check that starts after the damage was met and finds the index whole ends it. On a machine that doesn't maintain the repository, it says the check of the machine that does ends it. Today only the hub's own card says this; another machine's card says it once machines report it ([When a check finds damage](check-finds-damage.md)).
+
 When only plans with a schedule count, a plan without one never makes the machine need attention for its age; its last run failing still does. The page reads the machines again when a verdict can next change, and at least once a day, so a plan falling overdue shows without a reload. A reason the page can't name means the page is older than the hub, as one left open across an update is: it reads as needing attention and asks you to reload the page. A machine the hub gave no verdict on needs attention too. So does the hub's own machine while the hub doesn't answer for it.
 
 ## Online and offline

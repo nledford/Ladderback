@@ -385,3 +385,85 @@ fn runs_skipped_in_a_row_read_in_their_own_sentence_on_the_card_and_in_the_link(
         }
     }
 }
+
+/// `repository` of a machine needing attention for its incomplete index,
+/// cleared by a check here or by its maintenance owner's.
+fn index_incomplete(repository: &str, clears_here: bool) -> api::RepositoryAttentionDto {
+    api::RepositoryAttentionDto {
+        repository: repository.to_owned(),
+        repository_id: None,
+        condition: api::RepositoryConditionDto::IndexIncomplete,
+        clears_here,
+    }
+}
+
+/// Decision 231: a repository that needs attention makes its machine need
+/// it, whatever the coverage verdict says, and is said beside the
+/// verdict's reason, never in its place.
+#[test]
+fn a_repository_that_needs_attention_is_said_beside_the_verdict() {
+    let mut covered = machine("demo-hub", AT);
+    covered.repository_attention = vec![index_incomplete("nas", true)];
+    assert_eq!(
+        card_facts(&covered, AT_MS).repositories,
+        covered.repository_attention
+    );
+    assert!(needs_attention(&covered));
+    let mut failed = judged(
+        covered.clone(),
+        Some(api::AttentionDto::Failed {
+            plan: "photos".to_owned(),
+        }),
+    );
+    failed.machine_id = "agent-other".to_owned();
+    let facts = card_facts(&failed, AT_MS);
+    assert_eq!(
+        facts.attention,
+        Some(Attention::Failed {
+            plan: "photos".to_owned()
+        })
+    );
+    assert_eq!(facts.repositories.len(), 1);
+    assert_eq!(
+        attention_count(&[covered, failed, machine("demo-desktop", AT)]),
+        2
+    );
+}
+
+/// Decision 231: the sentence says who ends the condition, a check here or
+/// the maintenance owner's, on the card and in the link; a condition this
+/// page can't name is still said.
+#[test]
+fn a_repositorys_condition_reads_who_ends_it() {
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    assert_eq!(
+        repository_words(&index_incomplete("nas", true), None),
+        Words {
+            id: msg::UI_MACHINE_CARD_INDEX_INCOMPLETE,
+            args: vec![("repository", text("nas")), ("clears", text("here"))],
+        }
+    );
+    assert_eq!(
+        repository_words(&index_incomplete("nas", false), Some("demo-laptop")),
+        Words {
+            id: msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
+            args: vec![
+                ("repository", text("nas")),
+                ("clears", text("owner")),
+                ("hostname", text("demo-laptop")),
+            ],
+        }
+    );
+    let unknown = api::RepositoryAttentionDto {
+        condition: api::RepositoryConditionDto::Unknown,
+        ..index_incomplete("nas", true)
+    };
+    assert_eq!(
+        repository_words(&unknown, None).id,
+        msg::UI_MACHINE_CARD_UNKNOWN_CONDITION
+    );
+    assert_eq!(
+        repository_words(&unknown, Some("demo-laptop")).id,
+        msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION
+    );
+}

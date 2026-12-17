@@ -26,6 +26,7 @@ fn machine(hostname: &str, online: bool) -> HubMachineDto {
             last_good_backup: None,
             review_at: None,
         }),
+        repository_attention: Vec::new(),
         refused_claims: Vec::new(),
         refused_connection: None,
     }
@@ -846,5 +847,78 @@ fn a_reason_the_page_cant_name_is_told_once() {
             .map(|words| words.id)
             .collect::<Vec<_>>()),
         Some(vec![msg::UI_DASHBOARD_ATTENTION_UNKNOWN_REASON])
+    );
+}
+
+/// Decision 231: a repository that starts needing attention is told
+/// assertively, on its own merits, beside its machine's reason and while
+/// the machine already needed attention; once told, it stays untold.
+#[test]
+fn a_repository_that_starts_needing_attention_is_told_assertively() {
+    let hub = needing(machine("demo-hub", true), AttentionDto::NoPlans);
+    let mut news = first(std::slice::from_ref(&hub));
+    let mut damaged = hub;
+    damaged.repository_attention = vec![api::RepositoryAttentionDto {
+        repository: "nas".to_owned(),
+        repository_id: None,
+        condition: api::RepositoryConditionDto::IndexIncomplete,
+        clears_here: false,
+    }];
+    assert_eq!(
+        tell(&mut news, std::slice::from_ref(&damaged)),
+        Some(Told {
+            politeness: Politeness::Assertive,
+            sentences: vec![
+                words(
+                    msg::UI_DASHBOARD_NEWS_ATTENTION,
+                    vec![("hostname", text("demo-hub"))]
+                ),
+                words(
+                    msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
+                    vec![
+                        ("repository", text("nas")),
+                        ("clears", text("owner")),
+                        ("hostname", text("demo-hub")),
+                    ],
+                ),
+            ],
+        })
+    );
+    assert_eq!(tell(&mut news, &[damaged]), None);
+}
+
+/// Decision 231: a repository's condition already told isn't told again
+/// when only what else the hub says of it changes: the entry recording its
+/// ID, or who ends it.
+#[test]
+fn a_repository_condition_already_told_isnt_told_again_when_its_details_change() {
+    let attention = |repository_id: Option<&str>, clears_here| api::RepositoryAttentionDto {
+        repository: "nas".to_owned(),
+        repository_id: repository_id.map(str::to_owned),
+        condition: api::RepositoryConditionDto::IndexIncomplete,
+        clears_here,
+    };
+    let with = |attention| HubMachineDto {
+        repository_attention: vec![attention],
+        ..machine("demo-hub", true)
+    };
+    let told = with(attention(None, false));
+    let mut news = first(std::slice::from_ref(&told));
+    let id = "a".repeat(64);
+    assert_eq!(tell(&mut news, &[with(attention(Some(&id), false))]), None);
+    assert_eq!(tell(&mut news, &[with(attention(Some(&id), true))]), None);
+    let mut cellar = attention(None, true);
+    cellar.repository = "cellar".to_owned();
+    let both = HubMachineDto {
+        repository_attention: vec![attention(Some(&id), true), cellar],
+        ..machine("demo-hub", true)
+    };
+    let told = tell(&mut news, &[both]);
+    assert!(
+        told.as_ref().is_some_and(|told| told
+            .sentences
+            .iter()
+            .any(|words| words.args.iter().any(|(_, arg)| *arg == text("cellar")))),
+        "another repository in the same condition is told: {told:?}"
     );
 }

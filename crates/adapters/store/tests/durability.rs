@@ -153,7 +153,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
     assert_eq!(
         versions,
         [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
         ],
         "the baseline, then each after it: {first:?}"
     );
@@ -285,7 +285,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
     assert_eq!(
         versions,
         [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
         ]
     );
     let trigger = async |n| {
@@ -414,17 +414,38 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
     assert_eq!(
         applied,
         [
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
         ],
         "0006 and each after it are applied"
     );
+    // 0024 adds `recovered_at`, NULL in each row: none ended with no finish
+    // time.
+    let operations: Vec<String> = operations
+        .iter()
+        .enumerate()
+        .map(|(n, row)| {
+            if n == 0 {
+                format!("{row},recovered_at")
+            } else {
+                format!("{row}|NULL")
+            }
+        })
+        .collect();
     assert_eq!(dump(&mut raw, "operations").await, operations);
     assert_eq!(dump(&mut raw, "op_warnings").await, warnings);
-    // 0006 keeps every index; 0010 adds one.
+    // 0006 keeps every index; 0010 and 0024 add one each.
     let mut expected = operation_indexes;
     expected.push((
         "ops_by_repository".to_owned(),
         Some("CREATE INDEX ops_by_repository ON operations (repo_alias, kind, id DESC)".to_owned()),
+    ));
+    expected.push((
+        "ops_index_damage".to_owned(),
+        Some(
+            "CREATE INDEX ops_index_damage ON operations (repo_uuid) WHERE error_code IN \
+             ('repository-index-incomplete', 'prune-refused-repository-damaged')"
+                .to_owned(),
+        ),
     ));
     expected.sort();
     assert_eq!(indexes(&mut raw, "operations").await, expected);
@@ -608,6 +629,75 @@ async fn a_plan_scheduled_before_the_overdue_migration_counts_from_the_migration
         .expect("the machine's plan is kept");
     let told: (Option<i64>, i64) = (told.get("overdue_at"), told.get("never_overdue"));
     assert_eq!(told, (None, 0));
+    raw.close().await.expect("the direct connection closes");
+}
+
+/// An operation a start ended before migration 0024, with no finish time
+/// (decision 40), is dated by the migration, the earliest time known to be
+/// after it ended, never by its own start, so what it noticed isn't dated
+/// before it noticed it (#2232). An operation that finished, or is still
+/// running, isn't dated so.
+#[tokio::test]
+async fn an_operation_a_start_ended_before_the_index_damage_migration_is_dated_by_it() {
+    use std::borrow::Cow;
+
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::{ConnectOptions as _, Connection as _};
+
+    static MIGRATOR: Migrator = sqlx::migrate!("../../../migrations");
+    let scratch = Scratch::new();
+    let before_index_damage = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 24)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    let mut raw = SqliteConnectOptions::new()
+        .filename(scratch.path())
+        .create_if_missing(true)
+        .connect()
+        .await
+        .expect("the log is opened directly");
+    before_index_damage
+        .run(&mut raw)
+        .await
+        .expect("the migrations before 0024 are applied");
+    for statement in [
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, started_at,
+             error_code, error_args)
+           VALUES ('01J00000000000000000000070', 'backup', 'manual', 'failed', 1, 2,
+             'daemon-stopped', '[]')"#,
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, started_at,
+             finished_at, error_code, error_args)
+           VALUES ('01J00000000000000000000071', 'backup', 'manual', 'failed', 3, 4, 5,
+             'repository-index-incomplete', '[]')"#,
+        r#"INSERT INTO operations (id, kind, "trigger", status, queued_at, started_at)
+           VALUES ('01J00000000000000000000072', 'backup', 'manual', 'running', 6, 7)"#,
+    ] {
+        sqlx::query(statement)
+            .execute(&mut raw)
+            .await
+            .expect("a row from before 0024 is written");
+    }
+    let before = domain::Timestamp::now().as_millisecond() / 1000 * 1000;
+
+    MIGRATOR.run(&mut raw).await.expect("0024 is applied");
+
+    let dated: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT recovered_at FROM operations ORDER BY id")
+            .fetch_all(&mut raw)
+            .await
+            .expect("the operations are kept");
+    let after = domain::Timestamp::now().as_millisecond();
+    assert!(
+        matches!(dated.as_slice(), [Some(at), None, None] if (before..=after).contains(at)),
+        "{dated:?}, migrated between {before} and {after}"
+    );
     raw.close().await.expect("the direct connection closes");
 }
 

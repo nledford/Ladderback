@@ -355,27 +355,61 @@ async fn names_not_in_a_copy_s_form_are_not_copies() {
     );
 }
 
-/// The table migration `version` creates first, by its own SQL.
-fn table_of(version: i64) -> String {
-    let migration = MIGRATOR
+/// The SQL of migration `version`, as this build ships it.
+fn sql_of(version: i64) -> &'static str {
+    MIGRATOR
         .iter()
         .find(|migration| migration.version == version)
-        .expect("the build ships the migration");
-    let sql: &str = migration.sql.as_ref();
-    sql.split_once("CREATE TABLE ")
-        .expect("the migration creates a table")
-        .1
+        .expect("the build ships the migration")
+        .sql
+        .as_ref()
+}
+
+/// The name of the first table or index migration `version` creates, by
+/// its own SQL: a table of that name stands in the way of either, as
+/// SQLite's tables and indexes share their names.
+fn created_by(version: i64) -> String {
+    let sql = sql_of(version);
+    ["CREATE TABLE ", "CREATE INDEX "]
+        .iter()
+        .filter_map(|create| sql.split_once(create).map(|(_, rest)| rest))
+        .min_by_key(|rest| std::cmp::Reverse(rest.len()))
+        .expect("the migration creates a table or an index")
         .split_whitespace()
         .next()
-        .expect("the table's name")
+        .expect("the created name")
         .to_owned()
 }
 
+/// Undoes what migration `version` did, by its own SQL: each table and
+/// index it creates is dropped, and each column it adds.
+async fn undo(raw: &mut sqlx::SqliteConnection, version: i64) {
+    for statement in sql_of(version).split(';') {
+        let words: Vec<&str> = statement
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+            .flat_map(str::split_whitespace)
+            .collect();
+        let undo = match words.as_slice() {
+            ["CREATE", "TABLE", table, ..] => format!("DROP TABLE {table}"),
+            ["CREATE", "INDEX", index, ..] => format!("DROP INDEX {index}"),
+            ["ALTER", "TABLE", table, "ADD", "COLUMN", column, ..] => {
+                format!("ALTER TABLE {table} DROP COLUMN {column}")
+            }
+            _ => continue,
+        };
+        sqlx::query(sqlx::AssertSqlSafe(undo))
+            .execute(&mut *raw)
+            .await
+            .expect("the migration is undone");
+    }
+}
+
 /// Has the next open fail at migration `version`, after those before it
-/// commit, with a table in the way of the one it creates; undone by the
+/// commit, with a table in the way of what it creates first; undone by the
 /// answer's drop.
 async fn block(scratch: &Scratch, version: i64) -> String {
-    let table = table_of(version);
+    let table = created_by(version);
     let mut raw = scratch.raw().await;
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {table} (x)")))
         .execute(&mut raw)
@@ -457,13 +491,7 @@ async fn migrations_cut_off_part_way_keep_the_copy_from_before_the_update() {
         .execute(&mut raw)
         .await
         .expect("the last migration is forgotten");
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP TABLE {}",
-        table_of(last())
-    )))
-    .execute(&mut raw)
-    .await
-    .expect("and undone");
+    undo(&mut raw, last()).await;
     raw.close().await.expect("the connection closes");
     let store = scratch.open().await;
     store.close().await;

@@ -11,13 +11,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use domain::execution::OperationKind::{Adopt, Backup, Check, Forget, Prune};
 use domain::execution::{
-    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger,
+    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
-use domain::{OperationId, PlanId, RepositoryId};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId};
 
+use super::index_noticed::answer;
 use super::{applied, at, failed, id, listing, queued, read, save, started, succeeded, unreadable};
 use crate::ports::{
-    EngineResult, OperationDetail, OperationRecord, OperationStore, Owing, Recovered, Start,
+    EngineResult, IndexNoticed, OperationDetail, OperationRecord, OperationStore, Owing, Recovered,
+    RepositoryKey, Start,
 };
 
 pub(super) async fn run(store: &dyn OperationStore) {
@@ -32,6 +34,7 @@ pub(super) async fn run(store: &dyn OperationStore) {
     the_maintenance_running_on_a_repository_is_the_one_found(store).await;
     a_scheduled_backup_recovery_ends_is_owed_one_queued_run(store).await;
     what_the_schedule_did_not_start_or_was_owed_is_owed_nothing(store).await;
+    what_an_operation_recovery_ended_noticed_dates_from_the_start_that_ended_it(store).await;
 }
 
 fn daemon_stopped() -> OperationStatus {
@@ -227,6 +230,56 @@ async fn what_the_schedule_did_not_start_or_was_owed_is_owed_nothing(store: &dyn
         "each ends, and no run is queued for any"
     );
     assert_eq!(read(store, id(0x7bff)).await, None, "no run is owed");
+}
+
+/// #2232: what a running backup's warning that the index is incomplete
+/// noticed, once recovery ended the backup with no finish time, is dated
+/// by the start that ended it, the latest the backup can have ended by:
+/// never by the backup's own start, after which a check beside it may have
+/// begun and ended before the warning came. By ID and by alias alike.
+async fn what_an_operation_recovery_ended_noticed_dates_from_the_start_that_ended_it(
+    store: &dyn OperationStore,
+) {
+    let (Some(repository), Ok(alias)) = (
+        numbered(0x7c),
+        RepositoryAlias::parse("demo-recover-noticed"),
+    ) else {
+        return;
+    };
+    let mut op = Operation::queue(
+        id(0x7c00),
+        Backup,
+        Trigger::Manual,
+        Target {
+            plan: None,
+            repository: Some(repository.clone()),
+        },
+        at(1),
+    )
+    .with_repository_alias(alias.clone());
+    applied(op.start(at(2)));
+    applied(op.record_warning(Warning {
+        kind: WarningKind::RepositoryIndexIncomplete,
+        item: None,
+        during: "backup".to_owned(),
+        detail: "Tree ID `0a1b2c3d` not found in index".to_owned(),
+    }));
+    save(store, &op, None).await;
+    let never = || -> OperationId { id(0x7cff) };
+    recovered_owing(
+        store,
+        &Owing {
+            at: at(70),
+            id: &never,
+        },
+    )
+    .await;
+    let dated = Some(IndexNoticed {
+        at: Some(at(70)),
+        repository: Some(repository.clone()),
+    });
+    assert_eq!(answer(store, RepositoryKey::Id(&repository)).await, dated);
+    assert_eq!(answer(store, RepositoryKey::Alias(&alias)).await, dated);
 }
 
 /// The IDs of the queued operations recovery hands back, in its order.

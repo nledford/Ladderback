@@ -24,6 +24,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         progress: None,
         accepts: Vec::new(),
         coverage: Some(covered()),
+        repository_attention: Vec::new(),
         refused_claims: Vec::new(),
         refused_connection: None,
     }
@@ -60,6 +61,7 @@ fn bare_status() -> StatusDto {
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
         coverage: None,
         maintained: Vec::new(),
+        repository_attention: Vec::new(),
     }
 }
 

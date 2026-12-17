@@ -254,6 +254,7 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                 last_good_backup: None,
                 review_at: time(1_800_000_300),
             }),
+            repository_attention: Vec::new(),
             refused_claims: Vec::new(),
             refused_connection: None,
         }]

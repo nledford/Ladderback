@@ -12,7 +12,8 @@ use api::{
     AgainstHubDto, AttentionDto, HubMachineDto, HubMachinesDto, IanaZone, MachineDto,
     MachineOperationDto, MachineOutcomeDto, MachinePlanDto, MachinePlanRunDto, MachinePlansDto,
     MachineProgressDto, MachineVersionDto, MsgArg, RefusedClaimDto, RefusedClaimReasonDto,
-    ScheduledMaintenanceDto, SkipReasonDto, StatusDto, UiEvent, UntoldFailuresDto,
+    RepositoryAttentionDto, RepositoryConditionDto, ScheduledMaintenanceDto, SkipReasonDto,
+    StatusDto, UiEvent, UntoldFailuresDto,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -431,6 +432,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         progress,
         accepts,
         coverage,
+        repository_attention,
         refused_claims,
         refused_connection,
     } = a;
@@ -445,6 +447,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *plans == b.plans
         && *progress == b.progress
         && *accepts == b.accepts
+        && *repository_attention == b.repository_attention
         && *refused_claims == b.refused_claims
         && *refused_connection == b.refused_connection
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
@@ -617,6 +620,9 @@ pub(crate) struct CardFacts {
     /// it reported them.
     pub(crate) plans: Option<PlanCount>,
     pub(crate) attention: Option<Attention>,
+    /// Its repositories that need attention for what they hold, each said
+    /// beside `attention`, never in its place (§16, decision 231).
+    pub(crate) repositories: Vec<RepositoryAttentionDto>,
     /// How many of its claims the hub refused (decision 210); none when it
     /// refused none, so the card leaves the fact out.
     pub(crate) refused: Option<u64>,
@@ -964,6 +970,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
             scheduled: scheduled(listed),
         }),
         attention: attention_of(machine),
+        repositories: machine.repository_attention.clone(),
         refused: u64::try_from(machine.refused_claims.len())
             .ok()
             .filter(|count| *count > 0),
@@ -1090,8 +1097,49 @@ pub(crate) fn summary(machines: usize, attention: usize, own_unread: bool) -> Wo
 pub(crate) fn attention_count(machines: &[HubMachineDto]) -> usize {
     machines
         .iter()
-        .filter(|machine| attention_of(machine).is_some())
+        .filter(|machine| needs_attention(machine))
         .count()
+}
+
+/// Whether `machine` needs attention (§16, decision 231): its coverage
+/// names a reason, or one of its repositories needs attention. Neither
+/// stands for the other.
+pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
+    attention_of(machine).is_some() || !machine.repository_attention.is_empty()
+}
+
+/// Why the repository of `attention` needs attention, in words: on its
+/// machine's card, or in the link to the page of `hostname` when it names
+/// it (§16, decision 231).
+pub(crate) fn repository_words(
+    attention: &RepositoryAttentionDto,
+    hostname: Option<&str>,
+) -> Words {
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    let pick = |card, link| if hostname.is_some() { link } else { card };
+    let mut args = vec![("repository", text(&attention.repository))];
+    let id = match attention.condition {
+        RepositoryConditionDto::IndexIncomplete => {
+            args.push((
+                "clears",
+                text(if attention.clears_here {
+                    "here"
+                } else {
+                    "owner"
+                }),
+            ));
+            pick(
+                msg::UI_MACHINE_CARD_INDEX_INCOMPLETE,
+                msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
+            )
+        }
+        RepositoryConditionDto::Unknown => pick(
+            msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
+            msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,
+        ),
+    };
+    args.extend(hostname.map(|hostname| ("hostname", text(hostname))));
+    Words { id, args }
 }
 
 /// The words of a hub's Machines link in the header (decision 200): its
@@ -1379,6 +1427,7 @@ pub(crate) fn own_machine(
         progress,
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
+        repository_attention: status.repository_attention.clone(),
         refused_claims: Vec::new(),
         refused_connection: None,
     })

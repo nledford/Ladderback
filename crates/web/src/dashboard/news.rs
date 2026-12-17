@@ -20,10 +20,10 @@
 //!   Past [`TOLD_AT_MOST`] changes the rest are counted, so a fleet never
 //!   floods the reader.
 
-use api::HubMachineDto;
+use api::{HubMachineDto, RepositoryAttentionDto};
 use l10n::msg;
 
-use super::{Attention, attention_link, attention_of, count, ended};
+use super::{Attention, attention_link, attention_of, count, ended, repository_words};
 use crate::announcer::Politeness;
 use crate::wording::Words;
 
@@ -45,6 +45,9 @@ pub(crate) enum What {
     /// The machine went from needing no attention to needing it, for this
     /// reason.
     NeedsAttention(Attention),
+    /// One of the machine's repositories started needing attention for
+    /// what it holds, beside any other reason (§16, decision 231).
+    RepositoryNeedsAttention(RepositoryAttentionDto),
     /// The plan's backup succeeded, with warnings or not.
     BackedUp { plan: String, warnings: bool },
     /// The hub let go of the machine's connection.
@@ -79,6 +82,8 @@ struct Glance {
     online: bool,
     /// Why it needs attention, none while it doesn't.
     attention: Option<Attention>,
+    /// Its repositories that need attention (decision 231).
+    repositories: Vec<RepositoryAttentionDto>,
     /// Each plan's last run, none before it ran; none at all before the
     /// machine reported its plans.
     runs: Option<Vec<(String, Option<Run>)>>,
@@ -91,6 +96,7 @@ impl Glance {
             hostname: machine.hostname.clone(),
             online: machine.online,
             attention: attention_of(machine),
+            repositories: machine.repository_attention.clone(),
             runs: machine.plans.as_ref().map(|plans| {
                 plans
                     .plans
@@ -121,7 +127,23 @@ impl Glance {
         !ended.is_empty()
             || self.online != machine.online
             || (self.attention.is_none() && attention_of(machine).is_some())
+            || machine
+                .repository_attention
+                .iter()
+                .any(|attention| !already_told(&self.repositories, attention))
     }
+}
+
+/// Whether `attention` is among the conditions `repositories` told of: the
+/// same repository in the same condition, whatever else the hub says of it
+/// since (its recorded ID, who ends it), so that never tells it again.
+fn already_told(
+    repositories: &[RepositoryAttentionDto],
+    attention: &RepositoryAttentionDto,
+) -> bool {
+    repositories.iter().any(|then| {
+        then.repository == attention.repository && then.condition == attention.condition
+    })
 }
 
 /// What waits to be told: the machines as the page last told them, the
@@ -272,16 +294,28 @@ impl Heard {
                 .clone()
                 .filter(|_| then.attention.is_none())
                 .map(What::NeedsAttention);
+            let repositories = now
+                .repositories
+                .iter()
+                .filter(|attention| !already_told(&then.repositories, attention))
+                .cloned()
+                .map(What::RepositoryNeedsAttention);
             let connection = match (then.online, now.online) {
                 (true, false) => Some(What::Offline),
                 (false, true) => Some(What::Online),
                 _ => None,
             };
-            changes.extend(attention.into_iter().chain(connection).map(|what| Change {
-                machine: now.machine.clone(),
-                hostname: now.hostname.clone(),
-                what,
-            }));
+            changes.extend(
+                attention
+                    .into_iter()
+                    .chain(repositories)
+                    .chain(connection)
+                    .map(|what| Change {
+                        machine: now.machine.clone(),
+                        hostname: now.hostname.clone(),
+                        what,
+                    }),
+            );
         }
         changes
     }
@@ -325,12 +359,16 @@ fn backups_of(then: &Glance, machine: &HubMachineDto) -> Vec<Change> {
         .collect()
 }
 
-/// Whether `what` is a failure, said assertively: a backup that failed,
-/// or a machine that needs attention because its plan's last run failed.
+/// Whether `what` is said assertively: a backup that failed, a machine
+/// that needs attention because its plan's last run failed, or a
+/// repository that needs attention for what it holds, on its own merits
+/// (§16, decision 231).
 fn urgent(what: &What) -> bool {
     matches!(
         what,
-        What::BackupFailed { .. } | What::NeedsAttention(Attention::Failed { .. })
+        What::BackupFailed { .. }
+            | What::NeedsAttention(Attention::Failed { .. })
+            | What::RepositoryNeedsAttention(_)
     )
 }
 
@@ -419,6 +457,10 @@ fn change_words(change: &Change, shown: impl Fn(&str) -> String) -> Vec<Words> {
         What::NeedsAttention(attention) => vec![
             words(msg::UI_DASHBOARD_NEWS_ATTENTION, vec![hostname]),
             attention_link(&change.hostname, attention, shown),
+        ],
+        What::RepositoryNeedsAttention(attention) => vec![
+            words(msg::UI_DASHBOARD_NEWS_ATTENTION, vec![hostname]),
+            repository_words(attention, Some(&change.hostname)),
         ],
         What::Offline => vec![words(msg::UI_DASHBOARD_NEWS_OFFLINE, vec![hostname])],
         What::Online => vec![words(msg::UI_DASHBOARD_NEWS_ONLINE, vec![hostname])],

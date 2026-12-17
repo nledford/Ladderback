@@ -126,6 +126,49 @@ async fn finding_a_plans_unfinished_backup_reads_the_plans_index() {
     );
 }
 
+/// Looking up when a repository's index was last noticed incomplete, by
+/// its ID or by its alias, reads only the noticing rows (#2232): the
+/// warnings' partial index drives the join, each warning's operation is
+/// found by its key, and the failures are read through their own partial
+/// index; never the repository's operations, the log or its warnings.
+#[tokio::test]
+async fn looking_up_an_incomplete_index_reads_only_the_noticing_rows() {
+    let (_dir, store) = scratch_store().await;
+
+    for statement in [
+        super::sql::INDEX_NOTICED_BY_ID,
+        super::sql::INDEX_NOTICED_BY_ALIAS,
+    ] {
+        // The statement and a fixed prefix: nothing from outside the crate.
+        let explain = format!("EXPLAIN QUERY PLAN {statement}");
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(explain))
+            .bind("nas")
+            .fetch_all(&store.pool)
+            .await
+            .expect("the statement's plan")
+            .iter()
+            .map(|step| step.get::<String, _>("detail"))
+            .collect();
+
+        let step = |part: &str| plan.iter().position(|step| step.contains(part));
+        let warnings = step("USING COVERING INDEX op_warnings_index_incomplete")
+            .or_else(|| step("USING INDEX op_warnings_index_incomplete"));
+        let operation = plan
+            .iter()
+            .position(|step| step.starts_with("SEARCH o USING") && step.contains("(id=?)"));
+        assert!(
+            matches!((warnings, operation), (Some(w), Some(o)) if w < o),
+            "{plan:?}"
+        );
+        assert!(step("USING INDEX ops_index_damage").is_some(), "{plan:?}");
+        assert!(
+            !plan.iter().any(|step| step.contains("ops_by_repository")
+                || (step.starts_with("SCAN") && !step.contains("INDEX"))),
+            "{plan:?}"
+        );
+    }
+}
+
 /// Listing one repository's runs of one kind, a first page or a later one,
 /// walks that repository's rows of that kind through `ops_by_repository`,
 /// newest first: no scan of the whole log and no sort, so a repository

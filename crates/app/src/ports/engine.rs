@@ -274,11 +274,18 @@ impl Job {
     /// The alias of the repository the job reads, as the operation log keeps
     /// it from the queued row on, so the Operations page names the run by it
     /// and a later rename leaves the row as it was (§16, decision 52, #893):
-    /// a restore's, made from a configuration entry. `None` for every other
-    /// job: a maintenance run and a download write their own, a backup's row
-    /// is named by its plan, and a dry run is never logged.
+    /// a restore's and a backup's, made from a configuration entry. A
+    /// backup's row is still named by its plan; its alias lets an entry that
+    /// records no repository ID find what the backup noticed (#2232). `None`
+    /// for every other job: a maintenance run and a download write their
+    /// own, and a dry run is never logged.
     pub fn logged_alias(&self) -> Option<RepositoryAlias> {
         match self {
+            Self::Backup(job) => job
+                .repository
+                .entry
+                .as_ref()
+                .map(|saved| saved.alias.clone()),
             Self::Restore(job) => job
                 .repository
                 .entry
@@ -1315,6 +1322,61 @@ mod tests {
             debug.contains("rest:https://hot.example:8000/***/hot"),
             "{debug}"
         );
+    }
+
+    /// #2232: a backup made from an entry logs the entry's alias, so an
+    /// entry that records no repository ID still finds what the backup
+    /// noticed; one with no entry logs none.
+    #[test]
+    fn a_backup_made_from_an_entry_logs_its_alias() {
+        use domain::planning::{GroupBy, Hooks, Maintenance, RepositorySettings};
+        use domain::secrets::SecretRef;
+
+        let alias = RepositoryAlias::parse("nas").expect("an alias");
+        let entry = RepositoryConfig {
+            locations: Default::default(),
+            id: None,
+            settings: RepositorySettings {
+                repository: "/srv/demo/repo".to_owned(),
+                repo_hot: None,
+                password: SecretRef::Inline(SecretValue::new("demo-password")),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            },
+            maintenance: Maintenance::None,
+            group_by: GroupBy::default(),
+            hooks: Hooks::default(),
+            schedules: Default::default(),
+        };
+        let backup = |entry: Option<SavedEntry>| {
+            Job::Backup(BackupJob {
+                repository: RepositoryAccess {
+                    entry,
+                    ..access(None)
+                },
+                sources: vec!["/home/demo".to_owned()],
+                tags: PlanTags::new(
+                    PlanId::parse("demo-home").unwrap(),
+                    AgentId::from_uuid(Uuid::from_u128(1)),
+                ),
+                extra_tags: Vec::new(),
+                label: None,
+                host: None,
+                filter: SourceFilter::default(),
+                left_out: Vec::new(),
+                deadline_budget: SignedDuration::from_hours(6),
+            })
+        };
+        assert_eq!(
+            backup(Some(SavedEntry {
+                alias: alias.clone(),
+                entry,
+            }))
+            .logged_alias(),
+            Some(alias)
+        );
+        assert_eq!(backup(None).logged_alias(), None);
     }
 
     #[test]

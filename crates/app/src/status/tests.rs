@@ -636,6 +636,13 @@ impl OperationStore for Counted {
         self.log.list(query).await
     }
 
+    async fn index_noticed(
+        &self,
+        repository: crate::ports::RepositoryKey<'_>,
+    ) -> Result<Option<crate::ports::IndexNoticed>, StoreError> {
+        self.log.index_noticed(repository).await
+    }
+
     async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError> {
         self.log.ever_succeeded(plan).await
     }
@@ -1103,4 +1110,375 @@ async fn a_plans_own_run_holds_it_off_on_its_own_machine() {
     log.keep(&running).await;
     let status = log.read(&daily_config()).await;
     assert_eq!(status.coverage.attention, None);
+}
+
+/// How a check of "nas" after its index was noticed incomplete ended.
+#[derive(Clone, Copy)]
+enum Ended {
+    Succeeded,
+    Failed,
+    Canceled,
+}
+
+/// A log of "nas" holding a restore that failed on an incomplete index and
+/// ended at three hours ago, then a check that found the index whole,
+/// queued and started as given and ended as `ended`, saved with its
+/// result, then `failed_after` checks that failed with none.
+struct AfterCheck {
+    queued: Timestamp,
+    started: Timestamp,
+    ended: Ended,
+    /// The ID the entry of "nas" records, which the restore names; none:
+    /// both by alias.
+    id: Option<domain::RepositoryId>,
+    /// The repository the restore names when the entry records no ID: an
+    /// entry whose configuration is read-only never records one.
+    noticing: Option<domain::RepositoryId>,
+    /// The repository the check names.
+    checked: Option<domain::RepositoryId>,
+    /// The repository the check's result says it opened; by default the
+    /// one it names, else `a`.
+    opened: Option<domain::RepositoryId>,
+    failed_after: usize,
+    /// When each check that failed after it was queued and began, under a
+    /// later ID; by default when the check ended.
+    failed_began: Option<Timestamp>,
+}
+
+impl AfterCheck {
+    fn clean(queued: Timestamp, started: Timestamp) -> Self {
+        Self {
+            queued,
+            started,
+            ended: Ended::Succeeded,
+            id: None,
+            noticing: None,
+            checked: None,
+            opened: None,
+            failed_after: 0,
+            failed_began: None,
+        }
+    }
+
+    /// Whether the summary says the index of "nas" is incomplete.
+    async fn incomplete(self) -> bool {
+        self.status()
+            .await
+            .repository_attention
+            .iter()
+            .any(|attention| attention.repository == alias("nas"))
+    }
+
+    /// The status summary read over this log.
+    async fn status(self) -> Status {
+        let noticed = now() - SignedDuration::from_hours(3);
+        let store = InMemoryOperationStore::new();
+        let op = |n: u128, kind, at: Timestamp, repository: Option<domain::RepositoryId>| {
+            Operation::queue(
+                OperationId::from_uuid(Uuid::from_u128(n)),
+                kind,
+                Trigger::Manual,
+                Target {
+                    plan: None,
+                    repository,
+                },
+                at,
+            )
+            .with_repository_alias(alias("nas"))
+        };
+        let named = self.id.clone().or_else(|| self.noticing.clone());
+        let mut restore = op(1, OperationKind::Restore, noticed, named);
+        let ran = restore.start(noticed).and_then(|()| {
+            restore.fail(
+                FailureReason::IndexIncomplete {
+                    detail: "Tree ID `0a1b2c3d` not found in index".to_owned(),
+                },
+                noticed,
+            )
+        });
+        ran.unwrap_or_else(|e| panic!("the restore fails: {e:?}"));
+        let mut check = op(2, OperationKind::Check, self.queued, self.checked.clone());
+        let at = self.started + SignedDuration::from_mins(5);
+        check
+            .start(self.started)
+            .and_then(|()| match self.ended {
+                Ended::Succeeded => check.succeed(at),
+                Ended::Failed => check.fail(FailureReason::RepositoryNotFound, at),
+                Ended::Canceled => check.cancel(at),
+            })
+            .unwrap_or_else(|e| panic!("the check ends: {e:?}"));
+        let opened = self.opened.clone().or_else(|| self.checked.clone());
+        let summary = whole_index_of(opened.unwrap_or_else(|| repository_id('a')));
+        let save = |operation: Operation, result: Option<crate::ports::EngineResult>| {
+            let store = &store;
+            async move {
+                store
+                    .save(&operation, result.as_ref())
+                    .await
+                    .unwrap_or_else(|e| panic!("the log keeps it: {e:?}"));
+            }
+        };
+        save(restore, None).await;
+        save(check, Some(crate::ports::EngineResult::Check(summary))).await;
+        for n in 0..self.failed_after {
+            let n = u128::try_from(n).unwrap_or(u128::MAX);
+            let began = self.failed_began.unwrap_or(at);
+            let mut failed = op(3 + n, OperationKind::Check, began, self.checked.clone());
+            failed
+                .start(began)
+                .and_then(|()| failed.fail(FailureReason::RepositoryNotFound, at))
+                .unwrap_or_else(|e| panic!("the check fails: {e:?}"));
+            save(failed, None).await;
+        }
+        let log = Log {
+            store: Arc::new(store),
+            ..Log::default()
+        };
+        log.read(&maintained_here_recording(self.id)).await
+    }
+}
+
+/// What a check of `repository` that walked every tree and found the
+/// index whole reports.
+fn whole_index_of(repository: domain::RepositoryId) -> crate::ports::CheckSummary {
+    crate::ports::CheckSummary {
+        index: crate::ports::IndexFindings {
+            incomplete: 0,
+            awaiting_recovery: 0,
+            trees_walked: true,
+        },
+        repository,
+        errors: 0,
+        warnings: 0,
+        read: "all".parse().unwrap_or_else(|e| panic!("a read: {e:?}")),
+    }
+}
+
+/// [`maintained_here`], its entry of "nas" recording `id`.
+fn maintained_here_recording(id: Option<domain::RepositoryId>) -> AgentConfig {
+    let config = maintained_here();
+    let Some(id) = id else { return config };
+    let mut nas = repository("nas");
+    nas.maintenance = Maintenance::Local;
+    nas.id = Some(id);
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(alias("nas"), nas)]),
+        config.plans().to_vec(),
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"))
+}
+
+/// Decision 231: the wire form names the repository, its recorded ID, its
+/// condition and who ends it, as MCP's `status` and the dashboard read it.
+#[tokio::test]
+async fn the_status_answer_carries_each_repository_that_needs_attention() {
+    let started = now() - SignedDuration::from_hours(2);
+    let status = AfterCheck {
+        id: Some(repository_id('a')),
+        checked: Some(repository_id('b')),
+        ..AfterCheck::clean(started, started)
+    }
+    .status()
+    .await;
+    assert_eq!(
+        super::repository_attention_dto(&status.repository_attention),
+        [api::RepositoryAttentionDto {
+            repository: "nas".to_owned(),
+            repository_id: Some("a".repeat(64)),
+            condition: api::RepositoryConditionDto::IndexIncomplete,
+            clears_here: true,
+        }]
+    );
+}
+
+async fn incomplete_after_check(queued: Timestamp, started: Timestamp) -> bool {
+    AfterCheck::clean(queued, started).incomplete().await
+}
+
+/// I11: a check of another repository under the same alias, by the ID its
+/// entry records, finds nothing of this one whole; one of this one does.
+#[tokio::test]
+async fn a_check_of_another_repository_under_the_alias_doesnt_end_the_attention() {
+    let started = now() - SignedDuration::from_hours(2);
+    let this = repository_id('a');
+    let of = |checked: char| AfterCheck {
+        id: Some(this.clone()),
+        checked: Some(repository_id(checked)),
+        ..AfterCheck::clean(started, started)
+    };
+    assert!(of('b').incomplete().await);
+    assert!(!of('a').incomplete().await);
+}
+
+/// I11: a check that failed or was canceled ends nothing, whatever result
+/// it kept.
+#[tokio::test]
+async fn a_check_that_failed_or_was_canceled_doesnt_end_the_attention_with_a_result() {
+    let started = now() - SignedDuration::from_hours(2);
+    for ended in [Ended::Failed, Ended::Canceled] {
+        let after = AfterCheck {
+            ended,
+            ..AfterCheck::clean(started, started)
+        };
+        assert!(after.incomplete().await);
+    }
+}
+
+/// The check that found the index whole is found behind more than a page of
+/// checks that failed since: the checks are read back a page at a time.
+#[tokio::test]
+async fn a_clean_check_behind_more_than_a_page_of_failed_checks_ends_the_attention() {
+    let started = now() - SignedDuration::from_hours(2);
+    let after = AfterCheck {
+        failed_after: MORE_THAN_A_PAGE,
+        ..AfterCheck::clean(started, started)
+    };
+    assert!(!after.incomplete().await);
+}
+
+/// I11 (decision 223): a check counts when it began after the noticing
+/// operation ended, even one queued before then that waited its turn past
+/// it; one that began at that very instant may have read the index before
+/// it, and one that began before it never counts.
+#[tokio::test]
+async fn a_check_counts_only_when_begun_after_the_noticing_end() {
+    let noticed = now() - SignedDuration::from_hours(3);
+    let minute = SignedDuration::from_mins(1);
+    assert!(!incomplete_after_check(noticed - minute, noticed + minute).await);
+    assert!(!incomplete_after_check(noticed, noticed + minute).await);
+    assert!(incomplete_after_check(noticed, noticed).await);
+    assert!(incomplete_after_check(noticed - minute * 2, noticed - minute).await);
+}
+
+/// A repository's maintenance runs one at a time, in the order it was
+/// queued (decision 75, point 8), so a check that began by the noticing
+/// end stands for every check queued before it, which began earlier still:
+/// the checks are read back no further, and an older one the log shows as
+/// beginning later doesn't count.
+#[tokio::test]
+async fn a_check_that_began_by_the_noticing_end_ends_the_reading() {
+    let noticed = now() - SignedDuration::from_hours(3);
+    let minute = SignedDuration::from_mins(1);
+    for began in [noticed, noticed - minute] {
+        let after = AfterCheck {
+            failed_after: 1,
+            failed_began: Some(began),
+            ..AfterCheck::clean(noticed - minute * 2, noticed + minute)
+        };
+        assert!(after.incomplete().await, "a later check began at {began}");
+    }
+}
+
+/// I11: a running backup's warning that the index is incomplete, which the
+/// log keeps before the backup's ending hooks run, isn't ended by a clean
+/// check that began after the backup started and before the warning came:
+/// not while the backup still runs, nor once a crash has ended it with no
+/// finish time. A clean check that began after the start that ended it
+/// does end it. By the ID the entry records, and by its alias when it
+/// records none.
+#[tokio::test]
+async fn a_check_before_a_running_backups_warning_doesnt_end_the_attention() {
+    for recorded in [Some(repository_id('a')), None] {
+        let started = now() - SignedDuration::from_hours(3);
+        let minutes = |n: i64| started + SignedDuration::from_mins(n);
+        let log = Log::default();
+        let op = |n: u128, kind, at: Timestamp| {
+            Operation::queue(
+                OperationId::from_uuid(Uuid::from_u128(n)),
+                kind,
+                Trigger::Manual,
+                Target {
+                    plan: None,
+                    repository: Some(repository_id('a')),
+                },
+                at,
+            )
+            .with_repository_alias(alias("nas"))
+        };
+        let clean_check = async |n: u128, began: Timestamp| {
+            let mut check = op(n, OperationKind::Check, began);
+            check
+                .start(began)
+                .and_then(|()| check.succeed(began + SignedDuration::from_mins(5)))
+                .unwrap_or_else(|e| panic!("the check succeeds: {e:?}"));
+            let summary = crate::ports::EngineResult::Check(whole_index_of(repository_id('a')));
+            log.store
+                .save(&check, Some(&summary))
+                .await
+                .unwrap_or_else(|e| panic!("the log keeps it: {e:?}"));
+        };
+        let config = maintained_here_recording(recorded.clone());
+        let needs_attention = async || {
+            log.read(&config)
+                .await
+                .repository_attention
+                .iter()
+                .any(|attention| attention.repository == alias("nas"))
+        };
+        let mut backup = op(1, OperationKind::Backup, started);
+        backup
+            .start(started)
+            .unwrap_or_else(|e| panic!("the backup starts: {e:?}"));
+        log.keep(&backup).await;
+        clean_check(2, minutes(5)).await;
+        backup
+            .record_warning(Warning {
+                kind: WarningKind::RepositoryIndexIncomplete,
+                item: None,
+                during: "backup".to_owned(),
+                detail: "Tree ID `0a1b2c3d` not found in index".to_owned(),
+            })
+            .unwrap_or_else(|e| panic!("the backup warns: {e:?}"));
+        log.keep(&backup).await;
+        assert!(
+            needs_attention().await,
+            "while the backup runs, by {recorded:?}"
+        );
+        let owed = || OperationId::from_uuid(Uuid::from_u128(99));
+        log.store
+            .recover(
+                &FailureReason::DaemonStopped,
+                &Owing {
+                    at: minutes(30),
+                    id: &owed,
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("the log ends the backup: {e:?}"));
+        assert!(
+            needs_attention().await,
+            "once a crash ended the backup, by {recorded:?}"
+        );
+        clean_check(3, minutes(40)).await;
+        assert!(
+            !needs_attention().await,
+            "after a check that began after the start that ended it, by {recorded:?}"
+        );
+    }
+}
+
+/// I11: an entry that records no ID, its configuration read-only, is
+/// asked by its alias; a clean check of another repository the alias
+/// pointed at since ends nothing, while one of the repository the noticing
+/// operation named, or one that names none, does.
+#[tokio::test]
+async fn a_check_of_another_repository_the_alias_pointed_at_doesnt_end_the_attention() {
+    let started = now() - SignedDuration::from_hours(2);
+    let of = |checked: Option<char>| AfterCheck {
+        noticing: Some(repository_id('a')),
+        checked: checked.map(repository_id),
+        ..AfterCheck::clean(started, started)
+    };
+    assert!(of(Some('b')).incomplete().await);
+    assert!(!of(Some('a')).incomplete().await);
+    assert!(!of(None).incomplete().await);
+    // A maintenance check of an entry with no ID names none in its target;
+    // its result names the repository it opened.
+    let opened_other = AfterCheck {
+        opened: Some(repository_id('b')),
+        ..of(None)
+    };
+    assert!(opened_other.incomplete().await);
 }

@@ -17,13 +17,14 @@ use crate::routes::text_with;
 use crate::variants::{Size, Tone};
 
 /// A card's status (decision 189): its status badge, the state and its
-/// words, and, while the thing needs attention, the sentence that says why.
+/// words, and, while the thing needs attention, the sentences that say
+/// why, each its own mark, none ranked over another (§16, decision 231).
 /// The card draws both itself, so a caller can't put a tone, a second badge
 /// or other words in their place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardStatus {
     pub badge: (BadgeState, String),
-    pub attention: Option<String>,
+    pub attention: Vec<String>,
 }
 
 /// The card's frame: the page's color showing through, a 1px edge in Field
@@ -124,7 +125,7 @@ fn attention_mark(localizer: &Localizer, reason: String) -> impl IntoView + use<
 ///   outside the link, in words in Slate Note under them, so it names the
 ///   card but not the link.
 /// - **The status**, while given: the shared [`StatusBadge`], then, while
-///   the thing needs attention, the attention mark.
+///   the thing needs attention, an attention mark for each reason.
 /// - **The body**, `children`: what the card tells.
 /// - **The actions**, while given: the caller's controls, then the
 ///   disclosure `menu`, always last, since its panel ends at its button's
@@ -192,7 +193,9 @@ pub fn Card(
         let mark = move || {
             status
                 .with(|status| status.attention.clone())
+                .into_iter()
                 .map(|reason| attention_mark(&localizer, reason))
+                .collect_view()
         };
         view! {
             <div class=STATUS>

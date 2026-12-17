@@ -373,6 +373,12 @@ mod tests {
 
     #[async_trait]
     impl OperationStore for RefusesSaves {
+        async fn index_noticed(
+            &self,
+            _repository: crate::ports::RepositoryKey<'_>,
+        ) -> Result<Option<crate::ports::IndexNoticed>, crate::ports::StoreError> {
+            Ok(None)
+        }
         async fn save(&self, _: &Operation, _: Option<&EngineResult>) -> Result<(), StoreError> {
             Err(StoreError::Unavailable {
                 detail: "disk I/O error".to_owned(),

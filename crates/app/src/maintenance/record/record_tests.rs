@@ -16,6 +16,12 @@ struct Stalled;
 
 #[async_trait]
 impl OperationStore for Stalled {
+    async fn index_noticed(
+        &self,
+        _repository: crate::ports::RepositoryKey<'_>,
+    ) -> Result<Option<crate::ports::IndexNoticed>, crate::ports::StoreError> {
+        Ok(None)
+    }
     async fn recover(
         &self,
         _reason: &domain::execution::FailureReason,

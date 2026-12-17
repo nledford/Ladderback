@@ -34,6 +34,7 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
             review_at: None,
         }),
         maintained: Vec::new(),
+        repository_attention: Vec::new(),
     };
     let mut operations = OperationsState::from_history(
         [
@@ -156,6 +157,7 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
             full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
             coverage: None,
             maintained: Vec::new(),
+            repository_attention: Vec::new(),
         };
         own_machine(
             &identity(Some("agent-hub")),
@@ -207,6 +209,7 @@ fn the_hubs_own_runs_skipped_in_a_row_read_as_a_paired_machines() {
         read_at: None,
         plans: Vec::new(),
         running: Vec::new(),
+        repository_attention: Vec::new(),
         unreadable_repositories: Vec::new(),
         full_disk_access: api::FullDiskAccessStateDto::NotApplicable,
         coverage: Some(api::CoverageDto {
@@ -581,4 +584,28 @@ fn a_machines_page_is_not_found_only_once_the_hubs_own_was_read() {
     assert!(!not_found(State::Ready, true, false));
     assert!(!not_found(State::Loading, false, false));
     assert!(!not_found(State::Unreachable, false, false));
+}
+
+/// Decision 231: the hub's own card carries its repositories that need
+/// attention from its status, beside its coverage.
+#[test]
+fn the_hubs_own_card_carries_its_repositories_that_need_attention() {
+    let damaged = vec![api::RepositoryAttentionDto {
+        repository: "nas".to_owned(),
+        repository_id: Some("a".repeat(64)),
+        condition: api::RepositoryConditionDto::IndexIncomplete,
+        clears_here: true,
+    }];
+    let status = StatusDto {
+        repository_attention: damaged.clone(),
+        coverage: Some(covered()),
+        ..bare_status()
+    };
+    let own = own_machine(
+        &identity(Some("agent-hub")),
+        &status,
+        &OperationsState::default(),
+        None,
+    );
+    assert_eq!(own.map(|own| own.repository_attention), Some(damaged));
 }

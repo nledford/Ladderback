@@ -31,6 +31,7 @@ mod recovery_kit;
 mod refusal;
 mod registry;
 mod reported;
+mod repository_attention;
 mod route;
 mod same_sitting;
 mod shapes;
@@ -127,6 +128,7 @@ pub use registry::{
 pub use reported::{
     OPERATIONS_SHOWN, REPORTS_READ, ReportedOperation, ReportedOutcome, latest_operations,
 };
+pub use repository_attention::{RepositoryAttention, RepositoryCondition};
 pub use route::{HubRoute, RouteRefused, RouteSession, is_loopback};
 pub use same_sitting::SameSittings;
 pub use shapes::{MAX_READS, MAX_READS_NAME_BYTES, Shape, ShapesRead};

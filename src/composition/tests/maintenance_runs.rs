@@ -247,6 +247,12 @@ impl HeldAnswer {
 
 #[async_trait]
 impl OperationStore for HeldAnswer {
+    async fn index_noticed(
+        &self,
+        _repository: app::ports::RepositoryKey<'_>,
+    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+        Ok(None)
+    }
     async fn recover(
         &self,
         reason: &FailureReason,
