@@ -4,10 +4,12 @@
 //! directory (technical design §4.1). The daemon remembers which slots its
 //! own workers use, but a worker can outlive a daemon that was restarted.
 //! That worker keeps an exclusive lock on its directory, and a daemon looking
-//! for a free slot skips the ones whose lock is held.
+//! for a free slot skips the ones whose lock is held. The lock is unlocked
+//! before its file closes (decision 58, amended 2026-12-16).
 
 use std::fs::{self, File, TryLockError};
 use std::io;
+use std::ops::Deref;
 use std::path::Path;
 
 /// An exclusive advisory lock on a directory. The lock belongs to the open
@@ -16,7 +18,38 @@ use std::path::Path;
 /// worker runs without a cache.
 #[derive(Debug)]
 pub(crate) struct CacheLock {
-    _directory: File,
+    _directory: LockedFile,
+}
+
+/// A file this process has locked, unlocked when dropped. The platform
+/// adapter keeps its own copy: adapters never depend on each other.
+///
+/// A child another thread is starting holds a copy of every descriptor of
+/// the process until its `exec`, and the copy shares the file's open file
+/// description, which is what holds the `flock`. A close lets go of the
+/// lock only once the last copy is closed, so a lock let go of by closing
+/// alone stays held until that `exec`, and a daemon looking for a free slot
+/// skips one nothing holds. An unlock is made on the open file description,
+/// so it lets go for every copy at once, and it needs no spawn gate, which
+/// a start whose `exec` stalls holds as long (decision 58, amended
+/// 2026-12-16).
+#[derive(Debug)]
+struct LockedFile(File);
+
+impl Deref for LockedFile {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // A failed unlock leaves the close to let go, as it always did
+        // (decision 58, amended 2026-12-16).
+        let _ = self.0.unlock();
+    }
 }
 
 impl CacheLock {
@@ -39,13 +72,15 @@ impl CacheLock {
     /// removes a slot while it holds the slot's lock, so a folder opened
     /// just before may be locked just after it is gone, and a folder made
     /// again at `dir` would be nobody's. The lock then counts as held: it
-    /// is only taken while `dir` still names that folder, not a link.
+    /// is only taken while `dir` still names that folder, not a link, and
+    /// is let go of at once otherwise.
     fn lock(dir: &Path, directory: File) -> io::Result<Self> {
         match directory.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::WouldBlock.into()),
             Err(TryLockError::Error(error)) => return Err(error),
         }
+        let directory = LockedFile(directory);
         let at_path = match fs::symlink_metadata(dir) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -92,25 +127,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
-
-    /// Acquires `dir`, allowing for a lock that was just let go of. A process
-    /// another thread forked meanwhile holds the lock until it has executed
-    /// its program, and tests run in parallel.
-    fn acquire_soon(dir: &Path) -> CacheLock {
-        for _ in 0..200 {
-            match CacheLock::acquire(dir) {
-                Ok(lock) => return lock,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        }
-        panic!("the lock on {} stayed held", dir.display());
-    }
 
     #[test]
     fn a_directory_is_held_by_one_lock_at_a_time() {
@@ -121,7 +138,22 @@ mod tests {
         let busy = CacheLock::acquire(&dir).expect_err("a second lock on a held directory");
         assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
         drop(first);
-        acquire_soon(&dir);
+        CacheLock::acquire(&dir).expect("the dropped lock is free");
+    }
+
+    /// A child another thread starts holds a copy of every descriptor of
+    /// the process until its `exec` (decision 58), the folder's too, and the
+    /// copy shares the open file description that holds the lock: a lock
+    /// dropped meanwhile must still be free once the drop returns, as a
+    /// duplicate here stands in for the copy.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_duplicate_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("0");
+        let lock = CacheLock::acquire(&dir).unwrap();
+        let _duplicate = lock._directory.try_clone().unwrap();
+        drop(lock);
+        CacheLock::acquire(&dir).expect("the dropped lock is free");
     }
 
     #[test]
@@ -179,6 +211,25 @@ mod tests {
         let swapped = CacheLock::lock(&dir, opened).expect_err("a link is at the path");
 
         assert_eq!(swapped.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    /// A folder refused once locked, as one swapped for a link is, is let
+    /// go of at once too, even while a copy of its file is open.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_refused_once_locked_is_left_free_while_a_duplicate_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("0");
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&dir).unwrap();
+        let opened = File::open(&dir).unwrap();
+        let _duplicate = opened.try_clone().unwrap();
+        fs::rename(&dir, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+
+        CacheLock::lock(&dir, opened).expect_err("a link is at the path");
+
+        CacheLock::hold(&elsewhere).expect("the refused folder is free");
     }
 
     #[cfg(unix)]

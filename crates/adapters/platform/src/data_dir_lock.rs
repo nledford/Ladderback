@@ -10,11 +10,15 @@
 //! however it ends, so a crash never leaves it stale. The file stays, naming
 //! the process that held it, until the next holder writes its own ID into it.
 //! It is the lock itself, so deleting it while a daemon serves would let a second
-//! daemon take a fresh one.
+//! daemon take a fresh one. The lock is unlocked before its file closes, so
+//! a child another thread is starting doesn't keep it held until its `exec`
+//! (decision 58, amended 2026-12-16).
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+
+use crate::locked_file::LockedFile;
 
 /// The lock file's name inside the data dir.
 pub const LOCK_FILE: &str = "ladderback.lock";
@@ -22,7 +26,7 @@ pub const LOCK_FILE: &str = "ladderback.lock";
 /// An exclusive hold on a data dir, kept for as long as this value lives.
 #[derive(Debug)]
 pub struct DataDirLock {
-    _file: File,
+    _file: LockedFile,
 }
 
 /// Why a data dir could not be locked.
@@ -50,6 +54,9 @@ impl DataDirLock {
             }
             Err(TryLockError::Error(error)) => return Err(unavailable(error)),
         }
+        // Held first, so a failed record still unlocks rather than only
+        // closing the file (decision 58, amended 2026-12-16).
+        let mut file = LockedFile::new(file);
         record_this_process(&mut file).map_err(unavailable)?;
         Ok(Self { _file: file })
     }
@@ -72,7 +79,13 @@ impl DataDirLock {
             Err(error) => return Err(unavailable(error)),
         };
         match file.try_lock_shared() {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Unlocked rather than only closed, so a start in flight
+                // doesn't hold the shared lock until its `exec` (decision
+                // 58, amended 2026-12-16).
+                drop(LockedFile::new(file));
+                Ok(())
+            }
             Err(TryLockError::WouldBlock) => Err(LockError::InUse {
                 holder: holder_named_in(&mut file),
             }),
@@ -169,6 +182,21 @@ mod tests {
         let first = DataDirLock::acquire(dir.path()).unwrap();
         drop(first);
         DataDirLock::acquire(dir.path()).expect("the data dir is free again");
+    }
+
+    /// A child another thread starts holds a copy of every descriptor of
+    /// the process until its `exec` (decision 58), the lock file's too, and
+    /// the copy shares the open file description that holds the `flock`: a
+    /// lock dropped meanwhile must still be free once the drop returns, for
+    /// the next daemon in the same process (a headless session's, a test's)
+    /// takes it at once. A duplicate here stands in for the copy.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_duplicate_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = DataDirLock::acquire(dir.path()).unwrap();
+        let _duplicate = lock._file.try_clone().unwrap();
+        drop(lock);
+        DataDirLock::acquire(dir.path()).expect("the dropped lock is free");
     }
 
     #[test]

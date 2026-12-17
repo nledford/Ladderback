@@ -27,6 +27,27 @@ async fn a_view_recorded_by_another_process_is_found() {
     assert_eq!(daemon.untold().await, Ok(vec![view(KitWay::Command)]));
 }
 
+/// A child another thread starts holds a copy of every descriptor of the
+/// process until its `exec` (decision 58), the lock file's too, and the copy
+/// shares the open file description that holds the lock: views let go of
+/// meanwhile must still leave the lock free, as a duplicate here stands in
+/// for the copy.
+#[test]
+fn views_let_go_of_free_their_lock_while_a_duplicate_is_open() {
+    let data = tempfile::tempdir().unwrap();
+    let held = Held {
+        folder: data.path().to_owned(),
+        _lock: locked(data.path()).unwrap(),
+    };
+    let _duplicate = held._lock.try_clone().unwrap();
+    drop(held);
+    let lock_file = File::open(data.path().join(LOCK_FILE)).unwrap();
+    assert!(
+        lock_file.try_lock().is_ok(),
+        "the views' lock stayed held through the duplicate"
+    );
+}
+
 /// A user named `admin` is still the user, not the signed-in admin.
 #[tokio::test]
 async fn a_user_named_admin_is_read_back_as_that_user() {

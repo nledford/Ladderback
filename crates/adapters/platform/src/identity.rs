@@ -6,7 +6,9 @@
 //! half a file, as the agent ID file is; the pin and the counter are
 //! replaced whole by a rename. Each write is synced, with its folder, before
 //! it answers. Every read is capped and lands in a buffer wiped when it is
-//! dropped (I4), and no error carries a file's text.
+//! dropped (I4), and no error carries a file's text. A connection attempt
+//! holds the counter's lock, unlocked before its file closes (decision 58,
+//! amended 2026-12-16).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -26,6 +28,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::agent_id::sync_dir;
+use crate::locked_file::LockedFile;
 
 /// The most bytes a key file of one line may have: 64 hex digits and a line
 /// break, with room to spare.
@@ -320,8 +323,10 @@ fn staged_path(folder: &Path, file: KeyFile) -> PathBuf {
 }
 
 /// Takes the counter file's lock, raises the counter and writes it. The
-/// lock is the open lock file, let go when it is closed.
-fn next_counter(folder: &Path) -> Result<(ConnectionCounter, File), IdentityError> {
+/// lock is let go of when the file returned is dropped, unlocked before it
+/// closes, and on every failure after it was taken (decision 58, amended
+/// 2026-12-16).
+fn next_counter(folder: &Path) -> Result<(ConnectionCounter, LockedFile), IdentityError> {
     let file = KeyFile::ConnectionCounter;
     let fail = |error: io::Error| unavailable(file, &error);
     fs::create_dir_all(folder).map_err(fail)?;
@@ -337,6 +342,7 @@ fn next_counter(folder: &Path) -> Result<(ConnectionCounter, File), IdentityErro
         Err(fs::TryLockError::WouldBlock) => return Err(IdentityError::AttemptInFlight),
         Err(fs::TryLockError::Error(error)) => return Err(fail(error)),
     }
+    let lock = LockedFile::new(lock);
     let parse = |text: &str| ConnectionCounter::parse(text).ok();
     let counter = read_parsed(&folder.join(file.file_name()), file, parse)?.unwrap_or_default();
     let next = counter.next().ok_or(IdentityError::CounterExhausted)?;

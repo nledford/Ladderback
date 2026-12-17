@@ -20,6 +20,7 @@ pub mod dumps;
 pub mod full_disk_access;
 pub mod identity;
 pub mod kit_views;
+mod locked_file;
 pub mod network;
 pub mod network_link;
 pub mod os_user;
