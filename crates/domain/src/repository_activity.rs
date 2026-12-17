@@ -36,7 +36,11 @@ impl LockCheck {
     /// otherwise no lock.
     #[must_use]
     pub fn together(self, other: Self) -> Self {
-        todo!("{self:?} {other:?}")
+        match (self, other) {
+            (Self::Fresh, _) | (_, Self::Fresh) => Self::Fresh,
+            (Self::Unchecked, _) | (_, Self::Unchecked) => Self::Unchecked,
+            (Self::Absent, Self::Absent) => Self::Absent,
+        }
     }
 }
 

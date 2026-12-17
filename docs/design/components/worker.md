@@ -75,6 +75,7 @@ enum WorkerEvent {
     Warning { item: Option<String>, during: String, code: WarningCode, detail: String }, // from Progress::error; detail = rustic's text
     Log { level: Level, message: String },   // logs are never localized (§8.4)
     Snapshots { snapshots: Vec<SnapshotResult> }, // a batch of a listing, before its Result (below)
+    Locks { locks: LockCheck /* Absent|Fresh|Unchecked */ }, // a listing's look at restic's locks, before and after its read (below)
     ReadyToDelete, // a prune at its first delete asks whether it may delete; once (decision 161)
     Result(OpResult), // BackupSummary | ForgetSummary | PruneStats | CheckReport | …
     Failed { code: ErrorCode, args: Vec<(String, MsgArg)>, detail: Option<String> }, // codes from `api` (§8.4)
@@ -96,7 +97,9 @@ The worker keeps its own lines under the cap: it cuts each text field (log messa
   The first job to fail, or a cancel during a job or seen as one ends, ends the operation as it would a single job and starts no more. A cancel that fired before a job's engine was up ends the operation canceled, even when the job's result is ready at once.
 
   Every job touches only snapshots the selection named, so what earlier jobs did stays done and is not the operation's to undo; the operation records a warning that says how many were done, and the next run selects what is left. The engine refuses a job that names more with `EngineError::Unavailable`, as it does a spec past the cap.
-- *A listing is a series of `snapshots` events.* `Ls` emits `Started`, then `Snapshots { snapshots }` events, newest first, each serialized to at most 512 KiB (one snapshot alone in an event may be longer, up to about 800 KiB), then `Result(Snapshots { count })`, where `count` is what the events carried: the daemon hands the list on only when its own count agrees, and fails the job (`EngineFailed`) otherwise, so a listing that lost a batch is never taken for the whole. This replaces "`Ls` emits `Started` and one final result".
+- *A listing is a series of `snapshots` events.* `Ls` emits `Started`, then `Locks { locks }`, what restic's `locks/` held before it reads the snapshots, then, once it has read them, `Locks` again, then `Snapshots { snapshots }` events, newest first, each serialized to at most 512 KiB (one snapshot alone in an event may be longer, up to about 800 KiB), then `Result(Snapshots { count })`, where `count` is what the events carried: the daemon hands the list on only when its own count agrees, and fails the job (`EngineFailed`) otherwise, so a listing that lost a batch is never taken for the whole. This replaces "`Ls` emits `Started` and one final result".
+
+  The two looks at restic's locks (#2173) are sent as they are taken: the first at once, so a read that fails still tells of a lock restic holds, and the second once the snapshots are read, so a lock a backup took during the read, before it saved a snapshot, is seen. The daemon keeps a fresh lock either look saw (`LockCheck::together`). A listing that succeeds having told no look is taken for one that couldn't look.
 
   A repository with more than `MAX_LISTED_SNAPSHOTS` (200,000) fails the listing with its count in the failure's detail rather than being listed in part, and the daemon refuses a listing whose texts weigh more than `MAX_LISTED_BYTES` (256 MiB): the list it holds is bounded in both, and a partial list would make forget decide on history it can't see.
 

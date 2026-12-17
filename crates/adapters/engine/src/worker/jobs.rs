@@ -67,19 +67,26 @@ pub(crate) fn probe(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobErr
 }
 
 /// Lists the repository's snapshots, newest first. A read: it emits `Started`
-/// after the open, as `identify` does, then what restic's locks showed, then
-/// the listing as a series of `snapshots` events, then one final result that
-/// counts them (§4.1).
+/// after the open, as `identify` does, then what restic's locks showed, then,
+/// once it has read the snapshots, what they show again, then the listing as
+/// a series of `snapshots` events, then one final result that counts them
+/// (§4.1).
 pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError> {
     let repository = open(ctx, spec)?;
     ctx.start(None, Some(&repository_id(&repository)?))?;
-    // The locks before the snapshots (#2173): restic saves a backup's
-    // snapshot before it drops the backup's lock, so a backup that ends
-    // between the two looks is seen in one or the other, and a read of the
-    // snapshots that fails can't lose a lock already seen.
-    let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
-    ctx.events.emit(&WorkerEvent::Locks { locks })?;
+    // The locks on both sides of the read of the snapshots (#2173): restic
+    // holds a backup's lock from before it writes until after it saved the
+    // snapshot, so a backup still writing once the read is done holds its
+    // lock at the second look; one that ended during the read no longer
+    // writes, and the first look saw it if it had begun. The first look is
+    // sent at once, so a read that fails can't lose a lock already seen.
+    let look = || {
+        let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
+        ctx.events.emit(&WorkerEvent::Locks { locks })
+    };
+    look()?;
     let snapshots = repository.get_all_snapshots()?;
+    look()?;
     let count = listing::send(&snapshots, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;

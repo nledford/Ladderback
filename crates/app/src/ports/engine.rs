@@ -640,9 +640,9 @@ pub enum EngineEvent {
     },
     Progress(ProgressEvent),
     Warning(Warning),
-    /// What a [`Job::Ls`] found in the repository's `locks/` (#2173),
-    /// before its result or its failure. A listing that tells none
-    /// couldn't look.
+    /// What a [`Job::Ls`] found in the repository's `locks/` (#2173), told
+    /// once before it reads the snapshots and once after, before its result
+    /// or its failure. A listing that succeeds having told none couldn't look.
     Locks(domain::repository_activity::LockCheck),
     Succeeded(EngineResult),
     Failed(FailureReason),

@@ -27,19 +27,23 @@ pub(super) async fn list(
     list_with_activity(engine, clock, op, access).await.0
 }
 
-/// Lists the repository's snapshots, as a read, with what its `locks/`
-/// showed, which a listing that fails may have told before it failed: a
-/// listing that tells nothing of them couldn't look.
+/// Lists the repository's snapshots, as a read, with what its looks at
+/// its `locks/` showed together ([`LockCheck::together`]), which a listing
+/// that fails may have told before it failed; `None` when no look was
+/// told.
 pub(super) async fn list_with_activity(
     engine: &dyn Engine,
     clock: &dyn Clock,
     op: OperationId,
     access: RepositoryAccess,
-) -> (Result<Vec<SnapshotSummary>, MaintenanceError>, LockCheck) {
-    let mut locks = LockCheck::Unchecked;
+) -> (
+    Result<Vec<SnapshotSummary>, MaintenanceError>,
+    Option<LockCheck>,
+) {
+    let mut locks: Option<LockCheck> = None;
     let listed = run_read_seeing(engine, clock, op, Job::Ls(access), |event| {
         if let EngineEvent::Locks(found) = event {
-            locks = *found;
+            locks = Some(locks.map_or(*found, |seen| seen.together(*found)));
         }
     })
     .await

@@ -930,14 +930,15 @@ impl RunMaintenance {
         let listed = match listed {
             Ok(listed) => listed,
             // A lock restic holds refuses whatever the snapshots say.
-            Err(_) if locks == LockCheck::Fresh => return Err(restic_active(alias)),
+            Err(_) if locks == Some(LockCheck::Fresh) => return Err(restic_active(alias)),
             Err(error) => return Err(ResticRefusal::Unlisted(error)),
         };
+        // A listing that succeeds telling nothing of the locks couldn't look.
         let activity = restic_activity(
             listed
                 .iter()
                 .map(|snapshot| (snapshot.time, snapshot.program_version.as_str())),
-            locks,
+            locks.unwrap_or(LockCheck::Unchecked),
             self.clock.now(),
         );
         match activity {

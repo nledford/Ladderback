@@ -543,8 +543,9 @@ pub enum WorkerEvent {
         snapshots: Vec<SnapshotResult>,
     },
     /// What a listing found in the repository's `locks/` (#2173), sent
-    /// before the snapshots are read, so a listing that then fails still
-    /// tells of a lock restic holds.
+    /// once before the snapshots are read, so a listing that then fails
+    /// still tells of a lock restic holds, and once after, so a lock taken
+    /// during the read is seen.
     Locks {
         locks: domain::repository_activity::LockCheck,
     },
