@@ -7,6 +7,29 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0-rc.3](https://github.com/nledford/Ladderback/compare/v0.9.0-rc.2...v0.9.0-rc.3) - 2026-12-17
+
+### Added
+
+- Go back to the previous release after an update whose migration it can't read ([#2369](https://github.com/nledford/Ladderback/pull/2369))
+- Name the plan in each reply about a backup ([#2423](https://github.com/nledford/Ladderback/pull/2423))
+- Say what a plan's Start button does ([#2381](https://github.com/nledford/Ladderback/pull/2381))
+- A repository whose index is incomplete needs attention until a check finds it whole ([#2394](https://github.com/nledford/Ladderback/pull/2394))
+
+### Fixed
+
+- Start a progress bar's time left again when its card turns to another operation ([#2366](https://github.com/nledford/Ladderback/pull/2366))
+- Tell the hub a running operation's progress again when the machine reconnects ([#2379](https://github.com/nledford/Ladderback/pull/2379))
+- Preserve standings during unpair refresh ([#2386](https://github.com/nledford/Ladderback/pull/2386))
+- Seed demo hub backup history ([#2376](https://github.com/nledford/Ladderback/pull/2376))
+- State damaged prune deletion guarantee ([#2389](https://github.com/nledford/Ladderback/pull/2389))
+- Install the cached browser packages past a Breaks, and read only the distribution's apt sources ([#2387](https://github.com/nledford/Ladderback/pull/2387))
+- The Operations page says it cannot reach Ladderback when the daemon stops while its events stream opens ([#2419](https://github.com/nledford/Ladderback/pull/2419))
+- Unlock file locks before closing ([#2430](https://github.com/nledford/Ladderback/pull/2430))
+- Refuse prune while restic is active ([#2391](https://github.com/nledford/Ladderback/pull/2391))
+- Date maintenance refusals from hub answers ([#2388](https://github.com/nledford/Ladderback/pull/2388))
+- A prune that needs a pack file gone from storage is refused with its own code ([#2431](https://github.com/nledford/Ladderback/pull/2431))
+
 ## [0.9.0-rc.2](https://github.com/nledford/Ladderback/compare/v0.9.0-rc.1...v0.9.0-rc.2) - 2026-12-15
 
 ### Added
