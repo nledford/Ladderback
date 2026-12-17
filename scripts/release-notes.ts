@@ -26,7 +26,7 @@
 // A commit picked onto the branch from `main` (`git cherry-pick -x`, the
 // `(cherry picked from commit …)` line kept by the squash merge) stands for
 // the commit it was picked from: its line and its credits are that one's, not
-// those of the pull request that picked it.
+// those of the pull request that picked it (scripts/release-branch.ts).
 //
 // The entry is then credited as release-plz's is (scripts/release-credits.ts):
 // outside contributors thanked on their lines, and a Thanks section for every
@@ -182,7 +182,7 @@ export function nextRelease(
       const moved = soaking.includes(line) || other.some((t) => base(t.v) === base(last.v));
       if (!moved) {
         throw new Error(
-          `${version} doesn't follow ${last.tag.slice(1)}: give ${base(last.v)}-rc.${last.v.rc + 1} or ${base(last.v)}, or cut ${line} first`,
+          `${version} doesn't follow ${last.tag.slice(1)}: give ${base(last.v)}-rc.${last.v.rc + 1} or ${base(last.v)}, or cut ${line} first (just soak-branch)`,
         );
       }
       if (wanted.patch !== 0 || (wanted.major - last.v.major || wanted.minor - last.v.minor) <= 0) {

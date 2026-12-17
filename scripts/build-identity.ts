@@ -19,7 +19,11 @@ export interface Build {
 
 /** `[workspace.package] version` in the checkout at `root`. */
 export function workspaceVersion(root: string): string {
-  const manifest = readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  return manifestVersion(readFileSync(path.join(root, "Cargo.toml"), "utf8"));
+}
+
+/** `[workspace.package] version` in the text of a workspace's Cargo.toml. */
+export function manifestVersion(manifest: string): string {
   const section = manifest.split(/^\[workspace\.package\]$/m)[1]?.split(/^\[/m)[0] ?? "";
   const version = /^version = "([^"]+)"$/m.exec(section)?.[1];
   if (!version) throw new Error("no [workspace.package] version in Cargo.toml");
