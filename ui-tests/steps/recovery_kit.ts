@@ -442,11 +442,15 @@ Then("the page sent the hub no ask for the Recovery Kit", function (this: Browse
   assert.deepEqual(kitAnswers(this), []);
 });
 
+// The address's host and port are the test hub's, not the page's writing, and
+// a port's digits can spell a group of four made only of digits: only the
+// path, the query and the fragment are checked.
 Then("neither the page's title nor its address holds any of the hub's recovery seed", async function (this: BrowserWorld) {
   const groups = await seedGroups(this);
+  const address = new URL(this.page.url());
   for (const [place, text] of [
     ["the title", await this.page.title()],
-    ["the address", this.page.url()],
+    ["the address", `${address.pathname}${address.search}${address.hash}`],
   ] as const) {
     for (const group of groups) assert.ok(!text.includes(group), `${place} holds a group of the seed: ${text}`);
   }
@@ -470,18 +474,26 @@ Then("the page holds none of the hub's recovery seed", async function (this: Bro
 });
 
 // Hidden or not: the document's text, its fields and the names its elements
-// are given, each character's image being named by it, hold no group.
+// are given, each character's image being named by it, hold no group. The
+// text of `script` and `style` elements is left out: the page never writes
+// into them, and the loader's script names the build's hashed file names,
+// whose hex digits can spell a group of four made only of digits (WebKit,
+// main's 198d387e3: the group 4833 inside `web-448334a34637da99_bg.wasm`).
 Then("no group of the hub's recovery seed is left in the page's document", async function (this: BrowserWorld) {
   const groups = await seedGroups(this);
-  const [text, names] = await this.page.evaluate(() => [
-    [
-      document.documentElement.textContent ?? "",
-      ...[...document.querySelectorAll("input, textarea")].map((field) => (field as HTMLInputElement).value),
-    ].join("\n"),
-    [...document.querySelectorAll("[aria-label], [alt], [title]")]
-      .map((element) => element.getAttribute("aria-label") ?? element.getAttribute("alt") ?? element.getAttribute("title"))
-      .join(""),
-  ]);
+  const [text, names] = await this.page.evaluate(() => {
+    const written = document.documentElement.cloneNode(true) as HTMLElement;
+    for (const element of written.querySelectorAll("script, style")) element.remove();
+    return [
+      [
+        written.textContent ?? "",
+        ...[...document.querySelectorAll("input, textarea")].map((field) => (field as HTMLInputElement).value),
+      ].join("\n"),
+      [...document.querySelectorAll("[aria-label], [alt], [title]")]
+        .map((element) => element.getAttribute("aria-label") ?? element.getAttribute("alt") ?? element.getAttribute("title"))
+        .join(""),
+    ];
+  });
   for (const group of groups) {
     assert.ok(!text.includes(group), `the page's document holds the group ${group} of the seed`);
     assert.ok(!names.includes(group), `the names in the page's document spell the group ${group} of the seed`);
