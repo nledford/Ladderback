@@ -1104,6 +1104,20 @@ fn a_half_reads_back_from_its_name_and_from_nothing_else() {
     }
 }
 
+/// A pack's fault reads back from its `what` argument and from nothing else
+/// (#2231).
+#[test]
+fn a_pack_fault_reads_back_from_its_name_and_from_nothing_else() {
+    assert_eq!(PackFault::Missing.code(), "missing");
+    assert_eq!(PackFault::Size.code(), "size");
+    for fault in [PackFault::Missing, PackFault::Size] {
+        assert_eq!(PackFault::parse(fault.code()), Some(fault));
+    }
+    for other in ["", "Size", "gone", "size "] {
+        assert_eq!(PackFault::parse(other), None, "{other:?}");
+    }
+}
+
 #[test]
 fn only_a_failure_for_no_repository_at_the_location_found_none() {
     let failed = |reason| OperationStatus::Failed { reason };
@@ -1259,6 +1273,11 @@ fn an_operation_unfinished_canceled_or_failed_for_its_own_reason_tells_nothing()
         }),
         failed(FailureReason::PruneRefusedDamaged {
             detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+        }),
+        failed(FailureReason::PruneRefusedPackMissing {
+            what: PackFault::Missing,
+            pack: "c0ffee00".to_owned(),
+            detail: "Pack `c0ffee00` does not exist.".to_owned(),
         }),
     ] {
         assert_eq!(status.repository_reading(), None, "{status:?}");

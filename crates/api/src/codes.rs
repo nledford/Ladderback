@@ -687,6 +687,15 @@ pub enum ErrorCode {
     /// prune could lose more of it (§16, decision 223; #2230). Nothing was
     /// marked, rewritten or deleted.
     PruneRefusedRepositoryDamaged,
+    /// A prune, or its preview, was refused before it wrote anything: a pack
+    /// file the prune keeps, recovers or repacks is gone from the
+    /// repository's storage, or holds another size than the index lists, so
+    /// a prune could lose more of the data (I11, I2; #2231), and still was
+    /// when the packs were listed again. `what` is `missing` or `size`, and
+    /// `pack` the pack's short ID. A missing pack only marked for deletion
+    /// refuses nothing until a prune brings it back into the index, and that
+    /// prune is refused. Nothing was marked, rewritten or deleted.
+    PruneRefusedPackMissing,
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.
     RestoreRunning,
@@ -2073,6 +2082,18 @@ impl ErrorCode {
                 kind: ArgKind::Text,
                 optional: false,
             }],
+            Self::PruneRefusedPackMissing => &[
+                ArgSpec {
+                    name: "what",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+                ArgSpec {
+                    name: "pack",
+                    kind: ArgKind::Text,
+                    optional: false,
+                },
+            ],
             Self::AdoptionNoMatch => &[],
             Self::MaintenanceSelectionChanged
             | Self::MaintenanceDataFolderCopied

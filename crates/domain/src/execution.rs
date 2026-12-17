@@ -123,6 +123,7 @@ impl OperationStatus {
                 | Why::IndexIncomplete { .. }
                 | Why::DataAwaitingRecovery { .. }
                 | Why::PruneRefusedDamaged { .. }
+                | Why::PruneRefusedPackMissing { .. }
                 | Why::LeaseLapsed
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
@@ -273,6 +274,16 @@ pub enum FailureReason {
     /// the same files before and after the plan (decision 223; #2230).
     /// `detail` is rustic's words, naming the data.
     PruneRefusedDamaged { detail: String },
+    /// A prune, or its preview, was refused before it wrote anything: a pack
+    /// file the prune needs is gone from storage, or of another size than
+    /// the index lists (I11, I2; #2231), and still was when the packs were
+    /// listed again. `what` says which, `pack` is the pack's short ID, and
+    /// `detail` is rustic's words, naming the pack.
+    PruneRefusedPackMissing {
+        what: PackFault,
+        pack: String,
+        detail: String,
+    },
     /// No location's rule held when the job started (decision 80): each
     /// rule wasn't met on the machine's network link, or couldn't be
     /// evaluated. The operation's locations say which, by position.
@@ -443,6 +454,7 @@ impl FailureReason {
             Self::IndexIncomplete { .. } => "repository-index-incomplete",
             Self::DataAwaitingRecovery { .. } => "repository-data-awaiting-recovery",
             Self::PruneRefusedDamaged { .. } => "prune-refused-repository-damaged",
+            Self::PruneRefusedPackMissing { .. } => "prune-refused-pack-missing",
             Self::NoLocationRuleHolds => "no-location-rule-holds",
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),
@@ -451,6 +463,32 @@ impl FailureReason {
             Self::DeletionUnanswered => "maintenance-deletion-unanswered",
             Self::TurnRefused(refusal) => refusal.code(),
         }
+    }
+}
+
+/// How a pack file a prune needs differs from what the index lists (#2231):
+/// it is gone from storage, or holds another size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PackFault {
+    Missing,
+    Size,
+}
+
+impl PackFault {
+    /// Its name on the wire and in the operation log, the `what` argument of
+    /// `prune-refused-pack-missing`: `missing` or `size`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Size => "size",
+        }
+    }
+
+    /// The fault [`code`](Self::code) names, or `None` for any other text.
+    pub fn parse(code: &str) -> Option<Self> {
+        [Self::Missing, Self::Size]
+            .into_iter()
+            .find(|fault| fault.code() == code)
     }
 }
 

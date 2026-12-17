@@ -715,8 +715,13 @@ enum FailureRefusal {
     /// Secrets the job couldn't use or mask.
     SecretRefused(SecretRefusal),
     /// A typed code for a state of the repository no retry changes, with the
-    /// engine's words: a prune refused over a damaged repository (#2230).
-    Unprocessable { code: ErrorCode, detail: String },
+    /// engine's words and the arguments `code` declares: a prune refused
+    /// over a damaged repository (#2230) or a pack gone from storage (#2231).
+    Unprocessable {
+        code: ErrorCode,
+        args: Vec<(&'static str, MsgArg)>,
+        detail: String,
+    },
     /// A typed code, its arguments, and the engine's words when it said any.
     Unavailable {
         code: ErrorCode,
@@ -759,6 +764,12 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         ),
         F::PruneRefusedDamaged { detail } => FailureRefusal::Unprocessable {
             code: ErrorCode::PruneRefusedRepositoryDamaged,
+            args: Vec::new(),
+            detail,
+        },
+        F::PruneRefusedPackMissing { what, pack, detail } => FailureRefusal::Unprocessable {
+            code: ErrorCode::PruneRefusedPackMissing,
+            args: vec![("what", text(what.code().to_owned())), ("pack", text(pack))],
             detail,
         },
         F::DataAwaitingRecovery { detail } => unavailable(

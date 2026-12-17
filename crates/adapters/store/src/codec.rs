@@ -21,8 +21,8 @@ use std::num::NonZeroU32;
 use api::MsgArg;
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
-    FailureReason, HookEnd, HookLevel, HookPlace, OperationKind, OperationStatus, RepositoryHalf,
-    Transition, Trigger, TurnRefusal, WarningKind,
+    FailureReason, HookEnd, HookLevel, HookPlace, OperationKind, OperationStatus, PackFault,
+    RepositoryHalf, Transition, Trigger, TurnRefusal, WarningKind,
 };
 use domain::{OperationId, RepositoryAlias};
 
@@ -268,6 +268,14 @@ pub(crate) fn encode_failure(
         FailureReason::PruneRefusedDamaged { detail } => {
             ("prune-refused-repository-damaged", Vec::new(), Some(detail))
         }
+        FailureReason::PruneRefusedPackMissing { what, pack, detail } => (
+            "prune-refused-pack-missing",
+            vec![
+                ("what", MsgArg::Text(what.code().to_owned())),
+                ("pack", MsgArg::Text(pack.clone())),
+            ],
+            Some(detail),
+        ),
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
@@ -411,6 +419,11 @@ pub(crate) fn decode_failure(
         "prune-refused-repository-damaged" => {
             Ok(FailureReason::PruneRefusedDamaged { detail: detail()? })
         }
+        "prune-refused-pack-missing" => Ok(FailureReason::PruneRefusedPackMissing {
+            what: pack_fault(&args)?,
+            pack: text(&args, "pack")?,
+            detail: detail()?,
+        }),
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
         "maintenance-lease-lapsed" => Ok(FailureReason::LeaseLapsed),
@@ -585,6 +598,17 @@ fn half(args: &[(String, MsgArg)]) -> Result<Option<RepositoryHalf>, BadColumn> 
             .ok_or_else(|| bad("error_args", format!("half {} is no half", shown(half)))),
         Some(_) => Err(bad("error_args", "half is not text")),
     }
+}
+
+/// The `what` argument of `prune-refused-pack-missing`: `missing` or `size`.
+fn pack_fault(args: &[(String, MsgArg)]) -> Result<PackFault, BadColumn> {
+    let what = text(args, "what")?;
+    PackFault::parse(&what).ok_or_else(|| {
+        bad(
+            "error_args",
+            format!("what {} is no pack fault", shown(&what)),
+        )
+    })
 }
 
 /// A before-hook's failure as the store spells it: `level` and `position`
@@ -1077,6 +1101,55 @@ mod tests {
             Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
         };
         assert_eq!(back, reason);
+    }
+
+    /// A persisted prune refused for a pack gone from storage, or of another
+    /// size, reads back with which, the pack and rustic's words (#2231).
+    #[test]
+    fn a_prune_refused_for_a_pack_gone_from_storage_round_trips() {
+        for what in [PackFault::Missing, PackFault::Size] {
+            let reason = FailureReason::PruneRefusedPackMissing {
+                what,
+                pack: "c0ffee00".to_owned(),
+                detail: "Pack `c0ffee00` does not exist.".to_owned(),
+            };
+            let columns = encode_failure(&reason).expect("the failure encodes");
+            assert_eq!(columns.code, "prune-refused-pack-missing");
+            let args = error_args::encode(&[
+                ("what", MsgArg::Text(what.code().to_owned())),
+                ("pack", MsgArg::Text("c0ffee00".to_owned())),
+            ])
+            .expect("arguments encode");
+            assert_eq!(columns.args, args);
+            assert_eq!(columns.detail, Some("Pack `c0ffee00` does not exist."));
+            let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail)
+            {
+                Ok(reason) => reason,
+                Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+            };
+            assert_eq!(back, reason);
+        }
+    }
+
+    /// A pack refusal whose `what` names no fault, or that lacks its
+    /// arguments, is a column that can't be read (#2231).
+    #[test]
+    fn a_prune_refused_for_a_pack_with_bad_arguments_does_not_decode() {
+        let text = |value: &str| MsgArg::Text(value.to_owned());
+        for args in [
+            vec![("what", text("gone")), ("pack", text("c0ffee00"))],
+            vec![("what", MsgArg::Count(1)), ("pack", text("c0ffee00"))],
+            vec![("pack", text("c0ffee00"))],
+            vec![("what", text("size"))],
+        ] {
+            let args = error_args::encode(&args).expect("arguments encode");
+            let Err(bad) =
+                decode_failure(Some("prune-refused-pack-missing"), Some(&args), Some(""))
+            else {
+                panic!("{args} decoded");
+            };
+            assert_eq!(bad.column, "error_args", "{args}");
+        }
     }
 
     /// A persisted failure of a read that met data the index doesn't list

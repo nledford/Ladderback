@@ -817,8 +817,8 @@ pub(super) fn failed(reason: FailureReason) -> MaintenanceRefusal {
             MaintenanceRefusal::RepositoryConfigNotFound { detail }
         }
         FailureRefusal::SecretRefused(refusal) => MaintenanceRefusal::SecretRefused(refusal),
-        FailureRefusal::Unprocessable { code, detail } => {
-            MaintenanceRefusal::Unprocessable { code, detail }
+        FailureRefusal::Unprocessable { code, args, detail } => {
+            MaintenanceRefusal::Unprocessable { code, args, detail }
         }
         FailureRefusal::Unavailable { code, args, detail } => unavailable(code, args, detail),
     }
@@ -1690,7 +1690,23 @@ mod tests {
                 },
                 MaintenanceRefusal::Unprocessable {
                     code: ErrorCode::PruneRefusedRepositoryDamaged,
+                    args: Vec::new(),
                     detail: "Tree ID `5ca1ab1e` not found in index".to_owned(),
+                },
+            ),
+            (
+                FailureReason::PruneRefusedPackMissing {
+                    what: domain::execution::PackFault::Size,
+                    pack: "c0ffee00".to_owned(),
+                    detail: "Pack `c0ffee00` does not exist.".to_owned(),
+                },
+                MaintenanceRefusal::Unprocessable {
+                    code: ErrorCode::PruneRefusedPackMissing,
+                    args: vec![
+                        ("what", MsgArg::Text("size".to_owned())),
+                        ("pack", MsgArg::Text("c0ffee00".to_owned())),
+                    ],
+                    detail: "Pack `c0ffee00` does not exist.".to_owned(),
                 },
             ),
             (

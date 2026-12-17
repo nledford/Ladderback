@@ -8,7 +8,7 @@ use app::ports::{
     DumpHeader, EngineEvent, EngineResult, ProgressEvent, ProgressKind as AppProgressKind,
 };
 use domain::browse::DisplayName;
-use domain::execution::{FailureReason, RepositoryHalf, Warning, WarningKind};
+use domain::execution::{FailureReason, PackFault, RepositoryHalf, Warning, WarningKind};
 use domain::restore::download::{ArchiveFormat, DownloadShape};
 use domain::secrets::Redactor;
 
@@ -219,6 +219,29 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 // A prune refused before it wrote anything (#2230).
                 ErrorCode::PruneRefusedRepositoryDamaged => {
                     FailureReason::PruneRefusedDamaged { detail }
+                }
+                // Which fault and the pack, as the code's arguments; an
+                // event without them can't name the pack, so it stays the
+                // failure in rustic's words. The pack is the worker's text,
+                // so it is redacted as the detail is (I4).
+                ErrorCode::PruneRefusedPackMissing => {
+                    let text = |name: &str| {
+                        args.iter().find_map(|(arg, value)| match value {
+                            api::MsgArg::Text(value) if arg.as_str() == name => Some(value),
+                            _ => None,
+                        })
+                    };
+                    match (
+                        text("what").and_then(|what| PackFault::parse(what)),
+                        text("pack"),
+                    ) {
+                        (Some(what), Some(pack)) => FailureReason::PruneRefusedPackMissing {
+                            what,
+                            pack: redactor.redact(pack),
+                            detail,
+                        },
+                        _ => FailureReason::EngineFailed { detail },
+                    }
                 }
                 // A repository that already exists where one was to be
                 // initialized, and a location with no repository at all
@@ -773,6 +796,95 @@ mod tests {
                 detail: detail.to_owned()
             }))
         );
+    }
+
+    /// A prune refused for a pack gone from storage, or of another size,
+    /// keeps its code, which fault, the pack and rustic's words (#2231).
+    #[test]
+    fn a_prune_refused_for_a_pack_gone_from_storage_keeps_its_code_and_rustics_words() {
+        let detail = "Pack `c0ffee00` does not exist.";
+        let text = |value: &str| api::MsgArg::Text(value.to_owned());
+        for what in [PackFault::Missing, PackFault::Size] {
+            let event = WorkerEvent::Failed {
+                code: ErrorCode::PruneRefusedPackMissing,
+                args: vec![
+                    ("what".to_owned(), text(what.code())),
+                    ("pack".to_owned(), text("c0ffee00")),
+                ],
+                detail: Some(detail.to_owned()),
+            };
+            assert_eq!(
+                translate(event, &Redactor::default()),
+                Some(EngineEvent::Failed(
+                    FailureReason::PruneRefusedPackMissing {
+                        what,
+                        pack: "c0ffee00".to_owned(),
+                        detail: detail.to_owned()
+                    }
+                ))
+            );
+        }
+    }
+
+    /// A pack ID that is also a job secret is masked in the argument, as in
+    /// the detail, and the refusal keeps its code: the fault still parses,
+    /// and the pack is only text the message shows (I4, #2231).
+    #[test]
+    fn a_pack_refusal_masks_a_secret_in_the_pack_and_keeps_its_code() {
+        let text = |value: &str| api::MsgArg::Text(value.to_owned());
+        let event = WorkerEvent::Failed {
+            code: ErrorCode::PruneRefusedPackMissing,
+            args: vec![
+                ("what".to_owned(), text(PackFault::Missing.code())),
+                ("pack".to_owned(), text("c0ffee00")),
+            ],
+            detail: Some("Pack `c0ffee00` does not exist.".to_owned()),
+        };
+        let Some(EngineEvent::Failed(FailureReason::PruneRefusedPackMissing {
+            what,
+            pack,
+            detail,
+        })) = translate(event, &redactor_of(&["c0ffee00"]))
+        else {
+            panic!("the refusal lost its code");
+        };
+        assert_eq!(what, PackFault::Missing);
+        assert!(!pack.contains("c0ffee00"), "{pack}");
+        assert!(!detail.contains("c0ffee00"), "{detail}");
+    }
+
+    /// A pack refusal whose arguments are missing, or name no fault, can't
+    /// name the pack: it stays the failure in rustic's words (#2231).
+    #[test]
+    fn a_pack_refusal_without_its_arguments_stays_rustics_failure() {
+        let detail = "Pack `c0ffee00` does not exist.";
+        let text = |value: &str| api::MsgArg::Text(value.to_owned());
+        for args in [
+            Vec::new(),
+            vec![("what".to_owned(), text("missing"))],
+            vec![("pack".to_owned(), text("c0ffee00"))],
+            vec![
+                ("what".to_owned(), text("gone")),
+                ("pack".to_owned(), text("c0ffee00")),
+            ],
+            vec![
+                ("what".to_owned(), api::MsgArg::Count(1)),
+                ("pack".to_owned(), text("c0ffee00")),
+            ],
+        ] {
+            let event = WorkerEvent::Failed {
+                code: ErrorCode::PruneRefusedPackMissing,
+                args: args.clone(),
+                detail: Some(detail.to_owned()),
+            };
+            assert_eq!(
+                translate(event, &Redactor::default()),
+                Some(EngineEvent::Failed(FailureReason::EngineFailed {
+                    detail: detail.to_owned()
+                })),
+                "{args:?}"
+            );
+        }
     }
 
     /// A read that met data the index doesn't list keeps whether no index

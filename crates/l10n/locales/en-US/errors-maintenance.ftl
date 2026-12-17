@@ -209,3 +209,22 @@ error-invalid-arguments = { $problem ->
 # $detail (text): rustic's words naming the data. It is shown as it came, in English.
 error-prune-refused-repository-damaged = The prune was refused. Nothing was marked or deleted in the { -repository }: a { -snapshot } uses data that no { -index } of the { -repository } lists, both before and after the prune worked out what to do, so the { -repository } is damaged and a prune could lose more of it. Check the { -repository }, then follow the guide's page on a check that finds damage. Don't repair, prune or forget it with another program; until it is repaired, keep its files as they are.
     .with-detail = The prune was refused. Nothing was marked or deleted in the { -repository }: a { -snapshot } uses data that no { -index } of the { -repository } lists, both before and after the prune worked out what to do, so the { -repository } is damaged and a prune could lose more of it. Check the { -repository }, then follow the guide's page on a check that finds damage. Don't repair, prune or forget it with another program; until it is repaired, keep its files as they are. The data: { $detail }
+
+# A prune, or its preview, was refused before it wrote anything: a pack file
+# the prune keeps or rewrites is gone from the repository's storage, or holds
+# another size than the index says, and still was when the packs were listed
+# again, so the data in it is lost or damaged and a prune could lose more. A
+# missing pack the index only marks for deletion refuses nothing until a prune
+# brings it back into the index, and that prune is refused. Nothing was
+# marked, rewritten or deleted.
+# $what (text): missing when the pack is gone from storage, size when it holds another size than the index says. Any other value reads as missing.
+# $pack (text): the pack's short ID, 8 hex digits, as rustic names it.
+# $detail (text): rustic's words naming the pack. It is shown as it came, in English.
+error-prune-refused-pack-missing = { $what ->
+    [size] The prune was refused. Nothing was marked or deleted in the { -repository }: the { -pack } { $pack } isn't the size the { -index } says, so a prune could lose more of the { -repository }. Look at the disk or the service the { -repository } is on, then check the { -repository }. Until then, keep its files as they are.
+   *[missing] The prune was refused. Nothing was marked or deleted in the { -repository }: the { -pack } { $pack } is gone from where the { -repository } is stored, so a prune could lose more of the { -repository }. Look at the disk or the service the { -repository } is on, then check the { -repository }. Until then, keep its files as they are.
+  }
+    .with-detail = { $what ->
+        [size] The prune was refused. Nothing was marked or deleted in the { -repository }: the { -pack } { $pack } isn't the size the { -index } says, so a prune could lose more of the { -repository }. Look at the disk or the service the { -repository } is on, then check the { -repository }. Until then, keep its files as they are. The engine's words: { $detail }
+       *[missing] The prune was refused. Nothing was marked or deleted in the { -repository }: the { -pack } { $pack } is gone from where the { -repository } is stored, so a prune could lose more of the { -repository }. Look at the disk or the service the { -repository } is on, then check the { -repository }. Until then, keep its files as they are. The engine's words: { $detail }
+    }

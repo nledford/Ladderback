@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use domain::execution::{FailureReason, PackFault};
 use domain::planning::{
     AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
@@ -35,11 +36,13 @@ fn repository_id() -> RepositoryId {
 }
 
 /// An engine of one repository holding `snapshots`, whose `locks/` shows
-/// `locks`. It answers an identify, a listing and a prune's plan, and
-/// keeps the kind of each job it was sent.
+/// `locks`. It answers an identify, a listing and a prune's plan, the last
+/// failed with `plan` when it is set, and keeps the kind of each job it was
+/// sent.
 struct Repository {
     snapshots: Mutex<Vec<SnapshotSummary>>,
     locks: Mutex<LockCheck>,
+    plan: Mutex<Option<FailureReason>>,
     sent: Mutex<Vec<&'static str>>,
 }
 
@@ -54,8 +57,15 @@ impl Repository {
                     .collect(),
             ),
             locks: Mutex::new(locks),
+            plan: Mutex::default(),
             sent: Mutex::default(),
         })
+    }
+
+    /// Makes the prune's plan fail with `reason`, as a worker's plan that
+    /// finds the repository damaged fails.
+    fn plan_fails(&self, reason: FailureReason) {
+        *self.plan.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason);
     }
 
     fn shows(&self, locks: LockCheck) {
@@ -106,16 +116,33 @@ impl Engine for Repository {
                     locks: *self.locks.lock().unwrap_or_else(PoisonError::into_inner),
                 },
             ),
-            Job::PrunePlan(_) => (
-                "prune-plan",
-                EngineResult::PrunePlan(PrunePlanSummary {
-                    repository: repository_id(),
-                    packs_marked: 0,
-                    packs_deleted: 0,
-                    packs_recovered: 0,
-                    bytes_deleted: 0,
-                }),
-            ),
+            Job::PrunePlan(_) => {
+                let failure = self
+                    .plan
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                if let Some(reason) = failure {
+                    self.sent
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push("prune-plan");
+                    return Ok(RunningJob {
+                        events: stream::iter([EngineEvent::Failed(reason)]).boxed(),
+                        control: Box::new(Gone),
+                    });
+                }
+                (
+                    "prune-plan",
+                    EngineResult::PrunePlan(PrunePlanSummary {
+                        repository: repository_id(),
+                        packs_marked: 0,
+                        packs_deleted: 0,
+                        packs_recovered: 0,
+                        bytes_deleted: 0,
+                    }),
+                )
+            }
             Job::Prune(_) => {
                 self.sent
                     .lock()
@@ -223,6 +250,44 @@ async fn a_recent_restic_snapshot_after_ladderbacks_first_refuses_the_run_before
         Err(MaintenanceError::ResticActive)
     ));
     assert!(!engine.sent().contains(&"prune"), "{:?}", engine.sent());
+}
+
+/// Restic still writing to the repository is the refusal a preview gives
+/// when its plan would also be refused for the repository's damage, a pack
+/// gone from storage (#2231) or data no index lists (decision 223): restic's
+/// own prune may be what deleted the pack or the index file, so the person
+/// stops restic before judging the damage. Once restic is quiet, the plan's
+/// refusal is the answer.
+#[tokio::test]
+async fn restic_still_writing_refuses_the_preview_before_its_plans_damage() {
+    for damage in [
+        FailureReason::PruneRefusedPackMissing {
+            what: PackFault::Missing,
+            pack: "c0ffee00".to_owned(),
+            detail: "Error: Pack `c0ffee00` does not exist.".to_owned(),
+        },
+        FailureReason::PruneRefusedDamaged {
+            detail: "Error: Tree ID `c0ffee00` not found in index".to_owned(),
+        },
+    ] {
+        let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+        engine.plan_fails(damage.clone());
+        assert!(matches!(
+            previewed(&engine).await,
+            Err(MaintenanceError::ResticActive)
+        ));
+        assert!(
+            !engine.sent().contains(&"prune-plan"),
+            "{:?}",
+            engine.sent()
+        );
+
+        engine.shows(LockCheck::Absent);
+        let Err(MaintenanceError::Failed(reason)) = previewed(&engine).await else {
+            panic!("the plan's refusal isn't the answer once restic is quiet");
+        };
+        assert_eq!(reason, damage);
+    }
 }
 
 #[tokio::test]

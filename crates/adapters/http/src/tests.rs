@@ -120,6 +120,14 @@ fn refusal_of(repository: &str) -> Option<MaintenanceRefusal> {
         "failed" => MaintenanceRefusal::OperationFailed {
             detail: text("wrong password or no repository at the location"),
         },
+        "pack-gone" => MaintenanceRefusal::Unprocessable {
+            code: api::ErrorCode::PruneRefusedPackMissing,
+            args: vec![
+                ("what", api::MsgArg::Text(text("missing"))),
+                ("pack", api::MsgArg::Text(text("c0ffee00"))),
+            ],
+            detail: text("Pack `c0ffee00` does not exist."),
+        },
         "slow" => MaintenanceRefusal::TimedOut,
         "unreachable" => MaintenanceRefusal::Unavailable {
             code: api::ErrorCode::ConfigUnavailable,
@@ -1226,6 +1234,15 @@ async fn every_maintenance_refusal_is_typed_with_the_status_of_its_kind() {
             json!({
                 "code": "operation-failed",
                 "detail": "wrong password or no repository at the location",
+            }),
+        ),
+        (
+            "pack-gone",
+            422,
+            json!({
+                "code": "prune-refused-pack-missing",
+                "args": {"what": text("missing"), "pack": text("c0ffee00")},
+                "detail": "Pack `c0ffee00` does not exist.",
             }),
         ),
         ("not-found", 404, json!({"code": "repository-not-found"})),

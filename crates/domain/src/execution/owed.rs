@@ -63,6 +63,7 @@ impl FailureReason {
             | Self::IndexIncomplete { .. }
             | Self::DataAwaitingRecovery { .. }
             | Self::PruneRefusedDamaged { .. }
+            | Self::PruneRefusedPackMissing { .. }
             | Self::NoLocationRuleHolds
             | Self::PasswordNotAccepted
             | Self::SecretRefused { .. }

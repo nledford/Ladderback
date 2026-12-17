@@ -135,9 +135,12 @@ pub enum MaintenanceRefusal {
     OperationFailed { detail: String },
     /// The engine ran the read and refused it for a state of the repository
     /// no retry changes, which `code` names: a prune's preview over a
-    /// damaged repository (#2230). `detail` is the engine's own words.
+    /// damaged repository (#2230), or one that needs a pack gone from
+    /// storage (#2231). `args` are the arguments `code` declares, and
+    /// `detail` is the engine's own words.
     Unprocessable {
         code: api::ErrorCode,
+        args: Vec<(&'static str, api::MsgArg)>,
         detail: String,
     },
     /// The repository didn't answer a read in time.
@@ -524,12 +527,9 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
             Vec::new(),
             Some(detail),
         ),
-        MaintenanceRefusal::Unprocessable { code, detail } => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            code,
-            Vec::new(),
-            Some(detail),
-        ),
+        MaintenanceRefusal::Unprocessable { code, args, detail } => {
+            (StatusCode::UNPROCESSABLE_ENTITY, code, args, Some(detail))
+        }
         MaintenanceRefusal::TimedOut => (
             StatusCode::GATEWAY_TIMEOUT,
             ErrorCode::RepositoryReadTimedOut,

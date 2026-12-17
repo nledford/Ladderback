@@ -4,9 +4,9 @@
 use std::io;
 
 use api::{ErrorCode, WarningCode};
-use domain::execution::RepositoryHalf;
 use domain::execution::deadline::{KeepDelete, KeepPack};
 use domain::execution::plan_tags::{PlanTags, UserTag};
+use domain::execution::{PackFault, RepositoryHalf};
 use domain::planning::{DataRead, Hostname};
 use domain::snapshot::SnapshotRef;
 use domain::{RepositoryId, SignedDuration, SnapshotId};
@@ -37,6 +37,15 @@ pub(crate) enum JobError {
     /// ([`index_missing::judged`]); otherwise it fails `operation-failed`
     /// with `detail`, rustic's words.
     IndexMissing { missing: Missing, detail: String },
+    /// A prune's plan needs a pack the storage doesn't hold as the index
+    /// lists it, and still didn't when the packs were listed again:
+    /// `prune-refused-pack-missing`, with `what` and `pack`, its short ID,
+    /// as the code's arguments and rustic's words as `detail` (#2231).
+    PackMissing {
+        what: PackFault,
+        pack: String,
+        detail: String,
+    },
     /// The event stream broke, so there is no one to tell.
     Events(io::Error),
 }

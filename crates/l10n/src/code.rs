@@ -155,6 +155,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     RepositoryIndexIncomplete => msg::ERROR_REPOSITORY_INDEX_INCOMPLETE,
     RepositoryDataAwaitingRecovery => msg::ERROR_REPOSITORY_DATA_AWAITING_RECOVERY,
     PruneRefusedRepositoryDamaged => msg::ERROR_PRUNE_REFUSED_REPOSITORY_DAMAGED,
+    PruneRefusedPackMissing => msg::ERROR_PRUNE_REFUSED_PACK_MISSING,
     RestoreRunning => msg::ERROR_RESTORE_RUNNING,
     RestoreInPlaceNotHere => msg::ERROR_RESTORE_IN_PLACE_NOT_HERE,
     RestoreHubNotAllowed => msg::ERROR_RESTORE_HUB_NOT_ALLOWED,
