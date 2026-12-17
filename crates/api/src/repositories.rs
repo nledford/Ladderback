@@ -96,6 +96,10 @@ pub enum MaintenanceStandingDto {
         held_by: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<String>,
+        /// When the hub first refused the claim, while it refuses it, on
+        /// the machine's clock: apart from `since`, which dates the pause.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused_at: Option<String>,
         /// When the pause ends, as the hold after leaving a hub says
         /// (decision 213).
         #[serde(default, skip_serializing_if = "Option::is_none")]

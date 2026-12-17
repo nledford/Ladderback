@@ -137,6 +137,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "index damage lookups",
         "cd27f530406f72ecffa35b29b9500e45dca5703f7a5f4cf46d941f6c898c0191f58593cf3a1d5743dc12a882592623c5",
     ),
+    (
+        25,
+        "machine verdict refused at",
+        "3b7dc68cc2610c14caa0c02be4a9d83b75c01a7d65002e84545f56e786309c784d7f7ac8126c6f0b880c08893032d5ce",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

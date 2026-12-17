@@ -30,12 +30,15 @@ pub enum Verdict {
     Deferred,
 }
 
-/// A verdict as the machine keeps it, and whether its notification rules
-/// took a refusal (`repo.claim_rejected`).
+/// A verdict as the machine keeps it, whether its notification rules took a
+/// refusal (`repo.claim_rejected`), and when, on the machine's clock, the
+/// hub first refused it while it stays refused: none for a deferral, or for
+/// a refusal a cache kept before it noted the time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptVerdict {
     pub verdict: Verdict,
     pub told: bool,
+    pub refused_at: Option<Timestamp>,
 }
 
 /// One claim the hub refused, as `RepoGrants` carries it.
@@ -74,8 +77,12 @@ pub enum PauseReason {
     /// started asking, or the hub withholds every grant for now.
     AwaitingGrant,
     /// The hub refused the claim: `held_by` maintains the repository, or,
-    /// with none, another machine uses it.
-    Refused { held_by: Option<Hostname> },
+    /// with none, another machine uses it. `at` is when, on the machine's
+    /// clock, the hub first refused it, none when the machine kept no time.
+    Refused {
+        held_by: Option<Hostname>,
+        at: Option<Timestamp>,
+    },
     /// The hub put off its answer (its start window, decision 157).
     Deferred,
     /// The repository is past the most one report names, so the hub never
@@ -198,9 +205,11 @@ impl MaintenanceStanding {
         if let Some(since) = facts.listing_failing_since {
             return PauseReason::ListingFailing { since };
         }
-        match held.verdict(repository).map(|kept| &kept.verdict) {
+        let kept = held.verdict(repository);
+        match kept.map(|kept| &kept.verdict) {
             Some(Verdict::Refused { held_by }) => PauseReason::Refused {
                 held_by: held_by.clone(),
+                at: kept.and_then(|kept| kept.refused_at),
             },
             Some(Verdict::Deferred) => PauseReason::Deferred,
             None if held.lease(repository).is_some() => PauseReason::LeaseExpired,

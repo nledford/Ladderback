@@ -398,8 +398,9 @@ pub(crate) fn switch(maintained: bool, alias: &str) -> Switch {
 
 /// The warning that maintenance from this paired machine is paused, and
 /// why (§7.3, decision 210): `reason`, naming in `held_by` the machine whose
-/// lease refused the claim when the hub named one, since `since` and, for a
-/// hold after leaving a hub, until `until`, as the daemon writes them (RFC
+/// lease refused the claim when the hub named one, since `since`, for a
+/// refusal when the hub first refused it, `refused_at`, and, for a hold
+/// after leaving a hub, until `until`, as the daemon writes them (RFC
 /// 3339), read in the viewer's zone `zone`. A time the page can't read is
 /// left out, as one the daemon didn't note: the page then says why without
 /// saying since when. The match has no wildcard, so a new reason can't ship
@@ -408,6 +409,7 @@ pub(crate) fn maintenance_paused(
     reason: PauseReasonDto,
     held_by: Option<&str>,
     since: Option<&str>,
+    refused_at: Option<&str>,
     until: Option<&str>,
     zone: Option<&IanaZone>,
 ) -> Words {
@@ -440,6 +442,16 @@ pub(crate) fn maintenance_paused(
         ));
         if let Some(until) = &until {
             args.push(("until", instant(until)));
+        }
+    }
+    if reason == PauseReasonDto::Refused {
+        let refused_at = refused_at.and_then(|at| at.parse::<jiff::Timestamp>().ok());
+        args.push((
+            "refused",
+            MsgArg::Text(if refused_at.is_some() { "yes" } else { "no" }.to_owned()),
+        ));
+        if let Some(refused_at) = &refused_at {
+            args.push(("refused_at", instant(refused_at)));
         }
     }
     let since = since.and_then(|since| since.parse::<jiff::Timestamp>().ok());
@@ -555,6 +567,7 @@ mod tests {
                 None,
                 Some("2026-11-01T12:00:00.250Z"),
                 None,
+                None,
                 Some(&zone)
             ),
             Words {
@@ -572,7 +585,7 @@ mod tests {
             }
         );
         let said = |reason, held_by, since| {
-            let words = maintenance_paused(reason, held_by, since, None, None);
+            let words = maintenance_paused(reason, held_by, since, None, None, None);
             text_with(&Localizer::new(&[]), words.id, &words.args)
         };
         let shown = said(
@@ -603,7 +616,7 @@ mod tests {
     #[test]
     fn a_refused_claim_names_its_holder_and_each_reason_is_said_in_words_of_its_own() {
         let said = |reason, held_by| {
-            let words = maintenance_paused(reason, held_by, None, None, None);
+            let words = maintenance_paused(reason, held_by, None, None, None, None);
             text_with(&Localizer::new(&[]), words.id, &words.args)
         };
         assert_eq!(
@@ -632,6 +645,55 @@ mod tests {
         assert!(texts.iter().all(|text| !text.contains('{')), "{texts:#?}");
     }
 
+    /// A refusal says when the hub first refused the claim, apart from
+    /// since when maintenance is paused, and neither when it can't read it.
+    #[test]
+    fn a_refusal_dates_the_refusal_apart_from_the_pause() {
+        let said = |held_by, since, refused_at| {
+            let words = maintenance_paused(
+                PauseReasonDto::Refused,
+                held_by,
+                since,
+                refused_at,
+                None,
+                None,
+            );
+            text_with(&Localizer::new(&[]), words.id, &words.args)
+        };
+        for held_by in [Some("nas"), None] {
+            let both = said(
+                held_by,
+                Some("2026-10-01T12:00:00Z"),
+                Some("2026-11-01T12:00:00Z"),
+            );
+            let refused = both.find("claim on ").expect(&both);
+            let paused = both.find("paused since ").expect(&both);
+            assert!(refused < paused, "{both:?}");
+            assert!(
+                ["Nov 1, 2026", "2026-11-01"].iter().any(|day| both
+                    .get(refused..paused)
+                    .is_some_and(|said| said.contains(day))),
+                "{both:?}"
+            );
+            assert!(
+                ["Oct 1, 2026", "2026-10-01"]
+                    .iter()
+                    .any(|day| both.get(paused..).is_some_and(|said| said.contains(day))),
+                "{both:?}"
+            );
+            let unread = said(held_by, None, Some("lately"));
+            assert!(
+                !unread.contains(" on ") && !unread.contains("since"),
+                "{unread:?}"
+            );
+            let refused_only = said(held_by, None, Some("2026-11-01T12:00:00Z"));
+            assert!(
+                refused_only.contains("claim on ") && !refused_only.contains("since"),
+                "{refused_only:?}"
+            );
+        }
+    }
+
     /// A machine that left its hub says until when it is held, in the
     /// viewer's zone, and only why when it can't read the time (decision
     /// 213).
@@ -642,6 +704,7 @@ mod tests {
             PauseReasonDto::HeldAfterLeaving,
             None,
             Some("2026-11-01T12:00:00Z"),
+            None,
             Some("2026-11-08T13:00:00.250Z"),
             Some(&zone),
         );
@@ -666,6 +729,7 @@ mod tests {
         );
         let unread = maintenance_paused(
             PauseReasonDto::HeldAfterLeaving,
+            None,
             None,
             None,
             Some("soon"),

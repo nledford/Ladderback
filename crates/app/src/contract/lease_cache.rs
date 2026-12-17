@@ -246,6 +246,7 @@ fn verdicts() -> Option<Vec<(RepositoryId, KeptVerdict)>> {
                     held_by: Some(ok(Hostname::parse("ノートパソコン"), "a hostname")?),
                 },
                 told: true,
+                refused_at: Some(ok(Timestamp::from_second(1_800_000_000), "a time")?),
             },
         ),
         (
@@ -253,6 +254,7 @@ fn verdicts() -> Option<Vec<(RepositoryId, KeptVerdict)>> {
             KeptVerdict {
                 verdict: Verdict::Refused { held_by: None },
                 told: false,
+                refused_at: Some(ok(Timestamp::from_second(1_800_000_000), "a time")?),
             },
         ),
         (
@@ -260,6 +262,7 @@ fn verdicts() -> Option<Vec<(RepositoryId, KeptVerdict)>> {
             KeptVerdict {
                 verdict: Verdict::Deferred,
                 told: false,
+                refused_at: None,
             },
         ),
     ])

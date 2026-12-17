@@ -65,9 +65,9 @@ notify-repo-maintenance-paused = Maintenance of { $repository } from this { -mac
 # $holder (text): the hostname of the machine that holds the repository's lease, such as nas.
 notify-repo-claim-rejected = The { -hub } refused this { -machine }'s claim to maintain { $repository }: { $holder } maintains it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
 
-# The hub refused this paired machine's claim to maintain a repository, because another machine uses the repository, so only the hub may maintain it (technical design §7.3, decision 210). Told once each time the claim is refused anew.
+# The hub refused this paired machine's claim to maintain a repository, because another machine maintains the repository or may still use it, so only the hub may maintain it (technical design §7.3, decision 210). Told once each time the claim is refused anew.
 # $repository (text): the repository's alias, such as nas.
-notify-repo-claim-rejected-shared = The { -hub } refused this { -machine }'s claim to maintain { $repository }: another { -machine } uses it, so only the { -hub } may maintain it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
+notify-repo-claim-rejected-shared = The { -hub } refused this { -machine }'s claim to maintain { $repository }: another { -machine } maintains or may still use it, so only the { -hub } may maintain it. Turn maintenance of { $repository } off here, or leave it to the { -hub }.
 
 # On the hub: the hub refused a paired machine's claim to maintain a repository, because another machine, named, holds its lease (technical design §7.3, decision 210). Told once each time the claim is refused anew.
 # $machine (text): the hostname the claiming machine paired under, such as laptop.

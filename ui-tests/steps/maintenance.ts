@@ -840,9 +840,10 @@ Given(
 );
 
 Given(
-  "the daemon says the hub refused this machine's claim of {string} since {string}, as {string} maintains it",
-  function (this: BrowserWorld, alias: string, since: string, holder: string) {
-    saysStanding(this, new Map([[alias, { state: "paused", reason: "refused", "held-by": holder, since }]]), false);
+  "the daemon says the hub refused this machine's claim of {string} on {string}, paused since {string}, as {string} maintains it",
+  function (this: BrowserWorld, alias: string, refusedAt: string, since: string, holder: string) {
+    const standing = { state: "paused", reason: "refused", "held-by": holder, "refused-at": refusedAt, since };
+    saysStanding(this, new Map([[alias, standing]]), false);
   },
 );
 

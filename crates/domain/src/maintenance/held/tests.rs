@@ -610,13 +610,15 @@ fn the_verdicts_kept_are_listed_with_whether_each_refusal_was_told() {
                         held_by: Some(host("nas"))
                     },
                     told: true,
-                }
+                    refused_at: Some(hub(0)),
+                },
             ),
             (
                 repository('b'),
                 KeptVerdict {
                     verdict: Verdict::Refused { held_by: None },
                     told: false,
+                    refused_at: Some(hub(0)),
                 }
             ),
             (
@@ -624,10 +626,58 @@ fn the_verdicts_kept_are_listed_with_whether_each_refusal_was_told() {
                 KeptVerdict {
                     verdict: Verdict::Deferred,
                     told: false,
+                    refused_at: None,
                 }
             ),
         ]
     );
+}
+
+fn refused_at(held: &HeldLeases, digit: char) -> Option<Timestamp> {
+    held.verdict(&repository(digit))
+        .and_then(|kept| kept.refused_at)
+}
+
+#[test]
+fn a_refusal_the_hub_repeats_keeps_the_time_it_was_first_refused() {
+    let mut held = HeldLeases::default();
+    held.take(&answer(vec![('a', Some("nas"))], vec![]), 0, hub(0));
+    held.take(&answer(vec![('a', None)], vec![]), 0, hub(3 * DAY));
+    assert_eq!(refused_at(&held, 'a'), Some(hub(0)));
+}
+
+#[test]
+fn a_refusal_after_a_deferral_is_dated_anew() {
+    let mut held = HeldLeases::default();
+    held.take(&answer(vec![], vec!['a']), 0, hub(0));
+    assert_eq!(refused_at(&held, 'a'), None);
+    held.take(&answer(vec![('a', None)], vec![]), 0, hub(DAY));
+    assert_eq!(refused_at(&held, 'a'), Some(hub(DAY)));
+}
+
+#[test]
+fn a_kept_refusal_with_no_time_is_dated_by_the_next_refusal() {
+    let mut held = HeldLeases::default().with_verdicts([(
+        repository('a'),
+        KeptVerdict {
+            verdict: Verdict::Refused { held_by: None },
+            told: true,
+            refused_at: None,
+        },
+    )]);
+    held.take(&answer(vec![('a', None)], vec![]), 0, hub(DAY));
+    assert_eq!(refused_at(&held, 'a'), Some(hub(DAY)));
+}
+
+#[test]
+fn a_refusal_is_dated_on_the_machines_clock_not_the_hubs() {
+    let mut held = HeldLeases::default();
+    let signed_late = RepoGrants {
+        signed_at: hub(5 * DAY),
+        ..answer(vec![('a', None)], vec![])
+    };
+    held.take(&signed_late, 0, hub(0));
+    assert_eq!(refused_at(&held, 'a'), Some(hub(0)));
 }
 
 #[test]

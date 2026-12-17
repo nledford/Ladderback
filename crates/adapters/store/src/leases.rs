@@ -36,10 +36,10 @@ const PAUSES: &str = "SELECT repo_id, since, alerted FROM machine_maintenance_pa
 const KEEP_PAUSE: &str =
     "INSERT INTO machine_maintenance_paused (repo_id, since, alerted) VALUES (?1, ?2, ?3)";
 
-const VERDICTS: &str = "SELECT repo_id, verdict, held_by, told FROM machine_verdicts";
+const VERDICTS: &str = "SELECT repo_id, verdict, held_by, told, refused_at FROM machine_verdicts";
 
-const KEEP_VERDICT: &str =
-    "INSERT INTO machine_verdicts (repo_id, verdict, held_by, told) VALUES (?1, ?2, ?3, ?4)";
+const KEEP_VERDICT: &str = "INSERT INTO machine_verdicts \
+    (repo_id, verdict, held_by, told, refused_at) VALUES (?1, ?2, ?3, ?4, ?5)";
 
 const HOLD: &str = "SELECT hub_key, left_at, until FROM machine_hold_after_leaving WHERE id = 1";
 
@@ -174,6 +174,7 @@ impl LeaseCache for SqliteStore {
                 .bind(verdict)
                 .bind(held_by.map(Hostname::as_str))
                 .bind(kept.told)
+                .bind(kept.refused_at.map(Timestamp::as_millisecond))
                 .execute(&mut *tx)
                 .await
                 .map_err(unavailable)?;
@@ -415,6 +416,11 @@ fn verdict_of(row: &SqliteRow) -> Result<KeptVerdict, StoreError> {
     Ok(KeptVerdict {
         verdict,
         told: row.try_get("told").map_err(unavailable)?,
+        refused_at: row
+            .try_get::<Option<i64>, _>("refused_at")
+            .map_err(unavailable)?
+            .map(|at| Timestamp::from_millisecond(at).map_err(|_| corrupt("refused_at")))
+            .transpose()?,
     })
 }
 

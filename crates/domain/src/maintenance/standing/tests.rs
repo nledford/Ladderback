@@ -52,6 +52,7 @@ fn with_verdict(held: HeldLeases, verdict: Verdict) -> HeldLeases {
         KeptVerdict {
             verdict,
             told: false,
+            refused_at: None,
         },
     )])
 }
@@ -159,8 +160,38 @@ fn a_refusal_names_its_holder_or_none() {
                 held_by: held_by.clone(),
             },
         );
-        assert_eq!(reason(&held, &asked()), PauseReason::Refused { held_by });
+        assert_eq!(
+            reason(&held, &asked()),
+            PauseReason::Refused { held_by, at: None }
+        );
     }
+}
+
+#[test]
+fn a_refusal_carries_when_it_was_refused_and_the_pause_keeps_its_own_date() {
+    let facts = asked();
+    let refused_at = at(-86_400);
+    let held = leased_until(-2 * 86_400).with_verdicts([(
+        repository(),
+        KeptVerdict {
+            verdict: Verdict::Refused {
+                held_by: Some(nas()),
+            },
+            told: false,
+            refused_at: Some(refused_at),
+        },
+    )]);
+    assert_eq!(
+        reason(&held, &facts),
+        PauseReason::Refused {
+            held_by: Some(nas()),
+            at: Some(refused_at),
+        }
+    );
+    assert_eq!(
+        held.paused_since(&repository(), at(0)),
+        Some(at(-2 * 86_400))
+    );
 }
 
 #[test]

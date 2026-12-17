@@ -478,28 +478,48 @@ impl HeldLeases {
             );
         }
         self.leases = leases;
-        self.verdicts = self.answered(grants);
+        self.verdicts = self.answered(grants, asked_at);
         refused
     }
 
-    /// The verdicts `grants` gives, each refusal that stays refused keeping
-    /// whether its notification rules took it.
-    fn answered(&self, grants: &RepoGrants) -> BTreeMap<RepositoryId, KeptVerdict> {
+    /// The verdicts `grants` gives, asked at `asked_at` on the machine's
+    /// clock, each refusal that stays refused keeping whether its
+    /// notification rules took it and when the hub first refused it.
+    fn answered(
+        &self,
+        grants: &RepoGrants,
+        asked_at: Timestamp,
+    ) -> BTreeMap<RepositoryId, KeptVerdict> {
         let refusals = grants.refused.iter().map(|refusal| {
-            let told = self
+            let kept_refusal = self
                 .verdicts
                 .get(&refusal.repository)
-                .is_some_and(|kept| kept.told && matches!(kept.verdict, Verdict::Refused { .. }));
+                .filter(|kept| matches!(kept.verdict, Verdict::Refused { .. }));
+            let told = kept_refusal.is_some_and(|kept| kept.told);
+            // The wire carries the hub's clock; the request instant is the
+            // machine's corresponding time for this answer. A refusal that
+            // stays refused keeps the time the hub first refused it.
+            let refused_at = kept_refusal
+                .and_then(|kept| kept.refused_at)
+                .unwrap_or(asked_at);
             let verdict = Verdict::Refused {
                 held_by: refusal.held_by.clone(),
             };
-            (refusal.repository.clone(), KeptVerdict { verdict, told })
+            (
+                refusal.repository.clone(),
+                KeptVerdict {
+                    verdict,
+                    told,
+                    refused_at: Some(refused_at),
+                },
+            )
         });
         let deferrals = grants.deferred.iter().map(|repository| {
             let verdict = Verdict::Deferred;
             let kept = KeptVerdict {
                 verdict,
                 told: false,
+                refused_at: None,
             };
             (repository.clone(), kept)
         });
