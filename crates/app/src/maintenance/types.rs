@@ -152,8 +152,13 @@ pub(super) enum SlotRefused {
     NoLease(NoLease),
     PruneHeld,
     ResticActive,
+    /// The listing that judges restic again failed, having seen no lock
+    /// restic holds (#2173): its own error.
+    Unlisted(Box<MaintenanceError>),
     Unavailable(Box<ConfigError>),
-    Busy { running: OperationId },
+    Busy {
+        running: OperationId,
+    },
     Store(StoreError),
 }
 
@@ -165,6 +170,7 @@ impl From<SlotRefused> for MaintenanceError {
             SlotRefused::NoLease(why) => Self::NoLease(why),
             SlotRefused::PruneHeld => Self::PruneHeld,
             SlotRefused::ResticActive => Self::ResticActive,
+            SlotRefused::Unlisted(error) => todo!("{error:?}"),
             SlotRefused::Unavailable(error) => Self::Unavailable(error),
             SlotRefused::Busy { running } => Self::Busy { running },
             SlotRefused::Store(error) => Self::Store(error),
@@ -215,6 +221,7 @@ impl SlotRefused {
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::ResticActive => TurnRefusal::ResticActive { alias },
+            Self::Unlisted(error) => todo!("{error:?}"),
             Self::Busy { running } => TurnRefusal::Busy { running },
             Self::Unavailable(_) => return Ok(FailureReason::ConfigUnusable),
             Self::Store(error) => return Err(error),

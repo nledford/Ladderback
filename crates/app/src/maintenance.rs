@@ -266,4 +266,11 @@ impl RunMaintenance {
     pub fn with_waits(self, waits: Arc<ScheduledWaits>) -> Self {
         Self { waits, ..self }
     }
+
+    /// Takes the turns of a prune's listing at its start from `listings`,
+    /// the daemon's turns to list a repository, shared with its other
+    /// listings (#710).
+    pub fn with_listings(self, listings: Arc<ReadTurns>) -> Self {
+        todo!("{:p}", Arc::as_ptr(&listings))
+    }
 }

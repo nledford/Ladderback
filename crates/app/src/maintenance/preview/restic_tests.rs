@@ -36,15 +36,18 @@ fn repository_id() -> RepositoryId {
 }
 
 /// An engine of one repository holding `snapshots`, whose `locks/` shows
-/// `locks`. It answers an identify, a listing and a prune's plan, the last
-/// failed with `plan` when it is set, and keeps the kind of each job it was
-/// sent. A listing tells of the locks first, then fails when `failing` says
-/// so; each notes whether the configuration's writes were free while it ran.
+/// `looks`, one for each look a listing takes. It answers an identify, a
+/// listing and a prune's plan, the last failed with `plan` when it is set,
+/// and keeps the kind of each job it was sent. A listing tells of its looks
+/// first, then fails when `failing` says so; its worker fails to start,
+/// telling nothing, when `unstarted` says so; each notes whether the
+/// configuration's writes were free while it ran.
 struct Repository {
     snapshots: Mutex<Vec<SnapshotSummary>>,
-    locks: Mutex<LockCheck>,
+    looks: Mutex<Vec<LockCheck>>,
     plan: Mutex<Option<FailureReason>>,
     failing: Mutex<bool>,
+    unstarted: Mutex<bool>,
     writes: Mutex<Option<Arc<ConfigWrites>>>,
     listed_with_writes_free: Mutex<Vec<bool>>,
     sent: Mutex<Vec<&'static str>>,
@@ -60,9 +63,10 @@ impl Repository {
                     .map(|(n, (ago, program))| snapshot(n, NOW - ago, program))
                     .collect(),
             ),
-            locks: Mutex::new(locks),
+            looks: Mutex::new(vec![locks]),
             plan: Mutex::default(),
             failing: Mutex::new(false),
+            unstarted: Mutex::new(false),
             writes: Mutex::default(),
             listed_with_writes_free: Mutex::default(),
             sent: Mutex::default(),
@@ -76,7 +80,25 @@ impl Repository {
     }
 
     fn shows(&self, locks: LockCheck) {
-        *self.locks.lock().unwrap_or_else(PoisonError::into_inner) = locks;
+        self.looks_show(&[locks]);
+    }
+
+    /// From now on, a listing's looks at the locks show `looks`, in turn.
+    fn looks_show(&self, looks: &[LockCheck]) {
+        *self.looks.lock().unwrap_or_else(PoisonError::into_inner) = looks.to_vec();
+    }
+
+    /// From now on, a listing's worker fails to start, before it looks at
+    /// anything.
+    fn fails_to_start(&self) {
+        *self
+            .unstarted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    fn listings(&self) -> usize {
+        self.sent().iter().filter(|kind| **kind == "ls").count()
     }
 
     /// From now on, each listing fails once it has told of the locks.
@@ -141,7 +163,18 @@ impl Engine for Repository {
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(free);
                 }
-                let locks = *self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+                if *self
+                    .unstarted
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                {
+                    return Err(EngineError::StartTimedOut);
+                }
+                let looks = self
+                    .looks
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
                 let end = if *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
                     EngineEvent::Failed(FailureReason::EngineFailed {
                         detail: "the repository couldn't be read".to_owned(),
@@ -155,7 +188,13 @@ impl Engine for Repository {
                     ))
                 };
                 return Ok(RunningJob {
-                    events: stream::iter([EngineEvent::Locks(locks), end]).boxed(),
+                    events: stream::iter(
+                        looks
+                            .into_iter()
+                            .map(EngineEvent::Locks)
+                            .chain(std::iter::once(end)),
+                    )
+                    .boxed(),
                     control: Box::new(Gone),
                 });
             }
@@ -211,6 +250,14 @@ fn alias() -> RepositoryAlias {
 }
 
 async fn maintaining(engine: Arc<Repository>) -> RunMaintenance {
+    maintaining_on(engine, clock()).await
+}
+
+fn clock() -> Arc<FakeClock> {
+    Arc::new(FakeClock::new(Timestamp::from_second(NOW).expect("a time")))
+}
+
+async fn maintaining_on(engine: Arc<Repository>, clock: Arc<FakeClock>) -> RunMaintenance {
     let repository = RepositoryConfig {
         locations: Default::default(),
         id: None,
@@ -243,7 +290,7 @@ async fn maintaining(engine: Arc<Repository>) -> RunMaintenance {
     *engine.writes.lock().unwrap_or_else(PoisonError::into_inner) = Some(writes.clone());
     RunMaintenance::new(
         engine,
-        Arc::new(FakeClock::new(Timestamp::from_second(NOW).expect("a time"))),
+        clock,
         Arc::new(InMemoryOperationStore::new()),
         ResolveRepository::new(Arc::new(FakeSecrets::default())),
         Arc::new(FakeRetention),
@@ -449,14 +496,126 @@ async fn a_fresh_lock_refuses_the_prune_at_its_start_though_its_listing_fails() 
     ));
 }
 
+/// A listing that fails at the start, having seen no fresh lock, refuses
+/// the prune as the review's does: restic went unjudged, and a snapshot
+/// restic made since the assessment may be among those it couldn't read.
 #[tokio::test]
-async fn a_listing_that_fails_at_the_start_lets_the_prune_go_ahead_saying_restic_went_unchecked() {
+async fn a_listing_that_fails_at_the_start_refuses_the_prune_as_the_listing_failed() {
     let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
     let use_case = maintaining(engine.clone()).await;
     let assessment = assessed(&use_case).await.expect("the prune is assessed");
     engine.fails_listing();
-    let prepared = use_case.start(assessment).await.expect("the prune starts");
-    assert_eq!(prepared.operation().warnings(), [unchecked()]);
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
+    ));
+}
+
+/// A worker that fails before it looks at the locks tells nothing of them:
+/// never looked isn't the same as couldn't read, so the prune is refused,
+/// though no look reported the lock restic holds.
+#[tokio::test]
+async fn a_listing_whose_worker_fails_before_it_looks_refuses_the_prune_at_its_start() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Fresh);
+    engine.fails_to_start();
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::Failed(FailureReason::EngineStartTimedOut))
+    ));
+}
+
+/// A queued prune whose listing fails when its turn comes ends failed as
+/// the listing did.
+#[test]
+fn a_prune_whose_listing_fails_at_its_turn_ends_failed_as_the_listing_did() {
+    let ended = |error| {
+        SlotRefused::Unlisted(Box::new(error))
+            .failure(&alias())
+            .expect("a refusal")
+    };
+    let failed = FailureReason::EngineFailed {
+        detail: "the repository couldn't be read".to_owned(),
+    };
+    assert_eq!(ended(MaintenanceError::Failed(failed.clone())), failed);
+    assert_eq!(
+        ended(MaintenanceError::Engine {
+            detail: "no worker".to_owned()
+        }),
+        FailureReason::EngineUnavailable {
+            detail: "no worker".to_owned()
+        }
+    );
+    // A read given up stopped the engine with no result.
+    assert_eq!(
+        ended(MaintenanceError::TimedOut),
+        FailureReason::EngineExited { exit_code: None }
+    );
+}
+
+/// A lock restic took while the snapshots were read, and had dropped by
+/// the look after, refuses the prune: a look that finds no lock doesn't
+/// cancel one that found it.
+#[tokio::test]
+async fn a_fresh_lock_seen_by_one_look_refuses_the_prune_though_the_other_finds_none() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    engine.looks_show(&[LockCheck::Fresh, LockCheck::Absent]);
+    assert!(matches!(
+        previewed(&engine).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+    let use_case = maintaining(engine.clone()).await;
+    engine.shows(LockCheck::Absent);
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.looks_show(&[LockCheck::Fresh, LockCheck::Absent]);
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+}
+
+/// The start's listing reads the repository's whole index, so it takes
+/// its turn with the daemon's other listings: while two hold the turns, it
+/// waits, having listed nothing.
+#[tokio::test]
+async fn the_start_lists_the_repository_in_its_turn_with_the_daemons_other_listings() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let turns: Arc<ReadTurns> = Arc::default();
+    let use_case = maintaining(engine.clone())
+        .await
+        .with_listings(Arc::clone(&turns));
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    let first = turns.turn().await;
+    let _second = turns.turn().await;
+    let mut starting = Box::pin(use_case.start(assessment));
+    assert!(futures::poll!(&mut starting).is_pending());
+    assert_eq!(engine.listings(), 1, "only the assessment listed");
+    drop(first);
+    starting.await.expect("the prune starts");
+    assert_eq!(engine.listings(), 2);
+}
+
+/// A start whose turn to list comes only once the read timeout ended is
+/// refused, having listed nothing.
+#[tokio::test]
+async fn a_start_whose_turn_to_list_comes_too_late_is_refused_having_listed_nothing() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    let turns: Arc<ReadTurns> = Arc::default();
+    let clock = clock();
+    let use_case = maintaining_on(engine.clone(), clock.clone())
+        .await
+        .with_listings(Arc::clone(&turns));
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    let first = turns.turn().await;
+    let _second = turns.turn().await;
+    let mut starting = Box::pin(use_case.start(assessment));
+    assert!(futures::poll!(&mut starting).is_pending());
+    clock.advance(READ_TIMEOUT);
+    drop(first);
+    assert!(matches!(starting.await, Err(MaintenanceError::TimedOut)));
+    assert_eq!(engine.listings(), 1, "only the assessment listed");
 }
 
 #[tokio::test]
