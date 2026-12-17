@@ -142,6 +142,40 @@ pub(super) enum Claim {
     Take,
 }
 
+/// Why an assessment refused a run.
+#[derive(Debug)]
+pub(super) enum Unassessed {
+    Refused(MaintenanceError),
+    /// Restic still writes to `repository`, the one the prune's
+    /// assessment opened (#2173): what a scheduled prune refused there
+    /// records (#2398).
+    ResticActive {
+        repository: Option<RepositoryId>,
+    },
+}
+
+impl Unassessed {
+    /// The refusal, as a person's run is told it.
+    pub(super) fn error(self) -> MaintenanceError {
+        match self {
+            Self::Refused(error) => error,
+            Self::ResticActive { .. } => MaintenanceError::ResticActive,
+        }
+    }
+}
+
+impl From<MaintenanceError> for Unassessed {
+    fn from(error: MaintenanceError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<SlotRefused> for Unassessed {
+    fn from(refused: SlotRefused) -> Self {
+        MaintenanceError::from(refused).into()
+    }
+}
+
 /// Why a run couldn't take its repository's slot (I7), when it started or
 /// when its turn came: a start's own refusals, each told as the
 /// [`MaintenanceError`] of its name.
@@ -331,7 +365,8 @@ pub struct DueMaintenance {
 /// How a scheduled run's wait for its place ended
 /// ([`RunMaintenance::queue_scheduled`]): it has its place, kept with what
 /// admitted its last try, its next occurrence came first and it was
-/// skipped, or its schedule was gone here after a wait. The place is boxed,
+/// skipped, its schedule was gone here after a wait, or its assessment
+/// refused it and the refusal was recorded. The place is boxed,
 /// as it is much larger than a skip.
 pub enum ScheduledStart<G> {
     Queued {
@@ -347,6 +382,10 @@ pub enum ScheduledStart<G> {
     /// Ended with no skip: after a wait, the configuration no longer
     /// schedules the run here (#1808).
     Unscheduled,
+    /// Refused at its assessment, before it took its place, and recorded
+    /// as failed as a refusal at its turn is: a prune while restic still
+    /// writes to the repository (#2398).
+    Ended(Box<Finished>),
 }
 
 /// How a scheduled run that had its place ended

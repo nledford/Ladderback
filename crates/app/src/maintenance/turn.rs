@@ -85,7 +85,7 @@ impl RunMaintenance {
 
     /// Records `operation` as it ended before it ran, announces its end, and
     /// says so.
-    async fn ended(&self, operation: Operation) -> Finished {
+    pub(super) async fn ended(&self, operation: Operation) -> Finished {
         let mut recording_errors = Vec::new();
         self.record(&operation, &None, &mut recording_errors).await;
         announce_end(self.events.as_deref(), &operation).await;

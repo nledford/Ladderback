@@ -24,7 +24,9 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: MaintenanceKind,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
-        self.assess_with(op, alias, kind, None, None).await
+        self.assess_with(op, alias, kind, None, None)
+            .await
+            .map_err(Unassessed::error)
     }
 
     /// [`assess`](Self::assess) for a run the repository's own schedule
@@ -38,6 +40,20 @@ impl RunMaintenance {
         kind: ScheduledMaintenance,
         trigger: Trigger,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
+        self.scheduled_assessment(op, alias, kind, trigger)
+            .await
+            .map_err(Unassessed::error)
+    }
+
+    /// [`assess_scheduled`](Self::assess_scheduled), a refusal while restic
+    /// still writes telling the repository the assessment opened.
+    pub(super) async fn scheduled_assessment(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        kind: ScheduledMaintenance,
+        trigger: Trigger,
+    ) -> Result<MaintenanceAssessment, Unassessed> {
         let kind = match kind {
             ScheduledMaintenance::Check => MaintenanceKind::Check,
             ScheduledMaintenance::Prune => MaintenanceKind::Prune,
@@ -59,6 +75,7 @@ impl RunMaintenance {
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
         self.assess_with(op, alias, kind, Some(selection), None)
             .await
+            .map_err(Unassessed::error)
     }
 
     async fn assess_with(
@@ -68,7 +85,7 @@ impl RunMaintenance {
         kind: MaintenanceKind,
         held: Option<&SelectionToken>,
         scheduled: Option<Trigger>,
-    ) -> Result<MaintenanceAssessment, MaintenanceError> {
+    ) -> Result<MaintenanceAssessment, Unassessed> {
         self.machine_maintains(&kind)?;
         // Only reads run before the slot is taken, and none before this
         // agent is found to maintain the repository.
@@ -125,8 +142,15 @@ impl RunMaintenance {
             }
             MaintenanceKind::Prune => (
                 {
-                    let (other_hosts, unchecked) =
-                        self.listed_other_hosts(op, &config, alias, &access).await?;
+                    let (other_hosts, unchecked) = self
+                        .listed_other_hosts(op, &config, alias, &access)
+                        .await
+                        .map_err(|error| match error {
+                            MaintenanceError::ResticActive => Unassessed::ResticActive {
+                                repository: access.id.clone(),
+                            },
+                            error => Unassessed::Refused(error),
+                        })?;
                     warnings.extend(unchecked);
                     other_hosts
                 },

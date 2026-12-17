@@ -12,6 +12,7 @@
 //! runs with what its entry says then (#1808). Once its next occurrence
 //! comes first it is skipped, and the skip recorded.
 
+use domain::execution::Target;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun, next_look, skipped_at};
 use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig, ScheduledMaintenance};
 
@@ -52,7 +53,10 @@ impl RunMaintenance {
     /// starts when its turn came at once, so a stop that cuts it off
     /// records it.
     /// Any other refusal ends it with that refusal, as a person's run would
-    /// meet it. At each look the run reads the configuration again: once
+    /// meet it, but for a prune its assessment refuses while restic still
+    /// writes to the repository: that one ends it
+    /// [`ScheduledStart::Ended`], recorded as failed as at its turn
+    /// (#2398). At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
     /// [`ScheduledStart::Unscheduled`], and while it does, the run waits
     /// for backups as its entry says then, and runs with the keep-delete or
@@ -232,9 +236,17 @@ impl RunMaintenance {
             .await?
             .repository(alias)
             .is_some_and(|entry| entry.schedules.waits_for_backups(due.kind));
-        let mut assessment = self
-            .assess_scheduled(op, alias, due.kind, due.trigger.clone())
-            .await?;
+        let mut assessment = match self
+            .scheduled_assessment(op, alias, due.kind, due.trigger.clone())
+            .await
+        {
+            Ok(assessment) => assessment,
+            Err(Unassessed::ResticActive { repository }) => {
+                let ended = self.refused_restic_active(op, due, repository).await;
+                return Ok(ScheduledStart::Ended(Box::new(ended)));
+            }
+            Err(Unassessed::Refused(error)) => return Err(error),
+        };
         let repository = assessment.job.access().and_then(|access| access.id.clone());
         loop {
             let mut reason = match self.holding(due, waits, repository.as_ref()).await {
@@ -294,6 +306,38 @@ impl RunMaintenance {
                 }
             };
         }
+    }
+
+    /// Records the scheduled prune `due`, the operation `op`, refused at
+    /// its assessment while restic still writes to `repository` (#2398):
+    /// failed with the refusal a prune queued meanwhile meets at its turn
+    /// (#2391), having run nothing, and announced. Unlike a passing hold, it
+    /// lasts until restic stops, so it is in the history with its code, not
+    /// only in the daemon's log. Only a prune is judged for restic.
+    async fn refused_restic_active(
+        &self,
+        op: OperationId,
+        due: &DueMaintenance,
+        repository: Option<RepositoryId>,
+    ) -> Finished {
+        let now = self.clock.now();
+        let alias = due.repository.clone();
+        let mut operation = Operation::queue(
+            op,
+            OperationKind::Prune,
+            due.trigger.clone(),
+            Target {
+                plan: None,
+                repository,
+            },
+            now,
+        )
+        .with_repository_alias(alias.clone());
+        let _ = operation.fail(
+            FailureReason::TurnRefused(TurnRefusal::ResticActive { alias }),
+            now,
+        );
+        self.ended(operation).await
     }
 
     /// Ends `due`, which the configuration no longer schedules here, with

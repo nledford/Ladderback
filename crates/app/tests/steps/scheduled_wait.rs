@@ -953,6 +953,10 @@ fn spawn_due(
                 unrecorded,
             }) => Outcome::Skipped(skipped, unrecorded),
             Ok(ScheduledStart::Unscheduled) => Outcome::Unscheduled,
+            Ok(ScheduledStart::Ended(finished)) => {
+                assert_eq!(finished.operation.id(), operation);
+                Outcome::Ran(operation)
+            }
             Err(refused) => Outcome::Refused(refused),
         }
     })
