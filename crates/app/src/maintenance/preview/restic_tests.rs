@@ -782,3 +782,13 @@ async fn a_prune_refused_for_restic_is_logged_as_such_at_its_review_and_its_star
     ));
     assert!(logged_restic_refusal());
 }
+
+/// A listing that succeeds telling no look at the locks couldn't look at
+/// them: the prune goes ahead, saying restic went unchecked.
+#[tokio::test]
+async fn a_listing_that_tells_no_look_at_the_locks_lets_the_prune_go_ahead_with_a_warning() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    engine.looks_show(&[]);
+    let preview = previewed(&engine).await.expect("the preview goes ahead");
+    assert_eq!(preview.warnings, [unchecked()]);
+}
