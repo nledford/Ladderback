@@ -26,8 +26,10 @@ impl HubPairing {
     /// A page out of order, of another count than the first, naming a
     /// repository an earlier page named, or holding more than a page can
     /// as the agent fills one, refuses the whole report, as does a page
-    /// that doesn't read. A hub that keeps no owners counts the message and
-    /// answers nothing.
+    /// that doesn't read, and any page from an agent whose `Hello` lists no
+    /// `paged-reports`: its answer would be one message, larger than a
+    /// frame for a report of many pages. A hub that keeps no owners counts
+    /// the message and answers nothing.
     pub(super) async fn take_repos(
         &self,
         keys: &HubKeys,
@@ -45,9 +47,10 @@ impl HubPairing {
                 page.iter()
                     .map(|report| weighs_most(report.request, report.floor.is_some())),
             );
+        let unread = paged.is_some() && !syncing.paged;
         let page_of = paged.unwrap_or(PageOf::WHOLE);
         let reports = match syncing.report.take() {
-            _ if dense => return Ok(Err(MessageRefused::NotTaken)),
+            _ if dense || unread => return Ok(Err(MessageRefused::NotTaken)),
             None if page_of.is_first() => page,
             Some(mut before) if page_of.follows(before.last) => {
                 before.reports.extend(page);
