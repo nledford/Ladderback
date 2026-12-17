@@ -994,6 +994,34 @@ async fn a_prune_and_its_preview_needing_a_pack_gone_or_resized_are_refused_and_
     }
 }
 
+/// A repository whose snapshots use data no index lists and that also lost
+/// a pack the prune keeps from storage refuses the prune and its preview as
+/// damaged, not for the pack: rustic judges the snapshots' data against the
+/// index before it looks for the packs, and a repaired index is what tells
+/// which packs are really lost (decision 223, #2231).
+#[tokio::test]
+async fn data_no_index_lists_refuses_a_prune_before_a_pack_gone_from_storage() {
+    for job in [prune_plan_job, prune_job] {
+        let scratch = Scratch::new();
+        let location = scratch.local();
+        lost_only_a_files_data(&scratch, &location).await;
+        remove_pack(&scratch, &live_data_packs(&location).remove(0));
+        let before = every_file(&scratch.repo_dir());
+
+        let reason = failure(job(&location)).await;
+
+        assert_eq!(
+            reason.code(),
+            "prune-refused-repository-damaged",
+            "{reason:?}"
+        );
+        assert!(
+            every_file(&scratch.repo_dir()) == before,
+            "the refused prune changed the repository"
+        );
+    }
+}
+
 /// A pack the index only marks for deletion that the storage lost refuses
 /// nothing: no snapshot needs it, and the prune that deletes it has
 /// nothing left to lose (I11, I2; #2231).
