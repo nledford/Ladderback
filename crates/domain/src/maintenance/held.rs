@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use super::lease::{LEASE_LIFE, LeaseEpoch};
+use super::leaving::HoldAfterLeaving;
 use super::recovery::ReportedFloor;
 use super::standing::{KeptVerdict, MAX_HELD_BY_BYTES, Refusal, Verdict};
 use crate::fleet::{Hostname, Signature};
@@ -176,6 +177,55 @@ pub fn named_machines(machines: &[String]) -> (u64, String) {
             .collect::<Vec<_>>()
             .join(", "),
     )
+}
+
+/// How a machine's pin reads as its maintenance is judged: no hub, a hub,
+/// its pin keeping a forked recovery or not (decision 212), or a pin that
+/// can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinnedHub {
+    /// It pins no hub: it isn't paired.
+    NoHub,
+    /// It pins a hub; `forked` while the pin keeps a forked recovery.
+    Hub { forked: bool },
+    /// Its pin can't be read.
+    Unreadable,
+}
+
+/// What a machine's maintenance of a repository needs once nothing refuses
+/// it outright.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaintenanceNeeds {
+    /// Nothing: the machine isn't paired, and maintains what it asks for.
+    Nothing,
+    /// A live lease on the repository ([`HeldLeases::holds`]).
+    Lease,
+}
+
+/// What a machine's maintenance needs at `now`, on its own clock, before
+/// its leases are read (§7.3, I1): while `left`, its hold after leaving a
+/// hub, runs, it is refused, paired or not, whatever a new hub granted
+/// (decision 213); a machine that pins no hub needs nothing; a paired one
+/// needs a lease. A pin that keeps a forked recovery, or can't be read,
+/// allows only a run that `reads_only`, a check, as its fork may be the
+/// line it can't read (decision 212). A forked machine that then left is
+/// held after leaving, the stronger fact, as it has no hub at all, and the
+/// hold refuses even a check.
+pub fn maintenance_needs(
+    left: Option<&HoldAfterLeaving>,
+    pinned: PinnedHub,
+    reads_only: bool,
+    now: Timestamp,
+) -> Result<MaintenanceNeeds, NoLease> {
+    if let Some(until) = left.and_then(|hold| hold.holds(now)) {
+        return Err(NoLease::HeldAfterLeaving { until });
+    }
+    match pinned {
+        PinnedHub::NoHub => Ok(MaintenanceNeeds::Nothing),
+        PinnedHub::Hub { forked: true } if !reads_only => Err(NoLease::HubForked),
+        PinnedHub::Unreadable if !reads_only => Err(NoLease::NoneHeld),
+        PinnedHub::Hub { .. } | PinnedHub::Unreadable => Ok(MaintenanceNeeds::Lease),
+    }
 }
 
 /// A grant refused because it lies below the epoch floor (`epoch-lower`):

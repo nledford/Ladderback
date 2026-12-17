@@ -1070,3 +1070,55 @@ fn the_hold_after_leaving_is_judged_before_another_machines_lease_and_the_start_
         })
     );
 }
+
+/// The hub's own maintenance, judged without claiming, runs under its own
+/// binding lease, an hour past its expiry included, and with no lease
+/// binding answers none; another machine's binding lease refuses it,
+/// naming that machine (decisions 161 and 207).
+#[test]
+fn i1_the_hubs_own_maintenance_runs_only_under_its_own_binding_lease() {
+    let own = held(100, 2, at(0));
+    let expiry = plus(at(0), LEASE_LIFE);
+    let last_bound = plus(expiry, LEASE_GRACE - SignedDuration::from_secs(1));
+    assert_eq!(
+        own.own_maintenance(None, the_hub(), last_bound),
+        Ok(Some(epoch(2)))
+    );
+    assert_eq!(
+        own.own_maintenance(None, the_hub(), plus(expiry, LEASE_GRACE)),
+        Ok(None)
+    );
+    let another = held(1, 3, at(0));
+    assert_eq!(
+        another.own_maintenance(None, the_hub(), last_bound),
+        Err(OwnRefused::HeldBy(agent(1)))
+    );
+    assert_eq!(
+        another.own_maintenance(None, the_hub(), plus(expiry, LEASE_GRACE)),
+        Ok(None)
+    );
+    assert_eq!(
+        RepositoryOwnership::new(repository('a')).own_maintenance(None, the_hub(), at(0)),
+        Ok(None)
+    );
+}
+
+/// While a machine that left its previous hub is held after leaving, the
+/// hub's own maintenance is refused naming it and the hold's end, before
+/// any lease is judged, the hub's own included (I1, #2078).
+#[test]
+fn i1_the_hubs_own_maintenance_is_refused_while_a_machine_is_held_after_leaving() {
+    for ownership in [
+        held(100, 2, at(0)),
+        held(1, 2, at(0)),
+        RepositoryOwnership::new(repository('a')),
+    ] {
+        assert_eq!(
+            ownership.own_maintenance(held_after_leaving(9, at(100)), the_hub(), at(0)),
+            Err(OwnRefused::HeldAfterLeaving {
+                machine: agent(9),
+                until: at(100)
+            })
+        );
+    }
+}
