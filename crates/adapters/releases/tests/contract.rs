@@ -17,6 +17,12 @@ use tokio::net::{TcpListener, TcpStream};
 /// that the check of a feed that never answers is quick.
 const TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long a slow feed waits between an answer's head and its body, as a
+/// loaded runner can: longer than the hang check's deadline, so a reader
+/// whose deadline races the body reads `TimedOut` (#2407).
+const SLOW_BODY: Duration = Duration::from_millis(750);
+const _: () = assert!(SLOW_BODY.as_millis() > TIMEOUT.as_millis());
+
 /// The most of a request the server reads.
 const MAX_REQUEST: usize = 64 * 1024;
 
@@ -39,13 +45,18 @@ struct LoopbackFeeds {
 
 impl LoopbackFeeds {
     async fn start() -> Self {
+        Self::start_pausing(Duration::ZERO).await
+    }
+
+    /// A server that waits `pause` between each answer's head and its body.
+    async fn start_pausing(pause: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let port = listener.local_addr().expect("an address").port();
         let received = Arc::new(Mutex::new(Vec::new()));
         let recording = received.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(answer(stream, port, recording.clone()));
+                tokio::spawn(answer(stream, port, pause, recording.clone()));
             }
         });
         Self { port, received }
@@ -133,7 +144,12 @@ fn release_json(tag: &str, prerelease: bool, draft: bool, notes: &str) -> String
     .to_string()
 }
 
-async fn answer(mut stream: TcpStream, port: u16, received: Arc<Mutex<Vec<Received>>>) {
+async fn answer(
+    mut stream: TcpStream,
+    port: u16,
+    pause: Duration,
+    received: Arc<Mutex<Vec<Received>>>,
+) {
     let Some(request) = read_request(&mut stream).await else {
         return;
     };
@@ -173,6 +189,8 @@ async fn answer(mut stream: TcpStream, port: u16, received: Arc<Mutex<Vec<Receiv
         body.len()
     );
     let _ = stream.write_all(head.as_bytes()).await;
+    let _ = stream.flush().await;
+    tokio::time::sleep(pause).await;
     let _ = stream.write_all(body.as_bytes()).await;
     let _ = stream.shutdown().await;
 }
@@ -205,6 +223,23 @@ async fn an_answer_that_fills_the_cap_is_read() {
     let read = feeds.reader(&feeds.url("/at-cap")).newest().await;
     assert_eq!(
         read,
+        Ok(Release {
+            version: version("0.3.0"),
+            prerelease: false
+        })
+    );
+}
+
+/// A large answer slow to arrive, as on a loaded runner, is judged by its
+/// size, never by the clock: only the hang check's deadline is short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_large_answer_slow_to_arrive_is_judged_by_its_size() {
+    let feeds = LoopbackFeeds::start_pausing(SLOW_BODY).await;
+    let past_the_cap = feeds.feed(Answer::Oversized).newest().await;
+    assert_eq!(past_the_cap, Err(ReleaseFeedError::Unreadable));
+    let filling_the_cap = feeds.reader(&feeds.url("/at-cap")).newest().await;
+    assert_eq!(
+        filling_the_cap,
         Ok(Release {
             version: version("0.3.0"),
             prerelease: false
