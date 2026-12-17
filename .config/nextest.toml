@@ -11,6 +11,23 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 # Command-line filtersets are ANDed with this one, and every profile inherits it.
 default-filter = "not (binary(e2e) | binary(acceptance))"
 
+# The tests that start a daemon: `ladderback serve` (the `logging` and
+# `cli_locale` binaries) or `daemon_at` in process. Each start migrates a new
+# SQLite store with `synchronous = FULL`, an fsync per statement; run all at
+# once, a CI runner's disk serialized the fsyncs and starts missed their 30 s
+# (#2408). Two at a time leaves a 4-CPU runner's other threads to the rest.
+# The `ci` profile and `just test-release`'s per-package runs inherit it.
+[test-groups]
+daemon-start = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = """
+binary_id(ladderback::logging) | binary_id(ladderback::cli_locale)
+  | (binary_id(ladderback::bin/ladderback)
+     & test(/^composition::(mcp_server::tests|tests::(daemon_start|hub_leases))::/))
+"""
+test-group = "daemon-start"
+
 [profile.ci]
 # Retry twice, and report a test that passed on a retry as flaky rather than
 # hiding it: a flaky test is a bug to fix, not noise to retry away.
