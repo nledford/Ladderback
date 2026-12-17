@@ -181,6 +181,7 @@ async fn what_hooks_printing_secrets_left(
         events: Arc::new(BroadcastEventBus::new()),
         queue: Arc::new(RunQueue::new()),
         maintenance_queue: Arc::new(app::queue::MaintenanceQueue::new()),
+        listings: Arc::default(),
         ends,
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),

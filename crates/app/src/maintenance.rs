@@ -130,6 +130,9 @@ pub struct RunMaintenance {
     /// The scheduled runs that wait, the agent's own, which its stop
     /// records as skipped, cut off (decision 184, point 6).
     waits: Arc<ScheduledWaits>,
+    /// The daemon's turns to list a repository, which a prune's listing at
+    /// its start takes as its other listings do (#710, #2173).
+    listings: Arc<ReadTurns>,
 }
 
 impl RunMaintenance {
@@ -169,6 +172,7 @@ impl RunMaintenance {
             queue: Arc::default(),
             running: Arc::default(),
             waits: Arc::default(),
+            listings: Arc::default(),
         }
     }
 
@@ -271,6 +275,6 @@ impl RunMaintenance {
     /// the daemon's turns to list a repository, shared with its other
     /// listings (#710).
     pub fn with_listings(self, listings: Arc<ReadTurns>) -> Self {
-        todo!("{:p}", Arc::as_ptr(&listings))
+        Self { listings, ..self }
     }
 }

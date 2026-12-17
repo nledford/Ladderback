@@ -194,6 +194,7 @@ pub(super) async fn runner_at_a_gate() -> (
         events: Arc::new(BroadcastEventBus::new()),
         queue: Arc::new(RunQueue::new()),
         maintenance_queue: Arc::new(app::queue::MaintenanceQueue::new()),
+        listings: Arc::default(),
         ends: app::retry::run_ends().0,
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),

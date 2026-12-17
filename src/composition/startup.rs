@@ -958,6 +958,10 @@ async fn state_over(
     let engine: Arc<dyn Engine> = Arc::<ChooseLocation>::clone(&locations);
     let (run_ends, ends) = app::retry::run_ends();
     let data_folder = DataFolder::new(data_dir.to_owned(), std::fs::canonicalize(data_dir).ok());
+    // The turns to list a repository's snapshots: the snapshot list's
+    // listings, the forget previews' reads and a prune's listing at its
+    // start take them alike (#710, #967, #2173).
+    let listings: Arc<ReadTurns> = Arc::default();
     let runner = Arc::new(PlanRunner {
         config: Arc::clone(&config),
         writes: Arc::clone(&writes),
@@ -987,6 +991,7 @@ async fn state_over(
         events: Arc::clone(&bus),
         queue: Arc::new(RunQueue::new()),
         maintenance_queue: Arc::new(MaintenanceQueue::new()),
+        listings: Arc::clone(&listings),
         ends: run_ends,
         runs: runs::Runs::default(),
         // A repository's stats, read on request and after each check, are
@@ -1039,9 +1044,6 @@ async fn state_over(
         .with_leases(leases.clone()),
     );
     let (changed, changes) = app::schedule::config_changes();
-    // The turns to list a repository's snapshots: the snapshot list's
-    // listings and the forget previews' reads take them alike (#710, #967).
-    let listings: Arc<ReadTurns> = Arc::default();
     // Before each session with its hub, a paired machine lists each
     // repository it maintains that has no listing standing, in its turn
     // with the daemon's other listings (§7.3, decision 156).

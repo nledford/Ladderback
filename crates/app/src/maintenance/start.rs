@@ -1,4 +1,5 @@
 use super::preview::ResticRefusal;
+use super::read::in_listing_turn;
 use super::*;
 
 impl RunMaintenance {
@@ -100,7 +101,14 @@ impl RunMaintenance {
         let Some(access) = job.access() else {
             return Ok(None);
         };
-        match self.restic_quiet(op, alias, access).await {
+        // The listing reads the repository's whole index, so it takes its
+        // turn with the daemon's other listings (#710).
+        let judged = in_listing_turn(self.clock.as_ref(), &self.listings, async {
+            Ok(self.restic_quiet(op, alias, access).await)
+        })
+        .await
+        .unwrap_or_else(|error| Err(ResticRefusal::Unlisted(error)));
+        match judged {
             Ok((_, warning)) => Ok(warning),
             Err(ResticRefusal::Active) => Err(SlotRefused::ResticActive),
             Err(ResticRefusal::Unlisted(error)) => {

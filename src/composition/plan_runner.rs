@@ -75,6 +75,10 @@ pub(super) struct PlanRunner {
     /// prune, check and adoption takes its turn in, under
     /// `maintenance-concurrency` (decision 75, point 8).
     pub(super) maintenance_queue: Arc<MaintenanceQueue>,
+    /// The daemon's turns to list a repository, shared with the snapshot
+    /// list's and the forget previews' listings, which a prune's listing at
+    /// its start takes too (#710, #2173).
+    pub(super) listings: Arc<app::reads::ReadTurns>,
     /// Where each backup's run says how it ended, so the scheduler can
     /// retry a failed one (§5).
     pub(super) ends: app::retry::RunEndSender,
