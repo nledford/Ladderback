@@ -1,4 +1,4 @@
-use super::preview::ResticRefusal;
+use super::preview::{ResticRefusal, log_restic_active};
 use super::read::in_listing_turn;
 use super::*;
 
@@ -91,35 +91,24 @@ impl RunMaintenance {
     /// restic does, and when the listing fails, as the review of a prune
     /// does: restic went unjudged. Otherwise says the warning the run
     /// carries, if any: restic's locks couldn't be looked at, so the prune
-    /// goes ahead without knowing.
+    /// goes ahead without knowing. Logs nothing: the refusal is logged
+    /// where it is applied.
     async fn restic_still_quiet(
         &self,
         op: OperationId,
-        alias: &RepositoryAlias,
         job: &Job,
-    ) -> Result<Option<Warning>, SlotRefused> {
+    ) -> Result<Option<Warning>, ResticRefusal> {
         let Some(access) = job.access() else {
             return Ok(None);
         };
         // The listing reads the repository's whole index, so it takes its
         // turn with the daemon's other listings (#710).
-        let judged = in_listing_turn(self.clock.as_ref(), &self.listings, async {
-            Ok(self.restic_quiet(op, alias, access).await)
+        in_listing_turn(self.clock.as_ref(), &self.listings, async {
+            Ok(self.restic_quiet(op, access).await)
         })
         .await
-        .unwrap_or_else(|error| Err(ResticRefusal::Unlisted(error)));
-        match judged {
-            Ok((_, warning)) => Ok(warning),
-            Err(ResticRefusal::Active) => Err(SlotRefused::ResticActive),
-            Err(ResticRefusal::Unlisted(error)) => {
-                log::warn!(
-                    "prune of {} refused: the repository couldn't be listed to judge again \
-                     whether restic writes to it: {error:?}",
-                    alias.as_str()
-                );
-                Err(SlotRefused::Unlisted(Box::new(error)))
-            }
-        }
+        .unwrap_or_else(|error| Err(ResticRefusal::Unlisted(error)))
+        .map(|(_, warning)| warning)
     }
 
     /// Takes the repository's slot (I7) for `operation`, the assessed run
@@ -148,7 +137,7 @@ impl RunMaintenance {
         // refusals that come before it, and is as old as the wait for the
         // lock, no older.
         let restic = if prune {
-            self.restic_still_quiet(operation.id(), &alias, &job).await
+            self.restic_still_quiet(operation.id(), &job).await
         } else {
             Ok(None)
         };
@@ -166,8 +155,22 @@ impl RunMaintenance {
         if prune {
             self.unheld(&alias, opened).await?;
         }
+        let restic = restic.map_err(|refused| match refused {
+            ResticRefusal::Active => {
+                log_restic_active(&alias);
+                SlotRefused::ResticActive
+            }
+            ResticRefusal::Unlisted(error) => {
+                log::warn!(
+                    "prune of {} refused: the repository couldn't be listed to judge again \
+                     whether restic writes to it: {error:?}",
+                    alias.as_str()
+                );
+                SlotRefused::Unlisted(Box::new(error))
+            }
+        })?;
         // Said once, though the assessment may have said it too.
-        if let Some(warning) = restic?
+        if let Some(warning) = restic
             && !warnings.contains(&warning)
         {
             warnings.push(warning);

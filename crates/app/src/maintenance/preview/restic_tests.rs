@@ -759,3 +759,26 @@ async fn a_held_prune_is_refused_for_its_hold_though_restic_writes() {
     ));
     assert!(!logged_restic_refusal());
 }
+
+/// A prune refused for restic says so in the log, at its review and at its
+/// start, where the refusal is applied.
+#[tokio::test]
+async fn a_prune_refused_for_restic_is_logged_as_such_at_its_review_and_its_start() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+    crate::test_log::capture_the_log();
+    assert!(matches!(
+        previewed(&engine).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+    assert!(logged_restic_refusal());
+    engine.shows(LockCheck::Absent);
+    let use_case = maintaining(engine.clone()).await;
+    let assessment = assessed(&use_case).await.expect("the prune is assessed");
+    engine.shows(LockCheck::Fresh);
+    assert!(!logged_restic_refusal());
+    assert!(matches!(
+        use_case.start(assessment).await,
+        Err(MaintenanceError::ResticActive)
+    ));
+    assert!(logged_restic_refusal());
+}

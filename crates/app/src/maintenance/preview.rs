@@ -886,13 +886,16 @@ impl RunMaintenance {
         if self.unleased(config, alias).await {
             return Ok((OtherHosts::default(), None));
         }
-        let (listed, warning) = self
-            .restic_quiet(op, alias, access)
-            .await
-            .map_err(|refused| match refused {
-                ResticRefusal::Active => MaintenanceError::ResticActive,
-                ResticRefusal::Unlisted(error) => error,
-            })?;
+        let (listed, warning) =
+            self.restic_quiet(op, access)
+                .await
+                .map_err(|refused| match refused {
+                    ResticRefusal::Active => {
+                        log_restic_active(alias);
+                        MaintenanceError::ResticActive
+                    }
+                    ResticRefusal::Unlisted(error) => error,
+                })?;
         let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
         Ok((
             OtherHosts::of(
@@ -913,11 +916,11 @@ impl RunMaintenance {
     /// within 7 days of now. Locks that couldn't be looked at, as a remote
     /// backend's, let it go ahead with a warning. The listing comes back.
     /// A listing that fails after it saw a fresh lock refuses all the same;
-    /// one that fails otherwise leaves restic unjudged, and says why.
+    /// one that fails otherwise leaves restic unjudged, and says why. The
+    /// caller logs the refusal where it applies it.
     pub(super) async fn restic_quiet(
         &self,
         op: OperationId,
-        alias: &RepositoryAlias,
         access: &RepositoryAccess,
     ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), ResticRefusal> {
         let (listed, locks) = list_with_activity(
@@ -930,7 +933,7 @@ impl RunMaintenance {
         let listed = match listed {
             Ok(listed) => listed,
             // A lock restic holds refuses whatever the snapshots say.
-            Err(_) if locks == Some(LockCheck::Fresh) => return Err(restic_active(alias)),
+            Err(_) if locks == Some(LockCheck::Fresh) => return Err(ResticRefusal::Active),
             Err(error) => return Err(ResticRefusal::Unlisted(error)),
         };
         // A listing that succeeds telling nothing of the locks couldn't look.
@@ -942,7 +945,7 @@ impl RunMaintenance {
             self.clock.now(),
         );
         match activity {
-            ResticActivity::Active => Err(restic_active(alias)),
+            ResticActivity::Active => Err(ResticRefusal::Active),
             ResticActivity::LocksUnchecked => Ok((listed, Some(restic_unchecked()))),
             ResticActivity::Quiet => Ok((listed, None)),
         }
@@ -959,13 +962,12 @@ pub(super) enum ResticRefusal {
 }
 
 /// Logs the prune of `alias` refused while restic still writes to it.
-fn restic_active(alias: &RepositoryAlias) -> ResticRefusal {
+pub(super) fn log_restic_active(alias: &RepositoryAlias) {
     log::warn!(
         "prune of {} refused (maintenance-restic-active): restic is still writing to the \
          repository",
         alias.as_str()
     );
-    ResticRefusal::Active
 }
 
 /// That a prune goes ahead without knowing whether restic writes to its
