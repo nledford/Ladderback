@@ -9,6 +9,7 @@ mod tests;
 use super::{ChannelKind, ChannelName, EventKind, Notifications, Ping, Rule};
 use crate::PlanId;
 use crate::planning::Plan;
+use crate::secrets::KeyringReach;
 
 /// Whether a failed backup of each scheduled plan would be told. A plan
 /// without a schedule runs only when someone starts it, who sees how it
@@ -24,6 +25,24 @@ pub enum Untold {
     /// plans and no rule sends `backup.failed` for any plan, so that no
     /// rule tells of a failed backup at all.
     Untold { plans: Vec<PlanId>, every: bool },
+    /// A failed backup of every scheduled plan would be told, but that of
+    /// `plans`, in the order the configuration writes them, only through
+    /// channels with a secret in the keyring, which a service of this
+    /// machine can't read while its person is logged out: it is told only
+    /// while they're logged in (decision 225, point 11).
+    KeyringWhileLoggedOut { plans: Vec<PlanId> },
+}
+
+/// How a failed backup of one plan would be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    /// By no channel.
+    Not,
+    /// Only by channels the service can't read while its person is logged
+    /// out.
+    WhileLoggedIn,
+    /// By a channel the service can read whenever it runs.
+    Always,
 }
 
 impl Notifications {
@@ -32,24 +51,36 @@ impl Notifications {
     /// told when a rule sends `backup.failed` for it, or when a healthchecks
     /// check goes down for it alone: the check is sent the plan's successes,
     /// and nothing but the plan's successes, so a failure leaves it silent
-    /// and the check reports the missing ping.
-    pub fn untold_failures(&self, plans: &[Plan]) -> Untold {
+    /// and the check reports the missing ping. Where the service reaches
+    /// the `keyring` only while its person is logged in, a failure told
+    /// only through channels with a secret in the keyring is told only
+    /// then; that is said once no plan's failure goes untold.
+    pub fn untold_failures(&self, plans: &[Plan], keyring: KeyringReach) -> Untold {
         let only = match plans {
             [plan] => Some(&plan.id),
             _ => None,
         };
         let mut scheduled = 0_usize;
         let mut untold = Vec::new();
+        let mut while_logged_in = Vec::new();
         for plan in plans.iter().filter(|plan| plan.schedule.is_some()) {
             scheduled += 1;
-            if !self.tells_failure_of(&plan.id, only) {
-                untold.push(plan.id.clone());
+            match self.told(&plan.id, only, keyring) {
+                Told::Not => untold.push(plan.id.clone()),
+                Told::WhileLoggedIn => while_logged_in.push(plan.id.clone()),
+                Told::Always => {}
             }
         }
         if scheduled == 0 {
             Untold::NoScheduledPlan
         } else if untold.is_empty() {
-            Untold::Covered
+            if while_logged_in.is_empty() {
+                Untold::Covered
+            } else {
+                Untold::KeyringWhileLoggedOut {
+                    plans: while_logged_in,
+                }
+            }
         } else {
             // The general sentence says no rule tells of a failed backup,
             // so it is said only when no rule sends `backup.failed` at all.
@@ -65,18 +96,38 @@ impl Notifications {
         }
     }
 
-    /// Whether a failed backup of `plan` is told: a rule sends
-    /// `backup.failed` for it, or a healthchecks check goes down for it
-    /// alone. `only` is the configuration's plan when it has one alone.
-    fn tells_failure_of(&self, plan: &PlanId, only: Option<&PlanId>) -> bool {
-        self.rules
+    /// How a failed backup of `plan` is told: by the channels a rule sends
+    /// `backup.failed` for it to, and by each healthchecks check that goes
+    /// down for it alone. `only` is the configuration's plan when it has one
+    /// alone. A channel a rule sends failures to with a secret in the
+    /// keyring tells only while the person is logged in, unless the service
+    /// reaches the `keyring` whenever it runs. A check tells always: while
+    /// its secret can't be read no ping is sent, and its silence is the
+    /// alarm.
+    fn told(&self, plan: &PlanId, only: Option<&PlanId>, keyring: KeyringReach) -> Told {
+        let by_rules = self
+            .rules
             .values()
-            .any(|rule| rule.events().contains(&EventKind::BackupFailed) && is_for(rule, plan))
-            || self
-                .channels
-                .iter()
-                .filter(|(_, channel)| channel.kind() == ChannelKind::Healthchecks)
-                .any(|(name, _)| self.checks_alone(name, plan, only))
+            .filter(|rule| rule.events().contains(&EventKind::BackupFailed) && is_for(rule, plan))
+            .filter_map(|rule| self.channels.get(rule.channel()));
+        let mut by_checks = self
+            .channels
+            .iter()
+            .filter(|(name, channel)| {
+                channel.kind() == ChannelKind::Healthchecks && self.checks_alone(name, plan, only)
+            })
+            .map(|(_, channel)| channel);
+        if by_checks.next().is_some() {
+            return Told::Always;
+        }
+        let mut told = Told::Not;
+        for channel in by_rules {
+            if keyring == KeyringReach::WheneverRunning || !channel.reads_keyring() {
+                return Told::Always;
+            }
+            told = Told::WhileLoggedIn;
+        }
+        told
     }
 
     /// Whether the check `channel` hears `plan`'s successes and nothing

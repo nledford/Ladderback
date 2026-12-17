@@ -35,7 +35,9 @@ pub use outcome::{
     command_secret, decode, file_warning,
 };
 pub use proxy::{PROXY_URL_VARIABLES, proxy_credentials, proxy_credentials_by_variable};
-pub use source::{FileRead, KeyringEntry, NotAKeyringEntry, SecretRef, SourceName, first_line};
+pub use source::{
+    FileRead, KeyringEntry, KeyringReach, NotAKeyringEntry, SecretRef, SourceName, first_line,
+};
 pub use template::{Part, Reference, Template, TemplateError, has_reference, only_references};
 
 /// The most bytes a secret may have, and a field that may hold references:

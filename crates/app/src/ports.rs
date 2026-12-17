@@ -86,7 +86,7 @@ pub use operation_store::{
 };
 pub use outbox::{Appended, Ingested, LatestReports, Outbox, OutboxEntry, ReportInbox};
 pub use ownership_registry::{ClaimDecision, KeptRefusal, OwnershipRegistry};
-pub use platform::{Network, NetworkLink, PlatformError, PowerSupply};
+pub use platform::{KeyringPlatform, Network, NetworkLink, PlatformError, PowerSupply};
 pub use process_priority::{
     CurrentPriority, LoweredStart, PRIORITY_LOOKUP_LIMIT, PriorityPart, PriorityRefusal,
     ProcessPriority, RefusalReason,

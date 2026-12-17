@@ -65,7 +65,7 @@ pub use notifier::RecordingNotifier;
 pub use operation_store::{InMemoryOperationStore, next_owed_id, owing_at};
 pub use outbox::{InMemoryOutbox, InMemoryReportInbox};
 pub use ownership_registry::InMemoryOwnershipRegistry;
-pub use platform::{FakeNetwork, FakeNetworkLink, FakePower};
+pub use platform::{FakeKeyringPlatform, FakeNetwork, FakeNetworkLink, FakePower};
 pub use process_priority::{FakePlatform, FakeProcessPriority};
 pub use profiles::{FakeProfileReader, FakeProfileWriter};
 pub use proposal_store::InMemoryProposalStore;

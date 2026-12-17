@@ -95,6 +95,7 @@ impl Catalog for ConfigCatalog {
             Arc::clone(&self.schedules),
             Arc::new(SystemClock),
             domain::TimeZone::system(),
+            Arc::new(platform::keyring_reach::OsKeyringReach::system()),
         );
         if let Some(paired) = &self.paired {
             read = read.with_leases(Arc::clone(&paired.leases));

@@ -1,8 +1,8 @@
 // Steps for the start page's warning of scheduled plans whose failed backups
 // no notification rule would tell (features/ui/start_page.feature; #1730).
 // Each Given serves the plans on the daily schedule, with the rules the
-// scenario names; a channel's address is read from the environment only when
-// a message is sent, and no scenario sends one.
+// scenario names; a channel's address is read from the environment, or the
+// keyring, only when a message is sent, and no scenario sends one.
 
 import assert from "node:assert/strict";
 
@@ -39,11 +39,11 @@ const DAILY = { cron: "0 3 * * *" };
 /** The `[notifications]` tables of one ntfy channel and the rule `rule`,
  *  which tells it of the failed backups of `plans` (of every plan when it
  *  names none). */
-function failuresRule(rule: string, plans: readonly string[]): string[] {
+function failuresRule(rule: string, plans: readonly string[], url = 'url-env = "DEMO_NTFY_URL"'): string[] {
   return [
     "[notifications.channels.desk]",
     'kind = "ntfy"',
-    'url-env = "DEMO_NTFY_URL"',
+    url,
     "",
     `[notifications.rules.${JSON.stringify(rule)}]`,
     'events = ["backup.failed"]',
@@ -59,9 +59,11 @@ async function serveDaily(world: BrowserWorld, plans: readonly string[], after: 
 }
 
 // The page-wide banner, which has no role of its own (§4.5): the one that
-// says a notification rule tells no one.
+// says a notification rule tells no one, or tells only through the keyring.
 function notice(world: BrowserWorld) {
-  return world.page.locator(".banner").filter({ hasText: /No notification rule tells anyone/ });
+  return world.page
+    .locator(".banner")
+    .filter({ hasText: /No notification rule tells anyone|are told only through notification channels/ });
 }
 
 Given("the plan {string} runs every day and no notification rule", async function (this: BrowserWorld, plan: string) {
@@ -82,6 +84,45 @@ Given(
     await serveDaily(this, [plan], failuresRule("failures", []));
   },
 );
+
+Given(
+  "the plan {string} runs every day and its failures are told only through a channel whose URL is in the keyring",
+  async function (this: BrowserWorld, plan: string) {
+    await serveDaily(this, [plan], failuresRule("failures", [], 'url-keyring = "ladderback/desk"'));
+  },
+);
+
+// On a Mac, stands in for the platform fact, as the Full Disk Access steps
+// stand in for the probe: the daemon judges by the system it runs on, which
+// shares this host, and a Mac's reaches the keyring whenever it runs. There,
+// once every scheduled plan's failure is told, its status answer says each is
+// told only while the person is logged in, as a Linux daemon's does.
+// Elsewhere the daemon's own answer passes through, so the scenario proves
+// the composition hands it the system's reach.
+Given("the daemon runs where the keyring can't be read while you're logged out", function (this: BrowserWorld) {
+  if (process.platform !== "darwin") return;
+  this.contextRoutes.push(async (context) => {
+    await context.route(
+      (url) => url.pathname === "/api/v1/status",
+      async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          plans?: { id: string }[];
+          "untold-failures"?: { state: string; plans?: string[] };
+        };
+        const said = body["untold-failures"]?.state;
+        if (said === "covered" || said === "keyring-while-logged-out") {
+          body["untold-failures"] = {
+            state: "keyring-while-logged-out",
+            plans: (body.plans ?? []).map((plan) => plan.id),
+          };
+        }
+        await route.fulfill({ response, json: body });
+      },
+    );
+  });
+});
 
 Then("a notice says {string}", async function (this: BrowserWorld, sentence: string) {
   await expect(notice(this)).toHaveCount(1, { timeout: patienceMs() });

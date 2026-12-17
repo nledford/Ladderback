@@ -21,31 +21,41 @@ pub(crate) const MOST_NAMED: usize = 3;
 /// The warning's sentence, given what the daemon `found`: its message and
 /// arguments, or `None` when there is nothing to warn of. Every scheduled
 /// plan untold is said in general, some by name, more than [`MOST_NAMED`]
-/// by their count. A daemon before #2298 says nothing, nor does one in a
-/// state this release doesn't know, so no false alarm is raised.
+/// by their count; so are the plans whose failures are told only through
+/// the keyring while the person is logged out (decision 225, point 11). A
+/// daemon before #2298 says nothing, nor does one in a state this release
+/// doesn't know, so no false alarm is raised.
 pub(crate) fn sentence(
     found: Option<&UntoldFailuresDto>,
 ) -> Option<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    let Some(UntoldFailuresDto::Untold { plans, every }) = found else {
-        return None;
+    let (plans, named, counted) = match found? {
+        UntoldFailuresDto::Untold { plans, every } => {
+            if *every && !plans.is_empty() {
+                return Some((msg::UI_UNTOLD_FAILURES, Vec::new()));
+            }
+            (
+                plans,
+                msg::UI_UNTOLD_FAILURES_PLANS,
+                msg::UI_UNTOLD_FAILURES_COUNT,
+            )
+        }
+        UntoldFailuresDto::KeyringWhileLoggedOut { plans } => (
+            plans,
+            msg::UI_UNTOLD_FAILURES_KEYRING_PLANS,
+            msg::UI_UNTOLD_FAILURES_KEYRING_COUNT,
+        ),
+        UntoldFailuresDto::NoScheduledPlan
+        | UntoldFailuresDto::Covered
+        | UntoldFailuresDto::Unknown => return None,
     };
     if plans.is_empty() {
         return None;
     }
-    if *every {
-        return Some((msg::UI_UNTOLD_FAILURES, Vec::new()));
-    }
     if plans.len() > MOST_NAMED {
         let count = u64::try_from(plans.len()).unwrap_or(u64::MAX);
-        return Some((
-            msg::UI_UNTOLD_FAILURES_COUNT,
-            vec![("count", MsgArg::Count(count))],
-        ));
+        return Some((counted, vec![("count", MsgArg::Count(count))]));
     }
-    Some((
-        msg::UI_UNTOLD_FAILURES_PLANS,
-        vec![("plans", MsgArg::Text(plans.join(", ")))],
-    ))
+    Some((named, vec![("plans", MsgArg::Text(plans.join(", ")))]))
 }
 
 #[cfg(test)]
@@ -67,6 +77,8 @@ mod tests {
             UntoldFailuresDto::Covered,
             UntoldFailuresDto::Unknown,
             untold(&[], false),
+            untold(&[], true),
+            UntoldFailuresDto::KeyringWhileLoggedOut { plans: Vec::new() },
         ] {
             assert_eq!(sentence(Some(&found)), None, "{found:?}");
         }
@@ -106,6 +118,34 @@ mod tests {
             sentence(Some(&untold(&["home", "docs", "photos", "music"], false))),
             Some((
                 msg::UI_UNTOLD_FAILURES_COUNT,
+                vec![("count", MsgArg::Count(4))]
+            ))
+        );
+    }
+
+    fn keyring(plans: &[&str]) -> UntoldFailuresDto {
+        UntoldFailuresDto::KeyringWhileLoggedOut {
+            plans: plans.iter().map(|plan| (*plan).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn plans_told_only_through_the_keyring_are_named_up_to_three() {
+        assert_eq!(
+            sentence(Some(&keyring(&["home", "docs", "photos"]))),
+            Some((
+                msg::UI_UNTOLD_FAILURES_KEYRING_PLANS,
+                vec![("plans", MsgArg::Text("home, docs, photos".to_owned()))]
+            ))
+        );
+    }
+
+    #[test]
+    fn more_than_three_plans_told_only_through_the_keyring_are_counted() {
+        assert_eq!(
+            sentence(Some(&keyring(&["home", "docs", "photos", "music"]))),
+            Some((
+                msg::UI_UNTOLD_FAILURES_KEYRING_COUNT,
                 vec![("count", MsgArg::Count(4))]
             ))
         );

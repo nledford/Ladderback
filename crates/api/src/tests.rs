@@ -1332,6 +1332,22 @@ fn a_status_without_untold_failures_reads_as_not_said() {
     assert_eq!(status.untold_failures, None);
 }
 
+/// Plans whose failures are told only through the keyring while the person
+/// is logged out travel as their own state, by their IDs (decision 225,
+/// point 11).
+#[test]
+fn failures_told_only_through_the_keyring_travel_as_their_own_state() {
+    let told = UntoldFailuresDto::KeyringWhileLoggedOut {
+        plans: vec!["home".to_owned(), "docs".to_owned()],
+    };
+    let wire = serde_json::json!({"state": "keyring-while-logged-out", "plans": ["home", "docs"]});
+    assert_eq!(serde_json::to_value(&told).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<UntoldFailuresDto>(wire).unwrap(),
+        told
+    );
+}
+
 /// The plans no rule would tell of a failed backup travel by their IDs,
 /// named by `state`; a state a later daemon adds reads as one this release
 /// doesn't know, so the rest of its status still reads.
@@ -1349,9 +1365,8 @@ fn untold_failures_travel_by_state_and_a_later_state_still_reads() {
         serde_json::to_value(UntoldFailuresDto::NoScheduledPlan).unwrap(),
         serde_json::json!({"state": "no-scheduled-plan"})
     );
-    let later: UntoldFailuresDto = serde_json::from_value(
-        serde_json::json!({"state": "keyring-while-logged-out", "plans": ["home"]}),
-    )
-    .unwrap();
+    let later: UntoldFailuresDto =
+        serde_json::from_value(serde_json::json!({"state": "a-later-state", "plans": ["home"]}))
+            .unwrap();
     assert_eq!(later, UntoldFailuresDto::Unknown);
 }

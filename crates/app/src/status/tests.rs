@@ -175,6 +175,9 @@ impl Log {
             Arc::clone(&self.schedules) as Arc<dyn ScheduleStore>,
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
+            Arc::new(crate::fakes::FakeKeyringPlatform::new(
+                domain::secrets::KeyringReach::WhileLoggedIn,
+            )),
         )
         .read()
         .await
@@ -582,6 +585,9 @@ impl Counted {
             Arc::new(crate::fakes::InMemoryScheduleStore::new()),
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
+            Arc::new(crate::fakes::FakeKeyringPlatform::new(
+                domain::secrets::KeyringReach::WhileLoggedIn,
+            )),
         )
         .read()
         .await
@@ -778,6 +784,9 @@ fn reading(
         schedules,
         Arc::new(FakeClock::new(now())),
         TimeZone::UTC,
+        Arc::new(crate::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
     )
 }
 
@@ -1036,6 +1045,21 @@ fn untold_failures_go_on_the_wire_by_state() {
             }
         );
     }
+}
+
+/// Plans whose failures are told only through the keyring while the person
+/// is logged out go on the wire by their IDs (decision 225, point 11).
+#[test]
+fn failures_told_only_through_the_keyring_go_on_the_wire_by_their_plans() {
+    use domain::notifications::Untold;
+    assert_eq!(
+        untold_failures_dto(&Untold::KeyringWhileLoggedOut {
+            plans: vec![plan_id("home"), plan_id("docs")],
+        }),
+        api::UntoldFailuresDto::KeyringWhileLoggedOut {
+            plans: vec!["home".to_owned(), "docs".to_owned()],
+        }
+    );
 }
 
 fn to_value(dto: &api::CoverageDto) -> serde_json::Value {

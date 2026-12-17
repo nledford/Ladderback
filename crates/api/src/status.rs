@@ -117,9 +117,9 @@ pub struct StatusDto {
 
 /// Whether a failed backup of each scheduled plan would be told by a
 /// notification rule (#1730): no plan has a schedule, so nothing is said;
-/// every scheduled plan's would be; or none would be of `plans`, by their
-/// IDs in the order the configuration writes them, `every` when they are all
-/// the scheduled plans.
+/// every scheduled plan's would be; none would be of `plans`, by their IDs
+/// in the order the configuration writes them, `every` when they are all
+/// the scheduled plans; or that of some only while the person is logged in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(
@@ -133,6 +133,13 @@ pub enum UntoldFailuresDto {
     Untold {
         plans: Vec<String>,
         every: bool,
+    },
+    /// Every scheduled plan's failed backup would be told, but that of
+    /// `plans` only through channels with a secret in the keyring, which the
+    /// daemon's service can't read while its person is logged out
+    /// (decision 225, point 11). A daemon before #2299 never gives it.
+    KeyringWhileLoggedOut {
+        plans: Vec<String>,
     },
     /// A state a later daemon gives that this release doesn't know, read as
     /// not said, so the rest of the status still reads.

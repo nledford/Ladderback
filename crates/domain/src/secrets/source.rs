@@ -129,6 +129,19 @@ impl KeyringEntry {
     }
 }
 
+/// When a service of this machine can read the system keyring (decision 225,
+/// points 4 and 11). A systemd user service of a person who lingers starts at
+/// boot, while the Secret Service starts only with their desktop session; a
+/// launchd agent runs only while its person is logged in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyringReach {
+    /// Whenever the service runs: on macOS.
+    WheneverRunning,
+    /// Only while the person is logged in: everywhere else, where a service
+    /// may run before they log in, or has no desktop session at all.
+    WhileLoggedIn,
+}
+
 /// The keyring service whose entries Ladderback writes itself.
 const KEYRING_SERVICE: &str = "ladderback";
 

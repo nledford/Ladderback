@@ -1,13 +1,18 @@
 //! Steps for `features/notifications/untold.feature`: which scheduled plans
 //! no notification rule would tell anyone of a failed backup, as the status
 //! summary says it through `ReadStatus` over an in-memory configuration of
-//! the scenario's own. A webhook's and a check's URLs are variables nobody
-//! reads: the answer comes from the configuration alone.
+//! the scenario's own. A webhook's and a check's URLs are variables, files
+//! or keyring entries nobody reads: the answer comes from the configuration
+//! and the platform's keyring reach alone, which the scenario says (Linux's
+//! unless it says otherwise).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use app::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore, InMemoryScheduleStore};
+use app::fakes::{
+    FakeClock, FakeKeyringPlatform, InMemoryConfigStore, InMemoryOperationStore,
+    InMemoryScheduleStore,
+};
 use app::ports::ConfigStore;
 use app::status::ReadStatus;
 use cucumber::{given, then, when};
@@ -15,7 +20,7 @@ use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName, Untold,
 };
 use domain::planning::{AgentConfig, AgentSettings, CronExpression, Hooks, Plan, Schedule};
-use domain::secrets::SecretRef;
+use domain::secrets::{FileRead, KeyringEntry, KeyringReach, SecretRef};
 use domain::{PlanId, RepositoryAlias, TimeZone, Timestamp};
 
 use super::Agent;
@@ -27,6 +32,9 @@ pub struct UntoldWorld {
     plans: Vec<Plan>,
     channels: BTreeMap<ChannelName, Channel>,
     rules: BTreeMap<RuleName, Rule>,
+    /// When the daemon's service reaches the keyring; Linux's until a step
+    /// says otherwise.
+    keyring: Option<KeyringReach>,
     said: Option<Untold>,
 }
 
@@ -44,14 +52,26 @@ impl UntoldWorld {
     /// Adds the rule `name`, sending `event` to the channel `channel` of
     /// `kind` for `plans` (every plan when none), and the channel too.
     fn rule(&mut self, name: &str, event: &str, kind: ChannelKind, channel: &str, plans: &[&str]) {
+        let variable = format!("DEMO_{}_URL", channel.to_uppercase().replace('-', "_"));
+        self.rule_to(name, event, kind, channel, SecretRef::Env(variable), plans);
+    }
+
+    /// Adds the rule `name`, sending `event` to the channel `channel` of
+    /// `kind`, whose URL is read from `url`, for `plans` (every plan when
+    /// none), and the channel too.
+    fn rule_to(
+        &mut self,
+        name: &str,
+        event: &str,
+        kind: ChannelKind,
+        channel: &str,
+        url: SecretRef,
+        plans: &[&str],
+    ) {
         let channel = ChannelName::parse(channel).expect("the scenario's channel name is valid");
-        let variable = format!(
-            "DEMO_{}_URL",
-            channel.as_str().to_uppercase().replace('-', "_")
-        );
         self.channels.insert(
             channel.clone(),
-            Channel::new(kind, SecretRef::Env(variable), None).expect("a channel"),
+            Channel::new(kind, url, None).expect("a channel"),
         );
         let events: BTreeSet<EventKind> =
             [EventKind::parse(event).expect("the scenario's event is one")].into();
@@ -168,6 +188,43 @@ fn to_a_check_and_more(
     world.rule(&second, &other, ChannelKind::Healthchecks, &check, &[]);
 }
 
+#[given("the daemon runs where the keyring can't be read while you're logged out")]
+fn keyring_while_logged_in(agent: &mut Agent) {
+    agent.untold.keyring = Some(KeyringReach::WhileLoggedIn);
+}
+
+#[given("the daemon runs on macOS, where the keyring can be read whenever the daemon runs")]
+fn keyring_whenever_running(agent: &mut Agent) {
+    agent.untold.keyring = Some(KeyringReach::WheneverRunning);
+}
+
+#[given(
+    expr = "the rule {string} sends {string} to the channel {string}, whose URL is in the keyring"
+)]
+fn to_a_keyring_channel(agent: &mut Agent, rule: String, event: String, channel: String) {
+    let entry = KeyringEntry::parse(&format!("ladderback/{channel}"))
+        .expect("the scenario's keyring entry is valid");
+    agent.untold.rule_to(
+        &rule,
+        &event,
+        ChannelKind::Ntfy,
+        &channel,
+        SecretRef::Keyring(entry),
+        &[],
+    );
+}
+
+#[given(expr = "the rule {string} sends {string} to the channel {string}, whose URL is in a file")]
+fn to_a_file_channel(agent: &mut Agent, rule: String, event: String, channel: String) {
+    let url = SecretRef::File {
+        path: format!("/home/demo/.config/{channel}-url"),
+        read: FileRead::FirstLine,
+    };
+    agent
+        .untold
+        .rule_to(&rule, &event, ChannelKind::Ntfy, &channel, url, &[]);
+}
+
 #[when("the status summary is read")]
 async fn read(agent: &mut Agent) {
     let world = &mut agent.untold;
@@ -196,6 +253,9 @@ async fn read(agent: &mut Agent) {
             Timestamp::from_second(1_800_000_000).expect("a time"),
         )),
         TimeZone::UTC,
+        Arc::new(FakeKeyringPlatform::new(
+            world.keyring.unwrap_or(KeyringReach::WhileLoggedIn),
+        )),
     );
     let status = read.read().await.expect("the summary is read");
     world.said = Some(status.untold_failures);
@@ -207,6 +267,14 @@ fn told_or_not(agent: &mut Agent, plan: String, standing: String) {
     let untold = match agent.untold.said() {
         Untold::Untold { plans, .. } => plans.contains(&plan),
         Untold::Covered => false,
+        Untold::KeyringWhileLoggedOut { plans } => {
+            assert!(
+                !plans.contains(&plan),
+                "the summary says {}'s failure is told only while you're logged in",
+                plan.as_str()
+            );
+            false
+        }
         Untold::NoScheduledPlan => panic!("the summary says no plan has a schedule"),
     };
     match standing.as_str() {
@@ -240,4 +308,14 @@ fn names_only(agent: &mut Agent, plan: String) {
 #[then("the status summary says nothing of failed backups no rule would tell")]
 fn says_nothing(agent: &mut Agent) {
     assert_eq!(agent.untold.said(), &Untold::NoScheduledPlan);
+}
+
+#[then(expr = "a failed backup of {string} is told only while you're logged in")]
+fn told_while_logged_in(agent: &mut Agent, plan: String) {
+    assert_eq!(
+        agent.untold.said(),
+        &Untold::KeyringWhileLoggedOut {
+            plans: vec![plan_id(&plan)],
+        }
+    );
 }

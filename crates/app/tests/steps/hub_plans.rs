@@ -113,6 +113,9 @@ impl Side {
                 self.schedules.clone(),
                 self.clock.clone(),
                 TimeZone::UTC,
+                Arc::new(app::fakes::FakeKeyringPlatform::new(
+                    domain::secrets::KeyringReach::WhileLoggedIn,
+                )),
             );
             self.sync = Some(
                 SyncWithHub::new(

@@ -319,6 +319,7 @@ impl Background {
             Arc::clone(&self.schedules),
             Arc::new(SystemClock),
             domain::TimeZone::system(),
+            Arc::new(platform::keyring_reach::OsKeyringReach::system()),
         ))
     }
 
