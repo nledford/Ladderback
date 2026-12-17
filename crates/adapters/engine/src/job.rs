@@ -542,6 +542,11 @@ pub enum WorkerEvent {
     Snapshots {
         snapshots: Vec<SnapshotResult>,
     },
+    /// What a listing found in the repository's `locks/` (#2173), sent
+    /// before its result.
+    Locks {
+        locks: domain::repository_activity::LockCheck,
+    },
     /// What a dump found at its entry, before its first piece: a file of
     /// this size, or a folder written as an archive. `name` is the entry's
     /// name as a person reads it, none for the snapshot's top; `host` is the
@@ -632,7 +637,6 @@ pub enum OpResult {
     /// carried, so a daemon knows it has them all.
     Snapshots {
         count: u64,
-        locks: domain::repository_activity::LockCheck,
     },
     /// What a [`JobKind::Probe`] found at a location that answered.
     Probed(ProbeResult),

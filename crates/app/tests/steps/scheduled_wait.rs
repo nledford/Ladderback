@@ -481,10 +481,7 @@ impl Engine for Immediate {
                 self.opened.fetch_add(1, Ordering::SeqCst);
                 EngineResult::Repository { id: nas_id() }
             }
-            Job::Ls(_) => EngineResult::SnapshotsWithLocks {
-                snapshots: Vec::new(),
-                locks: domain::repository_activity::LockCheck::Absent,
-            },
+            Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
             Job::Prune(job) => {
                 self.ran(ScheduledMaintenance::Prune);
                 self.prunes.answer(()).await;
@@ -523,8 +520,17 @@ impl Engine for Immediate {
             index_read_at: due_at(),
             repository: None,
         };
+        // A listing finds no lock in the repository's `locks/`.
+        let looked = matches!(job, Job::Ls(_)).then_some(EngineEvent::Locks(
+            domain::repository_activity::LockCheck::Absent,
+        ));
         Ok(RunningJob {
-            events: stream::iter([started, EngineEvent::Succeeded(result)]).boxed(),
+            events: stream::iter(
+                std::iter::once(started)
+                    .chain(looked)
+                    .chain([EngineEvent::Succeeded(result)]),
+            )
+            .boxed(),
             control: Box::new(Nothing),
         })
     }

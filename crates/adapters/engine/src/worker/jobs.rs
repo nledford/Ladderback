@@ -74,10 +74,11 @@ pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError>
     ctx.start(None, Some(&repository_id(&repository)?))?;
     let snapshots = repository.get_all_snapshots()?;
     let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
+    ctx.events.emit(&WorkerEvent::Locks { locks })?;
     let count = listing::send(&snapshots, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;
-    Ok(Done::Result(OpResult::Snapshots { count, locks }))
+    Ok(Done::Result(OpResult::Snapshots { count }))
 }
 
 /// Reads one page of one folder of a snapshot (§16, decision 102). A read:

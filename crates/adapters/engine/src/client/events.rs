@@ -86,10 +86,7 @@ enum Absorbed {
     /// A batch, kept; nothing to tell the job's owner yet.
     Kept,
     /// The listing's end: the whole list.
-    Complete {
-        snapshots: Vec<SnapshotSummary>,
-        locks: domain::repository_activity::LockCheck,
-    },
+    Complete(Vec<SnapshotSummary>),
     /// A listing that can't be taken, and why.
     Refused(String),
     /// Not part of a listing.
@@ -138,11 +135,11 @@ impl Listing {
                 self.snapshots.extend(batch);
                 Absorbed::Kept
             }
-            WorkerEvent::Result(OpResult::Snapshots { count, locks }) => {
+            WorkerEvent::Result(OpResult::Snapshots { count }) => {
                 let snapshots = std::mem::take(&mut self.snapshots);
                 self.bytes = 0;
                 if u64::try_from(snapshots.len()).is_ok_and(|held| held == count) {
-                    Absorbed::Complete { snapshots, locks }
+                    Absorbed::Complete(snapshots)
                 } else {
                     Absorbed::Refused(format!(
                         "worker listing ended at {count} snapshots after sending {}",
@@ -203,14 +200,11 @@ impl Reading {
             };
             let event = match self.listing.absorb(event) {
                 Absorbed::Kept => continue,
-                Absorbed::Complete { snapshots, locks } => {
+                Absorbed::Complete(snapshots) => {
                     self.done = true;
                     let _ = self.commands.send(Order::ResultReported);
                     return Some((
-                        EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                            snapshots,
-                            locks,
-                        }),
+                        EngineEvent::Succeeded(EngineResult::Snapshots(snapshots)),
                         self,
                     ));
                 }
@@ -601,19 +595,10 @@ mod tests {
         let events = events_from(&printing(&[
             batch(0, 2),
             batch(2, 3),
-            WorkerEvent::Result(OpResult::Snapshots {
-                count: 3,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }),
+            WorkerEvent::Result(OpResult::Snapshots { count: 3 }),
         ]))
         .await;
-        let [
-            EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                snapshots: all,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }),
-        ] = events.as_slice()
-        else {
+        let [EngineEvent::Succeeded(EngineResult::Snapshots(all))] = events.as_slice() else {
             panic!("one list, whole: {events:?}");
         };
         assert_eq!(all.len(), 3);
@@ -623,10 +608,7 @@ mod tests {
     async fn a_worker_whose_listing_comes_up_short_fails_the_job() {
         let events = events_from(&printing(&[
             batch(0, 2),
-            WorkerEvent::Result(OpResult::Snapshots {
-                count: 3,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }),
+            WorkerEvent::Result(OpResult::Snapshots { count: 3 }),
         ]))
         .await;
         let [EngineEvent::Failed(FailureReason::EngineFailed { detail })] = events.as_slice()
@@ -641,11 +623,8 @@ mod tests {
         let mut listing = Listing::default();
         assert!(matches!(listing.absorb(batch(0, 2)), Absorbed::Kept));
         assert!(matches!(listing.absorb(batch(2, 5)), Absorbed::Kept));
-        let Absorbed::Complete { snapshots: all, .. } =
-            listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
-                count: 5,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }))
+        let Absorbed::Complete(all) =
+            listing.absorb(WorkerEvent::Result(OpResult::Snapshots { count: 5 }))
         else {
             panic!("the listing is complete");
         };
@@ -664,11 +643,8 @@ mod tests {
     #[test]
     fn an_empty_listing_is_complete_with_nothing_in_it() {
         let mut listing = Listing::default();
-        let Absorbed::Complete { snapshots: all, .. } =
-            listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
-                count: 0,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }))
+        let Absorbed::Complete(all) =
+            listing.absorb(WorkerEvent::Result(OpResult::Snapshots { count: 0 }))
         else {
             panic!("the listing is complete");
         };
@@ -681,10 +657,7 @@ mod tests {
             let mut listing = Listing::default();
             let _ = listing.absorb(batch(0, 5));
             let Absorbed::Refused(detail) =
-                listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
-                    count,
-                    locks: domain::repository_activity::LockCheck::Absent,
-                }))
+                listing.absorb(WorkerEvent::Result(OpResult::Snapshots { count }))
             else {
                 panic!("a listing that disagrees with its count is refused");
             };
@@ -757,11 +730,8 @@ mod tests {
             ],
         };
         assert!(matches!(listing.absorb(batch), Absorbed::Kept));
-        let Absorbed::Complete { snapshots: all, .. } =
-            listing.absorb(WorkerEvent::Result(OpResult::Snapshots {
-                count: 4,
-                locks: domain::repository_activity::LockCheck::Absent,
-            }))
+        let Absorbed::Complete(all) =
+            listing.absorb(WorkerEvent::Result(OpResult::Snapshots { count: 4 }))
         else {
             panic!("the listing is complete");
         };

@@ -189,6 +189,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
             OpResult::Snapshots { .. } => return None,
         }),
         WorkerEvent::Snapshots { .. } => return None,
+        WorkerEvent::Locks { locks } => EngineEvent::Locks(locks),
         WorkerEvent::Dumping { found, name, host } => EngineEvent::Dumping(DumpHeader {
             shape: match found {
                 DumpFound::File { size } => DownloadShape::File { size },

@@ -932,7 +932,8 @@ impl RunMaintenance {
             op,
             access.clone(),
         )
-        .await?;
+        .await;
+        let listed = listed?;
         let activity = restic_activity(
             listed
                 .iter()

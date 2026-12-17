@@ -147,14 +147,12 @@ impl Engine for Repository {
                         detail: "the repository couldn't be read".to_owned(),
                     })
                 } else {
-                    EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                        snapshots: self
-                            .snapshots
+                    EngineEvent::Succeeded(EngineResult::Snapshots(
+                        self.snapshots
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .clone(),
-                        locks,
-                    })
+                    ))
                 };
                 return Ok(RunningJob {
                     events: stream::iter([EngineEvent::Locks(locks), end]).boxed(),

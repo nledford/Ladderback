@@ -109,10 +109,7 @@ async fn run(
     let mut events = events.fuse();
     while let Some(event) = events.next().await {
         match event {
-            EngineEvent::Succeeded(EngineResult::Snapshots(snapshots))
-            | EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks { snapshots, .. }) => {
-                return Ok(snapshots);
-            }
+            EngineEvent::Succeeded(EngineResult::Snapshots(snapshots)) => return Ok(snapshots),
             // A refusal after an identify is answered as a refusal before it.
             EngineEvent::Failed(reason) => {
                 return Err(EngineError::try_from(reason)

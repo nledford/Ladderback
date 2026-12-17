@@ -224,8 +224,7 @@ impl From<&EngineResult> for Summary {
                 awaiting_recovery: summary.index.awaiting_recovery,
                 trees_walked: summary.index.trees_walked,
             },
-            EngineResult::Snapshots(snapshots)
-            | EngineResult::SnapshotsWithLocks { snapshots, .. } => Self::Snapshots {
+            EngineResult::Snapshots(snapshots) => Self::Snapshots {
                 snapshots: snapshots
                     .iter()
                     .map(|s| Snapshot {
