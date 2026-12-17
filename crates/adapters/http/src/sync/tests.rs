@@ -876,9 +876,9 @@ async fn machine_close(
         .await
 }
 
-/// A hub that keeps reports, served on loopback under `bounds`, and an
-/// agent it approved: what connects that agent, its ID, its hostname and
-/// the hub's pairing.
+/// A hub that keeps reports and repository owners, served on loopback
+/// under `bounds`, and an agent it approved: what connects that agent, its
+/// ID, its hostname and the hub's pairing.
 async fn approved_agent(
     bounds: Bounds,
 ) -> (
@@ -921,18 +921,26 @@ async fn approved_agent_shaped(
     use domain::{AgentId, Uuid};
 
     let registry = Arc::new(InMemoryAgentRegistry::new());
+    let clock = Arc::new(FakeClock::new(
+        Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let owners = app::ownership::RepositoryOwners::new(
+        registry.clone(),
+        Arc::new(app::fakes::InMemoryOwnershipRegistry::new()),
+        clock.clone(),
+        Arc::new(app::fakes::InMemoryDriveFlush::default()),
+    );
     let pairing = Arc::new(
         HubPairing::new(
             registry.clone(),
             Arc::new(InMemoryIdentity::default()),
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(5)),
-            Arc::new(FakeClock::new(
-                Timestamp::from_second(1_800_000_000).unwrap(),
-            )),
+            clock,
             "0.0.0-test".to_owned(),
         )
-        .with_inbox(Arc::new(app::fakes::InMemoryReportInbox::default())),
+        .with_inbox(Arc::new(app::fakes::InMemoryReportInbox::default()))
+        .with_owners(Arc::new(owners)),
     );
     let address = serve(&SyncHub::bounded(pairing.clone(), bounds)).await;
     let keys = pairing.keys().await.unwrap();
@@ -980,6 +988,48 @@ async fn approved_agent_shaped(
         None,
     );
     (connecting, agent, hostname, pairing)
+}
+
+/// A report of 20 claims goes in 3 pages, and the hub's answer, 20 grants
+/// larger than one frame, comes back over the transport as 2 or more
+/// `RepoGrants` pages, every one of which reaches the machine: it is
+/// granted every claim (#2213).
+#[tokio::test]
+async fn every_page_of_the_hubs_grants_reaches_the_machine() {
+    use app::pairing::HubGrants;
+    use domain::RepositoryId;
+    use domain::maintenance::RepositoryReport;
+    use domain::planning::Maintenance;
+
+    let (connecting, agent, hostname, _) = approved_agent(Bounds::DECIDED).await;
+    let (_, mut channel) = connecting
+        .connect_channel(agent, hostname, None, None)
+        .await
+        .unwrap();
+    let claims: Vec<RepositoryReport> = (0..20_u8)
+        .map(|n| RepositoryReport {
+            repository: RepositoryId::parse(&format!("{n:064x}")).unwrap(),
+            request: Maintenance::Local,
+            holds_other_agents_snapshots: false,
+            floor: None,
+        })
+        .collect();
+    let pages: Vec<Vec<RepositoryReport>> = claims.chunks(9).map(<[_]>::to_vec).collect();
+    channel.send_repos(&pages).await.unwrap();
+    let heard = tokio::time::timeout(PATIENCE, channel.receive_grants())
+        .await
+        .unwrap();
+    let Ok(HubGrants::Granted(answer)) = heard else {
+        panic!("{heard:?}");
+    };
+    let mut granted: Vec<_> = answer
+        .grants
+        .iter()
+        .map(|grant| grant.repository.clone())
+        .collect();
+    granted.sort();
+    let claimed: Vec<_> = claims.into_iter().map(|claim| claim.repository).collect();
+    assert_eq!(granted, claimed);
 }
 
 /// A report of a start at `seq` of one epoch.
