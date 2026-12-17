@@ -152,8 +152,13 @@ pub(super) enum SlotRefused {
     NoLease(NoLease),
     PruneHeld,
     ResticActive,
+    /// The listing that judges restic again failed, having seen no lock
+    /// restic holds (#2173): its own error.
+    Unlisted(Box<MaintenanceError>),
     Unavailable(Box<ConfigError>),
-    Busy { running: OperationId },
+    Busy {
+        running: OperationId,
+    },
     Store(StoreError),
 }
 
@@ -165,6 +170,7 @@ impl From<SlotRefused> for MaintenanceError {
             SlotRefused::NoLease(why) => Self::NoLease(why),
             SlotRefused::PruneHeld => Self::PruneHeld,
             SlotRefused::ResticActive => Self::ResticActive,
+            SlotRefused::Unlisted(error) => *error,
             SlotRefused::Unavailable(error) => Self::Unavailable(error),
             SlotRefused::Busy { running } => Self::Busy { running },
             SlotRefused::Store(error) => Self::Store(error),
@@ -175,7 +181,8 @@ impl From<SlotRefused> for MaintenanceError {
 impl SlotRefused {
     /// How a run that waited for its turn ends when this refused it the
     /// slot (decision 75, point 8): failed with the refusal, as a start then
-    /// would have been refused, or with a configuration that can't be used.
+    /// would have been refused, with a configuration that can't be used, or
+    /// as a prune's listing that judges restic again failed (#2173).
     /// A start the log itself refused is its error instead: the run stays
     /// queued, and the next start ends it (decision 73).
     pub(super) fn failure(self, alias: &RepositoryAlias) -> Result<FailureReason, StoreError> {
@@ -215,6 +222,18 @@ impl SlotRefused {
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
             Self::ResticActive => TurnRefusal::ResticActive { alias },
+            // Failed as the listing did: a listing fails only as its engine
+            // did, couldn't be had, or was given up at the read timeout,
+            // which stops the engine with no result.
+            Self::Unlisted(error) => {
+                return Ok(match *error {
+                    MaintenanceError::Failed(reason) => reason,
+                    MaintenanceError::Engine { detail } => {
+                        FailureReason::EngineUnavailable { detail }
+                    }
+                    _ => FailureReason::EngineExited { exit_code: None },
+                });
+            }
             Self::Busy { running } => TurnRefusal::Busy { running },
             Self::Unavailable(_) => return Ok(FailureReason::ConfigUnusable),
             Self::Store(error) => return Err(error),

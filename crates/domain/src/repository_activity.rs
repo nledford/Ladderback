@@ -29,6 +29,21 @@ pub enum LockCheck {
     Unchecked,
 }
 
+impl LockCheck {
+    /// What two looks at the same `locks/` found together, in either
+    /// order: a fresh lock either saw, which a look that finds none later
+    /// doesn't cancel; otherwise unchecked when either couldn't look;
+    /// otherwise no lock.
+    #[must_use]
+    pub fn together(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Fresh, _) | (_, Self::Fresh) => Self::Fresh,
+            (Self::Unchecked, _) | (_, Self::Unchecked) => Self::Unchecked,
+            (Self::Absent, Self::Absent) => Self::Absent,
+        }
+    }
+}
+
 /// Whether restic still writes to a repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResticActivity {
@@ -204,6 +219,50 @@ mod tests {
         assert_eq!(
             activity(&[(NOW - DAY, RESTIC)], LockCheck::Unchecked),
             ResticActivity::Active
+        );
+    }
+
+    #[test]
+    fn a_later_look_that_finds_no_lock_doesnt_cancel_a_fresh_one() {
+        assert_eq!(
+            LockCheck::Fresh.together(LockCheck::Absent),
+            LockCheck::Fresh
+        );
+        assert_eq!(
+            LockCheck::Absent.together(LockCheck::Fresh),
+            LockCheck::Fresh
+        );
+    }
+
+    #[test]
+    fn a_fresh_lock_either_look_saw_outweighs_one_that_couldnt_look() {
+        assert_eq!(
+            LockCheck::Fresh.together(LockCheck::Unchecked),
+            LockCheck::Fresh
+        );
+        assert_eq!(
+            LockCheck::Unchecked.together(LockCheck::Fresh),
+            LockCheck::Fresh
+        );
+    }
+
+    #[test]
+    fn a_look_that_couldnt_look_leaves_two_looks_without_a_fresh_lock_unchecked() {
+        assert_eq!(
+            LockCheck::Unchecked.together(LockCheck::Absent),
+            LockCheck::Unchecked
+        );
+        assert_eq!(
+            LockCheck::Absent.together(LockCheck::Unchecked),
+            LockCheck::Unchecked
+        );
+    }
+
+    #[test]
+    fn two_looks_that_find_no_lock_find_none() {
+        assert_eq!(
+            LockCheck::Absent.together(LockCheck::Absent),
+            LockCheck::Absent
         );
     }
 }

@@ -693,15 +693,16 @@ impl Engine for Scripted {
             Job::Identify(_) => vec![EngineEvent::Succeeded(EngineResult::Repository {
                 id: self.repository_id.clone(),
             })],
-            Job::Ls(_) if self.fail == ReadFailure::Listing => vec![EngineEvent::Failed(
-                domain::execution::FailureReason::EngineFailed {
+            Job::Ls(_) if self.fail == ReadFailure::Listing => vec![
+                EngineEvent::Locks(self.locks),
+                EngineEvent::Failed(domain::execution::FailureReason::EngineFailed {
                     detail: "the listing failed".to_owned(),
-                },
-            )],
-            Job::Ls(_) => vec![EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                snapshots: self.snapshots.clone(),
-                locks: self.locks,
-            })],
+                }),
+            ],
+            Job::Ls(_) => vec![
+                EngineEvent::Locks(self.locks),
+                EngineEvent::Succeeded(EngineResult::Snapshots(self.snapshots.clone())),
+            ],
             Job::Forget(job) => vec![EngineEvent::Succeeded(EngineResult::Forget(
                 ForgetSummary {
                     repository: self.repository_id.clone(),

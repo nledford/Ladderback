@@ -670,10 +670,11 @@ pub enum WarningKind {
     /// the first five of them by name, separated by `, `
     /// ([`OtherHosts`](crate::maintenance::OtherHosts)).
     OtherHosts,
-    /// A prune ran without knowing whether restic held a lock on the
-    /// repository: its backend can't be looked into, as a remote one, or
-    /// its `locks/` couldn't be read (#2173). `during` is `prune`; `detail`
-    /// is empty.
+    /// A prune ran without knowing whether restic writes to the repository:
+    /// its backend can't be looked into, as a remote one, or its `locks/`
+    /// couldn't be read, or, when the prune's turn came, the repository
+    /// couldn't be listed again (#2173). `during` is `prune`; `detail` is
+    /// empty.
     ResticLocksUnchecked,
     /// A location of the repository was skipped where it shouldn't have
     /// been (decision 80): it held another repository, a secret of it was

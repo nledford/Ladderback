@@ -605,13 +605,11 @@ impl Engine for Pruning {
                 })])
                 .boxed()
             }
-            Job::Ls(_) => {
-                futures::stream::iter([EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                    snapshots: Vec::new(),
-                    locks: domain::repository_activity::LockCheck::Absent,
-                })])
-                .boxed()
-            }
+            Job::Ls(_) => futures::stream::iter([
+                EngineEvent::Locks(domain::repository_activity::LockCheck::Absent),
+                EngineEvent::Succeeded(EngineResult::Snapshots(Vec::new())),
+            ])
+            .boxed(),
             Job::Prune(_) => {
                 let (clock, planning_takes, repacking_takes, deleted, asked) = (
                     Arc::clone(&self.clock),

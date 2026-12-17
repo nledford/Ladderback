@@ -640,6 +640,10 @@ pub enum EngineEvent {
     },
     Progress(ProgressEvent),
     Warning(Warning),
+    /// What a [`Job::Ls`] found in the repository's `locks/` (#2173), told
+    /// once before it reads the snapshots and once after, before its result
+    /// or its failure. A listing that succeeds having told none couldn't look.
+    Locks(domain::repository_activity::LockCheck),
     Succeeded(EngineResult),
     Failed(FailureReason),
     /// Which location of a repository reached at several the job opens, and
@@ -853,11 +857,6 @@ pub enum EngineResult {
     Rewrite(RewriteSummary),
     /// A repository's snapshots, newest first.
     Snapshots(Vec<SnapshotSummary>),
-    /// A live repository listing with its local lock observation.
-    SnapshotsWithLocks {
-        snapshots: Vec<SnapshotSummary>,
-        locks: domain::repository_activity::LockCheck,
-    },
     /// What a [`Job::Probe`] found at its location.
     Probed(ProbeAnswer),
     /// What a [`Job::Browse`] found.

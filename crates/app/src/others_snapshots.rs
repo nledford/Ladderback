@@ -186,8 +186,7 @@ impl Engine for NoteListings {
                 EngineEvent::Started { repository, .. } => {
                     opened = repository.clone().map(|id| (id, clock.now()));
                 }
-                EngineEvent::Succeeded(EngineResult::Snapshots(snapshots))
-                | EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks { snapshots, .. }) => {
+                EngineEvent::Succeeded(EngineResult::Snapshots(snapshots)) => {
                     if let Some((repository, at)) = opened.take() {
                         seen.listed(repository, agent, at, snapshots);
                     }

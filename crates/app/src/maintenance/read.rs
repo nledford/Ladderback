@@ -24,23 +24,60 @@ pub(super) async fn list(
     op: OperationId,
     access: RepositoryAccess,
 ) -> Result<Vec<SnapshotSummary>, MaintenanceError> {
-    Ok(list_with_activity(engine, clock, op, access).await?.0)
+    list_with_activity(engine, clock, op, access).await.0
 }
 
-/// Lists the repository's snapshots, as a read, with what its `locks/`
-/// showed: a listing that tells nothing of them couldn't look.
+/// Lists the repository's snapshots, as a read, with what its looks at
+/// its `locks/` showed together ([`LockCheck::together`]), which a listing
+/// that fails may have told before it failed; `None` when no look was
+/// told.
 pub(super) async fn list_with_activity(
     engine: &dyn Engine,
     clock: &dyn Clock,
     op: OperationId,
     access: RepositoryAccess,
-) -> Result<(Vec<SnapshotSummary>, LockCheck), MaintenanceError> {
-    match run_read(engine, clock, op, Job::Ls(access)).await? {
-        EngineResult::Snapshots(snapshots) => Ok((snapshots, LockCheck::Unchecked)),
-        EngineResult::SnapshotsWithLocks { snapshots, locks } => Ok((snapshots, locks)),
+) -> (
+    Result<Vec<SnapshotSummary>, MaintenanceError>,
+    Option<LockCheck>,
+) {
+    let mut locks: Option<LockCheck> = None;
+    let listed = run_read_seeing(engine, clock, op, Job::Ls(access), |event| {
+        if let EngineEvent::Locks(found) = event {
+            locks = Some(locks.map_or(*found, |seen| seen.together(*found)));
+        }
+    })
+    .await
+    .and_then(|result| match result {
+        EngineResult::Snapshots(snapshots) => Ok(snapshots),
         _ => Err(MaintenanceError::Failed(FailureReason::EngineExited {
             exit_code: None,
         })),
+    });
+    (listed, locks)
+}
+
+/// Runs `listing` in one of `turns`, the daemon's turns to list a
+/// repository, as the snapshot list's listing does (#710): the wait counts
+/// against [`READ_TIMEOUT`], and a turn that comes once the time is up
+/// starts no listing. The turn ends with the listing.
+pub(super) async fn in_listing_turn<T>(
+    clock: &dyn Clock,
+    turns: &ReadTurns,
+    listing: impl Future<Output = Result<T, MaintenanceError>>,
+) -> Result<T, MaintenanceError> {
+    let deadline = clock.now() + READ_TIMEOUT;
+    let in_turn = async {
+        let _turn = turns.turn().await;
+        if clock.now() >= deadline {
+            return Err(MaintenanceError::TimedOut);
+        }
+        listing.await
+    };
+    let give_up = clock.sleep_until(deadline);
+    // The listing first: one that is ready is never lost to a timer.
+    select_biased! {
+        listed = pin!(in_turn.fuse()) => listed,
+        () = pin!(give_up.fuse()) => Err(MaintenanceError::TimedOut),
     }
 }
 
@@ -53,10 +90,23 @@ pub(crate) async fn run_read(
     op: OperationId,
     job: Job,
 ) -> Result<EngineResult, MaintenanceError> {
+    run_read_seeing(engine, clock, op, job, |_| {}).await
+}
+
+/// Runs a read-only job as [`run_read`] does, showing `seen` each event
+/// before its end.
+async fn run_read_seeing(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    job: Job,
+    mut seen: impl FnMut(&EngineEvent) + Send,
+) -> Result<EngineResult, MaintenanceError> {
     within_read_timeout(clock, async {
         let RunningJob { events, .. } = engine.run(op, job).await.map_err(engine_error)?;
         let mut events = events.fuse();
         while let Some(event) = events.next().await {
+            seen(&event);
             match event {
                 EngineEvent::Succeeded(result) => return Ok(result),
                 // A refusal after an identify is answered as a refusal before it.

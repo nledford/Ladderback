@@ -1256,10 +1256,10 @@ pub enum WarningCode {
     /// a prune. The argument `count` is how many other hosts there are and
     /// `hosts` names the first five of them, separated by `, `.
     MaintenanceOtherHosts,
-    /// A prune went ahead without knowing whether restic held a lock on the
+    /// A prune goes ahead without knowing whether restic writes to the
     /// repository: its backend can't be looked into, as a remote one, or its
-    /// `locks/` couldn't be read (#2173). Said on the review of a prune and
-    /// on its run. Takes no argument.
+    /// `locks/` couldn't be read (#2173). Said on the review of a prune, of
+    /// the prune it would run, and on the run. Takes no argument.
     MaintenanceResticLocksUnchecked,
     #[serde(other)]
     Unknown,

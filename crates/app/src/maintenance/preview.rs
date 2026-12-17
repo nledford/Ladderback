@@ -1,6 +1,6 @@
-use super::read::list_with_activity;
+use super::read::{in_listing_turn, list_with_activity};
 use super::*;
-use domain::repository_activity::{ResticActivity, restic_activity};
+use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
 impl RunMaintenance {
     /// Whether a manual check reads every pack's data. It doesn't: a check a
@@ -291,27 +291,13 @@ impl RunMaintenance {
         // 144), before the repository is opened.
         self.machine_maintains(&MaintenanceKind::Forget)?;
         let access = self.open(config, alias).await?;
-        // The listing holds one of the daemon's turns to list, as the
-        // snapshot list's does (#710): the wait counts against the read
-        // timeout, and a turn that comes once the time is up starts no
-        // worker. The turn ends with the listing; the retention reads after
-        // it run in the daemon, not in a worker reading the whole index.
-        let deadline = self.clock.now() + READ_TIMEOUT;
-        let listing = async {
-            let _turn = turns.turn().await;
-            if self.clock.now() >= deadline {
-                return Err(MaintenanceError::TimedOut);
-            }
-            self.listed(op, access.clone()).await
-        };
-        let give_up = self.clock.sleep_until(deadline);
-        // The listing first: one that is ready is never lost to a timer. Its
-        // snapshots are partitioned for each side's plans, then dropped
-        // before the retention reads.
-        let snapshots = select_biased! {
-            listed = pin!(listing.fuse()) => listed?,
-            () = pin!(give_up.fuse()) => return Err(MaintenanceError::TimedOut),
-        };
+        // The listing holds one of the daemon's turns to list. The turn
+        // ends with the listing; the retention reads after it run in the
+        // daemon, not in a worker reading the whole index. Its snapshots
+        // are partitioned for each side's plans, then dropped before the
+        // retention reads.
+        let snapshots =
+            in_listing_turn(self.clock.as_ref(), turns, self.listed(op, access.clone())).await?;
         let partitioned = |plans: Vec<ManagedPlan>| {
             let partition = ForgetSelection::partition(&snapshots, &self.agent, &plans);
             (plans, partition)
@@ -900,7 +886,16 @@ impl RunMaintenance {
         if self.unleased(config, alias).await {
             return Ok((OtherHosts::default(), None));
         }
-        let (listed, warning) = self.restic_quiet(op, alias, access).await?;
+        let (listed, warning) =
+            self.restic_quiet(op, access)
+                .await
+                .map_err(|refused| match refused {
+                    ResticRefusal::Active => {
+                        log_restic_active(alias);
+                        MaintenanceError::ResticActive
+                    }
+                    ResticRefusal::Unlisted(error) => error,
+                })?;
         let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
         Ok((
             OtherHosts::of(
@@ -920,46 +915,69 @@ impl RunMaintenance {
     /// minutes, or a restic snapshot newer than Ladderback's first and
     /// within 7 days of now. Locks that couldn't be looked at, as a remote
     /// backend's, let it go ahead with a warning. The listing comes back.
+    /// A listing that fails after it saw a fresh lock refuses all the same;
+    /// one that fails otherwise leaves restic unjudged, and says why. The
+    /// caller logs the refusal where it applies it.
     pub(super) async fn restic_quiet(
         &self,
         op: OperationId,
-        alias: &RepositoryAlias,
         access: &RepositoryAccess,
-    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), MaintenanceError> {
+    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), ResticRefusal> {
         let (listed, locks) = list_with_activity(
             self.engine.as_ref(),
             self.clock.as_ref(),
             op,
             access.clone(),
         )
-        .await?;
+        .await;
+        let listed = match listed {
+            Ok(listed) => listed,
+            // A lock restic holds refuses whatever the snapshots say.
+            Err(_) if locks == Some(LockCheck::Fresh) => return Err(ResticRefusal::Active),
+            Err(error) => return Err(ResticRefusal::Unlisted(error)),
+        };
+        // A listing that succeeds telling nothing of the locks couldn't look.
         let activity = restic_activity(
             listed
                 .iter()
                 .map(|snapshot| (snapshot.time, snapshot.program_version.as_str())),
-            locks,
+            locks.unwrap_or(LockCheck::Unchecked),
             self.clock.now(),
         );
         match activity {
-            ResticActivity::Active => {
-                log::warn!(
-                    "prune of {} refused (maintenance-restic-active): restic is still writing \
-                     to the repository",
-                    alias.as_str()
-                );
-                Err(MaintenanceError::ResticActive)
-            }
-            ResticActivity::LocksUnchecked => Ok((
-                listed,
-                Some(Warning {
-                    kind: WarningKind::ResticLocksUnchecked,
-                    item: None,
-                    during: "prune".to_owned(),
-                    detail: String::new(),
-                }),
-            )),
+            ResticActivity::Active => Err(ResticRefusal::Active),
+            ResticActivity::LocksUnchecked => Ok((listed, Some(restic_unchecked()))),
             ResticActivity::Quiet => Ok((listed, None)),
         }
+    }
+}
+
+/// Why a prune's look at restic (#2173) didn't let it go ahead.
+pub(super) enum ResticRefusal {
+    /// Restic still writes to the repository.
+    Active,
+    /// The listing failed, having seen no lock restic holds, so restic
+    /// couldn't be judged.
+    Unlisted(MaintenanceError),
+}
+
+/// Logs the prune of `alias` refused while restic still writes to it.
+pub(super) fn log_restic_active(alias: &RepositoryAlias) {
+    log::warn!(
+        "prune of {} refused (maintenance-restic-active): restic is still writing to the \
+         repository",
+        alias.as_str()
+    );
+}
+
+/// That a prune goes ahead without knowing whether restic writes to its
+/// repository (#2173).
+pub(super) fn restic_unchecked() -> Warning {
+    Warning {
+        kind: WarningKind::ResticLocksUnchecked,
+        item: None,
+        during: "prune".to_owned(),
+        detail: String::new(),
     }
 }
 

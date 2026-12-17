@@ -725,8 +725,9 @@ impl RunOperation {
                 run.operation.start_on(at, repository.as_ref())
             }
             EngineEvent::Progress(_) => run.operation.report_progress(),
-            // A dump is a download's read, never run as an operation.
-            EngineEvent::Dumping(_) | EngineEvent::Piece(_) => Ok(()),
+            // A dump is a download's read, and a look at locks a listing's,
+            // never run as an operation.
+            EngineEvent::Dumping(_) | EngineEvent::Piece(_) | EngineEvent::Locks(_) => Ok(()),
             // Only a prune asks before it deletes, and a prune is a
             // maintenance run's (§7.3): dropped, the question refuses.
             EngineEvent::DeletionAsked(_) => Ok(()),

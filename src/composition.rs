@@ -495,13 +495,15 @@ impl Publish {
             // that doesn't have it yet. The run announces both.
             // The choice of location is the run's record, which the
             // operation's row shows once the run writes it.
-            // A dump's header and pieces go to its download alone.
+            // A dump's header and pieces go to its download alone, and a
+            // look at locks to the listing's reader.
             E::Started { .. }
             | E::Succeeded(_)
             | E::Failed(_)
             | E::Located(_)
             | E::Dumping(_)
-            | E::Piece(_) => None,
+            | E::Piece(_)
+            | E::Locks(_) => None,
             // The maintenance run answers a prune's question: no page is
             // told of it.
             E::DeletionAsked(_) => None,
@@ -612,7 +614,6 @@ fn result_dto(result: &EngineResult, record: &OperationRecord) -> Option<api::Op
         | EngineResult::RestorePlan(_)
         | EngineResult::Probed(_)
         | EngineResult::Snapshots(_)
-        | EngineResult::SnapshotsWithLocks { .. }
         | EngineResult::Folder(_)
         | EngineResult::Found(_)
         | EngineResult::Stats(_)

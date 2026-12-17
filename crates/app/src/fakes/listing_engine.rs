@@ -106,11 +106,7 @@ impl Engine for ListingEngine {
                 .get(&repository)
                 .cloned()
                 .unwrap_or_default();
-            // A listing finds no lock in the repository's `locks/`.
-            EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
-                snapshots,
-                locks: LockCheck::Absent,
-            })
+            EngineEvent::Succeeded(EngineResult::Snapshots(snapshots))
         };
         let started = EngineEvent::Started {
             index_read_at: Timestamp::UNIX_EPOCH,
@@ -121,12 +117,15 @@ impl Engine for ListingEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        // Once its time has passed, a listing finds no lock in the
+        // repository's `locks/`, then ends.
         let end = stream::once(async move {
             if let Some((clock, long)) = taking {
                 clock.sleep(long).await;
             }
-            end
-        });
+            stream::iter([EngineEvent::Locks(LockCheck::Absent), end])
+        })
+        .flatten();
         Ok(RunningJob {
             events: stream::iter([started]).chain(end).boxed(),
             control: Box::new(Stop),
@@ -184,6 +183,10 @@ mod tests {
         clock.advance(SignedDuration::from_mins(1));
         assert!(matches!(
             futures::poll!(&mut next),
+            std::task::Poll::Ready(Some(EngineEvent::Locks(_)))
+        ));
+        assert!(matches!(
+            futures::poll!(events.next()),
             std::task::Poll::Ready(Some(EngineEvent::Succeeded(_)))
         ));
     }
