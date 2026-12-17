@@ -65,7 +65,7 @@ fn assessed() -> MaintenanceAssessment {
         }),
         partition: None,
         other_hosts: OtherHosts::default(),
-        secret_warnings: Vec::new(),
+        warnings: Vec::new(),
     }
 }
 

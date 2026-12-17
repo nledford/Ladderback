@@ -42,7 +42,10 @@ impl Engine for Lists {
         }
         Ok(RunningJob {
             events: Box::pin(futures::stream::iter([EngineEvent::Succeeded(
-                EngineResult::Snapshots(Vec::new()),
+                EngineResult::SnapshotsWithLocks {
+                    snapshots: Vec::new(),
+                    locks: domain::repository_activity::LockCheck::Absent,
+                },
             )])),
             control: Box::new(Ended),
         })

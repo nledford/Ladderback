@@ -632,6 +632,7 @@ pub enum OpResult {
     /// carried, so a daemon knows it has them all.
     Snapshots {
         count: u64,
+        locks: domain::repository_activity::LockCheck,
     },
     /// What a [`JobKind::Probe`] found at a location that answered.
     Probed(ProbeResult),
@@ -771,6 +772,7 @@ pub struct SnapshotResult {
     pub offset_seconds: i32,
     pub hostname: String,
     pub label: String,
+    pub program_version: String,
     pub tags: Vec<String>,
     pub paths: Vec<String>,
     /// The snapshot has more paths than `paths` holds, or one was cut short.

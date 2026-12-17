@@ -481,7 +481,10 @@ impl Engine for Immediate {
                 self.opened.fetch_add(1, Ordering::SeqCst);
                 EngineResult::Repository { id: nas_id() }
             }
-            Job::Ls(_) => EngineResult::Snapshots(Vec::new()),
+            Job::Ls(_) => EngineResult::SnapshotsWithLocks {
+                snapshots: Vec::new(),
+                locks: domain::repository_activity::LockCheck::Absent,
+            },
             Job::Prune(job) => {
                 self.ran(ScheduledMaintenance::Prune);
                 self.prunes.answer(()).await;

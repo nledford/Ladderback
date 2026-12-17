@@ -87,6 +87,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                     WarningKind::RepositoryDataAwaitingRecovery
                 }
                 WarningCode::MaintenanceOtherHosts => WarningKind::OtherHosts,
+                WarningCode::MaintenanceResticLocksUnchecked => WarningKind::ResticLocksUnchecked,
                 // The daemon's choice of location says it, never a worker.
                 WarningCode::LocationSkipped => WarningKind::LocationSkipped,
                 WarningCode::SecretFileReadable => WarningKind::SecretFileReadable,
@@ -386,6 +387,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceHubForked
                 | ErrorCode::MaintenanceHeldForMachineThatLeft
                 | ErrorCode::MaintenancePruneHeld
+                | ErrorCode::MaintenanceResticActive
                 | ErrorCode::RetentionKeepsNothing
                 | ErrorCode::MaintenanceKindUnknown
                 | ErrorCode::AdoptionNoMatch

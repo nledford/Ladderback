@@ -65,7 +65,10 @@ async fn ls_lists_the_snapshots_newest_first() {
         .unwrap();
     }
     let events = run_to_end(&engine(), app::ports::Job::Ls(location.access(PASSWORD))).await;
-    let EngineResult::Snapshots(listed) = succeeded(&events) else {
+    let EngineResult::SnapshotsWithLocks {
+        snapshots: listed, ..
+    } = succeeded(&events)
+    else {
         panic!("not a snapshots result: {events:?}");
     };
     assert_eq!(listed.len(), 3, "{listed:?}");

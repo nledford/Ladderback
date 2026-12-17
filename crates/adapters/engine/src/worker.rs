@@ -23,6 +23,7 @@ mod index_missing;
 mod index_scan;
 mod jobs;
 mod listing;
+mod locks;
 mod logging;
 mod panic_hook;
 mod parent_trees;

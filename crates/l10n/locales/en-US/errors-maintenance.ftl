@@ -110,6 +110,12 @@ error-maintenance-hold-after-leaving-unreadable = This { -machine } can't read w
 # last 90 seconds. Nothing was stored or changed.
 # $alias (text): the repository's alias, such as demo.
 error-maintenance-prune-held = Another { -machine } may be backing up to the { -repository } { $alias }, so the { -hub } holds its prune, and nothing was changed. Prune again once that backup has finished. If no backup is running, check that this { -machine } can reach its { -hub }.
+# A prune was refused because the separate backup program restic still
+# writes to the repository: it holds a lock refreshed in the last 30 minutes,
+# or it made a snapshot after this program's first one, in the last 7 days.
+# Nothing was changed. Keep "restic" as it is.
+# $alias (text): the repository's alias, such as demo.
+error-maintenance-restic-active = { "restic" } is still writing to the { -repository } { $alias }, so { -brand-name } didn't prune it, and nothing was changed. Prune again once { "restic" } has stopped: 7 days after its last snapshot, and once its lock on the { -repository } is gone.
 
 # A prune came to its first delete, asked whether this machine may still
 # maintain the repository, and wasn't let go on: this machine is paired with a

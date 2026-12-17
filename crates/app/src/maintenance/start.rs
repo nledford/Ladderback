@@ -83,6 +83,33 @@ impl RunMaintenance {
         .with_repository_alias(assessment.alias.clone())
     }
 
+    /// Refuses a prune whose turn came while restic writes to the
+    /// repository again, judged as its assessment judged it (#2173): a
+    /// queued prune may wait long after it was assessed. A listing that
+    /// fails refuses nothing here; the prune's own open of the repository
+    /// tells why.
+    async fn restic_still_quiet(
+        &self,
+        op: OperationId,
+        alias: &RepositoryAlias,
+        job: &Job,
+    ) -> Result<(), SlotRefused> {
+        let Some(access) = job.access() else {
+            return Ok(());
+        };
+        match self.restic_quiet(op, alias, access).await {
+            Err(MaintenanceError::ResticActive) => Err(SlotRefused::ResticActive),
+            Err(error) => {
+                log::warn!(
+                    "prune of {} couldn't list the repository to judge restic again: {error:?}",
+                    alias.as_str()
+                );
+                Ok(())
+            }
+            Ok(_) => Ok(()),
+        }
+    }
+
     /// Takes the repository's slot (I7) for `operation`, the assessed run
     /// as it was queued, and starts it, holding `place` until `execute`
     /// ends.
@@ -98,7 +125,7 @@ impl RunMaintenance {
             job,
             partition,
             other_hosts,
-            secret_warnings,
+            warnings,
             trigger: _,
         } = assessment;
         // Read again under the configuration's write lock, held until the
@@ -114,6 +141,8 @@ impl RunMaintenance {
         // claim is the last refusal (decision 207).
         if matches!(job, Job::Prune(_)) {
             self.unheld(&alias, opened).await?;
+            self.restic_still_quiet(operation.id(), &alias, &job)
+                .await?;
         }
         let reads_only = matches!(job, Job::Check(_));
         let lease = self.leased(&alias, opened, Claim::Take, reads_only).await?;
@@ -126,7 +155,7 @@ impl RunMaintenance {
             .expect("a queued operation starts");
         // Stored with the running row, so the run says them from the start:
         // how its secrets were read first, then the other hosts.
-        for warning in secret_warnings {
+        for warning in warnings {
             let _ = operation.record_warning(warning);
         }
         if let Some(warning) =

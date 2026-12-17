@@ -173,6 +173,9 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
                             WarningCode::RepositoryDataAwaitingRecovery
                         }
                         WarningKind::OtherHosts => WarningCode::MaintenanceOtherHosts,
+                        WarningKind::ResticLocksUnchecked => {
+                            WarningCode::MaintenanceResticLocksUnchecked
+                        }
                         WarningKind::LocationSkipped => WarningCode::LocationSkipped,
                         WarningKind::SecretFileReadable => WarningCode::SecretFileReadable,
                         WarningKind::SecretFileWritable => WarningCode::SecretFileWritable,

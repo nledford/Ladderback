@@ -160,6 +160,7 @@ impl Engine for Scripted {
                         offset: domain::Offset::UTC,
                         hostname: host.clone(),
                         label: String::new(),
+                        program_version: String::new(),
                         tags: Vec::new(),
                         paths: vec!["/home".to_owned()],
                         paths_truncated: false,

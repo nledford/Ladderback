@@ -853,6 +853,11 @@ pub enum EngineResult {
     Rewrite(RewriteSummary),
     /// A repository's snapshots, newest first.
     Snapshots(Vec<SnapshotSummary>),
+    /// A live repository listing with its local lock observation.
+    SnapshotsWithLocks {
+        snapshots: Vec<SnapshotSummary>,
+        locks: domain::repository_activity::LockCheck,
+    },
     /// What a [`Job::Probe`] found at its location.
     Probed(ProbeAnswer),
     /// What a [`Job::Browse`] found.
@@ -1034,6 +1039,7 @@ pub struct SnapshotSummary {
     pub offset: Offset,
     pub hostname: String,
     pub label: String,
+    pub program_version: String,
     pub tags: Vec<String>,
     /// The snapshot's paths, capped (an input-derived size).
     pub paths: Vec<String>,

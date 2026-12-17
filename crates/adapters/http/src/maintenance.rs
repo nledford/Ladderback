@@ -93,6 +93,8 @@ pub enum MaintenanceRefusal {
     /// another machine may be backing up to the repository: nothing was
     /// stored or run.
     PruneHeld,
+    /// Restic is still writing snapshots to the repository.
+    ResticActive,
     /// The configuration holds no plan to adopt into. Names the plan.
     UnknownPlan { plan: String },
     /// Another maintenance operation holds the repository (I7). Names the
@@ -441,6 +443,12 @@ fn answer(alias: &str, error: MaintenanceRefusal) -> (StatusCode, api::ErrorDto)
         MaintenanceRefusal::PruneHeld => (
             StatusCode::CONFLICT,
             ErrorCode::MaintenancePruneHeld,
+            text("alias", alias.to_owned()),
+            None,
+        ),
+        MaintenanceRefusal::ResticActive => (
+            StatusCode::CONFLICT,
+            ErrorCode::MaintenanceResticActive,
             text("alias", alias.to_owned()),
             None,
         ),

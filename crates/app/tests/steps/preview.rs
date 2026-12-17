@@ -206,6 +206,7 @@ async fn preview(agent: &mut Agent, kind: MaintenanceKind) {
         Ok(Previewed {
             preview,
             other_hosts,
+            ..
         }) => {
             agent.preview.previewed = Some(preview);
             agent.preview.other_hosts = Some(other_hosts);

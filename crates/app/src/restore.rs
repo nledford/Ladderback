@@ -327,10 +327,14 @@ impl Restores {
         )
         .await
         .map_err(RestoreError::Read)?;
-        let EngineResult::Snapshots(snapshots) = listed else {
-            return Err(RestoreError::Read(MaintenanceError::Failed(
-                domain::execution::FailureReason::EngineExited { exit_code: None },
-            )));
+        let snapshots = match listed {
+            EngineResult::Snapshots(snapshots)
+            | EngineResult::SnapshotsWithLocks { snapshots, .. } => snapshots,
+            _ => {
+                return Err(RestoreError::Read(MaintenanceError::Failed(
+                    domain::execution::FailureReason::EngineExited { exit_code: None },
+                )));
+            }
         };
         snapshots
             .into_iter()

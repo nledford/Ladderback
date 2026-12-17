@@ -79,6 +79,7 @@ fn refusal_of(repository: &str) -> Option<MaintenanceRefusal> {
         "not-owner" => MaintenanceRefusal::NotOwner,
         "no-lease" => MaintenanceRefusal::NoLease,
         "held" => MaintenanceRefusal::PruneHeld,
+        "restic" => MaintenanceRefusal::ResticActive,
         "left" => MaintenanceRefusal::HeldAfterLeaving {
             until: domain::Timestamp::from_millisecond(1_800_000_000_123).unwrap(),
         },
@@ -1346,6 +1347,29 @@ async fn a_held_prune_is_a_conflict_naming_the_repository() {
         json!({
             "code": "maintenance-prune-held",
             "args": {"alias": {"type": "text", "value": "held"}},
+        })
+    );
+}
+
+/// A prune of a repository restic still writes to is a conflict naming
+/// the repository, as a held one is (#2173).
+#[tokio::test]
+async fn a_prune_while_restic_writes_is_a_conflict_naming_the_repository() {
+    use serde_json::json;
+    let response = request(
+        ui(),
+        Method::POST,
+        "/api/v1/repositories/restic/maintenance",
+        r#"{"kind":"prune"}"#,
+    )
+    .await;
+    let (status, answer) = json_of(response).await;
+    assert_eq!(status.as_u16(), 409);
+    assert_eq!(
+        answer,
+        json!({
+            "code": "maintenance-restic-active",
+            "args": {"alias": {"type": "text", "value": "restic"}},
         })
     );
 }

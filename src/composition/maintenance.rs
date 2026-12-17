@@ -345,7 +345,14 @@ pub(super) async fn preview(
     let operation = new_operation();
     let preview = runner.maintenance().preview(operation, &alias, &kind).await;
     let preview = told(runner, &alias, preview).await?;
-    Ok(preview_dto(&alias, &preview.preview).warned(other_hosts_warnings(&preview.other_hosts)))
+    let mut warnings = other_hosts_warnings(&preview.other_hosts);
+    warnings.extend(
+        preview
+            .warnings
+            .iter()
+            .map(|warning| api::WarningDto::new(app::announce::warning_code(warning.kind), [])),
+    );
+    Ok(preview_dto(&alias, &preview.preview).warned(warnings))
 }
 
 /// `repository`'s snapshots grouped by who owns them, read live like a
@@ -731,6 +738,7 @@ pub(super) async fn refusal(
         }) => MaintenanceRefusal::HeldForMachineThatLeft { machine, until },
         MaintenanceError::NoLease(_) => MaintenanceRefusal::NoLease,
         MaintenanceError::PruneHeld => MaintenanceRefusal::PruneHeld,
+        MaintenanceError::ResticActive => MaintenanceRefusal::ResticActive,
         // The configuration is refused as a save of it is (#347).
         MaintenanceError::Unavailable(error) => app::ports::config_unusable(*error, unavailable),
         MaintenanceError::Resolve(error) => {

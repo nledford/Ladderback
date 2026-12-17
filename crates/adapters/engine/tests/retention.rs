@@ -27,7 +27,9 @@ testkit::guard_entry!();
 async fn listed(engine: &WorkerEngine, access: &RepositoryAccess) -> Vec<Snapshot> {
     let events = run_to_end(engine, Job::Ls(access.clone())).await;
     let list = events.into_iter().find_map(|event| match event {
-        EngineEvent::Succeeded(EngineResult::Snapshots(list)) => Some(list),
+        EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+            snapshots: list, ..
+        }) => Some(list),
         _ => None,
     });
     let Some(list) = list else {

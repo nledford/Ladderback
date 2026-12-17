@@ -3,6 +3,7 @@
 //! identify, a listing and a forget, and records what it was asked to
 //! remove. The retention evaluation is the `FakeRetention` port.
 
+use domain::repository_activity::LockCheck;
 use std::assert_matches;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -140,6 +141,9 @@ pub struct ForgetWorld {
     /// The leases from a hub the machine is paired with, when a scenario
     /// pairs it; none for a machine that stands alone.
     pub(super) leases: Option<Arc<app::leases::MaintenanceLeases>>,
+    /// What a listing finds in the repository's `locks/`: none held,
+    /// unless a scenario says otherwise.
+    pub(super) locks: LockCheck,
 }
 
 impl Default for ForgetWorld {
@@ -165,6 +169,7 @@ impl Default for ForgetWorld {
             hostname: None,
             listing_takes: BTreeMap::new(),
             leases: None,
+            locks: LockCheck::Absent,
         }
     }
 }
@@ -191,6 +196,7 @@ impl ForgetWorld {
             repository_id: self.repository_id.clone(),
             clock,
             listing_takes: self.listing_takes.clone(),
+            locks: self.locks,
         })
     }
 
@@ -421,6 +427,15 @@ impl ForgetWorld {
         }
     }
 
+    /// Adds one snapshot `program` wrote at `time`, its `program_version`.
+    pub fn snapshot_by(&mut self, time: Timestamp, program: &str) {
+        self.snapshot_at(time, &[], "/home/demo", MACHINE);
+        let made = SnapshotId::parse(&format!("{:064x}", self.made)).expect("a snapshot ID");
+        if let Some(snapshot) = self.snapshots.iter_mut().find(|s| s.id == made) {
+            program.clone_into(&mut snapshot.program_version);
+        }
+    }
+
     /// Adds one snapshot of `folder` carrying exactly `tags`, recorded on
     /// the host `host` and taken at `time`.
     pub fn snapshot_at(&mut self, time: Timestamp, tags: &[String], folder: &str, host: &str) {
@@ -431,6 +446,7 @@ impl ForgetWorld {
             offset: domain::Offset::UTC,
             hostname: host.to_owned(),
             label: String::new(),
+            program_version: String::new(),
             tags: tags.to_vec(),
             paths: vec![folder.to_owned()],
             paths_truncated: false,
@@ -619,6 +635,7 @@ struct Scripted {
     /// How long a listing of each repository, by its location, takes on
     /// `clock` from its start.
     listing_takes: BTreeMap<String, SignedDuration>,
+    locks: LockCheck,
 }
 
 struct Nothing;
@@ -681,9 +698,10 @@ impl Engine for Scripted {
                     detail: "the listing failed".to_owned(),
                 },
             )],
-            Job::Ls(_) => vec![EngineEvent::Succeeded(EngineResult::Snapshots(
-                self.snapshots.clone(),
-            ))],
+            Job::Ls(_) => vec![EngineEvent::Succeeded(EngineResult::SnapshotsWithLocks {
+                snapshots: self.snapshots.clone(),
+                locks: self.locks,
+            })],
             Job::Forget(job) => vec![EngineEvent::Succeeded(EngineResult::Forget(
                 ForgetSummary {
                     repository: self.repository_id.clone(),

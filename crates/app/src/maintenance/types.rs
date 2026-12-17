@@ -65,6 +65,10 @@ pub enum MaintenanceError {
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
     /// decision 166). Refused before anything is stored.
     PruneHeld,
+    /// Restic still writes to the repository: a lock it refreshed in the
+    /// last 30 minutes, or a snapshot of it newer than Ladderback's first
+    /// and within 7 days (#2173). Refused before anything is stored.
+    ResticActive,
     /// The configuration couldn't be read or used: the store's own report,
     /// which says where a mistake is and never holds a value of the file,
     /// so a route refuses it as a save of it is refused (#347).
@@ -147,6 +151,7 @@ pub(super) enum SlotRefused {
     NotOwner,
     NoLease(NoLease),
     PruneHeld,
+    ResticActive,
     Unavailable(Box<ConfigError>),
     Busy { running: OperationId },
     Store(StoreError),
@@ -159,6 +164,7 @@ impl From<SlotRefused> for MaintenanceError {
             SlotRefused::NotOwner => Self::NotOwner,
             SlotRefused::NoLease(why) => Self::NoLease(why),
             SlotRefused::PruneHeld => Self::PruneHeld,
+            SlotRefused::ResticActive => Self::ResticActive,
             SlotRefused::Unavailable(error) => Self::Unavailable(error),
             SlotRefused::Busy { running } => Self::Busy { running },
             SlotRefused::Store(error) => Self::Store(error),
@@ -208,6 +214,7 @@ impl SlotRefused {
             }
             Self::NoLease(_) => TurnRefusal::NoLease { alias },
             Self::PruneHeld => TurnRefusal::PruneHeld { alias },
+            Self::ResticActive => TurnRefusal::ResticActive { alias },
             Self::Busy { running } => TurnRefusal::Busy { running },
             Self::Unavailable(_) => return Ok(FailureReason::ConfigUnusable),
             Self::Store(error) => return Err(error),
@@ -257,9 +264,10 @@ pub struct MaintenanceAssessment {
     pub(super) job: Job,
     pub(super) partition: Option<Partition>,
     pub(super) other_hosts: OtherHosts,
-    /// What reading the repository's secrets told (#386): the run carries
-    /// them from its start.
-    pub(super) secret_warnings: Vec<Warning>,
+    /// What reading the repository's secrets told (#386), and that restic's
+    /// locks couldn't be looked at (#2173): the run carries them from its
+    /// start.
+    pub(super) warnings: Vec<Warning>,
     /// What started the run: a person, or the repository's own schedule
     /// (decision 184). The log keeps it with the run.
     pub(super) trigger: Trigger,
@@ -393,6 +401,9 @@ impl MaintenancePreview {
 pub struct Previewed {
     pub preview: MaintenancePreview,
     pub other_hosts: OtherHosts,
+    /// What the preview warns of besides the other hosts: that restic's
+    /// locks couldn't be looked at.
+    pub warnings: Vec<Warning>,
 }
 
 /// The snapshots an adoption would rewrite with the tags of `into`, newest

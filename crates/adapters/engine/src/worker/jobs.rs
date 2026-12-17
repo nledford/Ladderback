@@ -26,6 +26,7 @@ use super::find::{self, Child, Root, Trees};
 use super::findings::check_report;
 use super::index_scan::IndexScan;
 use super::listing;
+use super::locks;
 use super::logging::parent_data_reread;
 use super::parent_trees::{ParentIndex as _, index_files, parent_trees_unlisted};
 use super::prune_age;
@@ -72,10 +73,11 @@ pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError>
     let repository = open(ctx, spec)?;
     ctx.start(None, Some(&repository_id(&repository)?))?;
     let snapshots = repository.get_all_snapshots()?;
+    let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
     let count = listing::send(&snapshots, |snapshots| {
         ctx.events.emit(&WorkerEvent::Snapshots { snapshots })
     })?;
-    Ok(Done::Result(OpResult::Snapshots { count }))
+    Ok(Done::Result(OpResult::Snapshots { count, locks }))
 }
 
 /// Reads one page of one folder of a snapshot (§16, decision 102). A read:

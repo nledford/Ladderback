@@ -282,6 +282,7 @@ impl Engine for Kept {
                 offset: domain::Offset::UTC,
                 hostname: "demo-host".to_owned(),
                 label: "home".to_owned(),
+                program_version: String::new(),
                 tags: self.tags.clone(),
                 paths: vec!["/home/demo".to_owned()],
                 paths_truncated: false,

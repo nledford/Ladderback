@@ -157,6 +157,8 @@ pub(crate) struct Snapshot {
     pub offset_seconds: i32,
     pub hostname: String,
     pub label: String,
+    #[serde(default)]
+    pub program_version: String,
     pub tags: Vec<String>,
     pub paths: Vec<String>,
     #[serde(default)]
@@ -222,7 +224,8 @@ impl From<&EngineResult> for Summary {
                 awaiting_recovery: summary.index.awaiting_recovery,
                 trees_walked: summary.index.trees_walked,
             },
-            EngineResult::Snapshots(snapshots) => Self::Snapshots {
+            EngineResult::Snapshots(snapshots)
+            | EngineResult::SnapshotsWithLocks { snapshots, .. } => Self::Snapshots {
                 snapshots: snapshots
                     .iter()
                     .map(|s| Snapshot {
@@ -231,6 +234,7 @@ impl From<&EngineResult> for Summary {
                         offset_seconds: s.offset.seconds(),
                         hostname: s.hostname.clone(),
                         label: s.label.clone(),
+                        program_version: s.program_version.clone(),
                         tags: s.tags.clone(),
                         paths: s.paths.clone(),
                         paths_truncated: s.paths_truncated,
@@ -389,6 +393,7 @@ impl From<Summary> for EngineResult {
                             .unwrap_or(domain::Offset::UTC),
                         hostname: s.hostname,
                         label: s.label,
+                        program_version: s.program_version,
                         tags: s.tags,
                         paths: s.paths,
                         paths_truncated: s.paths_truncated,
@@ -452,6 +457,7 @@ mod tests {
             offset,
             hostname: "demo-host".to_owned(),
             label: String::new(),
+            program_version: String::new(),
             tags: Vec::new(),
             paths: Vec::new(),
             paths_truncated: false,
