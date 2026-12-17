@@ -472,7 +472,8 @@ futures.workspace = true
 log.workspace = true
 # `term`: a pseudo-terminal for `set-password`'s prompt. `resource` and
 # `process`: a command's core-dump limit and dumpable flag at its prompt.
-nix = { workspace = true, features = ["fs", "process", "resource", "term"] }
+# `user`: the uid naming the e2e runs' private port lock folder.
+nix = { workspace = true, features = ["fs", "process", "resource", "term", "user"] }
 platform.workspace = true
 rustic_backend.workspace = true
 hooks.workspace = true

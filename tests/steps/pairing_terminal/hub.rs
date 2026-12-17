@@ -2,14 +2,22 @@
 //! and moving, the hub keys its first start makes, what its log says, and
 //! what its store holds once it stops.
 
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::Command;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use app::ports::AgentRegistry as _;
 use cucumber::{given, then, when};
 use domain::Timestamp;
 use domain::fleet::{AgentStatus, MachineCheck, MachineFingerprint};
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg, OFlag};
+use nix::unistd::Uid;
 use store::SqliteStore;
 use testkit::children::Owned;
 
@@ -22,37 +30,190 @@ use crate::{Agent, blocking};
 #[given("the hub is serving on loopback")]
 #[when("the hub serves on loopback")]
 pub(super) async fn hub_serving(agent: &mut Agent) {
-    let listen = restartable_address();
+    let reservation = restartable_port();
+    let listen = reservation.address().to_string();
     let (child, address, log) = serve_hub(agent, hub_root(agent), &listen).await;
+    agent.pairing_terminal.restartable_ports.push(reservation);
     agent.pairing_terminal.hub = Some(child);
     agent.pairing_terminal.address = Some(address);
     agent.pairing_terminal.hub_log = Some(log);
 }
 
-/// The first and the last port [`restartable_address`] hands out: below
-/// the ephemeral ranges Linux (32768 and up) and macOS (49152 and up) pick
-/// a `127.0.0.1:0` listener's port and an outgoing connection's from.
-const RESTARTABLE_PORTS: (u16, u16) = (20_000, 32_000);
+/// The preferred port range is below the host's ephemeral range, so neither a
+/// `127.0.0.1:0` listener nor an outgoing connection can be handed a reserved
+/// port. When a host configures a lower ephemeral range, [`restartable_range`]
+/// chooses another unprivileged range outside it.
+const PREFERRED_RESTARTABLE_PORTS: (u16, u16) = (20_000, 32_000);
 
-/// A loopback address for a hub that may stop and serve again on it. A
-/// port from `0` is free for the OS to hand to any other scenario's
-/// listener, or to a connection, the moment the hub stops, so serving
-/// again on it failed with "Address already in use" now and then (run
-/// 46994248216). One counter, starting where this process's ID points, gives each
-/// hub of the run a port of its own from below the ephemeral range, and
-/// skips one something else holds.
-pub(super) fn restartable_address() -> String {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    let (first, last) = RESTARTABLE_PORTS;
-    let span = last - first;
-    let start = u16::try_from(std::process::id() % u32::from(span)).expect("below the span");
+/// The host's ephemeral port range. The test runner supports Linux and macOS;
+/// keep the fallback for another host compiling the e2e harness.
+fn ephemeral_port_range() -> (u16, u16) {
+    #[cfg(target_os = "linux")]
+    {
+        let text = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
+            .expect("the Linux ephemeral port range");
+        let mut values = text.split_whitespace().map(|value| {
+            value
+                .parse()
+                .expect("the Linux ephemeral port range is numeric")
+        });
+        (
+            values
+                .next()
+                .expect("the Linux ephemeral range has a first port"),
+            values
+                .next()
+                .expect("the Linux ephemeral range has a last port"),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let setting = |name| {
+            let output = Command::new("/usr/sbin/sysctl")
+                .args(["-n", name])
+                .output()
+                .expect("macOS sysctl");
+            assert!(output.status.success(), "macOS sysctl {name} failed");
+            String::from_utf8(output.stdout)
+                .expect("macOS sysctl output")
+                .trim()
+                .parse()
+                .expect("macOS ephemeral port range is numeric")
+        };
+        (
+            setting("net.inet.ip.portrange.first"),
+            setting("net.inet.ip.portrange.last"),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        (32_768, 60_999)
+    }
+}
+
+/// A range outside the host's ephemeral ports, with no privileged ports,
+/// worked out once per process.
+static RESTARTABLE_RANGE: LazyLock<(u16, u16)> = LazyLock::new(restartable_range);
+
+fn restartable_range() -> (u16, u16) {
+    let (ephemeral_first, ephemeral_last) = ephemeral_port_range();
+    assert!(
+        ephemeral_first <= ephemeral_last,
+        "the host's ephemeral port range is inverted"
+    );
+    let candidates = [
+        (
+            PREFERRED_RESTARTABLE_PORTS.0,
+            PREFERRED_RESTARTABLE_PORTS
+                .1
+                .min(ephemeral_first.saturating_sub(1)),
+        ),
+        (1_024, ephemeral_first.saturating_sub(1)),
+        (ephemeral_last.saturating_add(1).max(1_024), u16::MAX),
+    ];
+    candidates
+        .into_iter()
+        .find(|(first, last)| first <= last && u32::from(*last) - u32::from(*first) + 1 >= 1_024)
+        .expect("the host has no unprivileged ports outside its ephemeral range")
+}
+
+/// A port the kernel won't hand to a `:0` listener or an outgoing connection,
+/// held by a lock file until the scenario ends. The lock is shared between
+/// e2e processes, so two runs don't choose the same explicit port either.
+#[derive(Debug)]
+pub(super) struct RestartablePort {
+    address: SocketAddr,
+    _lock: Flock<File>,
+}
+
+impl RestartablePort {
+    pub(super) fn address(&self) -> SocketAddr {
+        self.address
+    }
+}
+
+/// A loopback port for a hub that may stop and serve again on it. Ports
+/// outside the ephemeral range are never handed to `:0` listeners or outgoing
+/// connections; the lock also coordinates explicit listeners across e2e
+/// processes.
+pub(super) fn restartable_port() -> RestartablePort {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let (first, last) = *RESTARTABLE_RANGE;
+    let span = u32::from(last) - u32::from(first) + 1;
+    let start = std::process::id() % span;
+    let directory = lock_directory();
+
     for _ in 0..span {
-        let port = first + (start + NEXT.fetch_add(1, Ordering::Relaxed) % span) % span;
+        let port =
+            u16::try_from(u32::from(first) + (start + NEXT.fetch_add(1, Ordering::Relaxed)) % span)
+                .expect("the selected port is valid");
+        let path = directory.join(format!("{port}.lock"));
+        // The lock files stay empty and are never deleted, on purpose: a run
+        // deleting one another run holds would let a third lock a new file of
+        // the same name, and both would take the port. `O_NOFOLLOW` refuses a
+        // symbolic link in a lock file's place.
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(OFlag::O_NOFOLLOW.bits())
+            .open(&path)
+            .unwrap_or_else(|error| panic!("opening {}: {error}", path.display()));
+        let lock = match Flock::lock(lock, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => lock,
+            // Another run holds this port.
+            Err((_, Errno::EWOULDBLOCK)) => continue,
+            Err((_, error)) => panic!("locking {}: {error}", path.display()),
+        };
+        // A port something outside the e2e runs listens on is skipped.
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return format!("127.0.0.1:{port}");
+            return RestartablePort {
+                address: SocketAddr::from(([127, 0, 0, 1], port)),
+                _lock: lock,
+            };
         }
     }
     panic!("no free loopback port from {first} to {last}");
+}
+
+/// The folder of port lock files, private to the user running the tests: in
+/// a shared temporary folder, another user could plant files or links in it.
+fn lock_directory() -> PathBuf {
+    let uid = Uid::current();
+    let directory = std::env::temp_dir().join(format!("ladderback-e2e-port-locks-{uid}"));
+    if let Err(error) = DirBuilder::new().mode(0o700).create(&directory)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        panic!("creating {}: {error}", directory.display());
+    }
+    check_private(&directory, uid);
+    directory
+}
+
+/// Panics unless `directory` is a directory, not a link, owned by `uid` and
+/// writable by nobody else.
+fn check_private(directory: &Path, uid: Uid) {
+    let metadata = std::fs::symlink_metadata(directory)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", directory.display()));
+    assert!(
+        metadata.is_dir(),
+        "{} isn't a directory",
+        directory.display()
+    );
+    assert!(
+        metadata.uid() == uid.as_raw(),
+        "{} is owned by uid {}, not {uid}",
+        directory.display(),
+        metadata.uid()
+    );
+    assert!(
+        metadata.mode() & 0o022 == 0,
+        "{} is writable by its group or others (mode {:o})",
+        directory.display(),
+        metadata.mode() & 0o7777
+    );
 }
 
 #[given("another hub is serving on loopback")]

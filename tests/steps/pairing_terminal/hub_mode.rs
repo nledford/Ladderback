@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use cucumber::{given, then, when};
 
-use super::hub::{HUB_KEY_FILES, restartable_address};
+use super::hub::{HUB_KEY_FILES, restartable_port};
 use super::hub_root;
 use crate::request_checks_steps::{Outcome, Request, exchange, start};
 use crate::{Agent, blocking};
@@ -53,11 +53,14 @@ fn write_config(agent: &Agent) {
     .expect("the hub's config.toml");
 }
 
-/// A port nothing listens on just now, on loopback, from below the
-/// ephemeral range, so no other scenario's listener takes it before the
-/// hub serves on it.
-fn free_port() -> SocketAddr {
-    restartable_address().parse().expect("a loopback address")
+/// A loopback port outside the ephemeral range, reserved across e2e
+/// processes until the scenario ends, so no other scenario's listener takes
+/// it before or while the hub serves on it.
+fn free_port(agent: &mut Agent) -> SocketAddr {
+    let reservation = restartable_port();
+    let address = reservation.address();
+    agent.pairing_terminal.restartable_ports.push(reservation);
+    address
 }
 
 #[given("the hub's config.toml turns hub mode on")]
@@ -70,8 +73,9 @@ fn config_turns_hub_mode_on(agent: &mut Agent) {
     expr = "the hub's config.toml listens on a free port on loopback and allows the host name {string}"
 )]
 fn config_listens_and_allows(agent: &mut Agent, name: String) {
+    let address = free_port(agent);
     let table = &mut agent.pairing_terminal.serve_table;
-    table.listen = Some(free_port());
+    table.listen = Some(address);
     table.allowed_hosts.push(name);
     write_config(agent);
 }
