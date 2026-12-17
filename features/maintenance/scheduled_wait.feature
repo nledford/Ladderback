@@ -249,6 +249,20 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
     And the repository "nas" wasn't pruned
     And no skipped run of the repository "nas" is recorded
 
+  # #2398: restic may start while the prune waits; the slot judges it again
+  # once the turn comes, and that refusal is in the history all the same.
+  Scenario: A scheduled prune that waited for a backup and finds restic writing at its turn is in the operation history as refused
+    Given the repository "nas" is maintained here, pruned on its schedule
+    And this machine is backing up to the repository "nas"
+    When the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+    And 10 minutes pass on this machine's clock
+    And restic takes a lock on the repository "nas"
+    And this machine's backup to the repository "nas" ends
+    And 30 seconds pass on this machine's clock
+    Then the scheduled prune of the repository "nas" is in the operation history, failed with the code "maintenance-restic-active"
+    And the repository "nas" wasn't pruned
+    And no skipped run of the repository "nas" is recorded
+
   Scenario: A prune a person starts isn't held by this machine's own backup
     Given the repository "nas" is maintained here, pruned on its schedule
     And this machine is backing up to the repository "nas"

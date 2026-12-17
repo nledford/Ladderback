@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::deadline::KeepDelete;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{FailureReason, Operation, OperationStatus, Trigger};
+use domain::execution::{FailureReason, Operation, OperationKind, OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
 use domain::planning::{
@@ -1379,6 +1379,7 @@ fn ended_unscheduled(agent: &mut Agent, kind: String, name: String) {
 }
 
 #[given(expr = "restic holds a lock on the repository {string}")]
+#[when(expr = "restic takes a lock on the repository {string}")]
 fn restic_locked(agent: &mut Agent, name: String) {
     the_repository(&name);
     agent
@@ -1402,6 +1403,7 @@ async fn failed_in_history(agent: &mut Agent, kind: String, name: String, code: 
         .expect("the log answers")
         .unwrap_or_else(|| panic!("the run isn't in the log; it ended {:?}", world.outcome))
         .record;
+    assert_eq!(record.kind, OperationKind::Prune);
     assert_eq!(record.trigger, Trigger::Schedule);
     assert_eq!(record.repository_alias.as_ref(), Some(&nas()));
     assert_eq!(record.target.repository.as_ref(), Some(&nas_id()));
