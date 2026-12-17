@@ -141,8 +141,9 @@ script_lanes() {
     check-pr-title.ts | red-first.ts | red-first-ui.ts | failure-reason.ts | rerun-never-started.ts) feeds='' ;;
     install-dist.sh | install-nfpm.sh | release-credits.ts | release-notes.ts | release-packages.ts) feeds='' ;;
     smoke-image.ts | smoke-release.ts | smoke-report.ts | prune-cache.sh | last-completed-mutation-run.sh) feeds='' ;;
-    # Run by hand alone.
-    gen-go-print-table.py | pr-size.ts | ui-timings.ts) feeds='' ;;
+    # Run by hand alone (release-branch.ts by the release, hotfix and soak
+    # recipes; its tests run in the scripts' own tests, in `lint`).
+    gen-go-print-table.py | pr-size.ts | ui-timings.ts | release-branch.ts) feeds='' ;;
     *) return 1 ;;
   esac
 }
