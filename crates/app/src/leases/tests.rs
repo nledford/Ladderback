@@ -1022,6 +1022,7 @@ async fn a_paired_machine_says_where_it_stands_on_each_repository() {
     let config = many(10);
     let failing = std::collections::BTreeMap::from([(numbered(1), start())]);
     // A hub that reads pages takes all eleven: none is left out.
+    machine.leases.heard_hub_reads_pages(true);
     let paged = machine
         .leases
         .standings(&config, Some(true), &failing)
@@ -2072,14 +2073,47 @@ async fn a_repository_given_to_the_hub_never_leaves_out_one_the_machine_maintain
     );
 }
 
-/// To a hub that reads pages, as one of this release does until a
-/// session says otherwise, every one of 13 repositories is in the report,
-/// so none is left out (#2213).
+/// Until a session hears from its hub, as after a restart with the hub out
+/// of reach, the machine plans the one page of 9 a hub before pages takes:
+/// with 10 of its own, the 10th is left out, and so is the first one it
+/// gives to the hub, so the page warns rather than hides it (#2213).
+#[tokio::test]
+async fn until_a_session_hears_its_hub_the_machine_plans_one_page_of_9() {
+    use domain::maintenance::{MaintenanceStanding, PauseReason};
+
+    let machine = machine(paired().await);
+    let standings = machine
+        .leases
+        .standings(&hub_first(10), Some(true), &Default::default())
+        .await;
+    assert!(matches!(
+        standings.get(&alias("local-11")),
+        Some(MaintenanceStanding::Paused {
+            reason: PauseReason::AwaitingGrant,
+            ..
+        })
+    ));
+    assert!(matches!(
+        standings.get(&alias("local-12")),
+        Some(MaintenanceStanding::Paused {
+            reason: PauseReason::LeftOutOfReport,
+            ..
+        })
+    ));
+    assert_eq!(
+        standings.get(&alias("hub-0")),
+        Some(&MaintenanceStanding::NotOurs { left_out: true })
+    );
+}
+
+/// To a hub that reads pages, as a session says, every one of 13
+/// repositories is in the report, so none is left out (#2213).
 #[tokio::test]
 async fn to_a_hub_that_reads_pages_no_repository_of_13_is_left_out() {
     use domain::maintenance::{MaintenanceStanding, PauseReason};
 
     let machine = machine(paired().await);
+    machine.leases.heard_hub_reads_pages(true);
     let standings = machine
         .leases
         .standings(&hub_first(10), Some(true), &Default::default())
