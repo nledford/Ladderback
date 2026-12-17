@@ -55,8 +55,8 @@ impl RunMaintenance {
     /// Any other refusal ends it with that refusal, as a person's run would
     /// meet it, but for a prune its assessment refuses while restic still
     /// writes to the repository: that one ends it
-    /// [`ScheduledStart::Ended`], recorded as failed as at its turn
-    /// (#2398). At each look the run reads the configuration again: once
+    /// [`ScheduledStart::Ended`], recorded as failed, as
+    /// [`Self::run_scheduled`] records one its slot refuses so (#2398). At each look the run reads the configuration again: once
     /// it no longer schedules the run here, the run ends
     /// [`ScheduledStart::Unscheduled`], and while it does, the run waits
     /// for backups as its entry says then, and runs with the keep-delete or
@@ -88,7 +88,10 @@ impl RunMaintenance {
 
     /// Runs the scheduled run `due`, the operation `op`, once it has its
     /// place (decision 184, point 5). A run whose turn came at once runs as
-    /// a person's does. One that waited for its turn is in the history as
+    /// a person's does, but a prune its slot refuses while restic still
+    /// writes to the repository is recorded as failed and announced, as a
+    /// queued one's turn records it (#2398); any other refusal of its slot
+    /// stores nothing and ends it [`ScheduledEnd::Refused`]. One that waited for its turn is in the history as
     /// queued meanwhile, where a person sees it and may cancel it; at its
     /// turn it reads the configuration again: once it no longer schedules
     /// the run here, its queued row leaves the history, with no skip, and
@@ -107,13 +110,27 @@ impl RunMaintenance {
         cancel: impl Future<Output = ()> + Send,
     ) -> ScheduledEnd {
         let ended = match queued {
-            Queued::Turn(turn) => {
+            Queued::Turn(TurnNow { assessment, place }) => {
                 self.waits.end(op);
-                match self.start_turn(turn).await {
+                let alias = assessment.alias.clone();
+                let mut operation = self.queued(&assessment);
+                match self
+                    .take_slot(assessment, operation.clone(), Some(place))
+                    .await
+                {
                     Ok(prepared) => {
                         ScheduledEnd::Finished(Box::new(self.execute(prepared, cancel).await))
                     }
-                    Err(refused) => ScheduledEnd::Refused(refused),
+                    // Restic may have started while the run waited: that
+                    // refusal lasts until restic stops, so it is stored as
+                    // failed, as at the assessment (#2398).
+                    Err(SlotRefused::ResticActive) => {
+                        let reason = TurnRefusal::ResticActive { alias };
+                        let _ =
+                            operation.fail(FailureReason::TurnRefused(reason), self.clock.now());
+                        ScheduledEnd::Finished(Box::new(self.ended(operation).await))
+                    }
+                    Err(refused) => ScheduledEnd::Refused(refused.into()),
                 }
             }
             Queued::Waiting(waiting) => self.scheduled_turn(waiting, due, skips, cancel).await,
@@ -242,6 +259,9 @@ impl RunMaintenance {
         {
             Ok(assessment) => assessment,
             Err(Unassessed::ResticActive { repository }) => {
+                // Forgotten before it is recorded, so a stop between the
+                // two can't also skip it as cut off.
+                self.waits.end(op);
                 let ended = self.refused_restic_active(op, due, repository).await;
                 return Ok(ScheduledStart::Ended(Box::new(ended)));
             }

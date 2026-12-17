@@ -394,7 +394,8 @@ pub enum ScheduledEnd {
     /// It ran, or ended before it ran as a person's run would: canceled
     /// while it waited, or refused at its turn.
     Finished(Box<Finished>),
-    /// Its turn came at once, and its slot refused it.
+    /// Its turn came at once, and its slot refused it, storing nothing:
+    /// a refusal while restic writes is [`Self::Finished`], recorded.
     Refused(MaintenanceError),
     /// Its turn found backups holding it: its queued row left the history
     /// for the skipped runs. `unrecorded` is why the store couldn't do

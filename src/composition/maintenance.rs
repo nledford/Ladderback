@@ -228,7 +228,8 @@ pub(super) async fn start(
 /// refused, by I7, the lease, the owner or a restart that waits, stores
 /// nothing and is a line in the daemon's log naming the repository and the
 /// reason; a prune refused while restic still writes to the repository is
-/// stored as failed with its code, as at its turn (#2398).
+/// stored as failed with its code, at its assessment or its turn alike
+/// (#2398).
 pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
     let use_case = runner.maintenance();
     let registry = Arc::clone(&runner.registry);
