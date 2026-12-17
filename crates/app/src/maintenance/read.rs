@@ -52,6 +52,31 @@ pub(super) async fn list_with_activity(
     (listed, locks)
 }
 
+/// Runs `listing` in one of `turns`, the daemon's turns to list a
+/// repository, as the snapshot list's listing does (#710): the wait counts
+/// against [`READ_TIMEOUT`], and a turn that comes once the time is up
+/// starts no listing. The turn ends with the listing.
+pub(super) async fn in_listing_turn<T>(
+    clock: &dyn Clock,
+    turns: &ReadTurns,
+    listing: impl Future<Output = Result<T, MaintenanceError>>,
+) -> Result<T, MaintenanceError> {
+    let deadline = clock.now() + READ_TIMEOUT;
+    let in_turn = async {
+        let _turn = turns.turn().await;
+        if clock.now() >= deadline {
+            return Err(MaintenanceError::TimedOut);
+        }
+        listing.await
+    };
+    let give_up = clock.sleep_until(deadline);
+    // The listing first: one that is ready is never lost to a timer.
+    select_biased! {
+        listed = pin!(in_turn.fuse()) => listed,
+        () = pin!(give_up.fuse()) => Err(MaintenanceError::TimedOut),
+    }
+}
+
 /// Runs a read-only job to its end and reports its result. A read not
 /// answered within [`READ_TIMEOUT`] is given up: dropping the job stops the
 /// engine.

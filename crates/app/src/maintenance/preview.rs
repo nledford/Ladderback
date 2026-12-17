@@ -1,4 +1,4 @@
-use super::read::list_with_activity;
+use super::read::{in_listing_turn, list_with_activity};
 use super::*;
 use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
@@ -291,27 +291,13 @@ impl RunMaintenance {
         // 144), before the repository is opened.
         self.machine_maintains(&MaintenanceKind::Forget)?;
         let access = self.open(config, alias).await?;
-        // The listing holds one of the daemon's turns to list, as the
-        // snapshot list's does (#710): the wait counts against the read
-        // timeout, and a turn that comes once the time is up starts no
-        // worker. The turn ends with the listing; the retention reads after
-        // it run in the daemon, not in a worker reading the whole index.
-        let deadline = self.clock.now() + READ_TIMEOUT;
-        let listing = async {
-            let _turn = turns.turn().await;
-            if self.clock.now() >= deadline {
-                return Err(MaintenanceError::TimedOut);
-            }
-            self.listed(op, access.clone()).await
-        };
-        let give_up = self.clock.sleep_until(deadline);
-        // The listing first: one that is ready is never lost to a timer. Its
-        // snapshots are partitioned for each side's plans, then dropped
-        // before the retention reads.
-        let snapshots = select_biased! {
-            listed = pin!(listing.fuse()) => listed?,
-            () = pin!(give_up.fuse()) => return Err(MaintenanceError::TimedOut),
-        };
+        // The listing holds one of the daemon's turns to list. The turn
+        // ends with the listing; the retention reads after it run in the
+        // daemon, not in a worker reading the whole index. Its snapshots
+        // are partitioned for each side's plans, then dropped before the
+        // retention reads.
+        let snapshots =
+            in_listing_turn(self.clock.as_ref(), turns, self.listed(op, access.clone())).await?;
         let partitioned = |plans: Vec<ManagedPlan>| {
             let partition = ForgetSelection::partition(&snapshots, &self.agent, &plans);
             (plans, partition)
