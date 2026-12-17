@@ -11,11 +11,13 @@ use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::announcer::Clock;
 use crate::backend::{
     Connection, Heard, HistoryReads, Landed, Next, OPENING_PATIENCE, OperationsState, PageStep,
     REREAD_PATIENCE, Rereads, Stamp, ended, events_url, opening, queued, reconnect_backoff,
-    succeeded,
+    settle_patience, succeeded,
 };
+use crate::live::PageClock;
 use crate::maintenance::{self, Awaited, Beat, Kind, Pace, Watched};
 use crate::repositories::Sentence;
 use crate::session::{
@@ -33,7 +35,7 @@ use futures::{FutureExt, Sink, StreamExt};
 use gloo_net::http::{Request, RequestBuilder};
 use gloo_net::websocket::futures::WebSocket;
 use gloo_net::websocket::{Message, State};
-use leptos::prelude::{GetUntracked, RwSignal, Set, Update};
+use leptos::prelude::{GetUntracked, RwSignal, Set, Update, WithUntracked};
 use leptos::prelude::{StoredValue, UpdateValue};
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
@@ -951,8 +953,11 @@ async fn stream(
                 event,
                 reread: asks,
             } => {
+                // A start the page doesn't hold asks for the history too:
+                // the page invents no row for it (#1518).
+                let missed = state.with_untracked(|state| state.misses_a_start(&event.event));
                 state.update(|state| state.apply_sequenced(&event));
-                if asks {
+                if asks || missed {
                     reread(base, *state, history.clone(), visit);
                 }
             }
@@ -1132,21 +1137,33 @@ fn turn<S: Copy, T>(reads: &Cell<S>, step: impl FnOnce(&mut S) -> T) -> T {
 
 /// After a start or a cancel, polls the history into `state` until
 /// `operation` has ended, as the page's own reads: the start or the cancel
-/// was the person's use of the session. A start announces before the first
-/// event can arrive, and the page takes no news from a cancel's `UiEvent`,
-/// so the page does not guess — it reads the store until the store says the
-/// run settled.
-/// `false` is the budget running out with no end in sight: the caller says
-/// so, rather than leave the reader watching a row that stopped moving.
-pub(crate) async fn settle(base: &str, state: RwSignal<OperationsState>, operation: &str) -> bool {
+/// was the person's use of the session. A start's reply waits for the first
+/// reading that holds its run, and the page takes no news from a cancel's
+/// `UiEvent`, so the page does not guess — it reads the store until the store
+/// says the run settled. `heard` runs after each reading is merged.
+/// `false` is the budget, `SETTLE_FOR` of the page's monotonic clock, running
+/// out with no end in sight: the caller says so, rather than leave the reader
+/// watching a row that stopped moving. Each reading waits as long as
+/// `settle_patience` gives it, so a daemon that takes a reading and never
+/// answers it holds the poll no longer than its budget (#1518).
+pub(crate) async fn settle(
+    base: &str,
+    state: RwSignal<OperationsState>,
+    operation: &str,
+    mut heard: impl FnMut(),
+) -> bool {
     let url = format!("{base}/api/v1/operations");
-    for _ in 0..(SETTLE_FOR_MS / POLL_EVERY_MS) {
-        if let Some(page) = read_as::<OperationsPageDto>(&url, Asked::OnItsOwn, None).await {
+    let ends = PageClock.now().saturating_add(SETTLE_FOR);
+    while let Some(patience) = settle_patience(ends, PageClock.now()) {
+        if let Some(page) =
+            read_as::<OperationsPageDto>(&url, Asked::OnItsOwn, Some(patience)).await
+        {
             let settled = page
                 .operations
                 .iter()
                 .any(|summary| summary.id == operation && ended(&summary.status));
             state.update(|state| state.merge(page));
+            heard();
             if settled {
                 return true;
             }
@@ -1154,6 +1171,18 @@ pub(crate) async fn settle(base: &str, state: RwSignal<OperationsState>, operati
         sleep(POLL_EVERY).await;
     }
     false
+}
+
+/// Reads the history into `state` once more, as the page's own read, after
+/// a start the daemon refused because a run of its plan waits: the page
+/// hadn't heard of that run, so the plan's start button says so now (#1518).
+pub(crate) async fn read_again(base: &str, state: RwSignal<OperationsState>) {
+    let url = format!("{base}/api/v1/operations");
+    if let Some(page) =
+        read_as::<OperationsPageDto>(&url, Asked::OnItsOwn, Some(REREAD_PATIENCE)).await
+    {
+        state.try_update(|state| state.merge(page));
+    }
 }
 
 /// Reads the operation of a maintenance run of `kind` until it has ended, as
@@ -1205,10 +1234,10 @@ pub(crate) async fn await_operation(
     Awaited::Gone
 }
 
-/// How long a settle-poll keeps reading, and how often.
-const SETTLE_FOR_MS: u32 = 120_000;
-const POLL_EVERY_MS: u32 = 250;
-const POLL_EVERY: Duration = Duration::from_millis(POLL_EVERY_MS as u64);
+/// How long a settle-poll keeps reading, by the page's monotonic clock, and
+/// how often.
+const SETTLE_FOR: Duration = Duration::from_secs(120);
+const POLL_EVERY: Duration = Duration::from_millis(250);
 
 /// Waits `for_`, in the browser's own time.
 async fn sleep(for_: Duration) {

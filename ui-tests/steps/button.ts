@@ -256,7 +256,7 @@ Then(
 // An unavailable button says so (`aria-disabled`) and keeps focus: never
 // the `disabled` attribute, which would take it out of the Tab order (A1).
 Then("the button {string} says it is unavailable, and is not disabled", async function (this: BrowserWorld, name: string) {
-  const button = this.page.getByRole("button", { name, exact: true });
+  const button = this.page.getByRole("button", { name: namePattern(name) });
   await expect(button).toHaveAttribute("aria-disabled", "true");
   await expect(button).not.toHaveAttribute("disabled");
   await expect(button).toBeFocused();

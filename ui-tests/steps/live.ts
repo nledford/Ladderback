@@ -48,6 +48,12 @@ const SETTLE_POLL_MS = 250;
 const SETTLE_READ_MS = 1_000;
 const SETTLE_STEP_MS = 180_000;
 
+// How long the page waits for a run's end by its own clock (`SETTLE_FOR`
+// in `crates/web/src/ws.rs`), and how much longer its toast may take to show
+// once the wait is over.
+const SETTLE_FOR_MS = 120_000;
+const SETTLE_SHOW_MS = 2_000;
+
 // The three sources a demo plan backs up: `tiny` ends at once, for journeys
 // that need several real snapshots; `small` runs long enough that its
 // Running row is there to be read (a second or two) and then ends; `big`
@@ -506,6 +512,27 @@ Given("the daemon reports running backups of {string} and {string}", function (t
   this.scriptedDaemon = daemon;
 });
 
+Given("the daemon reports a running and a waiting backup of {string}", function (this: BrowserWorld, plan: string) {
+  const daemon = new ScriptedDaemon();
+  daemon.addBackup(plan, "running", { queuedAt: "2026-11-09T10:00:00Z", startedAt: "2026-11-09T10:00:01Z" });
+  daemon.addBackup(plan, "queued", { queuedAt: "2026-11-09T10:00:02Z" });
+  this.scriptedDaemon = daemon;
+});
+
+Given(
+  "the daemon reports a finished backup of {string} and a running backup of {string}",
+  function (this: BrowserWorld, finished: string, running: string) {
+    const daemon = new ScriptedDaemon();
+    daemon.addBackup(finished, "succeeded", {
+      queuedAt: "2026-11-09T10:00:00Z",
+      startedAt: "2026-11-09T10:00:01Z",
+      finishedAt: "2026-11-09T10:01:00Z",
+    });
+    daemon.addBackup(running, "running", { queuedAt: "2026-11-09T10:00:02Z", startedAt: "2026-11-09T10:00:03Z" });
+    this.scriptedDaemon = daemon;
+  },
+);
+
 Given("the daemon reports finished backups of {string} and {string}", function (this: BrowserWorld, first: string, second: string) {
   const daemon = new ScriptedDaemon();
   this.scriptedDaemon = daemon;
@@ -784,6 +811,52 @@ When(
   },
 );
 
+// As above, for a wait that ends with no toast: the clock moves on, a read
+// at a time, until it has passed the page's whole wait and the time its
+// toast may take to show, so a toast that was going to come has come.
+When(
+  "the page's clock moves on past the end of the page's wait for the run's end",
+  stepLimit(SETTLE_STEP_MS),
+  async function (this: BrowserWorld) {
+    assert.ok(this.fakeClock, "the page's clock can't be moved on: no Given installed it");
+    const daemon = scripted(this);
+    for (let moved = 0; moved <= SETTLE_FOR_MS + SETTLE_SHOW_MS; moved += SETTLE_POLL_MS) {
+      const reads = daemon.historyReads;
+      await this.page.clock.fastForward(SETTLE_POLL_MS);
+      await daemon.untilReadPast(reads, moved < SETTLE_FOR_MS ? SETTLE_READ_MS : 0);
+    }
+  },
+);
+
+// As above, with a daemon that answers no reading of the history: no read
+// comes to wait for, so each round only moves the clock on. The page's wait
+// ends by its budget, an unanswered reading included, or the step fails.
+When(
+  "the page's clock moves on, its readings of the history unanswered, until the page stops waiting for the run's end",
+  stepLimit(SETTLE_STEP_MS),
+  async function (this: BrowserWorld) {
+    assert.ok(this.fakeClock, "the page's clock can't be moved on: no Given installed it");
+    const answer = this.page.locator("main .toast");
+    let moved = 0;
+    while ((await answer.count()) === 0) {
+      assert.ok(
+        moved <= SETTLE_FOR_MS + SETTLE_SHOW_MS,
+        `the page still waited for the run's end ${moved} ms of its clock later, past its ${SETTLE_FOR_MS} ms`,
+      );
+      await this.page.clock.fastForward(SETTLE_POLL_MS);
+      moved += SETTLE_POLL_MS;
+    }
+  },
+);
+
+// The computer's clock is set back, as a person or a time server sets it:
+// the page's wall clock (`Date`) jumps back an hour and its monotonic clock
+// (`performance.now()`) goes on, as Playwright's clock keeps them apart.
+When("the computer's clock is set back an hour", async function (this: BrowserWorld) {
+  assert.ok(this.fakeClock, "the computer's clock can't be set back: no Given installed the page's");
+  await this.page.clock.setSystemTime((await pageTime(this.page)) - 3_600_000);
+});
+
 // The page's clock, which a Given installed and which keeps real time until
 // then, stops: from here only a step moves it on, so the time the browser
 // takes over the steps between (a slow engine, a run that keeps a trace)
@@ -824,6 +897,18 @@ When("the daemon reports that the backup of {string} has failed", async function
   await scripted(this).fails(plan, "2026-11-09T10:05:00Z");
 });
 
+When("the daemon starts a scheduled backup of {string}", async function (this: BrowserWorld, plan: string) {
+  await scripted(this).startsScheduled(plan, "2026-11-09T10:00:30Z");
+});
+
+When("a backup of {string} is queued elsewhere, and the page isn't told", function (this: BrowserWorld, plan: string) {
+  scripted(this).queuesUnheard(plan);
+});
+
+When("the waiting backup of {string} is canceled elsewhere", async function (this: BrowserWorld, plan: string) {
+  await scripted(this).cancelsElsewhere(plan, "2026-11-09T10:00:40Z");
+});
+
 When("the daemon reports that the backup of {string} has been canceled", function (this: BrowserWorld, plan: string) {
   scripted(this).isCanceled(plan, "2026-11-09T10:05:00Z");
 });
@@ -859,6 +944,10 @@ When("the daemon can't read its store, and its events stream drops", async funct
 When("the daemon goes away", async function (this: BrowserWorld) {
   scripted(this).goAway();
   await scripted(this).dropTheStream();
+});
+
+When("the daemon takes each reading of the history from now on and never answers it", function (this: BrowserWorld) {
+  scripted(this).fallSilent();
 });
 
 // A page that read again beside the reading held back would have asked as it
@@ -933,9 +1022,24 @@ Then(
   },
 );
 
-Given("the daemon queues each backup the page starts", function (this: BrowserWorld) {
+Given("the daemon starts each backup the page asks for, or queues it behind a running one", function (this: BrowserWorld) {
   scripted(this).answerStarts();
 });
+
+Given("the daemon refuses each start as a backup of its plan waits, as just after it starts again", function (this: BrowserWorld) {
+  scripted(this).refuseStartsAsWaiting();
+});
+
+// What the page sent the daemon: the starts of a plan it asked for, once
+// they have all arrived, and how many of them the daemon queued.
+Then(
+  "the daemon was asked for {int} start(s) of {string}, and queued {int}",
+  async function (this: BrowserWorld, asked: number, plan: string, queued: number) {
+    const daemon = scripted(this);
+    await expect.poll(() => daemon.startsOf(plan).asked, { message: `the starts of ${plan} asked for` }).toBe(asked);
+    assert.equal(daemon.startsOf(plan).queued, queued, `the starts of ${plan} queued`);
+  },
+);
 
 Given("the daemon accepts each cancel the page asks for, and the run goes on", function (this: BrowserWorld) {
   scripted(this).acceptCancels();
