@@ -693,7 +693,8 @@ pub enum ErrorCode {
     /// a prune could lose more of the data (I11, I2; #2231), and still was
     /// when the packs were listed again. `what` is `missing` or `size`, and
     /// `pack` the pack's short ID. A missing pack only marked for deletion
-    /// refuses nothing. Nothing was marked, rewritten or deleted.
+    /// refuses nothing until a prune brings it back into the index, and that
+    /// prune is refused. Nothing was marked, rewritten or deleted.
     PruneRefusedPackMissing,
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.

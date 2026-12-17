@@ -214,7 +214,8 @@ error-prune-refused-repository-damaged = The prune was refused. Nothing was mark
 # the prune keeps or rewrites is gone from the repository's storage, or holds
 # another size than the index says, and still was when the packs were listed
 # again, so the data in it is lost or damaged and a prune could lose more. A
-# missing pack the index only marks for deletion refuses nothing. Nothing was
+# missing pack the index only marks for deletion refuses nothing until a prune
+# brings it back into the index, and that prune is refused. Nothing was
 # marked, rewritten or deleted.
 # $what (text): missing when the pack is gone from storage, size when it holds another size than the index says. Any other value reads as missing.
 # $pack (text): the pack's short ID, 8 hex digits, as rustic names it.
