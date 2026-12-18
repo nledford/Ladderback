@@ -4,6 +4,8 @@
 
 **Amended by [decision 231](231-repository-damage-is-its-own-answer-beside-coverage.md)** (2026-12-15, #2232): a machine needs attention, too, while one of its repositories does for what it holds, such as an incomplete index. That is its own answer beside coverage, never one of point 5's reasons, so neither hides the other.
 
+**Amended by [decision 243](243-a-plan-is-overdue-once-it-missed-a-run.md)** (2026-12-18, #1456): a plan is overdue once it missed a run and no backup made up for it within an hour, no longer a whole run of its schedule behind (point 2), counted from when its last success ended rather than started, or from when it was first scheduled if that is later; a scheduled plan never backed up gets its first run and that hour as its grace (point 3). A daily plan is flagged a day and an hour after its last good backup, not two days.
+
 ## Why
 
 Decision 175 flagged a machine for a failed run or a run a few minutes late, so the riskiest machines passed as fine: one whose plan never ran, one with nothing scheduled, one whose last good backup was months old. A machine switched off in the evening was flagged at its next planned run (#1750). And **Last good backup** told the newest of its plans' backups, so a plan that backed up yesterday hid a sibling that never had. The dashboard's question is whether each machine is covered, and attention now answers exactly that.

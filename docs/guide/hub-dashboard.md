@@ -28,8 +28,8 @@ The hub decides whether each machine is covered, and the card and the sentence a
 
 - It hasn't reported its plans 15 minutes after you approved it, or it has no plans.
 - A plan's last run failed.
-- A plan that runs on a schedule has no backup yet, a whole run of its schedule after it was scheduled.
-- A plan is overdue: its last good backup is a whole run of its schedule behind.
+- A plan that runs on a schedule has no backup yet, an hour after its first planned run.
+- A plan is overdue: it missed a planned run, and no backup made up for it within an hour.
 - When none of the machine's plans runs on a schedule, a plan has no backup yet, or its last good backup is more than a week old.
 - A repository's scheduled checks or prunes were skipped three times or more in a row.
 
