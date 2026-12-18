@@ -442,6 +442,8 @@ A branch that adds a file under `docs/design/decisions/` counts as sharing a fil
 
 Renaming one of those jobs blocks every merge, so don't, unless the maintainer updates the ruleset at the same time.
 
+The mutation plans, shards and reports live in `.github/workflows/mutants.yml`, called by `ci.yml`. Their names in a run begin `Mutation jobs /`; the required `Mutation testing (changed code)` gate stays in `ci.yml` so its required name is unchanged.
+
 **Jobs GitHub never started are rerun.** GitHub sometimes cancels a queued job it found no runner for, 15 to 25 minutes after creating it: the job has no runner name, no steps, and the annotation "The job was not acquired by Runner". When a CI run from this repository (`main`, scheduled or manual, or a same-repository pull request) fails that way, `.github/workflows/rerun-never-started.yml` reruns its failed jobs, as `gh run rerun --failed` would, up to three times, or once if GitHub doesn't start the workflow again for a rerun it made.
 
 The workflow leaves a run alone, saying why in its log, when a newer push canceled the run, a newer run of the branch exists, another job failed for real (a required aggregate only when none of its own shards was dropped, nor, for the mutation check, its plan), or the run reached attempt 4 ([decision 216](decisions/216-rerun-jobs-github-never-started.md); `scripts/rerun-never-started.ts` decides). The workflow runs from `main`'s copy, so a change to it takes effect once merged. Its job is not a check on any pull request.

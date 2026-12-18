@@ -56,13 +56,13 @@ while read -r id sha; do
   [[ -n $id ]] || continue
   completed=$(gh run view "$id" --json jobs < /dev/null --jq '
     . as $run
-    | [$run.jobs[] | select(.name | startswith("Mutation testing (") and (startswith("Mutation testing (joining,") | not))
+    | [$run.jobs[] | select(.name | ltrimstr("Mutation jobs / ") | startswith("Mutation testing (") and (startswith("Mutation testing (joining,") | not))
         | select(.conclusion != "skipped")] as $shards
     | ($shards | length > 0)
       and ($shards | all(.conclusion == "success" or (.conclusion == "failure"
         and any(.steps[]?; .name == "Tested every mutant, some not caught" and .conclusion == "success"))))
       and (($shards | all(.conclusion == "success"))
-        or any($run.jobs[]; .name == "Report a failed scheduled mutation run" and .conclusion == "success"))')
+        or any($run.jobs[]; (.name | ltrimstr("Mutation jobs / ")) == "Report a failed scheduled mutation run" and .conclusion == "success"))')
   if [[ $completed == true ]] && git merge-base --is-ancestor "$sha" HEAD 2> /dev/null; then
     echo "run $id, at $sha, is the last completed mutation run" >&2
     echo "$sha $id"

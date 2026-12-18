@@ -108,7 +108,7 @@ export function decide({ attempt, run, jobs, newestRunId, annotations }: Facts):
   }
   const excused = (job: Job) => {
     const shards = AGGREGATES.get(job.name);
-    return shards !== undefined && dropped.some((shard) => shard.name.startsWith(shards));
+    return shards !== undefined && dropped.some((shard) => shard.name.replace(/^Mutation jobs \/ /, "").startsWith(shards));
   };
   const failed = jobs.filter((job) => !PASSED.has(job.conclusion) && !dropped.includes(job) && !excused(job));
   if (failed.length > 0) {
