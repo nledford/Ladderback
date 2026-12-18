@@ -362,10 +362,12 @@ test("the services' script turns on the services alone", () => {
   assert.deepEqual(lanes({ "scripts/service-contract.sh": "x\n" }).lanes, { ...noLane, service: "true" });
 });
 
-test("the script that sizes the mutation shards runs them over every gated crate, unless no-behavior-change", () => {
-  const sizing = { "scripts/plan-mutant-shards.sh": "x\n" };
-  assert.deepEqual(lanes(sizing).lanes, { ...noLane, mutants: "true", "mutants-crates": "" });
-  assert.equal(lanes(sizing, {}, "no-behavior-change").lanes.mutants, "false");
+test("the scripts that size the mutation shards or check their builds run them over every gated crate, unless no-behavior-change", () => {
+  for (const path of ["scripts/plan-mutant-shards.sh", "scripts/check-mutant-builds.sh"]) {
+    const script = { [path]: "x\n" };
+    assert.deepEqual(lanes(script).lanes, { ...noLane, mutants: "true", "mutants-crates": "" }, path);
+    assert.equal(lanes(script, {}, "no-behavior-change").lanes.mutants, "false", path);
+  }
 });
 
 test("a script with no row in the table runs every job and says so", () => {

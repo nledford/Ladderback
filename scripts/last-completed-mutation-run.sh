@@ -21,10 +21,11 @@
 #
 # A shard completed when it succeeded, or failed after cargo-mutants tested
 # every mutant (its exit code 2, a mutant missed, or 3, a mutant that hung the
-# tests): then the shard's step "Tested every mutant, some not caught" ran,
-# which ci.yml names for this script. A run with such a shard counts only once
-# its job "Report a failed scheduled mutation run" (`mutants-report`, which
-# runs for scheduled and manual runs alike) succeeded: then what it found is
+# tests, and scripts/check-mutant-builds.sh found no mutant set aside for the
+# runner's sake): then the shard's step "Tested every mutant, some not caught"
+# ran, which ci.yml names for this script. A run with such a shard counts
+# only once its job "Report a failed scheduled mutation run" (`mutants-report`,
+# which runs for scheduled and manual runs alike) succeeded: then what it found is
 # filed, and moving past its code loses nothing; a report that failed holds
 # the run back, so the next run tests that code again. A shard that ran out of
 # time, failed to set up or was canceled didn't test all its mutants, and its
