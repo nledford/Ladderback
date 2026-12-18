@@ -413,14 +413,12 @@ struct LaterRun {
 /// does once a run has its place.
 async fn run_queued(use_case: &RunMaintenance, operation: OperationId, queued: Queued) -> Outcome {
     let finished = match queued {
-        Queued::Turn(turn) => match use_case.start_turn(turn).await {
-            Ok(prepared) => use_case.execute(prepared, futures::future::pending()).await,
+        Queued::Turn(turn) => match Box::pin(use_case.start_turn(turn)).await {
+            Ok(prepared) => Box::pin(use_case.execute(prepared, futures::future::pending())).await,
             Err(refused) => return Outcome::Refused(refused),
         },
         Queued::Waiting(waiting) => {
-            use_case
-                .run_waiting(waiting, futures::future::pending())
-                .await
+            Box::pin(use_case.run_waiting(waiting, futures::future::pending())).await
         }
     };
     assert_eq!(finished.operation.id(), operation);

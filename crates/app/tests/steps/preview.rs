@@ -225,11 +225,9 @@ async fn confirm(agent: &mut Agent, kind: MaintenanceKind, op: OperationId, job:
         .and_then(MaintenancePreview::selection)
         .expect("a preview that names a selection was made first");
     let use_case = super::forget_steps::use_case(agent);
-    let assessed = use_case
-        .assess_previewed(op, &alias(), kind, &selection)
-        .await;
+    let assessed = Box::pin(use_case.assess_previewed(op, &alias(), kind, &selection)).await;
     let prepared = match assessed {
-        Ok(assessment) => use_case.start(assessment).await,
+        Ok(assessment) => Box::pin(use_case.start(assessment)).await,
         Err(error) => Err(error),
     };
     match prepared {

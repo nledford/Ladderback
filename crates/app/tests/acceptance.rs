@@ -127,15 +127,15 @@ struct Agent {
     finished: Option<Finished>,
     hooks: hooks_steps::HooksWorld,
     hub_tls_key: hub_tls_key_steps::HubTlsKeyWorld,
-    pairing: pairing_steps::PairingWorld,
+    pairing: Box<pairing_steps::PairingWorld>,
     secrets: secrets_steps::SecretsWorld,
     config: config_steps::ConfigWorld,
     conditions: conditions_steps::ConditionsWorld,
     maintenance: maintenance_steps::MaintenanceWorld,
     maintenance_queue: maintenance_queue_steps::MaintenanceQueueWorld,
-    repositories: repositories_steps::RepositoriesWorld,
-    forget: forget_steps::ForgetWorld,
-    interop: interop_steps::InteropWorld,
+    repositories: Box<repositories_steps::RepositoriesWorld>,
+    forget: Box<forget_steps::ForgetWorld>,
+    interop: Box<interop_steps::InteropWorld>,
     locations: locations_steps::LocationsWorld,
     recovery: recovery_steps::RecoveryWorld,
     announcement: announcement_steps::AnnouncementWorld,
@@ -150,10 +150,10 @@ struct Agent {
     sign_in: sign_in_steps::SignInWorld,
     api_tokens: api_tokens_steps::ApiTokensWorld,
     plans: plans_steps::PlansWorld,
-    proposals: proposals_steps::ProposalsWorld,
+    proposals: Box<proposals_steps::ProposalsWorld>,
     stats: stats_steps::StatsWorld,
     updates: updates_steps::UpdatesWorld,
-    restore: restore_steps::RestoreWorld,
+    restore: Box<restore_steps::RestoreWorld>,
     recent_log: recent_log_steps::RecentLogWorld,
     run_log: run_log_steps::RunLogWorld,
     maintainer: maintainer_steps::MaintainerWorld,
@@ -346,7 +346,9 @@ const SCENARIO_LIMIT: Duration = Duration::from_secs(60);
 /// each of its own futures, so every frame of its loop is as big as the
 /// biggest step future of the whole suite, and a debug build copies it from
 /// frame to frame: the frames of a maintenance step outgrew the main
-/// thread's 8 MiB once a repository's entry held its schedules (#974).
+/// thread's 8 MiB once a repository's entry held its schedules (#974). After
+/// boxing large worlds and use-case futures, all acceptance scenarios passed
+/// on 8 MiB (#1776); 64 MiB leaves 56 MiB above that tested size for growth.
 const RUNNER_STACK: usize = 64 * 1024 * 1024;
 
 fn main() {

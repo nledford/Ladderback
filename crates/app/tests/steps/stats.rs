@@ -3,7 +3,6 @@
 //! their own, which answers an identify, a check and a stats read, and notes
 //! what the operation log said of the run that asked for the stats.
 
-use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use app::fakes::{FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryStatsStore};
@@ -375,9 +374,13 @@ async fn started_check(agent: &Agent) -> (RunMaintenance, PreparedMaintenance) {
         Arc::new(FakeSources),
     )
     .with_stats(Arc::new(agent.stats.read_stats(agent)));
-    let prepared = assess_and_start(&use_case, operation_id(2), MaintenanceKind::Check)
-        .await
-        .expect("the check starts");
+    let prepared = Box::pin(assess_and_start(
+        &use_case,
+        operation_id(2),
+        MaintenanceKind::Check,
+    ))
+    .await
+    .expect("the check starts");
     (use_case, prepared)
 }
 
@@ -386,7 +389,7 @@ async fn check_runs(agent: &mut Agent, named: String) {
     demo(agent, &named).await;
     let (use_case, prepared) = started_check(agent).await;
     // The scripted engine answers every job at once.
-    agent.finished = Some(use_case.execute(prepared, future::pending()).await);
+    agent.finished = Some(Box::pin(use_case.execute(prepared, future::pending())).await);
 }
 
 #[when(expr = "a check of {string} is canceled while it reads the stats")]
@@ -400,7 +403,7 @@ async fn check_canceled_while_reading(agent: &mut Agent, named: String) {
         .unwrap_or_else(PoisonError::into_inner) = Some(asked);
     let (use_case, prepared) = started_check(agent).await;
     let (cancel, canceled) = oneshot::channel::<()>();
-    let mut run = pin!(use_case.execute(prepared, async move {
+    let mut run = Box::pin(use_case.execute(prepared, async move {
         let _ = canceled.await;
     }));
     // The check runs until the engine has its stats job, which it never
