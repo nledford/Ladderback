@@ -24,28 +24,28 @@ function plan(input: string, ...args: string[]) {
   };
 }
 
-test("one shard per 25 mutants, rounded up, and one when there are none", () => {
+test("one shard per 50 mutants, rounded up, and one when there are none", () => {
   for (const [mutants, shards] of [
     [0, 1],
     [1, 1],
-    [25, 1],
-    [26, 2],
-    [200, 8],
+    [50, 1],
+    [51, 2],
+    [200, 4],
   ] as const) {
     const result = plan(list(mutants));
     assert.equal(result.status, 0, result.why);
     assert.equal(result.count, shards, `${mutants} mutants`);
-    assert.equal(result.why, `${mutants} mutants, so ${shards} shard(s) of up to 25 each`);
+    assert.equal(result.why, `${mutants} mutants, so ${shards} shard(s) of up to 50 each`);
   }
 });
 
 test("the list of shards matches the count", () => {
   assert.equal(plan(list(0)).shards, "[0]");
-  assert.equal(plan(list(51)).shards, "[0,1,2]");
-  assert.equal(plan(list(200)).shards, "[0,1,2,3,4,5,6,7]");
+  assert.equal(plan(list(101)).shards, "[0,1,2]");
+  assert.equal(plan(list(200)).shards, "[0,1,2,3]");
 });
 
-test("more mutants than eight shards hold plans none, says to split the pull request, and shows where they are", () => {
+test("more mutants than four shards hold plans none, says to split the pull request, and shows where they are", () => {
   const input = list(150) + list(51).replaceAll("app/src/leases.rs", "domain/src/plan.rs");
   const result = plan(input, "origin/release");
   assert.equal(result.status, 1);
@@ -54,7 +54,7 @@ test("more mutants than eight shards hold plans none, says to split the pull req
   assert.deepEqual(
     result.why.split("\n").map((line) => line.trim()),
     [
-      "201 mutants need 9 shards of 25, more than a pull request's 8, which would run out of time: split the pull request into smaller ones.",
+      "201 mutants need 5 shards of 50, more than a pull request's 4, which would run out of time: split the pull request into smaller ones.",
       "The mutants of each file:",
       "150 crates/app/src/leases.rs",
       "51 crates/domain/src/plan.rs",
@@ -70,16 +70,16 @@ test("a refused list that mutates a joining crate whole names that crate's route
   assert.equal(result.count, undefined);
   assert.match(
     result.why.split("\n")[0] ?? "",
-    /^201 mutants need 9 shards .* a manual run of CI on main given its name in `packages`/,
+    /^201 mutants need 5 shards .* a manual run of CI on main given its name in `packages`/,
   );
   assert.doesNotMatch(result.why, /split/);
 });
 
 test("only mutant lines count, not what else `just mutants` prints", () => {
-  const input = `Joining the gate, so mutated whole: --package lifeline\n\n${list(25)}crates/app/src/x.rs: not a mutant\n`;
+  const input = `Joining the gate, so mutated whole: --package lifeline\n\n${list(50)}crates/app/src/x.rs: not a mutant\n`;
   const result = plan(input);
   assert.equal(result.count, 1, result.why);
-  assert.equal(result.why, "25 mutants, so 1 shard(s) of up to 25 each");
+  assert.equal(result.why, "50 mutants, so 1 shard(s) of up to 50 each");
 });
 
 test("a list with lines but no mutant in the expected format fails, naming the cargo-mutants version", () => {
