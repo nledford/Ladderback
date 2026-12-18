@@ -129,7 +129,7 @@ jobs:
     # A group per commit (#2490): with one for every push, a newer push
     # dropped this job while it waited, and with it the tag of a release PR
     # merged just before. Two runs of one commit take turns, and the second
-    # finds the tag made and fails, below. Runs of two commits can't tag one
+    # finds the tag made and finishes its draft, below. Runs of two commits can't tag one
     # version: release-plz tags only a merged release PR's commit, and
     # GitHub refuses a tag that exists, failing the second.
     concurrency:
@@ -152,18 +152,40 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # The tag of the release just made, for the archives; none when this
-      # push released nothing. Nothing that can fail follows release-plz in
-      # this job, so a run that tagged goes on to `publish`, whose reruns
-      # finish the draft: a rerun of this job finds the tag made and fails
-      # here (decision 246 settles that on main, not on this branch).
+      # The tag of the release to build and publish; none when this push
+      # released nothing. A rerun of this job after release-plz tagged this
+      # commit (any rerun, "Re-run all jobs" included) finds ladderback
+      # skipped, since release-plz skips a version whose tag exists, and
+      # finishes that tag's draft instead (decision 246 item 5, the part this
+      # branch needs; main settles the rest with `released-tag`). The
+      # workspace version names the tag; `^{}` is the commit an annotated
+      # tag, as release-plz makes, points at.
       - id: tag
-        if: steps.release-plz.outputs.releases_created == 'true'
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag=$(jq -r '.[] | select(.package_name == "ladderback") | .tag' <<<"$RELEASES")
-          if [ -z "$tag" ]; then echo "::error::release-plz released no ladderback tag: $RELEASES"; exit 1; fi
+          tag=$(jq -r '.[]? | select(.package_name == "ladderback") | .tag' <<<"${RELEASES:-[]}")
+          if [ -z "$tag" ]; then
+            version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+            [ -n "$version" ] || { echo "::error::no [workspace.package] version in Cargo.toml"; exit 1; }
+            at=$(git ls-remote origin "refs/tags/v$version" "refs/tags/v$version^{}" |
+              awk '$2 ~ /\^\{\}$/ { peeled = $1; next } { plain = $1 } END { print (peeled != "" ? peeled : plain) }')
+            if [ "$at" != "$GITHUB_SHA" ]; then
+              echo "this push released nothing: v$version isn't at $GITHUB_SHA"
+              exit 0
+            fi
+            if ! draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1); then
+              echo "::error::v$version is at this commit but has no release ($draft). Create its draft from the tag's CHANGELOG.md entry (gh release create v$version --verify-tag --draft --title 'Ladderback v$version' --notes-file <entry>), then re-run failed jobs"
+              exit 1
+            fi
+            if [ "$draft" != "true" ]; then
+              echo "v$version is published already; nothing to finish"
+              exit 0
+            fi
+            tag="v$version"
+            echo "::notice::$tag is tagged at this commit and still a draft: finishing it"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   # The release's Linux archives: the same builds and smoke test as the
