@@ -17,7 +17,11 @@
 #
 # Families must not overlap: an entry that two of them match makes the script
 # exit with status 2 before it deletes anything. Anchor each expression at the
-# key's start, and end its stem with the separator that follows it.
+# key's start, and end its stem with the separator that follows it. Where a
+# cache saves a second entry under the first one's key and a suffix (mbx's
+# `<key>-source-times`), anchor the expression at the key's end too and give
+# the second entry a family of its own: one family over both keeps whichever
+# was saved last and can delete the other (#2477).
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:?prune-cache: GITHUB_REPOSITORY is not set}"

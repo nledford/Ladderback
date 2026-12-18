@@ -190,40 +190,35 @@ test("--keep with no family after it fails", () => {
 
 // The families ci.yml's `cache-prune` job passes, read from the workflow, each
 // with the keys the repository has saved or will save under it, oldest first:
-// the layouts of today and of before (the engine sets, the manifest hash in
-// mbx's generation, and the `objects` payload that #1078 saved before the
-// `target` one came back). Run through the script, every family must keep its
+// the layouts of today, and the browsers' of before the engine sets (the Rust
+// builds' layouts before mbx 1.9 keyed them on a dependency digest are gone
+// from main). Run through the script, every family must keep its
 // newest `keep` entries and delete the others, no key may match two families, and no
 // key may be left unclaimed. A family added to ci.yml without its keys here
 // fails, and so does a key that stops matching.
 const sha = "ec58f954cd12bc72680a8052d009fc144a0201d3";
 const lock = "ba36d31e3f5625414f85eb0bf8ce7c62f0b130a58ab02a6820f8513701ede9fb";
+const linuxRust = [
+  "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+  "linux-x64-mbx-v1-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+];
+const wasmRust = linuxRust.map((key) => key.replace("-v1-", "-v1-wasm-"));
+const darwinRust = linuxRust.map((key) => key.replace("linux-x64", "darwin-arm64").replace("897e5912e8f5", "4a6d2236aaf2"));
 const real: Record<string, { keep: number; keys: string[] }> = {
-  "^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: linuxRust },
+  "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `linux-x64-mbx-v1-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-m3459b49abe91-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-m3459b49abe91-target-rust-897e5912e8f5-${sha.replace("e", "f")}`,
-      `linux-x64-mbx-v1-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-dir-rust-897e5912e8f5-${sha}`,
-    ],
+    keys: linuxRust.map((key) => `${key}-source-times`),
   },
-  "^linux-x64-mbx-v1-wasm-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: wasmRust },
+  "^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `linux-x64-mbx-v1-wasm-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-wasm-m3459b49abe91-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-wasm-dir-rust-897e5912e8f5-${sha}`,
-    ],
+    keys: wasmRust.map((key) => `${key}-source-times`),
   },
-  "^darwin-arm64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: darwinRust },
+  "^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `darwin-arm64-mbx-v1-target-rust-4a6d2236aaf2-${sha}`,
-      `darwin-arm64-mbx-v1-m3459b49abe91-target-rust-4a6d2236aaf2-${sha}`,
-      `darwin-arm64-mbx-v1-dir-rust-4a6d2236aaf2-${sha}`,
-    ],
+    keys: darwinRust.map((key) => `${key}-source-times`),
   },
   "^trunk-tools-Linux-": { keep: 1, keys: [`trunk-tools-Linux-${lock}`, `trunk-tools-Linux-${lock.replace("a", "b")}`] },
   "^web-build-Linux-": {

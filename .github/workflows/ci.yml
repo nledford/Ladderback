@@ -1553,11 +1553,16 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/prune-cache.sh
           sparse-checkout-cone-mode: false
-      # An entry saved before the manifest hash joined the key
-      # (`...-v1-target-rust-...`) is in its family too, until the first
-      # entry of the new layout supersedes it, and so is one of the `objects`
-      # payload that #1078 saved (`...-v1-dir-rust-...`; `...-v1-rust-...` from
-      # an mbx older than 1.12), until the first `target` entry supersedes it. The browsers' and package sets'
+      # Each Rust build is two families, matched to the key's end: the build
+      # (`...-deps-<digest>`) and the source times mbx saves beside it under
+      # the build's key and `-source-times`. A cache hit saves the source
+      # times alone when they were lost, so they can be newer than their
+      # build, and one family over both deleted the build on every second
+      # push (#2477). A family of its own keeps the newest source times, which
+      # are the newest build's except when their save failed; then the next
+      # push's hit saves that build's again, and a stale copy costs 0.13 MB,
+      # since mbx checks it against the build's own before it uses it. The
+      # browsers' and package sets'
       # keys before the engine sets (`playwright-Linux-`, `playwright-debs-ubuntu`)
       # are the chromium set's. The package sets keep two entries: GitHub rolls
       # a runner image out beside the one before it, each run restores the set
@@ -1573,9 +1578,12 @@ jobs:
             exit 0
           fi
           scripts/prune-cache.sh \
-            '^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-' \
-            '^linux-x64-mbx-v1-wasm-((m[0-9a-f]+-)?target-|dir-)?rust-' \
-            '^darwin-arm64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-' \
+            '^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            '^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
+            '^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            '^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
+            '^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            '^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
             '^trunk-tools-Linux-' \
             '^web-build-Linux-' \
             '^node-cache-Linux-x64-npm-' \
