@@ -224,6 +224,8 @@ jobs:
     concurrency:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     permissions:
       actions: read # to download this run's artifacts
       contents: write # to upload the release's assets and publish it; no checkout
@@ -346,7 +348,8 @@ jobs:
       # already, as when main's next minor release went out while a hotfix
       # of the last one waited. Said explicitly, since publishing a draft
       # would otherwise make it the latest whatever it is.
-      - name: Publish the release
+      - id: publish
+        name: Publish the release
         if: steps.state.outputs.draft == 'true'
         run: |
           version=${TAG#v}
@@ -359,6 +362,7 @@ jobs:
           fi
           gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest"
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is still a draft"; exit 1; }
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
   # The Docker image of each Linux archive `publish` checked and attached:
   # built on that platform's runner from the release's archive, smoke-tested,
@@ -366,13 +370,16 @@ jobs:
   # `publish`, so a failed image never holds back the release, and the
   # release they read is published, which their read-only token can see,
   # where a draft is shown only to a token that can write (decision 246,
-  # item 4). For a release published whole without its image, they run
-  # alone, the builds and `publish` skipped. Two jobs, not a matrix, so each
-  # digest is an output of its own.
+  # item 4). Only for a release this run's `publish` published, or one
+  # published whole whose version has no image tag (`next=image`, the builds
+  # and `publish` skipped): rerunning `publish` or the builds of a published
+  # release builds no image. "Re-run failed jobs" keeps the first attempt's
+  # outputs, so a failed image leg still runs again. Two jobs, not a matrix,
+  # so each digest is an output of its own.
   image-amd64:
     name: Docker image (linux/amd64)
     needs: [release, builds, publish]
-    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' }}
+    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.published == 'true') }}
     concurrency:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
@@ -388,7 +395,7 @@ jobs:
   image-arm64:
     name: Docker image (linux/arm64)
     needs: [release, builds, publish]
-    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' }}
+    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.published == 'true') }}
     concurrency:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
@@ -410,11 +417,12 @@ jobs:
   # which is where both registries read a multi-platform image's description
   # from. A job of its own, so the Docker Hub token reaches only it, which
   # runs none of the repository's code. Run again, it tags the same digests
-  # again.
+  # again. A version's tag that already names other images is never moved
+  # (#2491): the job fails, saying so.
   image:
     name: Publish the Docker image
     needs: [release, image-amd64, image-arm64]
-    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' }}
+    if: ${{ !cancelled() && needs.image-amd64.result == 'success' && needs.image-arm64.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     concurrency:
@@ -451,6 +459,20 @@ jobs:
             [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no image digest: '$digest'"; exit 1; }
           done
           version=${TAG#v}
+          manifests() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -c '[.manifests[].digest] | sort'; }
+          expected=$(jq -cn --argjson a "$(manifests "$GHCR_IMAGE@$AMD64")" --argjson b "$(manifests "$GHCR_IMAGE@$ARM64")" '$a + $b | sort')
+          # A version's tag is set once: if a registry has it already, it
+          # must hold these two images, as when this job is run again. When
+          # only GHCR has it, as after a Docker Hub failure and a rerun that
+          # rebuilt the images, the message says how to copy it.
+          for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
+            if held=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' 2>"$RUNNER_TEMP/inspect.err"); then
+              [ "$(jq -c '[.manifests[].digest] | sort' <<<"$held")" = "$expected" ] || { echo "::error::$image:$version already names other images, and a version's image tag is never moved, so this run's images, $AMD64 and $ARM64, stay untagged. To give another registry that tag, copy it: docker buildx imagetools create --tag <registry image>:$version $image:$version"; exit 1; }
+            elif ! grep -q ': not found' "$RUNNER_TEMP/inspect.err"; then
+              echo "::error::can't read $image:$version: $(cat "$RUNNER_TEMP/inspect.err")"
+              exit 1
+            fi
+          done
           tags=("$version")
           latest=$(gh release view --json tagName --jq .tagName)
           if [ "$latest" = "$TAG" ]; then
@@ -473,8 +495,6 @@ jobs:
           # Every tag in both registries names one index, and it holds the
           # manifests of the two images pushed (each platform's image and its
           # attestation), nothing else.
-          manifests() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -c '[.manifests[].digest] | sort'; }
-          expected=$(jq -cn --argjson a "$(manifests "$GHCR_IMAGE@$AMD64")" --argjson b "$(manifests "$GHCR_IMAGE@$ARM64")" '$a + $b | sort')
           index=""
           for image in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
             for tag in "${tags[@]}"; do
