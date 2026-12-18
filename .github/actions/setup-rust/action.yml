@@ -52,11 +52,11 @@
 #
 # The restore prefixes need the key's layout, which mbx documents as
 # `<platform>-<architecture>-mbx-<generation>-<mode>-<toolchain>-deps-<digest>`;
-# a step below warns when mbx's primary key doesn't start as this action
-# expects or doesn't end in the digest, so a change of layout shows on the run
-# and not as a cold build on every pull request. ci.yml's `cache-prune` job
-# prunes by the same layout, matched to the key's end, so the source times
-# are a family apart from their build (#2477).
+# the cache's last step warns when mbx's primary key doesn't start as this
+# action expects, so a change of layout shows on the run and not as a cold
+# build on every pull request. ci.yml's `cache-prune` job prunes by the same
+# layout, matched to the key's end, so the source times are a family apart
+# from their build (#2477).
 #
 # The tools. `tools` is taiki-e/install-action's `tool` list (`just,trunk`);
 # a tool pinned from a value only `just` can read (leptosfmt, wasm-bindgen)
@@ -100,7 +100,6 @@ runs:
         {
           echo "generation=$generation"
           echo "own=$own"
-          echo "saves=$SAVES"
           echo "restore-keys<<EOF"
           echo "$own"
           if [ "$SAVES" != true ]; then
@@ -127,34 +126,6 @@ runs:
           "$OWN"*) ;;
           *) echo "::warning title=Rust build cache::mbx's cache key '$PRIMARY' doesn't start with '$OWN', so mbx's key layout has changed: the restore keys in .github/actions/setup-rust/action.yml and ci.yml's cache-prune families no longer match it." ;;
         esac
-        if ! [[ $PRIMARY =~ -deps-[0-9a-f]+$ ]]; then
-          echo "::warning title=Rust build cache::mbx's cache key '$PRIMARY' doesn't end in -deps-<digest>, so ci.yml's cache-prune families don't claim it: mbx keyed it on the commit (its log says why) or its key layout has changed."
-        fi
-    # A push to main that restored no build of its key, though no file that
-    # makes the key changed since the push before it: that push's build is
-    # missing from the cache, so this job builds from nothing, and pull
-    # requests start cold until this push saves one. #2477's prune deleted the
-    # build on every second push for a day before anyone saw it. The files:
-    # the manifest hash's, the rest of mbx's digest, and the workflows and
-    # actions, which set the job's RUST* and CARGO_* variables. GitHub's
-    # compare lists at most 300 files, so a larger push isn't judged.
-    - if: steps.mbx.outcome == 'success' && steps.mbx.outputs.cache-hit != 'true' && steps.keys.outputs.saves == 'true' && github.event.before != ''
-      continue-on-error: true
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        BEFORE: ${{ github.event.before }}
-        PRIMARY: ${{ steps.mbx.outputs.cache-primary-key }}
-      run: |
-        changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA?per_page=1" --jq '
-          (.files // []) as $files
-          | if ($files | length) >= 300 then "unknown"
-            elif any($files[] | .filename, (.previous_filename // empty);
-                     test("(^|/)Cargo\\.(toml|lock)$|^rust-toolchain(\\.toml)?$|^\\.cargo/|^\\.mbx\\.toml$|^\\.github/(workflows|actions)/"))
-            then "yes" else "no" end')
-        if [ "$changed" = no ]; then
-          echo "::warning title=Rust build cache::This push to main restored no build under '$PRIMARY', though no file that makes the key changed since the push before it (${BEFORE:0:12}): that push's build is missing, so this job builds from nothing and pull requests start cold until this push saves one. A failed or canceled run of that push saves none; otherwise cache-prune or GitHub's eviction deleted it (#2477)."
-        fi
     - if: inputs.tools != ''
       uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
       with:
