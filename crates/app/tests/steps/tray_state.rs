@@ -426,7 +426,7 @@ async fn waits(agent: &mut Agent) {
     agent.tray.next().await;
 }
 
-#[when(expr = "the tray waits for what comes next {int} times")]
+#[when(expr = "the tray waits for what comes next {int} time(s)")]
 async fn waits_times(agent: &mut Agent, times: usize) {
     for _ in 0..times {
         agent.tray.next().await;
@@ -718,7 +718,7 @@ async fn tried_again_after(agent: &mut Agent, waits: String) {
     assert_eq!(gaps, expected);
 }
 
-#[then(expr = "the tray read Ladderback's status {int} times")]
+#[then(expr = "the tray read Ladderback's status {int} time(s)")]
 async fn status_reads(agent: &mut Agent, times: usize) {
     assert_eq!(agent.tray.daemon().status_reads(), times);
 }
@@ -733,7 +733,7 @@ async fn read_again_after(agent: &mut Agent, hours: i64) {
     );
 }
 
-#[then(expr = "the tray read the data folder's lock {int} times")]
+#[then(expr = "the tray read the data folder's lock {int} time(s)")]
 async fn lock_reads(agent: &mut Agent, times: usize) {
     assert_eq!(agent.tray.holder.reads(), times);
 }

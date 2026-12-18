@@ -246,7 +246,7 @@ Feature: The tray's state
       When the tray waits for what comes next until its outcome changes
       Then the tray's outcome is can't read Ladderback, because it is running without a socket
       And the tray's outcome changed 50 seconds after it started
-      And the tray read the data folder's lock 1 times
+      And the tray read the data folder's lock 1 time
 
     Scenario: The tray can't say since when Ladderback runs without a socket when the lock has no time
       Given Ladderback doesn't answer and its service holds the data folder since a time the lock doesn't say
