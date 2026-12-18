@@ -6,10 +6,12 @@ Feature: A prune waits while restic still writes to the repository
   still writes: while it holds a lock it refreshed in the last 30 minutes,
   or when it made a snapshot after Ladderback's own first one and in the
   last 7 days. Once restic stops, the refusal ends by itself. A snapshot
-  restic made before Ladderback's first one is history, not activity. Only
-  a repository in a local folder shows its locks; for one whose locks can't
-  be looked at, the prune goes ahead and says so. A lock restic holds
-  refuses the prune even when the listing then fails.
+  restic made before Ladderback's first one is history, not activity. A
+  repository in a local folder, or on SFTP, S3, Google Cloud Storage, Azure
+  Blob Storage or WebDAV, shows its locks; for one whose locks can't be
+  looked at, such as one on a REST server, FTP or B2, the prune goes ahead
+  and says so. A lock restic holds refuses the prune even when the listing
+  then fails.
 
   Background:
     Given a plan "home" keeping the last 1 snapshot

@@ -33,6 +33,9 @@ bytes.workspace = true
 futures.workspace = true
 jiff.workspace = true
 log.workspace = true
+# Restic's `locks/` of a repository on OpenDAL (#2397), which no rustic
+# backend lists.
+opendal.workspace = true
 # The status a REST server answered with, in rustic's errors: a refusal of
 # the credentials is told from a missing repository by it (#478).
 reqwest.workspace = true

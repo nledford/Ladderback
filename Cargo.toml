@@ -187,6 +187,13 @@ leptos_router = "0.8"
 log = "0.4.35"
 mime_guess = "2.0.5"
 nix = { version = "0.32.0", default-features = false, features = ["signal"] }
+# The look at restic's `locks/` of a repository on OpenDAL (#2397, decision
+# on the issue), in `adapters/engine` only: rustic's backends list only the
+# files rustic writes, never `locks/`. Already in the tree through
+# `rustic_backend`, which turns on its default features and the services it
+# supports, so it adds no package or feature. The look uses two of the
+# defaults: the services' registry and the timeout layer.
+opendal = "0.59.5"
 proc-macro2 = "1.0.107"
 # Property tests (technical design §13.3), a dev-dependency only. `std` alone:
 # the default `fork` and `timeout` features run each case in a child process,
