@@ -362,7 +362,8 @@ function repositories(): {
   write("release-plz.toml", draftFirst);
   write("CHANGELOG.md", changelog);
   git(origin, "commit", "--quiet", "-m", "ci: cut a same-day hotfix release from the last tag (#2)");
-  git(origin, "tag", "v0.2.0");
+  // Annotated, as release-plz makes every tag: `ls-remote` lists the tag object, then its commit as `v0.2.0^{}`.
+  git(origin, "tag", "--annotate", "--message", "chore: Release package ladderback version 0.2.0", "v0.2.0");
   write("README.md", "two\n");
   git(origin, "commit", "--quiet", "-m", "feat: the readme says two (#3)");
   write("migrations/0002_more.sql", "create table more (id integer);\n");
@@ -469,6 +470,11 @@ const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const [command, verb, tag, ...rest] = process.argv.slice(2);
 if (command !== "release" || verb !== "view" || rest.join(" ") !== "--json isDraft,assets") process.exit(2);
+const failure = join(__dirname, "gh-fails");
+if (existsSync(failure)) {
+  process.stderr.write(readFileSync(failure, "utf8"));
+  process.exit(1);
+}
 const file = join(__dirname, \`release-\${tag}\`);
 if (!existsSync(file)) {
   process.stderr.write("release not found\\n");
@@ -477,10 +483,15 @@ if (!existsSync(file)) {
 process.stdout.write(readFileSync(file, "utf8"));
 `;
 const fakeDocker = `#!/usr/bin/env node
-const { existsSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const [buildx, imagetools, inspect, ref, ...rest] = process.argv.slice(2);
 if (buildx !== "buildx" || imagetools !== "imagetools" || inspect !== "inspect" || rest.length > 0) process.exit(2);
+const failure = join(__dirname, "docker-fails");
+if (existsSync(failure)) {
+  process.stderr.write(readFileSync(failure, "utf8"));
+  process.exit(1);
+}
 if (existsSync(join(__dirname, \`image-\${ref.split("/")[0]}\`))) process.exit(0);
 process.stderr.write(\`ERROR: \${ref}: not found\\n\`);
 process.exit(1);
@@ -495,8 +506,8 @@ test("released-tag prints the tag and the next step for GITHUB_OUTPUT, nothing w
   chmodSync(join(bin, "docker"), 0o755);
   const release = join(bin, "release-v0.2.0");
   // As `gh release view --json isDraft,assets` prints it.
-  const view = (draft: boolean, names: string[]) =>
-    JSON.stringify({ assets: names.map((name) => ({ name, size: 1, state: "uploaded" })), isDraft: draft });
+  const view = (draft: boolean, names: string[], state = (_name: string) => "uploaded") =>
+    JSON.stringify({ assets: names.map((name) => ({ name, size: 1, state: state(name) })), isDraft: draft });
   try {
     // At v0.2.0's commit, as a rerun of its release run or a branch cut from it first is, with release-plz reporting nothing.
     git(work, "checkout", "--quiet", "v0.2.0");
@@ -521,6 +532,32 @@ test("released-tag prints the tag and the next step for GITHUB_OUTPUT, nothing w
     const partial = run("released-tag", "[]");
     assert.equal(partial.status, 1);
     assert.match(partial.stderr, /its GitHub release was published without SHA256SUMS: /);
+    // A file whose upload never finished is listed, but isn't there.
+    writeFileSync(
+      release,
+      view(false, published("0.2.0"), (name) => (name === "SHA256SUMS" ? "starter" : "uploaded")),
+    );
+    const unfinished = run("released-tag", "[]");
+    assert.equal(unfinished.status, 1);
+    assert.match(unfinished.stderr, /its GitHub release was published without SHA256SUMS: /);
+    // A registry that can't be asked fails the run rather than skip or repeat the images.
+    writeFileSync(release, view(false, published("0.2.0")));
+    writeFileSync(join(bin, "docker-fails"), "ERROR: toomanyrequests: You have reached your unauthenticated pull rate limit\n");
+    const limited = run("released-tag", "[]");
+    rmSync(join(bin, "docker-fails"));
+    assert.equal(limited.status, 1);
+    assert.match(
+      limited.stderr,
+      /docker buildx imagetools inspect ghcr\.io\/nledford\/ladderback:0\.2\.0 failed: ERROR: toomanyrequests/,
+    );
+    assert.equal(limited.stdout, "");
+    // Nor does GitHub failing read as a release that isn't there, which would draft one.
+    writeFileSync(join(bin, "gh-fails"), "HTTP 404: Not Found (https://api.github.com/graphql)\n");
+    const down = run("released-tag", "[]");
+    rmSync(join(bin, "gh-fails"));
+    assert.equal(down.status, 1);
+    assert.match(down.stderr, /gh release view v0\.2\.0 failed: HTTP 404: Not Found/);
+    assert.equal(down.stdout, "");
     // main's head has version 0.2.0 too, but v0.2.0 isn't its release: an ordinary push.
     git(work, "checkout", "--quiet", "main");
     const elsewhere = run("released-tag", JSON.stringify(untagged));
