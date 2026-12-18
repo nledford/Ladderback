@@ -1128,8 +1128,18 @@ jobs:
       packages: ${{ inputs.packages || '' }}
       mutants-crates: ${{ needs.changes.outputs.mutants-crates || '' }}
 
-  # This required check stays in CI, without the called-workflow prefix.
-  # A failed or canceled caller fails closed; only an explicit lane skip skips.
+  # The check the ruleset requires, by this name, so it stays here, without
+  # the called workflow's prefix: it passes only when `changes`, the plan in
+  # mutants.yml and every shard passed. The called workflow's result alone
+  # passes when its plan or shards were skipped, so the plan's shard count and
+  # a shard's `ran` must be set too. `always()`, not `!cancelled()`: it must
+  # run, and so fail, whenever one of them failed, timed out (a timeout ends a
+  # job as canceled) or was canceled, since GitHub counts a skipped required
+  # check as passing. A superseded run's summary then fails on a stale
+  # commit, which is harmless. It skips only when `changes` says "false" in
+  # `mutants` (a docs-only pull request, the label `no-behavior-change`, or
+  # until 1.0 no change to an invariant crate's source), which GitHub counts
+  # as passing; a failed `changes` says nothing, and this job runs and fails.
   mutants:
     name: Mutation testing (changed code)
     needs: [changes, mutation-jobs]
@@ -1140,9 +1150,13 @@ jobs:
       - run: |
           test "$CHANGES" = success || { echo "::error::Changed paths ended $CHANGES, so no mutant was tested; its log says why"; exit 1; }
           test "$MUTANTS" = success || { echo "::error::Mutation testing ended $MUTANTS; its jobs say why"; exit 1; }
+          test -n "$SHARD_COUNT" || { echo "::error::Planning the mutation shards produced no shards, so no mutant was tested; its log says why"; exit 1; }
+          test "$SHARDS_RAN" = true || { echo "::error::No mutation shard ran, so no mutant was tested"; exit 1; }
         env:
           CHANGES: ${{ needs.changes.result }}
           MUTANTS: ${{ needs.mutation-jobs.result }}
+          SHARD_COUNT: ${{ needs.mutation-jobs.outputs.mutant-shard-count }}
+          SHARDS_RAN: ${{ needs.mutation-jobs.outputs.shards-ran }}
 
   # Deletes the Actions cache entries a push to main superseded, once the jobs
   # that save them are done: mbx saves in its post step, after a job's last

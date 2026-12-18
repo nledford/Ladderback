@@ -11,6 +11,14 @@ on:
       mutants-crates:
         type: string
         default: ""
+    # For ci.yml's required check: a called workflow reports one result, and a
+    # skipped plan or shard leaves it successful, so the check also needs the
+    # plan's shard count and a shard's word that it ran.
+    outputs:
+      mutant-shard-count:
+        value: ${{ jobs.mutants-plan.outputs.mutant-shard-count }}
+      shards-ran:
+        value: ${{ jobs.mutants-shard.outputs.ran }}
 
 # A called workflow's jobs inherit the calling job's grants (`actions: read`
 # and `issues: write` for the jobs below that need them), so every job gets
@@ -98,6 +106,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.mutants-plan.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -138,6 +148,10 @@ jobs:
       - name: Every unviable mutant failed on its own code
         if: ${{ !cancelled() && steps.mutants.outcome != 'skipped' }}
         run: scripts/check-mutant-builds.sh mutants.out
+      # Set only when every step before it passed; the shards all write the
+      # same value, so whichever GitHub keeps says one ran.
+      - id: ran
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
       # On a timeout too, which GitHub reports as a cancel, not a failure.
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
