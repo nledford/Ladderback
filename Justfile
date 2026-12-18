@@ -810,11 +810,12 @@ _ui-deps:
 # each job builds in its own copy of the tree, not in one folder shared with the
 # other jobs and with the worktree (technical design §13.5, item 4).
 # It runs with rustc's incremental mode on and mbx off (`mutants_env`), since a
-# mutant's time is nearly all its build and a mutant changes one function: an
-# `app` mutant built in 38 s from scratch and 7.7 s incrementally (§13.1). CI
-# turns incremental off for its cached builds, which these copies aren't; mbx,
-# which a local cargo runs through, builds `acceptance` (`harness = false`) from
-# scratch with no incremental state on every mutant.
+# mutant's time is nearly all its build and a mutant changes one function
+# (§13.1, "Each mutant builds incrementally"). CI turns incremental off for its
+# cached builds, which these copies aren't. Where a developer's cargo runs
+# through mbx, mbx turns it off too and builds `acceptance` (`harness = false`)
+# from scratch on every mutant (jdx/mr-boxington#1225); `MBX_DISABLE=1` does
+# nothing elsewhere, and goes with #2475.
 [doc("Mutation-test the gated crates' code changed since `base`.")]
 [group('test')]
 [positional-arguments]
