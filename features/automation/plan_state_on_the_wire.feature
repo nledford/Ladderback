@@ -14,3 +14,16 @@ Feature: A plan's state in the daemon's status summary
     When the plan's repository folder is put back
     And the daemon has finished 1 backup of the plan "home"
     Then the status summary says the plan "home" is "no-schedule" and "idle"
+
+  # The after hook that waits until it is let go holds the backup running
+  # however soon the engine finishes its part, so the summary is read while
+  # the plan's backup runs.
+  Scenario: A plan's activity is running while its backup runs
+    Given Ladderback is serving on loopback with the plan "home"
+    And the plan's after hook waits until it is let go
+    When the daemon starts a backup of the plan "home"
+    Then the history page shows the operation running
+    And the status summary says the plan "home" is "never-run" and "running"
+    When the plan's after hook is let go
+    Then the history page shows the operation succeeded
+    And the status summary says the plan "home" is "no-schedule" and "idle"
