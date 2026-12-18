@@ -1,6 +1,6 @@
 # Decision 246: When does a GitHub release become public, and can it change after that?
 
-**The release workflow creates each GitHub release as a draft, attaches every file to it, checks them, and publishes it as one last step. Immutable releases are on, so a published release's tag and files can't change; the setting goes on only once this flow runs on `main` and on every branch cut from a tag. What a run does comes from the tag and its release, never from how the run was started, so rerunning any job, or the whole run, is safe** (recorded 2026-12-18, proposed for the maintainer's choice; question 2 of [#2497](https://github.com/nledford/Ladderback/issues/2497), built in [#2491](https://github.com/nledford/Ladderback/issues/2491)).
+**The release workflow creates each GitHub release as a draft, attaches every file to it, checks them, and publishes it as one last step. Immutable releases are on, so a published release's tag and files can't change; every branch that releases runs this flow before its next release. What a run does comes from the tag and its release, never from how the run was started, so rerunning any job, or the whole run, is safe** (recorded 2026-12-18, the maintainer's decision; question 2 of [#2497](https://github.com/nledford/Ladderback/issues/2497), built in [#2491](https://github.com/nledford/Ladderback/issues/2491)).
 
 It changes operations.md §12.1: the "Tags" paragraph's rule for a run that failed after tagging, the paragraph on the archives ("the release is created first and the archives follow"), "The install script", and the settings the section lists. "The Docker image" keeps its order. Until #2491 lands, §12.1 describes what runs.
 
@@ -26,7 +26,7 @@ It changes operations.md §12.1: the "Tags" paragraph's rule for a run that fail
 
    `scripts/release-branch.ts released-tag` reads `isDraft` for this, not only the files' names.
 6. **One run per tag.** Every job from the builds to the image tags is in a concurrency group named for the tag, so two runs for one tag never mix their files.
-7. **The setting.** Immutable releases are turned on, by the maintainer, only once this flow is on `main` and on every live `release/*` or `hotfix/*` branch, and §12.1 lists it with the other settings no file holds. It was turned on on 2026-12-18, before this flow exists; it is off again until then ([#2503](https://github.com/nledford/Ladderback/issues/2503)).
+7. **The setting.** Immutable releases are on, set by the maintainer, and §12.1 lists it with the other settings no file holds. It was turned on on 2026-12-18, before this flow existed, and kept on: the flow reaches `main` and the live `release/0.9` before that branch releases 0.9.0, and a branch cut from a tag later carries it from its tag ([#2503](https://github.com/nledford/Ladderback/issues/2503)).
 
 ## Cost
 
