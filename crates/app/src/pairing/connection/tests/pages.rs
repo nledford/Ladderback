@@ -130,14 +130,16 @@ async fn the_hub_refuses_a_repository_named_on_two_pages() {
     .await;
 }
 
-/// A machine before pages, whose `Hello` lists no shapes, sends its report
-/// as one message naming no page, and the hub answers with its grants as
-/// one message naming no page; a report in pages after it is refused, as a
-/// machine that doesn't read the hub's answer in pages has no reason to send
-/// one, and that answer could be larger than a frame.
-#[tokio::test]
-async fn an_older_machines_single_unpaged_report_is_granted() {
-    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+/// A hub session with machine 1 driven to its `Welcome`, the machine's
+/// `Hello` listing `reads`, and how that machine signs its message
+/// numbered `sequence` of `kind` and `payload` into a frame.
+async fn welcomed(
+    leasing: &Leasing,
+    reads: ShapesRead,
+) -> (
+    crate::pairing::HubSession,
+    impl Fn(u64, WireName, Vec<u8>) -> AgentFrame,
+) {
     let hub = &leasing.hub;
     let seed = leasing
         .identity
@@ -184,7 +186,7 @@ async fn an_older_machines_single_unpaged_report_is_granted() {
     };
     let step = hub.pairing.step(&mut session, &proof_frame(&proof)).await;
     assert!(matches!(step, HubStep::Wait), "{step:?}");
-    let signed = |sequence: u64, kind: WireName, payload: Vec<u8>| {
+    let signed = move |sequence: u64, kind: WireName, payload: Vec<u8>| {
         let said = SignedMessage::AgentMessage {
             hub_key: *keys.key(),
             agent_id: agent_id(1),
@@ -213,13 +215,53 @@ async fn an_older_machines_single_unpaged_report_is_granted() {
         accepts: None,
         old_hub_gone: None,
         held_after_leaving: None,
-        reads: ShapesRead::NONE,
+        reads,
     });
     let step = hub
         .pairing
         .step(&mut session, &signed(1, hello_kind(), hello))
         .await;
     assert!(matches!(step, HubStep::Reply(_)), "a Welcome: {step:?}");
+    (session, signed)
+}
+
+/// A report page that isn't the last gets no answer from the hub: it
+/// waits for the rest, granting nothing until the last page is in.
+#[tokio::test]
+async fn a_report_page_before_the_last_gets_no_answer() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let (mut session, signed) = welcomed(
+        &leasing,
+        ShapesRead::of([domain::fleet::Shape::PagedReports]),
+    )
+    .await;
+    let ids = first(6);
+    let step = leasing
+        .hub
+        .pairing
+        .step(
+            &mut session,
+            &signed(
+                2,
+                repos_kind(),
+                repos_payload(&claims(&ids[..3]), page(1, 2)),
+            ),
+        )
+        .await;
+    assert!(matches!(step, HubStep::Wait), "{step:?}");
+    assert_eq!(hub_holds(&leasing, &ids).await, []);
+}
+
+/// A machine before pages, whose `Hello` lists no shapes, sends its report
+/// as one message naming no page, and the hub answers with its grants as
+/// one message naming no page; a report in pages after it is refused, as a
+/// machine that doesn't read the hub's answer in pages has no reason to send
+/// one, and that answer could be larger than a frame.
+#[tokio::test]
+async fn an_older_machines_single_unpaged_report_is_granted() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let hub = &leasing.hub;
+    let (mut session, signed) = welcomed(&leasing, ShapesRead::NONE).await;
     let report = repos_payload(&claims(&first(9)), None);
     let step = hub
         .pairing
