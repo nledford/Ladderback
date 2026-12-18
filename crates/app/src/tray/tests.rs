@@ -248,6 +248,31 @@ async fn next_keeps_its_backoff_when_it_is_dropped_while_waiting() {
 }
 
 #[tokio::test]
+async fn a_status_read_dropped_midway_is_made_again_by_the_next_call() {
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.hold_status();
+    tray.daemon.change(status(PlanState::Failed));
+    {
+        let mut next = std::pin::pin!(tray.follow.next());
+        assert!(
+            poll!(&mut next).is_pending(),
+            "the read after the event waits"
+        );
+    }
+    tray.daemon.release_status();
+    let state = tray.follow.next().now_or_never();
+    assert_eq!(
+        state.map(|state| state.outcome),
+        Some(Outcome::Failed {
+            plans: vec![PlanId::parse("home").unwrap()]
+        }),
+        "the status is read again before the stream is waited on"
+    );
+    assert_eq!(tray.daemon.status_reads(), 2);
+}
+
+#[tokio::test]
 async fn trying_now_cuts_the_backoff_short() {
     let mut tray = tray();
     tray.daemon.stop();

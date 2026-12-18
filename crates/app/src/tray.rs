@@ -345,7 +345,9 @@ impl FollowDaemon {
 }
 
 /// The state of the daemon `followed`, keeping the `progress` of only the
-/// operations its status shows running.
+/// operations its status shows running. Dropping the rest only bounds the
+/// map: an operation's ID is never used again, so the progress of one that
+/// ended is never shown whether it is kept or not.
 fn state_of(followed: &Followed, progress: &mut BTreeMap<OperationId, Progress>) -> TrayState {
     progress.retain(|operation, _| followed.runs(*operation));
     TrayState::of(&followed.status, progress)

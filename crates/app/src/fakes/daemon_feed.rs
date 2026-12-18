@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Poll, Waker};
 
 use async_trait::async_trait;
 use domain::desktop::builds::Build;
@@ -29,6 +30,10 @@ struct State {
     garbled: bool,
     /// Whether each stream it gives ends at once.
     streams_end_at_once: bool,
+    /// Whether each status read waits until [`FakeDaemonFeed::release_status`].
+    status_held: bool,
+    /// The status reads waiting, woken once they may go on.
+    held_reads: Vec<Waker>,
 }
 
 impl State {
@@ -54,6 +59,8 @@ impl FakeDaemonFeed {
                 status_reads: 0,
                 garbled: false,
                 streams_end_at_once: false,
+                status_held: false,
+                held_reads: Vec::new(),
             }),
         }
     }
@@ -120,6 +127,22 @@ impl FakeDaemonFeed {
         self.state().streams_end_at_once = true;
     }
 
+    /// Each status read from now on waits, unanswered, until
+    /// [`release_status`](Self::release_status): a read the tray began and
+    /// may drop before it ends.
+    pub fn hold_status(&self) {
+        self.state().status_held = true;
+    }
+
+    /// Each status read held goes on, and those after don't wait.
+    pub fn release_status(&self) {
+        let mut state = self.state();
+        state.status_held = false;
+        for read in state.held_reads.drain(..) {
+            read.wake();
+        }
+    }
+
     /// Each stream ends, as a dropped connection does; the daemon still
     /// answers.
     pub fn drop_streams(&self) {
@@ -148,6 +171,16 @@ impl DaemonFeed for FakeDaemonFeed {
     }
 
     async fn status(&self) -> Result<DaemonStatus, FeedError> {
+        futures::future::poll_fn(|context| {
+            let mut state = self.state();
+            if state.status_held {
+                state.held_reads.push(context.waker().clone());
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
         let mut state = self.state();
         state.answer?;
         if state.garbled {
