@@ -1005,6 +1005,85 @@ mod tests {
         assert!(every.is_overdue(&utc, success, at("2027-01-15T07:00:00Z")));
     }
 
+    /// The run a success counts from: queued at `started`, ended at `ended`.
+    fn ran(started: &str, ended: &str) -> CountedFrom {
+        CountedFrom {
+            started: at(started),
+            ended: at(ended),
+        }
+    }
+
+    fn six_hourly() -> Schedule {
+        Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap())
+    }
+
+    #[test]
+    fn an_interval_counts_from_when_its_last_success_started_however_long_it_ran() {
+        // The run fired at 00:00 and its backup ran until 04:00; the
+        // scheduler planned the next run at 06:00, the one the plan missed.
+        let success = ran("2027-01-15T00:00:00Z", "2027-01-15T04:00:00Z");
+        assert_eq!(
+            six_hourly().overdue_at(&zone("UTC"), success),
+            Some(at("2027-01-15T07:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn an_interval_backup_still_going_at_its_next_moment_counts_from_the_one_after_its_end() {
+        let utc = zone("UTC");
+        // The 06:00 run found the backup still going; the 12:00 one is the
+        // run the plan missed.
+        let outlasted = ran("2027-01-15T00:00:00Z", "2027-01-15T07:00:00Z");
+        assert_eq!(
+            six_hourly().overdue_at(&utc, outlasted),
+            Some(at("2027-01-15T13:00:00Z"))
+        );
+        // A backup that ends on a moment was still going at it.
+        let on_the_moment = ran("2027-01-15T00:00:00Z", "2027-01-15T06:00:00Z");
+        assert_eq!(
+            six_hourly().overdue_at(&utc, on_the_moment),
+            Some(at("2027-01-15T13:00:00Z"))
+        );
+        // Days of moments passed while it ran are counted at once.
+        let days = ran("2027-01-15T00:00:00Z", "2027-01-20T05:59:59Z");
+        assert_eq!(
+            six_hourly().overdue_at(&utc, days),
+            Some(at("2027-01-20T07:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn an_interval_success_that_ended_before_it_started_counts_one_interval_from_its_start() {
+        // A clock set back while the backup ran.
+        let set_back = ran("2027-01-15T04:00:00Z", "2027-01-14T20:00:00Z");
+        assert_eq!(
+            six_hourly().overdue_at(&zone("UTC"), set_back),
+            Some(at("2027-01-15T11:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn a_cron_plan_counts_from_when_its_last_success_ended() {
+        // The 04:00 moment fell while the backup ran from 03:30 to 04:10, so
+        // the 06:00 run is the one the plan missed.
+        let success = ran("2027-01-15T03:30:00Z", "2027-01-15T04:10:00Z");
+        assert_eq!(
+            two_hourly().overdue_at(&zone("UTC"), success),
+            Some(at("2027-01-15T07:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn an_interval_whose_missed_moment_is_past_the_last_time_has_no_overdue_instant() {
+        // A backup that ran 6 and a half hours from 7 hours before the last
+        // time there is: its missed moment, 12 hours on, is past it.
+        let late = CountedFrom {
+            started: Timestamp::MAX - SignedDuration::from_hours(7),
+            ended: Timestamp::MAX - SignedDuration::from_mins(30),
+        };
+        assert_eq!(six_hourly().overdue_at(&zone("UTC"), late), None);
+    }
+
     #[test]
     fn a_schedule_with_no_moment_left_is_never_overdue() {
         let utc = zone("UTC");

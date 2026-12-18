@@ -109,6 +109,27 @@ Feature: A plan's state
     Then the state of the plan "home" is OK
     And the plan "home" is not overdue
 
+  Scenario: An interval plan counts from when its last backup started, however long it ran
+    Given the plan "home" runs every 6 hours
+    And the plan "home" last backed up successfully from 7 hours ago to 3 hours ago
+    When an AI agent reads the status summary
+    Then the state of the plan "home" is Overdue
+    And the plan "home" is overdue
+
+  Scenario: An interval plan counts from when its last backup was queued, not from when it started
+    Given the plan "home" runs every 6 hours
+    And the plan "home" last backed up successfully, queued 7 hours ago, from 6 hours ago to 3 hours ago
+    When an AI agent reads the status summary
+    Then the state of the plan "home" is Overdue
+    And the plan "home" is overdue
+
+  Scenario: An interval plan is still OK within the hour after the run it missed
+    Given the plan "home" runs every 6 hours
+    And the plan "home" last backed up successfully from 6 hours ago to 3 hours ago
+    When an AI agent reads the status summary
+    Then the state of the plan "home" is OK
+    And the plan "home" is not overdue
+
   Scenario: A plan isn't overdue while its own backup runs
     Given the plan "home" last backed up successfully 3 hours ago
     And a backup of the plan "home" is running

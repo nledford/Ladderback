@@ -19,7 +19,7 @@ use domain::execution::{
 };
 use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Interval, Maintenance,
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune,
 };
@@ -229,6 +229,14 @@ fn runs_daily(agent: &mut Agent, plan: String, hour: String, minute: String) {
     reschedule(agent, &plan, Some(daily));
 }
 
+#[given(regex = r#"^the plan "([^"]+)" runs every (\d+) hours$"#)]
+fn runs_every(agent: &mut Agent, plan: String, hours: i64) {
+    let every = Schedule::new(
+        Interval::new(SignedDuration::from_hours(hours)).expect("an interval within the limits"),
+    );
+    reschedule(agent, &plan, Some(every));
+}
+
 #[given(expr = "the plan {string} has no schedule")]
 fn no_schedule(agent: &mut Agent, plan: String) {
     reschedule(agent, &plan, None);
@@ -252,13 +260,28 @@ async fn backed_up_with_warnings(agent: &mut Agent, plan: String, amount: i64, u
     agent.status.keep(&backup).await;
 }
 
+/// A backup queued, then run from one time to another; queued when it
+/// started unless the step says when.
 #[given(
-    regex = r#"^the plan "([^"]+)" last backed up successfully from (\d+) minutes ago to (\d+) minutes ago$"#
+    regex = r#"^the plan "([^"]+)" last backed up successfully(?:, queued (\d+) hours ago,)? from (\d+) (minutes|hours) ago to (\d+) (minutes|hours) ago$"#
 )]
-async fn backed_up_from_to(agent: &mut Agent, plan: String, from: i64, to: i64) {
-    let started = now() - SignedDuration::from_mins(from);
-    let finished = now() - SignedDuration::from_mins(to);
-    let mut backup = agent.status.backup(&plan, started);
+async fn backed_up_from_to(
+    agent: &mut Agent,
+    plan: String,
+    queued: String,
+    from: i64,
+    from_unit: String,
+    to: i64,
+    to_unit: String,
+) {
+    let started = now() - ago(from, &from_unit);
+    let finished = now() - ago(to, &to_unit);
+    let queued = if queued.is_empty() {
+        started
+    } else {
+        now() - ago(queued.parse().expect("a number of hours"), "hours")
+    };
+    let mut backup = agent.status.backup(&plan, queued);
     backup.start(started).expect("a queued backup starts");
     backup.succeed(finished).expect("a running backup succeeds");
     agent.status.keep(&backup).await;
