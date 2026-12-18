@@ -78,6 +78,21 @@ When("I press {word} while the browser holds back the dialog's close event", asy
   await journey(this.page).press(key);
 });
 
+// Watch the particular row the confirmation removes, not unrelated table
+// updates that may occur while the review is still open.
+When(
+  "I press {word} while the browser holds back the dialog's close event, watching row {string} of table {string}",
+  async function (this: BrowserWorld, key: string, row: string, table: string) {
+    await holdDialogCloses(this.page);
+    const target = this.page
+      .getByRole("table", { name: namePattern(table) })
+      .getByRole("row")
+      .filter({ has: this.page.getByRole("rowheader", { name: namePattern(row) }) });
+    await watchRowRemovals(this.page, target);
+    await journey(this.page).press(key);
+  },
+);
+
 // Focus is there as the key press that closed the dialog ends, before any
 // other key: no wait, so a return of focus that waits for a later event fails.
 Then("focus is already on the button {string}", async function (this: BrowserWorld, name: string) {

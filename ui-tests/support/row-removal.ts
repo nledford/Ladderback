@@ -21,20 +21,28 @@ type RowRemovals = { ladderbackRowRemovals?: { observer: MutationObserver; focus
  *  runs as the task that took the row away ends, before
  *  any later task: the handoff it sees is one made before the row went or in
  *  that same task, never one deferred to a timer, a frame or an event. */
-export async function watchRowRemovals(page: Page, _row?: Locator): Promise<void> {
-  await page.evaluate(() => {
+export async function watchRowRemovals(page: Page, row?: Locator): Promise<void> {
+  const observedRow = row === undefined ? null : await row.elementHandle({ timeout: patienceMs() });
+  if (row !== undefined) assert.ok(observedRow, "the row to watch is missing");
+  await page.evaluate((observedRow) => {
     const focus: (Element | null)[] = [];
+    const originalTable = observedRow?.closest("table");
     const observer = new MutationObserver((records) => {
-      const rowLeft = records.some(
-        (record) =>
-          record.target instanceof HTMLTableSectionElement &&
-          [...record.removedNodes].some((node) => node instanceof HTMLTableRowElement),
+      const rowLeft = records.some((record) =>
+        [...record.removedNodes].some((node) =>
+          observedRow === null
+            ? record.target instanceof HTMLTableSectionElement && node instanceof HTMLTableRowElement
+            : node === observedRow || node.contains(observedRow),
+        ),
       );
-      if (rowLeft) focus.push(document.activeElement);
+      if (rowLeft && (observedRow === null || !originalTable?.isConnected || !originalTable.contains(observedRow))) {
+        focus.push(document.activeElement);
+      }
     });
     observer.observe(document.body, { childList: true, subtree: true });
     (window as unknown as RowRemovals).ladderbackRowRemovals = { observer, focus };
-  });
+  }, observedRow);
+  await observedRow?.dispose();
 }
 
 /** Waits until a row has left a table body since {@link watchRowRemovals},
