@@ -73,6 +73,8 @@ mod forget_steps;
 mod install_restart_steps;
 #[path = "steps/install_script.rs"]
 mod install_script_steps;
+#[path = "steps/release_schedule.rs"]
+mod release_schedule_steps;
 #[path = "steps/interop.rs"]
 mod interop_steps;
 #[path = "steps/key_files.rs"]
