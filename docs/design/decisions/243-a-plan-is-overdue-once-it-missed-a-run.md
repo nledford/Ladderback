@@ -41,7 +41,7 @@ The maintainer chose the hour of grace on 2026-12-18, for every plan, new ones i
   |---|---|---|
   | `*/15 * * * *` | 30 min | 75 min |
   | `every = "10m"` | 20 min | 70 min, from when it was queued |
-- **Editing a schedule keeps when the plan was first scheduled.** A changed schedule is planned again without resetting `since` (the store's `PLAN_RUN` keeps it, and the scheduler's `refresh` replans through it), so a weekly plan made daily on a Wednesday counts from its last Sunday run and is overdue the moment it is edited, against point 2's reason. It predates this decision (decision 198 behaved the same); see #ISSUE.
+- **Editing a schedule keeps when the plan was first scheduled.** A changed schedule is planned again without resetting `since` (the store's `PLAN_RUN` keeps it, and the scheduler's `refresh` replans through it), so a weekly plan made daily on a Wednesday counts from its last Sunday run and is overdue the moment it is edited, against point 2's reason. It predates this decision (decision 198 behaved the same); see #2472.
 - **Where the plan state and coverage still differ.** With no plan scheduled, coverage holds each plan to 7 days (decision 198), while the plan state of a plan without a schedule is No schedule however old its backup. And coverage reads a plan's newest operation of any kind, as the wire's last run:
   - A failed backup followed by a canceled one is Failed in the plan state but not in coverage.
   - The reverse: a newest backup that didn't run to an end (point 7: `daemon-shut-down`, `daemon-stopped`, `owed-run-missed`, `superseded`, `plan-removed`, `plan-moved`) is a failure to coverage, which the plan state passes over. A laptop shut down mid-backup is Failed on the hub and OK in the plan state.
