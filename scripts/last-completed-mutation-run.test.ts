@@ -188,9 +188,21 @@ test("called workflow shards count only when every mutant was tested and misses 
     jobs.map(([name, outcome]) => [`Mutation jobs / ${name}`, outcome]);
   const result = lookup([
     { id: 1, event: "schedule", commit: "c1", createdAt: "2026-12-04T03:17:00Z", jobs: full("success") },
-    { id: 2, event: "schedule", commit: "c2", createdAt: "2026-12-05T03:17:00Z", jobs: prefixed(reported(daily("missed"), "success")) },
+    {
+      id: 2,
+      event: "schedule",
+      commit: "c2",
+      createdAt: "2026-12-05T03:17:00Z",
+      jobs: prefixed(reported(daily("missed"), "success")),
+    },
     { id: 3, event: "schedule", commit: "c3", createdAt: "2026-12-06T03:17:00Z", jobs: prefixed(reported(full("missed"), "failure")) },
-    { id: 4, event: "workflow_dispatch", commit: "c4", createdAt: "2026-12-07T03:17:00Z", jobs: prefixed([["Mutation testing (joining, shard 0 of 64)", "success"]]) },
+    {
+      id: 4,
+      event: "workflow_dispatch",
+      commit: "c4",
+      createdAt: "2026-12-07T03:17:00Z",
+      jobs: prefixed([["Mutation testing (joining, shard 0 of 64)", "success"]]),
+    },
   ]);
   assert.equal(result.status, 0);
   assert.equal(result.label, "c2");
