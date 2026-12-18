@@ -139,3 +139,18 @@ async fn a_tray_that_reaches_ladderback_again_starts_its_backoff_over() {
         .collect();
     assert_eq!(gaps, [1, 2, 4, 1]);
 }
+
+#[tokio::test]
+async fn the_lock_is_read_again_a_minute_after_it_was() {
+    let mut tray = tray();
+    tray.follow.start().await;
+    tray.daemon.stop();
+    tray.follow.next().await;
+    assert_eq!(tray.holder.reads(), 1);
+    for _ in 0..4 {
+        tray.follow.next().await;
+    }
+    assert_eq!(tray.holder.reads(), 1, "30 seconds after it was read");
+    tray.follow.next().await;
+    assert_eq!(tray.holder.reads(), 2, "60 seconds after it was read");
+}
