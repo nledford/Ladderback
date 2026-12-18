@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plans a pull request's mutation shards (technical design §13.1, decision
-# 235) from the mutants they will test: ci.yml's `mutants-plan` job pipes in
+# 235) from the mutants they will test: mutants.yml's `mutants-plan` job pipes in
 # what `just mutants BASE --list` prints over the same base and `--file`s as
 # the shards' own run, and appends the output to `$GITHUB_OUTPUT`. BASE, by
 # default `origin/main`, only names the command in the refusal below.

@@ -1,4 +1,4 @@
-// Tests for scripts/plan-mutant-shards.sh, which ci.yml's `mutants-plan` job
+// Tests for scripts/plan-mutant-shards.sh, which mutants.yml's `mutants-plan` job
 // runs on what `just mutants … --list` prints to plan a pull request's
 // mutation shards. `just lint` runs them with `node --test`.
 

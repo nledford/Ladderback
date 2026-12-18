@@ -94,7 +94,7 @@ jobs:
   # (decisions 208 and 235). A docs-only pull request, one labeled
   # `no-behavior-change`, and until 1.0 one that changes no invariant
   # crate's source, skip them ("false" in `mutants`); a failed
-  # `changes` or `mutants-plan` runs none, and the check below fails. Until
+  # `changes` or `mutants-plan` runs none, and ci.yml's check fails. Until
   # 1.0 they mutate the changed code of the Justfile's `mutants_pr_packages`
   # alone (`mutants-crates`, through cargo-mutants' `--file`), and every
   # gated crate's when the pull request changes CI itself or

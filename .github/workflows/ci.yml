@@ -137,15 +137,16 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   # Mutation testing (decision 208): the full run on Saturdays, and the code
-  # changed on main since the last completed run on the other days. The jobs below
-  # tell the two apart by these strings (`github.event.schedule`), so a change
-  # here changes them too.
+  # changed on main since the last completed run on the other days. The jobs in
+  # mutants.yml tell the two apart by these strings (`github.event.schedule`),
+  # so a change here changes them too.
   schedule:
     - cron: "17 3 * * 6" # weekly full mutation run
     - cron: "17 3 * * 0-5" # daily mutation run of the code changed since the last completed one
   # A manual run on main may name crates for the full run to mutate whole in
   # place of the gate: a crate joining the gate, whose green run the pull
-  # request adding it links before it merges (decision 235, `mutants-full`).
+  # request adding it links before it merges (decision 235, mutants.yml's
+  # `mutants-full`).
   workflow_dispatch:
     inputs:
       packages:
@@ -236,7 +237,8 @@ jobs:
   # says "true" in `ui`, which runs the Firefox and WebKit journeys. A failure
   # here runs no mutation shard and fails `Mutation testing (changed code)`.
   # No label event starts this workflow: a label counts from the next push or
-  # re-run. `mutants-plan` sizes the mutation shards from these outputs.
+  # re-run. mutants.yml's `mutants-plan` sizes the mutation shards from these
+  # outputs.
   # Pushes to main, the scheduled runs and manual runs skip this job and run
   # everything.
   changes:
@@ -1053,7 +1055,7 @@ jobs:
   # design §13.6). It also runs on every scheduled run, because an advisory
   # can appear with no change to the code; a scheduled run notifies no one, so
   # a failed one opens an issue (`deny-report` below), as a failed scheduled
-  # mutation run does (`mutants-report`). Not a required check: the
+  # mutation run does (mutants.yml's `mutants-report`). Not a required check: the
   # maintainer may add it to the ruleset once it has proved stable. It fetches
   # the advisory databases, so a GitHub outage can fail it for a reason that
   # isn't a dependency's.

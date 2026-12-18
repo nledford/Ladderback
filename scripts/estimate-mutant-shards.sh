@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Estimates, from the diff alone, how many shards the daily mutation run
 # needs (technical design §13.1, decision 208), so the job that plans it needs
-# no toolchain: `ci.yml`'s `mutants-daily-plan` job runs this and appends its
+# no toolchain: `mutants.yml`'s `mutants-daily-plan` job runs this and appends its
 # output to `$GITHUB_OUTPUT`. A pull request's shards are sized by the
 # mutants `cargo mutants --list` counts instead (scripts/plan-mutant-shards.sh,
 # decision 235).
@@ -21,7 +21,7 @@
 #
 # `mutant-shards-needed` is the count before the cap, eight, the full run's
 # limit of shards at once, unless `MUTANT_SHARD_CAP` gives another (the tests
-# give four, to keep their changes small). ci.yml's daily mutation run fails
+# give four, to keep their changes small). mutants.yml's daily mutation run fails
 # rather than start shards that can't finish when a range needs more
 # (decision 208). A change that gets the most shards for what it can change
 # (below) needs the cap, or more when its lines need more.

@@ -1,4 +1,4 @@
-// Tests for scripts/last-completed-mutation-run.sh, which ci.yml's
+// Tests for scripts/last-completed-mutation-run.sh, which mutants.yml's
 // `mutants-daily-plan` job runs. A stand-in `gh` serves the runs of each event
 // and each run's jobs with their steps, applying the script's `--jq` with the
 // real `jq`, over a scratch git repository whose commits the runs name. `just
@@ -15,7 +15,7 @@ import { git as gitIn, gitEnv } from "./git-env.ts";
 const script = join(import.meta.dirname, "last-completed-mutation-run.sh");
 
 // The step a mutation shard runs when cargo-mutants tested every mutant and
-// failed only on what it found (ci.yml's `mutants-full` and `mutants-daily`).
+// failed only on what it found (mutants.yml's `mutants-full` and `mutants-daily`).
 const tested = "Tested every mutant, some not caught";
 
 type Run = {
