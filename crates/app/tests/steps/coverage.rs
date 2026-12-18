@@ -10,7 +10,7 @@ use domain::fleet::{
     Attention, CoveredMachine, CoveredPlan, EpochSeconds, LastRun, LastRunOutcome, OverdueAt,
     ReportedPlan, coverage,
 };
-use domain::planning::{CronExpression, Interval, Schedule};
+use domain::planning::{CountedFrom, CronExpression, Interval, Schedule};
 use domain::{PlanId, SignedDuration, TimeZone, Timestamp};
 
 use super::Agent;
@@ -147,7 +147,10 @@ fn told(plan: &Plan, now: Timestamp) -> ReportedPlan {
         next_run: plan.next_run.map(seconds),
         overdue: plan.schedule.as_ref().map(|(schedule, since)| {
             schedule
-                .overdue_at(&TimeZone::UTC, plan.last_success.unwrap_or(*since))
+                .overdue_at(
+                    &TimeZone::UTC,
+                    CountedFrom::instant(plan.last_success.unwrap_or(*since)),
+                )
                 .map_or(OverdueAt::Never, |at| OverdueAt::At(seconds(at)))
         }),
     }

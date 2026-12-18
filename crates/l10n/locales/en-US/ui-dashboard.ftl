@@ -228,7 +228,7 @@ ui-dashboard-attention-no-backup-yet = { $plan } on { $hostname } has no backup 
 # $plan (string): the plan's ID.
 ui-dashboard-attention-no-backup-yet-unscheduled = { $plan } on { $hostname } has no backup yet, and no plan there runs on a schedule.
 
-# A link after ui-dashboard-summary to the page of a machine whose plan is overdue: its last good backup is a whole run of its schedule behind (decision 198). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
+# A link after ui-dashboard-summary to the page of a machine whose plan is overdue: it missed a run and no backup made up for it within an hour (decision 243). Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
 # $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
@@ -315,7 +315,7 @@ ui-machine-card-no-backup-yet = { $plan } has no backup yet.
 # $plan (string): the plan's ID.
 ui-machine-card-no-backup-yet-unscheduled = { $plan } has no backup yet, and no plan of this { -machine } runs on a schedule.
 
-# Why a card needs attention: a plan is overdue, its last good backup a whole run of its schedule behind (decision 198).
+# Why a card needs attention: a plan is overdue: it missed a run and no backup made up for it within an hour (decision 243).
 # $plan (string): the plan's ID.
 # $when (string): when its last good backup was, as its age, which a ui-time-text-* message writes ("3 days ago").
 ui-machine-card-overdue = { $plan } is overdue: its last good backup was { $when }.

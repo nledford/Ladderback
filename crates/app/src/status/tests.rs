@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use domain::execution::plan_state::{PlanActivity, PlanState};
 use domain::execution::skipped::SkipReason;
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
@@ -310,6 +311,103 @@ async fn a_plan_whose_last_success_is_older_than_the_newest_page_is_not_overdue(
         "the last success is the one older than the page"
     );
     assert!(!standing.overdue, "its next run isn't due");
+}
+
+impl Log {
+    /// A backup of `plan` started and canceled.
+    async fn canceled(&mut self, plan: &str) {
+        let mut operation = self.started(OperationKind::Backup, Some(plan), None);
+        let at = operation.queued_at();
+        operation
+            .cancel(at)
+            .unwrap_or_else(|e| panic!("a running operation is canceled: {e:?}"));
+        self.keep(&operation).await;
+    }
+}
+
+/// The newest backup that ran to an end decides the plan state, though
+/// the newest page holds nothing else and the last success is past it.
+#[tokio::test]
+async fn the_newest_backup_that_ran_to_an_end_is_found_behind_a_page_of_canceled_ones() {
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+        .await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.canceled("home").await;
+    }
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.plans[0].state, PlanState::Failed);
+}
+
+/// The newest page's end isn't replaced by the older success a later page
+/// holds.
+#[tokio::test]
+async fn an_end_on_the_newest_page_stands_before_an_older_success() {
+    let mut log = Log::default();
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.canceled("home").await;
+    }
+    log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+        .await;
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.plans[0].state, PlanState::Failed);
+}
+
+/// An operation of the plan that isn't a backup, such as an adoption, is
+/// neither its last end nor what it is doing.
+#[tokio::test]
+async fn an_operation_of_the_plan_that_isnt_a_backup_is_neither_its_end_nor_its_activity() {
+    let mut log = Log::default();
+    log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+        .await;
+    log.succeeded(OperationKind::Adopt, Some("home"), None)
+        .await;
+    let running = log.started(OperationKind::Adopt, Some("home"), None);
+    log.keep(&running).await;
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.plans[0].state, PlanState::Failed);
+    assert_eq!(status.plans[0].activity, PlanActivity::Idle);
+}
+
+/// A plan given a schedule long after its last success missed no run
+/// before it had one: it counts from when it was first scheduled.
+#[tokio::test]
+async fn a_plan_given_a_schedule_counts_from_when_it_was_first_scheduled() {
+    let log = Log::default();
+    let id = OperationId::from_uuid(Uuid::from_u128(1));
+    let long_ago = now() - SignedDuration::from_hours(240);
+    let mut backup = Operation::queue(
+        id,
+        OperationKind::Backup,
+        Trigger::Manual,
+        Target {
+            plan: Some(plan_id("home")),
+            repository: None,
+        },
+        long_ago,
+    );
+    backup
+        .start(long_ago)
+        .unwrap_or_else(|e| panic!("a queued backup starts: {e:?}"));
+    backup
+        .succeed(long_ago)
+        .unwrap_or_else(|e| panic!("a running backup succeeds: {e:?}"));
+    log.keep(&backup).await;
+    log.schedules
+        .plan_run(&crate::ports::PlannedRun {
+            plan: plan_id("home"),
+            at: now() + SignedDuration::from_hours(19),
+            since: now() - SignedDuration::from_hours(1),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the run is planned: {e:?}"));
+    let status = log.read(&daily_config()).await;
+    assert!(!status.plans[0].overdue);
+    assert_eq!(status.plans[0].state, PlanState::Ok);
 }
 
 #[tokio::test]
@@ -894,7 +992,7 @@ async fn planned_runs_that_cant_be_read_leave_the_summary_without_next_runs() {
 /// The summary says whether the machine is covered, on its own clock: a
 /// daily plan backed up this morning needs no attention, its last good
 /// backup is that backup's end, and the answer is read again when the plan
-/// becomes overdue, a whole run of its schedule after that backup started.
+/// becomes overdue, an hour after the run it would miss (decision 243).
 #[tokio::test]
 async fn the_summary_says_the_machine_is_covered_and_when_to_read_it_again() {
     let mut log = Log::default();
@@ -911,8 +1009,8 @@ async fn the_summary_says_the_machine_is_covered_and_when_to_read_it_again() {
                 at: Some(backed_up),
                 named: false,
             }),
-            // 03:00 two days on, the second moment after 03:01.
-            review_at: Some(now() + SignedDuration::from_hours(43)),
+            // An hour after 03:00 the next day, the first moment after 03:01.
+            review_at: Some(now() + SignedDuration::from_hours(20)),
         }
     );
 }

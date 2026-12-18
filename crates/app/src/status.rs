@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain::execution::plan_state::{BackupEnd, PlanActivity, PlanState, ScheduleStanding};
 use domain::execution::skipped::{
     SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
 };
@@ -22,7 +23,9 @@ use domain::fleet::{
     RepositoryAttention, RepositoryCondition, coverage,
 };
 use domain::notifications::Untold;
-use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
+use domain::planning::{
+    AgentConfig, CountedFrom, DataRead, Maintenance, Plan, ScheduledMaintenance,
+};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
@@ -138,13 +141,19 @@ pub struct PlanStanding {
     /// Whether it is overdue (§3.1): never for a plan without a schedule.
     pub overdue: bool,
     /// Whether it has a schedule, and when it becomes overdue: counted from
-    /// its last successful backup's start or, before one, from when it was
-    /// first scheduled (decision 198); with a schedule and neither, an
-    /// instant long past, so it counts with no grace.
+    /// its last successful backup, from when it was queued to when it ended,
+    /// or, before one or when the plan was first scheduled after it, from
+    /// when it was first scheduled (decision 243); with a schedule and
+    /// neither, an instant long past, so it counts with no grace.
     pub cadence: PlanCadence,
     /// Its next planned run; none while the scheduler plans none, or its
     /// planned runs can't be read.
     pub next_run: Option<Timestamp>,
+    /// How it stands (§3.1, decision 243): from its schedule and its last
+    /// backup that ran to an end.
+    pub state: PlanState,
+    /// Whether a backup of it is running, or waiting its turn, now.
+    pub activity: PlanActivity,
 }
 
 /// A plan's last successful backup, and how long ago it finished.
@@ -160,6 +169,16 @@ impl LastSuccess {
     pub fn ended_at(&self) -> Timestamp {
         let run = &self.operation;
         run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+    }
+
+    /// The run its plan's overdue instant counts from: from when it was
+    /// queued, the instant the scheduler fired it and counts an interval
+    /// from, to when it ended.
+    pub fn counted_from(&self) -> CountedFrom {
+        CountedFrom {
+            started: self.operation.queued_at,
+            ended: self.ended_at(),
+        }
     }
 }
 
@@ -512,9 +531,27 @@ impl ReadStatus {
     ) -> Result<PlanStanding, StatusError> {
         let mut page = self.page(Some(&plan.id), None).await?;
         let last = page.operations.first().cloned();
+        // A backup that hasn't ended is among the newest: the overlap policy
+        // runs one of a plan's backups at a time, with at most one waiting.
+        let activity = PlanActivity::of(
+            page.operations
+                .iter()
+                .filter(|record| record.kind == OperationKind::Backup)
+                .map(|record| &record.status),
+        );
         // Back through the plan's history, a page at a time, until a
         // successful backup: a run of failures however long doesn't hide it.
+        // The newest backup that ran to an end is that one or newer, so it is
+        // met on the way.
+        let mut last_end = None;
         let found = loop {
+            if last_end.is_none() {
+                last_end = page
+                    .operations
+                    .iter()
+                    .filter(|record| record.kind == OperationKind::Backup)
+                    .find_map(|record| BackupEnd::of(&record.status));
+            }
             if let Some(record) = page.operations.iter().find(|record| is_success(record)) {
                 break Some(record.clone());
             }
@@ -525,23 +562,22 @@ impl ReadStatus {
             ago: now.duration_since(record.finished_at.unwrap_or(record.queued_at)),
             operation: record,
         });
-        // Counted from its last successful backup's start or, before one,
-        // from when it was first scheduled (decision 198, point 3). A
-        // scheduled plan with neither, one the scheduler keeps no planned
-        // run for yet or whose planned runs can't be read, still counts and
-        // fails closed: it has no grace left, so its instant is one long
-        // past that never moves, rather than one counted from now that
-        // would stay ahead of the clock. It isn't overdue (§3.1), which
+        // Counted from its last successful backup, from when it was queued
+        // to when it ended (an interval's moments run on from the first, a
+        // run still going at a moment stands in for that moment's run), or
+        // from when it was first scheduled, whichever is later: no run was
+        // due before the plan had a schedule (decision 243; decision 198,
+        // point 3). A scheduled plan with neither, one the scheduler keeps no
+        // planned run for yet or whose planned runs can't be read, still
+        // counts and fails closed: it has no grace left, so its instant is
+        // one long past that never moves, rather than one counted from now
+        // that would stay ahead of the clock. It isn't overdue (§3.1), which
         // needs a time to count from.
-        let since = last_success
-            .as_ref()
-            .map(|success| {
-                success
-                    .operation
-                    .started_at
-                    .unwrap_or(success.operation.queued_at)
-            })
-            .or(planned.map(|run| run.since));
+        let ran = last_success.as_ref().map(LastSuccess::counted_from);
+        let since = match (ran, planned.map(|run| run.since)) {
+            (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),
+            (ran, scheduled) => ran.or(scheduled.map(CountedFrom::instant)),
+        };
         let cadence = match (plan.schedule.as_ref(), since) {
             (Some(schedule), Some(since)) => PlanCadence::Scheduled {
                 overdue_at: schedule.overdue_at(&self.zone, since),
@@ -551,11 +587,20 @@ impl ReadStatus {
             },
             (None, _) => PlanCadence::Unscheduled,
         };
+        // A plan whose own backup waits or runs isn't overdue while it does,
+        // as coverage holds it off (decision 198, point 3): that run is the
+        // one making up for the missed one.
         let overdue = since.is_some()
+            && activity == PlanActivity::Idle
             && matches!(
                 cadence,
                 PlanCadence::Scheduled { overdue_at: Some(at) } if at <= now
             );
+        let schedule = match (&plan.schedule, overdue) {
+            (None, _) => ScheduleStanding::Unscheduled,
+            (Some(_), true) => ScheduleStanding::Overdue,
+            (Some(_), false) => ScheduleStanding::OnTime,
+        };
         Ok(PlanStanding {
             plan: plan.id.clone(),
             last,
@@ -563,6 +608,8 @@ impl ReadStatus {
             overdue,
             cadence,
             next_run: planned.map(|run| run.at),
+            state: PlanState::of(schedule, last_end),
+            activity,
         })
     }
 

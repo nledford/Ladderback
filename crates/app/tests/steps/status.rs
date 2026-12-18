@@ -12,13 +12,14 @@ use app::ports::{
 };
 use app::status::{NextMaintenance, ReadStatus, Status};
 use cucumber::{given, then, when};
+use domain::execution::plan_state::{PlanActivity, PlanState};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
 };
 use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Interval, Maintenance,
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune,
 };
@@ -167,10 +168,12 @@ async fn failed(agent: &mut Agent, plan: String, amount: i64, unit: String, why:
         }
     };
     let mut backup = agent.status.backup(&plan, started);
-    backup.start(started).expect("a queued backup starts");
-    backup
-        .fail(reason, finished)
-        .expect("a running backup fails");
+    // A repository that can't be opened fails the backup before the engine
+    // reports it started, as the worker opens it first: it has no start time.
+    if why.is_empty() {
+        backup.start(started).expect("a queued backup starts");
+    }
+    backup.fail(reason, finished).expect("the backup fails");
     agent.status.keep(&backup).await;
 }
 
@@ -181,6 +184,130 @@ async fn in_the_queue(agent: &mut Agent, plan: String, state: String) {
     if state == "running" {
         backup.start(queued).expect("a queued backup starts");
     }
+    agent.status.keep(&backup).await;
+}
+
+/// The plan `name` runs on `schedule`, or on none; the rest of the
+/// configuration as it was.
+fn reschedule(agent: &mut Agent, name: &str, schedule: Option<Schedule>) {
+    let config = agent
+        .status
+        .config
+        .take()
+        .expect("the scenario configured its plans");
+    let plans: Vec<Plan> = config
+        .plans()
+        .iter()
+        .cloned()
+        .map(|plan| {
+            if plan.id == plan_id(name) {
+                Plan {
+                    schedule: schedule.clone(),
+                    ..plan
+                }
+            } else {
+                plan
+            }
+        })
+        .collect();
+    agent.status.config = Some(
+        AgentConfig::new(
+            config.agent().clone(),
+            config.hooks().clone(),
+            config.repositories().clone(),
+            plans,
+        )
+        .expect("the scenario's configuration is valid"),
+    );
+}
+
+#[given(regex = r#"^the plan "([^"]+)" runs every day at (\d\d):(\d\d)$"#)]
+fn runs_daily(agent: &mut Agent, plan: String, hour: String, minute: String) {
+    let daily = Schedule::new(
+        CronExpression::parse(&format!("{minute} {hour} * * *")).expect("a cron expression"),
+    );
+    reschedule(agent, &plan, Some(daily));
+}
+
+#[given(regex = r#"^the plan "([^"]+)" runs every (\d+) hours$"#)]
+fn runs_every(agent: &mut Agent, plan: String, hours: i64) {
+    let every = Schedule::new(
+        Interval::new(SignedDuration::from_hours(hours)).expect("an interval within the limits"),
+    );
+    reschedule(agent, &plan, Some(every));
+}
+
+#[given(expr = "the plan {string} has no schedule")]
+fn no_schedule(agent: &mut Agent, plan: String) {
+    reschedule(agent, &plan, None);
+}
+
+#[given(regex = r#"^the plan "([^"]+)" last backed up with warnings (\d+) (minutes?|hours?) ago$"#)]
+async fn backed_up_with_warnings(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+    let finished = now() - ago(amount, &unit);
+    let started = finished - SignedDuration::from_mins(1);
+    let mut backup = agent.status.backup(&plan, started);
+    backup.start(started).expect("a queued backup starts");
+    backup
+        .record_warning(Warning {
+            kind: WarningKind::SourceUnreadable,
+            item: None,
+            during: "backup".to_owned(),
+            detail: "a file couldn't be read".to_owned(),
+        })
+        .expect("a running backup warns");
+    backup.succeed(finished).expect("a running backup succeeds");
+    agent.status.keep(&backup).await;
+}
+
+/// A backup queued, then run from one time to another; queued when it
+/// started unless the step says when.
+#[given(
+    regex = r#"^the plan "([^"]+)" last backed up successfully(?:, queued (\d+) hours ago,)? from (\d+) (minutes|hours) ago to (\d+) (minutes|hours) ago$"#
+)]
+async fn backed_up_from_to(
+    agent: &mut Agent,
+    plan: String,
+    queued: String,
+    from: i64,
+    from_unit: String,
+    to: i64,
+    to_unit: String,
+) {
+    let started = now() - ago(from, &from_unit);
+    let finished = now() - ago(to, &to_unit);
+    let queued = if queued.is_empty() {
+        started
+    } else {
+        now() - ago(queued.parse().expect("a number of hours"), "hours")
+    };
+    let mut backup = agent.status.backup(&plan, queued);
+    backup.start(started).expect("a queued backup starts");
+    backup.succeed(finished).expect("a running backup succeeds");
+    agent.status.keep(&backup).await;
+}
+
+#[given(
+    regex = r#"^a backup of the plan "([^"]+)" was superseded before it started, (\d+) (minutes?|hours?) ago$"#
+)]
+async fn superseded(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+    let at = now() - ago(amount, &unit);
+    let mut backup = agent.status.backup(&plan, at);
+    backup
+        .fail(FailureReason::Superseded, at)
+        .expect("a queued backup fails");
+    agent.status.keep(&backup).await;
+}
+
+#[given(regex = r#"^the plan "([^"]+)" last backup was canceled (\d+) (minutes?|hours?) ago$"#)]
+async fn canceled(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+    let finished = now() - ago(amount, &unit);
+    let started = finished - SignedDuration::from_mins(1);
+    let mut backup = agent.status.backup(&plan, started);
+    backup.start(started).expect("a queued backup starts");
+    backup
+        .cancel(finished)
+        .expect("a running backup is canceled");
     agent.status.keep(&backup).await;
 }
 
@@ -352,6 +479,34 @@ fn says_read_again(agent: &mut Agent, amount: i64, unit: String) {
         agent.status.status().coverage.review_at,
         Some(now() + ago(amount, &unit))
     );
+}
+
+#[then(
+    regex = r#"^the state of the plan "([^"]+)" is (OK|Failed|Overdue|Backed up with warnings|Never run|No schedule)$"#
+)]
+fn plan_state(agent: &mut Agent, plan: String, state: String) {
+    let expected = match state.as_str() {
+        "OK" => PlanState::Ok,
+        "Failed" => PlanState::Failed,
+        "Overdue" => PlanState::Overdue,
+        "Backed up with warnings" => PlanState::BackedUpWithWarnings,
+        "Never run" => PlanState::NeverRun,
+        "No schedule" => PlanState::NoSchedule,
+        other => panic!("the scenario names a plan state that isn't one: {other}"),
+    };
+    assert_eq!(standing(agent, &plan).state, expected, "{plan}");
+}
+
+#[then(
+    regex = r#"^the plan "([^"]+)" has (a backup running|a backup waiting its turn|no backup running or waiting)$"#
+)]
+fn plan_activity(agent: &mut Agent, plan: String, activity: String) {
+    let expected = match activity.as_str() {
+        "a backup running" => PlanActivity::Running,
+        "a backup waiting its turn" => PlanActivity::Waiting,
+        _ => PlanActivity::Idle,
+    };
+    assert_eq!(standing(agent, &plan).activity, expected, "{plan}");
 }
 
 #[then("no backup is running or waiting")]

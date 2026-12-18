@@ -123,8 +123,11 @@ pub struct ReportedPlan {
 }
 
 /// When a plan with a schedule becomes overdue (§3.1), as its machine
-/// works it out from the schedule, counting from its last successful
-/// backup's start or, before one, from when it was first scheduled.
+/// works it out from the schedule ([`Schedule::overdue_at`]), counting from
+/// its last successful backup or, before one or when the plan was first
+/// scheduled after it, from when it was first scheduled.
+///
+/// [`Schedule::overdue_at`]: crate::planning::Schedule::overdue_at
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverdueAt {
     /// At this instant, on the machine's clock.

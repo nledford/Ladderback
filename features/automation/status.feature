@@ -21,7 +21,7 @@ Feature: The status summary an AI agent reads
     And no repository is said to be unreadable
     And no backup is running or waiting
 
-  Scenario: A plan whose last success is a whole run behind is overdue
+  Scenario: A plan that missed its run by more than an hour is overdue
     Given the plan "home" last backed up successfully 3 hours ago
     And the plan "home" last failed 10 minutes ago
     And the plan "work" last backed up successfully 50 minutes ago
@@ -30,7 +30,7 @@ Feature: The status summary an AI agent reads
     And the plan "home" last backed up successfully 3 hours ago
     And the plan "work" is not overdue
 
-  Scenario: A plan never backed up is overdue a whole run after it was first scheduled
+  Scenario: A plan never backed up is overdue an hour after its first run
     Given the plan "home" was first scheduled 3 hours ago
     And the plan "work" was first scheduled 30 minutes ago
     When an AI agent reads the status summary

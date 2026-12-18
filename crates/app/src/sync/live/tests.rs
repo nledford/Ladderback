@@ -86,6 +86,8 @@ fn standing(cadence: PlanCadence) -> PlanStanding {
         overdue: false,
         cadence,
         next_run: None,
+        state: domain::execution::plan_state::PlanState::NeverRun,
+        activity: domain::execution::plan_state::PlanActivity::Idle,
     }
 }
 

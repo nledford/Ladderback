@@ -77,7 +77,8 @@ pub use rule::{
     MAX_RULE_ALTERNATIVES, NameFilter, NetworkKind, NetworkName, RuleVerdict,
 };
 pub use schedule::{
-    Cadence, CronExpression, Interval, MIN_INTERVAL, NoNextRun, Schedule, ScheduleZone,
+    Cadence, CountedFrom, CronExpression, Interval, MIN_INTERVAL, NoNextRun, OVERDUE_GRACE,
+    Schedule, ScheduleZone,
 };
 
 /// What a value the model refuses was meant to be.
