@@ -179,13 +179,31 @@ Feature: The tray's state
 
     Scenario: The tray reads again when a plan comes due to be overdue
       Given Ladderback has a plan "home" whose state is OK
-      And Ladderback's status changes on its own in 2 hours
+      And Ladderback's status changes on its own in 2 minutes
       And the tray has started
       When the plan "home" becomes overdue, with no event
       And the tray waits for what comes next
-      Then the tray read Ladderback's status again 2 hours after it started
+      Then the tray read Ladderback's status again 2 minutes after it started
       And the tray needs attention for:
         | the plan "home" is overdue |
+
+    Scenario: The tray reads the status again five minutes after it last did, with no event
+      Given Ladderback has no plans
+      And the tray has started
+      When the plan "home" is added, with no event
+      And the tray waits for what comes next
+      Then the tray read Ladderback's status again 5 minutes after it started
+      And the tray's outcome is none
+
+    Scenario: The tray reads the status five minutes after its last read, not after it started
+      Given Ladderback has a plan "home" whose state is OK
+      And Ladderback's status changes on its own in 4 minutes
+      And the tray has started
+      When the tray waits for what comes next
+      And the plan "home" fails, with no event
+      And the tray waits for what comes next
+      Then the tray read Ladderback's status again 9 minutes after it started
+      And the tray's outcome is failed, for "home"
 
     Scenario: The tray reads again on progress from a run it didn't know of
       Given Ladderback has a plan "home" whose state is OK

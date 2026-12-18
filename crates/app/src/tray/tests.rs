@@ -1,6 +1,6 @@
 use domain::desktop::builds::Commit;
 use domain::desktop::not_answering::CantRead;
-use domain::desktop::tray_state::{Outcome, PlanReading};
+use domain::desktop::tray_state::{Outcome, PlanReading, STATUS_READ_EVERY};
 use domain::execution::plan_state::PlanState;
 use domain::updates::Version;
 use domain::{PlanId, Timestamp};
@@ -316,13 +316,77 @@ async fn a_try_due_when_a_start_turns_to_running_is_made_then() {
 
 #[tokio::test]
 async fn a_review_at_or_before_the_read_wakes_nothing() {
-    let mut tray = tray();
+    let mut tray = tray_on_a_manual_clock();
     let mut status = status(PlanState::Ok);
     status.review_at = Some(tray.clock.now());
     tray.daemon.set_status(status);
     tray.follow.start().await;
     assert!(tray.follow.next().now_or_never().is_none());
     assert_eq!(tray.daemon.status_reads(), 1);
+}
+
+#[tokio::test]
+async fn the_status_is_read_again_five_minutes_after_the_last_read() {
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock
+        .advance(STATUS_READ_EVERY - SignedDuration::from_secs(1));
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "not before five minutes"
+    );
+    tray.clock.advance(SignedDuration::from_secs(1));
+    let state = tray.follow.next().now_or_never();
+    assert_eq!(
+        state.map(|state| state.outcome),
+        Some(Outcome::Failed {
+            plans: vec![PlanId::parse("home").unwrap()]
+        }),
+        "read five minutes after the last, though each wait was dropped"
+    );
+    assert_eq!(tray.daemon.status_reads(), 2);
+}
+
+#[tokio::test]
+async fn a_read_after_an_event_puts_the_next_timed_read_back() {
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.clock.advance(SignedDuration::from_mins(4));
+    tray.daemon.change(status(PlanState::Ok));
+    assert!(tray.follow.next().now_or_never().is_some(), "the event");
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock.advance(SignedDuration::from_mins(1));
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "five minutes after the start, one after the last read"
+    );
+    tray.clock
+        .advance(STATUS_READ_EVERY - SignedDuration::from_mins(1));
+    assert_eq!(
+        tray.follow.next().now_or_never().map(|state| state.outcome),
+        Some(Outcome::Failed {
+            plans: vec![PlanId::parse("home").unwrap()]
+        }),
+        "five minutes after the last read"
+    );
+    assert_eq!(tray.daemon.status_reads(), 3);
+}
+
+#[tokio::test]
+async fn a_review_before_the_timed_read_comes_first() {
+    let mut tray = tray_on_a_manual_clock();
+    let mut reviewed = status(PlanState::Ok);
+    reviewed.review_at = Some(tray.clock.now() + SignedDuration::from_mins(2));
+    tray.daemon.set_status(reviewed);
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Overdue));
+    tray.clock.advance(SignedDuration::from_mins(2));
+    assert!(
+        tray.follow.next().now_or_never().is_some(),
+        "read at the review, before five minutes"
+    );
+    assert_eq!(tray.daemon.status_reads(), 2);
 }
 
 #[tokio::test]

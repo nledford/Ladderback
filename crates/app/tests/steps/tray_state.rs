@@ -41,6 +41,8 @@ pub struct TrayWorld {
     follow: Option<FollowDaemon>,
     state: Option<TrayState>,
     started_at: Option<Timestamp>,
+    /// How many times the tray waited for what comes next.
+    waits: usize,
     /// The operations the steps added, numbered from 1.
     operations: u128,
 }
@@ -68,6 +70,7 @@ impl Default for TrayWorld {
             follow: None,
             state: None,
             started_at: None,
+            waits: 0,
             operations: 0,
         }
     }
@@ -98,6 +101,7 @@ impl TrayWorld {
     }
 
     async fn next(&mut self) {
+        self.waits += 1;
         let state = self.follow().next().await;
         self.state = Some(state);
     }
@@ -328,9 +332,9 @@ async fn repository_attention(agent: &mut Agent, name: String) {
     agent.tray.shown();
 }
 
-#[given(expr = "Ladderback's status changes on its own in {int} hours")]
-async fn status_review(agent: &mut Agent, hours: i64) {
-    let at = agent.tray.clock.now() + SignedDuration::from_hours(hours);
+#[given(expr = "Ladderback's status changes on its own in {int} minutes")]
+async fn status_review(agent: &mut Agent, minutes: i64) {
+    let at = agent.tray.clock.now() + SignedDuration::from_mins(minutes);
     agent.tray.status.review_at = Some(at);
     agent.tray.shown();
 }
@@ -473,6 +477,12 @@ async fn plan_backs_up(agent: &mut Agent, plan: String) {
 async fn plan_overdue(agent: &mut Agent, plan: String) {
     agent.tray.set_plan(&plan, Some(PlanState::Overdue));
     agent.tray.status.review_at = None;
+    agent.tray.shown();
+}
+
+#[when(expr = "the plan {string} is added, with no event")]
+async fn plan_added(agent: &mut Agent, plan: String) {
+    agent.tray.set_plan(&plan, Some(PlanState::NeverRun));
     agent.tray.shown();
 }
 
@@ -723,13 +733,15 @@ async fn status_reads(agent: &mut Agent, times: usize) {
     assert_eq!(agent.tray.daemon().status_reads(), times);
 }
 
-#[then(expr = "the tray read Ladderback's status again {int} hours after it started")]
-async fn read_again_after(agent: &mut Agent, hours: i64) {
+/// The status was read last `minutes` after the tray started, on its last
+/// wait for what comes next, and once on each wait before.
+#[then(expr = "the tray read Ladderback's status again {int} minutes after it started")]
+async fn read_again_after(agent: &mut Agent, minutes: i64) {
     let started = agent.tray.started_at.expect("the tray has started");
-    assert_eq!(agent.tray.daemon().status_reads(), 2);
+    assert_eq!(agent.tray.daemon().status_reads(), agent.tray.waits + 1);
     assert_eq!(
         agent.tray.clock.now(),
-        started + SignedDuration::from_hours(hours)
+        started + SignedDuration::from_mins(minutes)
     );
 }
 

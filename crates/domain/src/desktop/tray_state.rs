@@ -13,9 +13,18 @@ use crate::execution::OperationKind;
 use crate::execution::full_disk_access::FullDiskAccess;
 use crate::execution::plan_state::PlanState;
 use crate::planning::ScheduledMaintenance;
-use crate::{OperationId, PlanId, RepositoryAlias, Timestamp};
+use crate::{OperationId, PlanId, RepositoryAlias, SignedDuration, Timestamp};
 
 use super::not_answering::CantRead;
+
+/// How long, at most, the tray goes without reading the status of the
+/// daemon it follows. The daemon sends no event when an operation is
+/// queued, a plan is added, removed or edited, Full Disk Access is checked
+/// again or a scheduled maintenance run is skipped, so a state those change
+/// stands until the next read. Five minutes costs one small request on this
+/// machine in that time, and bounds how long a person who just acted waits
+/// for the tray to agree (decision 244).
+pub const STATUS_READ_EVERY: SignedDuration = SignedDuration::from_mins(5);
 
 /// What the tray reads of the daemon's status: the facts its state needs,
 /// and nothing else.
