@@ -257,9 +257,6 @@ fn outcome(status: &DaemonStatus) -> Outcome {
             .map(|reading| reading.plan.clone())
             .collect()
     };
-    if status.plans.iter().any(|reading| reading.state.is_none()) {
-        todo!("a plan state the tray doesn't know")
-    }
     let failed = plans_in(PlanState::Failed);
     if !failed.is_empty() {
         return Outcome::Failed { plans: failed };
@@ -285,6 +282,13 @@ fn outcome(status: &DaemonStatus) -> Outcome {
             plans_in(PlanState::Overdue)
                 .into_iter()
                 .map(Attention::Overdue),
+        )
+        .chain(
+            status
+                .skipped_maintenance
+                .iter()
+                .cloned()
+                .map(Attention::MaintenanceSkipped),
         )
         .collect();
     if !reasons.is_empty() {

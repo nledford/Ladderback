@@ -258,6 +258,15 @@ async fn trying_now_cuts_the_backoff_short() {
     tray.follow.try_now();
     assert_eq!(tray.follow.next().await.outcome, Outcome::None);
     assert_eq!(gaps(&tray), [1, 2, 0]);
+
+    tray.follow.try_now();
+    tray.daemon.drop_streams();
+    tray.follow.next().await;
+    assert_eq!(
+        gaps(&tray),
+        [1, 2, 0, 4],
+        "while following, there was no wait to cut"
+    );
 }
 
 #[tokio::test]

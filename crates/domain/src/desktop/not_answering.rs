@@ -11,6 +11,11 @@ use super::builds::Older;
 /// and the listeners. Held longer, it reads as running without a socket.
 pub const STARTING_FOR: SignedDuration = SignedDuration::from_mins(1);
 
+/// How far ahead of this machine's clock a lock file's time may be and
+/// still read as a start: two clocks a moment apart, never a time hours
+/// ahead, which would read as starting for as long.
+pub const LOCK_TIME_AHEAD: SignedDuration = SignedDuration::from_secs(5);
+
 /// How often, at most, the tray reads the data folder's lock: reading it
 /// takes the lock for a moment, which a daemon starting then is refused.
 pub const LOCK_READ_EVERY: SignedDuration = SignedDuration::from_mins(1);
@@ -21,6 +26,12 @@ pub const FIRST_RECONNECT: SignedDuration = SignedDuration::from_secs(1);
 
 /// The longest the tray waits between tries to reach the daemon.
 pub const LONGEST_RECONNECT: SignedDuration = SignedDuration::from_secs(30);
+
+/// How long an events stream lives, when it tells of nothing, before it
+/// counts as one that held, so the backoff starts over after it: a daemon
+/// that drops each stream at once is tried ever more slowly, up to
+/// [`LONGEST_RECONNECT`], not every second.
+pub const STREAM_HELD: SignedDuration = SignedDuration::from_mins(1);
 
 /// A process, by the ID the operating system gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,11 +64,13 @@ pub enum CantRead {
     /// Ladderback is stopped: nothing holds the data folder.
     Stopped,
     /// The installed service's process took the data folder `since`, under
-    /// [`STARTING_FOR`] ago.
+    /// [`STARTING_FOR`] ago, or up to [`LOCK_TIME_AHEAD`] ahead of now.
     Starting { since: Timestamp },
-    /// The installed service's process holds the data folder and doesn't
-    /// answer on this machine: it has no local socket, and Settings says
-    /// why. `since` is when it took the data folder, when that can be read.
+    /// The installed service's process holds the data folder, and is
+    /// running but doesn't answer on this machine: it has no local socket,
+    /// whose refusal Settings shows, or it serves one this build can't
+    /// reach. `since` is when it took the data folder, when that can be
+    /// read.
     RunningWithoutSocket { since: Option<Timestamp> },
     /// Another Ladderback program holds the data folder (a `serve` run by
     /// hand, `set-password`, an upgrade), by its process when the lock
@@ -92,7 +105,11 @@ impl CantRead {
                 process: Some(process),
                 since,
             } if service == Some(process) => match since {
-                Some(since) if since.duration_until(now) < STARTING_FOR => Self::Starting { since },
+                Some(since)
+                    if (-LOCK_TIME_AHEAD..STARTING_FOR).contains(&since.duration_until(now)) =>
+                {
+                    Self::Starting { since }
+                }
                 since => Self::RunningWithoutSocket { since },
             },
             LockHolder::Held { process, since } => Self::HeldByAnotherProgram { process, since },
@@ -116,7 +133,7 @@ impl CantRead {
 }
 
 /// How long to wait before the next try to reach the daemon, after a wait
-/// of `previous` (none after a connection that held): [`FIRST_RECONNECT`],
+/// of `previous` (none after a stream that held, [`STREAM_HELD`]): [`FIRST_RECONNECT`],
 /// doubled each time up to [`LONGEST_RECONNECT`].
 pub fn reconnect_after(previous: Option<SignedDuration>) -> SignedDuration {
     previous.map_or(FIRST_RECONNECT, |previous| {

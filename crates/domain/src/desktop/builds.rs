@@ -71,10 +71,12 @@ pub enum Older {
 /// Whether the `tray`'s build reads the `daemon`'s: `None` when it does,
 /// else which side is older.
 ///
-/// - Both clean release builds: before 1.0 (either version's major is 0)
-///   the versions are equal; from 1.0 the majors are equal and the
-///   daemon's minor is at least the tray's, since a tray may use what its
-///   minor added.
+/// - Both clean release builds: before 1.0 (either version's major is 0),
+///   or when either is a prerelease, the versions are equal; from 1.0 the
+///   majors are equal and the daemon's minor is at least the tray's, since
+///   a tray may use what its minor added. A release is read by its version
+///   alone, so its commit isn't compared, and a release stamped with none
+///   still reads by its version.
 /// - Otherwise the two are the same build: the same commit, compared over
 ///   the shorter hash, and the same dirty. A build with no commit matches
 ///   none.
@@ -83,7 +85,7 @@ pub fn skew(tray: &Build, daemon: &Build) -> Option<Older> {
     let reads = if clean_releases {
         let (tray, daemon) = (&tray.version, &daemon.version);
         tray.major() == daemon.major()
-            && if tray.major() == 0 {
+            && if tray.major() == 0 || tray.is_prerelease() || daemon.is_prerelease() {
                 tray == daemon
             } else {
                 daemon.minor() >= tray.minor()
