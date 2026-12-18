@@ -1,18 +1,33 @@
-//! A look into a repository's `locks/` for a lock restic holds (#2173).
+//! A look into a repository's `locks/` for a lock restic holds (#2173,
+//! #2397).
 //!
-//! Only a local repository can be looked into: a lock is a file named by
-//! 64 hex digits that restic rewrites every 5 minutes and counts as stale
-//! 30 minutes after it last did (restic's `internal/repository/lock_file.go`),
-//! so its modification time tells whether restic still holds it, and
-//! nothing in it is read.
+//! A lock is a file named by 64 hex digits that restic rewrites every 5
+//! minutes and counts as stale 30 minutes after it last did (restic's
+//! `internal/repository/lock_file.go`), so its modification time tells
+//! whether restic still holds it, and nothing in it is read: the time
+//! inside it is encrypted with the repository's key, which rustic keeps to
+//! itself.
+//!
+//! A local folder is read through the file system, and a repository on
+//! OpenDAL (SFTP, S3, WebDAV and its other services) through an OpenDAL
+//! operator set up from the options rustic gives the repository's cold
+//! half: rustic's backends list only the files rustic itself writes, never
+//! `locks/`. A REST server, rclone's included, lists no modification times,
+//! so its locks are unchecked.
 
 use std::fs;
+use std::future;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use domain::repository_activity::LockCheck;
+use futures::{StreamExt as _, TryStreamExt as _};
+use opendal::layers::TimeoutLayer;
+use rustic_backend::SupportedBackend;
+use rustic_backend::util::location_to_type_and_path;
 
+use super::repository::missing_fs_root;
 use crate::job::RepositorySpec;
 
 /// How long after restic last refreshed a lock it counts as stale.
@@ -21,43 +36,149 @@ const STALE_AFTER: Duration = Duration::from_secs(30 * 60);
 /// How many entries of `locks/` one look reads at most.
 const MAX_ENTRIES: usize = 1_024;
 
-/// What the `locks/` of the repository `spec` names shows at `now`. A
-/// backend other than a local folder, or a folder that can't be read, is
-/// [`LockCheck::Unchecked`]; a repository with no `locks/` holds none.
+/// What the `locks/` of the repository `spec` names shows at `now`: a
+/// local folder's, or one on OpenDAL's. Any other backend, a `locks/` that
+/// can't be read or holds more than [`MAX_ENTRIES`] entries, or a lock with
+/// no modification time, is [`LockCheck::Unchecked`]; a repository with no
+/// `locks/` holds none.
 pub(super) fn restic_locks(spec: &RepositorySpec, now: SystemTime) -> LockCheck {
-    let Some(folder) = local_folder(&spec.repository) else {
-        return LockCheck::Unchecked;
-    };
-    let entries = match fs::read_dir(Path::new(folder).join("locks")) {
+    if let Some(folder) = local_folder(&spec.repository) {
+        return in_folder(Path::new(folder), now);
+    }
+    match location_to_type_and_path(&spec.repository) {
+        Ok((SupportedBackend::OpenDAL, service)) => on_opendal(&service, spec, now),
+        _ => LockCheck::Unchecked,
+    }
+}
+
+/// One entry of `locks/`, as a look sees it.
+struct Seen {
+    /// Its name within `locks/`.
+    name: String,
+    modified: Modified,
+}
+
+/// When an entry of `locks/` was last written, as far as a look can tell.
+enum Modified {
+    /// A folder, or anything else that is no file.
+    NotAFile,
+    At(SystemTime),
+    /// A file whose time the listing doesn't give, or that can't be read.
+    Unknown,
+}
+
+/// An entry of `locks/` that couldn't be listed.
+struct Unreadable;
+
+/// What the entries of `locks/` show at `now`: [`LockCheck::Fresh`] at the
+/// first lock restic refreshed in the last [`STALE_AFTER`], and
+/// [`LockCheck::Unchecked`] at the first entry that can't be read, the
+/// first lock with no time, or an entry past the first [`MAX_ENTRIES`].
+fn judge(
+    entries: impl IntoIterator<Item = Result<Seen, Unreadable>>,
+    now: SystemTime,
+) -> LockCheck {
+    for (count, entry) in entries.into_iter().enumerate() {
+        if count == MAX_ENTRIES {
+            return LockCheck::Unchecked;
+        }
+        let Ok(seen) = entry else {
+            return LockCheck::Unchecked;
+        };
+        if !is_lock_name(&seen.name) {
+            continue;
+        }
+        match seen.modified {
+            Modified::NotAFile => {}
+            Modified::Unknown => return LockCheck::Unchecked,
+            // A time ahead of `now` is a clock that differs: still fresh.
+            Modified::At(modified) => {
+                if now
+                    .duration_since(modified)
+                    .map_or(true, |age| age <= STALE_AFTER)
+                {
+                    return LockCheck::Fresh;
+                }
+            }
+        }
+    }
+    LockCheck::Absent
+}
+
+/// The look into the `locks/` of the local repository in `folder`.
+fn in_folder(folder: &Path, now: SystemTime) -> LockCheck {
+    let entries = match fs::read_dir(folder.join("locks")) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return LockCheck::Absent,
         Err(_) => return LockCheck::Unchecked,
     };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return LockCheck::Unchecked;
-        };
-        if !is_lock_name(&entry.file_name().to_string_lossy()) {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata() else {
-            return LockCheck::Unchecked;
-        };
-        if !metadata.is_file() {
-            continue;
-        }
-        let Ok(modified) = metadata.modified() else {
-            return LockCheck::Unchecked;
-        };
-        // A time ahead of `now` is a clock that differs: still fresh.
-        if now
-            .duration_since(modified)
-            .map_or(true, |age| age <= STALE_AFTER)
-        {
-            return LockCheck::Fresh;
-        }
+    judge(
+        entries.map(|entry| {
+            let entry = entry.map_err(|_| Unreadable)?;
+            let modified = match entry.metadata() {
+                Ok(metadata) if !metadata.is_file() => Modified::NotAFile,
+                Ok(metadata) => metadata.modified().map_or(Modified::Unknown, Modified::At),
+                Err(_) => Modified::Unknown,
+            };
+            Ok(Seen {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                modified,
+            })
+        }),
+        now,
+    )
+}
+
+/// The look into `locks/` of the repository on the OpenDAL `service` (the
+/// part of its location after `opendal:`), with the options rustic gives
+/// the cold half: `options_cold` over `options`. The operator is set up as
+/// rustic's backend sets its own up, with OpenDAL's timeouts and without
+/// retries, so a server that doesn't answer leaves the locks unchecked. A
+/// root of OpenDAL's `fs` that isn't there is left so (decision 53): the
+/// operator would make it.
+fn on_opendal(service: &str, spec: &RepositorySpec, now: SystemTime) -> LockCheck {
+    if missing_fs_root(spec).is_some() {
+        return LockCheck::Unchecked;
     }
-    LockCheck::Absent
+    let scheme = service.split(':').next().unwrap_or(service);
+    let mut options = spec.options.clone();
+    options.extend(spec.options_cold.clone());
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return LockCheck::Unchecked;
+    };
+    let listed = runtime.block_on(async {
+        let operator = opendal::Operator::via_iter(scheme, options)?.layer(TimeoutLayer::default());
+        operator
+            .lister("locks/")
+            .await?
+            // The listing names the folder itself too.
+            .try_filter(|entry| future::ready(entry.path() != "locks/"))
+            .take(MAX_ENTRIES.saturating_add(1))
+            .map_ok(|entry| {
+                let metadata = entry.metadata();
+                let modified = if !metadata.is_file() {
+                    Modified::NotAFile
+                } else {
+                    metadata
+                        .last_modified()
+                        .map_or(Modified::Unknown, |time| Modified::At(time.into()))
+                };
+                let path = entry.path();
+                Seen {
+                    name: path.strip_prefix("locks/").unwrap_or(path).to_owned(),
+                    modified,
+                }
+            })
+            .try_collect::<Vec<_>>()
+            .await
+    });
+    match listed {
+        Ok(entries) => judge(entries.into_iter().map(Ok), now),
+        Err(_) => LockCheck::Unchecked,
+    }
 }
 
 /// The folder of a local repository: a path, or one after `local:`. Any
@@ -245,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_backend_cant_be_looked_into() {
+    fn a_rest_server_or_a_backend_that_cant_be_set_up_cant_be_looked_into() {
         for repository in [
             "sftp:user@host:/srv/repo",
             "rclone:remote:repo",
@@ -260,6 +381,18 @@ mod tests {
                 "{repository}"
             );
         }
+    }
+
+    /// OpenDAL's `fs` makes a root folder that isn't there, and on an
+    /// unplugged drive that is a folder on the system disk (decision 53):
+    /// the look leaves it unmade and the locks unchecked.
+    #[test]
+    fn a_missing_root_of_opendals_fs_is_unchecked_and_left_unmade() {
+        let folder = repository();
+        let root = folder.path().join("unplugged");
+        let spec = spec("opendal:fs", &[("root", &root)]);
+        assert_eq!(restic_locks(&spec, SystemTime::now()), LockCheck::Unchecked);
+        assert!(!root.exists());
     }
 
     #[test]

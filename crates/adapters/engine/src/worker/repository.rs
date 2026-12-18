@@ -496,7 +496,7 @@ fn halves(spec: &RepositorySpec) -> impl Iterator<Item = Half> + '_ {
 /// that is an empty folder at the mount point, on the system disk: the next
 /// job would find no repository in it and the row would offer to create one
 /// there (decision 53).
-fn missing_fs_root(spec: &RepositorySpec) -> Option<PathBuf> {
+pub(super) fn missing_fs_root(spec: &RepositorySpec) -> Option<PathBuf> {
     halves(spec).find_map(|half| match half {
         Half::Fs(root) if !is_folder(&root) => Some(root),
         _ => None,
