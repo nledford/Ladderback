@@ -44,6 +44,11 @@ git_release_enable = true
 git_release_name = "Ladderback v{{ version }}"
 # `X.Y.Z-rc.N` becomes a GitHub pre-release, not the latest release.
 git_release_type = "auto"
+# The release is made a draft, after its tag, a candidate too: the
+# repository's releases are immutable, so the Release workflow attaches every
+# file first and publishes it last, keeping the pre-release flag and saying
+# whether it is the latest (decision 246).
+git_release_draft = true
 
 # Crates added since the last tag (development §13.7.6). release-plz reads
 # each package from the tree of its last release's tag, and a crate missing
