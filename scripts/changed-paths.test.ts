@@ -236,6 +236,23 @@ test("the services run for their adapter, their script and the install-service c
   }
 });
 
+test("guarded child starters and macOS test configuration run the macOS check", () => {
+  for (const path of [
+    "crates/adapters/hooks/src/lib.rs",
+    "crates/adapters/hooks/tests/contract.rs",
+    "crates/adapters/engine/src/rclone.rs",
+    "crates/adapters/engine/src/retention.rs",
+    "crates/adapters/engine/tests/retention.rs",
+    "crates/adapters/engine/tests/retention_shutdown.rs",
+    "src/composition.rs",
+    "src/composition/startup.rs",
+    ".config/nextest.toml",
+    "clippy.toml",
+  ]) {
+    assert.equal(lanes({ [path]: "x\n" }).lanes.macos, "true", path);
+  }
+});
+
 test("what macOS builds differently turns on its Check", () => {
   for (const path of [
     "crates/adapters/platform/src/lib.rs",
