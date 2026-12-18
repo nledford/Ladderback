@@ -370,14 +370,17 @@ test("source times saved before their build are deleted, with a warning", () => 
   assert.ok(lines[0]?.includes(`${linuxTimes.key} was saved before ${linuxBuild.key}`), result.stdout);
 });
 
-test("a family of builds that holds only source times, or nothing, warns that its build is gone", () => {
+test("a family of builds that holds only source times, or nothing, warns that its build is gone and deletes the source times", () => {
   const result = prune([[linuxTimes, darwinTimes, wasmBuild, wasmTimes]], ciArgs());
   assert.equal(result.status, 0, result.stdout);
-  assert.deepEqual(result.deleted, []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [linuxTimes.id, darwinTimes.id],
+  );
   const lines = warnings(result.stdout);
   assert.equal(lines.length, 2, result.stdout);
-  assert.match(lines[0] ?? "", /\^linux-x64-mbx-v1-m.* holds no entry on refs\/heads\/main but companions ending in -source-times/);
-  assert.match(lines[1] ?? "", /\^darwin-arm64-mbx-v1-m.* holds no entry on refs\/heads\/main but companions ending in -source-times/);
+  assert.match(lines[0] ?? "", /\^linux-x64-mbx-v1-m.* holds no entry on refs\/heads\/main, so .* start cold/);
+  assert.match(lines[1] ?? "", /\^darwin-arm64-mbx-v1-m.* holds no entry on refs\/heads\/main, so .* start cold/);
 });
 
 // Retention follows the builds: source times stay only while their build does,
@@ -417,14 +420,21 @@ test("a build that is kept keeps its source times, though newer ones belong to a
 });
 
 // The families before #2477 matched a build and its source times both, and
-// kept the newer. A run of them now warns of the build it deleted.
-test("a family that keeps only its companion warns, as #2477's families would have", () => {
+// kept the newer, deleting the build. With `--companion`, such a family counts
+// only its builds, and its source times follow them.
+test("a family over builds and their source times counts only the builds", () => {
   const family = "^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-";
-  const build = entry(1, "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f", "2026-12-18T10:00:00Z");
-  const times = entry(2, `${build.key}-source-times`, "2026-12-18T12:00:00Z");
-  const result = prune([[build, times]], ["--companion", "-source-times", family]);
-  assert.deepEqual(result.deleted, [build.id]);
-  assert.match(warnings(result.stdout).join("\n"), /holds no entry on refs\/heads\/main but companions ending in -source-times/);
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const aTimes = entry(2, `${olderBuild}-source-times`, "2026-12-17T10:00:01Z");
+  const b = entry(3, newerBuild, "2026-12-18T10:00:00Z");
+  const bTimes = entry(4, `${newerBuild}-source-times`, "2026-12-18T12:00:00Z");
+  const result = prune([[a, aTimes, b, bTimes]], ["--companion", "-source-times", family]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
 });
 
 test("--companion marks only the family after it, and needs a suffix and that family", () => {

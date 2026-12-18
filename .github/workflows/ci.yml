@@ -1571,18 +1571,20 @@ jobs:
       # the build's key and `-source-times`. A cache hit saves the source
       # times alone when they were lost, so they can be newer than their
       # build, and one family over both deleted the build on every second
-      # push (#2477). A family of its own keeps the newest source times. The
+      # push (#2477). `--companion` names the suffix, so the source times have
+      # no count of their own: they are kept while their build is, and deleted
+      # with it, as a later save of that key could not replace them. The
       # source times also hold mbx's plan of what to restore, recorded for one
       # save of the build. When a build is lost (evicted, or deleted as #2477
       # did) and a push saves it again under the same key, GitHub keeps the
       # source times already there, and their plan no longer matches: every
       # job that restores the build warns and downloads all of it a second
       # time, 1.6 GB on Linux in each pull request's jobs, until the key
-      # changes. So `--companion` names the suffix: the script deletes source
-      # times saved before their build, and the next push that restores the
-      # build saves them anew. It warns of that, and of a build family that
-      # holds no build after pruning, the state #2477 left. Matched to the
-      # end, the Rust families claim only the keys of a dependency digest:
+      # changes. So the script also deletes source times saved before their
+      # build, and the next push that restores the build saves them anew. It
+      # warns of that, and of a build family that holds no build, the state
+      # #2477 left. Matched to the end, the Rust families claim only the keys
+      # of a dependency digest:
       # not mbx's `<key>-incremental-<commit>`, which CARGO_INCREMENTAL: 0
       # (top of this file) keeps it from saving, nor the key on the commit
       # (`...-rust-<toolchain>-<commit>`) it falls back to when git can't list

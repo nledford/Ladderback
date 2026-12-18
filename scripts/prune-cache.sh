@@ -13,14 +13,19 @@
 #
 # `--companion SUFFIX` says that each entry of the family right after it may
 # have a companion, an entry saved after it under its key and SUFFIX, as mbx
-# saves a Rust build's source times as `<key>-source-times`. GitHub never
-# replaces an entry, so when such an entry is lost and saved again, the
-# companion of the earlier save stays beside it and no longer matches it; mbx
-# then restores the build twice in every job (#2477). The script deletes a
-# companion created before its entry, with a warning, so that the next save
-# makes it anew, and warns when the family, after pruning, holds no entry but
-# companions: the jobs that restore it start cold. The companions belong to a
-# family of their own, which the option doesn't name.
+# saves a Rust build's source times as `<key>-source-times`. A companion is
+# kept exactly while its entry is: the family's count rule picks the entries
+# it keeps, and every companion of an entry it doesn't keep, or of one that is
+# gone, is deleted with it, whatever family claims the companion (whose own
+# count rule doesn't apply to it). GitHub never replaces an entry, so a
+# companion left behind would block a fresh save of it when a later push saves
+# its entry again. For the same reason, when such an entry is lost and saved
+# again, the companion of the earlier save stays beside it and no longer
+# matches it; mbx then restores the build twice in every job (#2477). The
+# script deletes a companion created before its entry, with a warning, so that
+# the next save makes it anew, and warns when the family holds no entry: the
+# jobs that restore it start cold. The companions belong to a family of their
+# own, which the option doesn't name.
 #
 # Needs `gh` and `jq`, both on GitHub's hosted runners, and a token that holds
 # `actions: write` in GH_TOKEN. GITHUB_REPOSITORY names the repository.
@@ -100,7 +105,7 @@ fi
 failed=0
 
 # A companion created before its entry is an earlier save's (the header says
-# why), whatever its family keeps. Ties go by ID, as below.
+# why), even though its entry is kept. Ties go by ID, as below.
 for i in "${!families[@]}"; do
     suffix=${companions[$i]}
     [ -n "$suffix" ] || continue
@@ -121,30 +126,65 @@ for i in "${!families[@]}"; do
         | "\($c.id) \($c.key) \(.key)"' <<< "$caches")
 done
 
+# The companions of the companion-bearing families' entries: a key that ends in
+# a family's suffix and is, without it, a key of that family. They follow their
+# entries, so no family counts them, the one that claims them included.
+owners='[]'
+for i in "${!families[@]}"; do
+    if [ -n "${companions[$i]}" ]; then
+        owners=$(jq -c --arg re "${families[$i]}" --arg suffix "${companions[$i]}" '. + [{re: $re, suffix: $suffix}]' <<< "$owners")
+    fi
+done
+companion_ids=$(jq -c --argjson owners "$owners" '
+    [.[] | .key as $key
+    | select([$owners[] | .re as $re | .suffix as $s | select(($key | endswith($s)) and ($key | .[:length - ($s | length)] | test($re)))] | length > 0)
+    | .id]' <<< "$caches")
+
 unclaimed="$caches"
 for i in "${!families[@]}"; do
     family=${families[$i]}
     keep=${keeps[$i]}
-    matching=$(jq -c --arg re "$family" '[.[] | select(.key | test($re))] | sort_by(.created_at, .id) | reverse' <<< "$caches")
+    matching=$(jq -c --arg re "$family" --argjson companions "$companion_ids" \
+        '[.[] | select((.key | test($re)) and (.id | IN($companions[]) | not))] | sort_by(.created_at, .id) | reverse' <<< "$caches")
     unclaimed=$(jq -c --arg re "$family" '[.[] | select(.key | test($re) | not)]' <<< "$unclaimed")
     count=$(jq 'length' <<< "$matching")
+    followers=$(jq --arg re "$family" --argjson companions "$companion_ids" \
+        '[.[] | select((.key | test($re)) and (.id | IN($companions[])))] | length' <<< "$caches")
+    if [ "$followers" -gt 0 ]; then
+        echo "prune-cache: $family: $followers companions on $ref, kept only while their entries are"
+    fi
     suffix=${companions[$i]}
-    if [ -n "$suffix" ] && [ "$(jq --argjson keep "$keep" --arg suffix "$suffix" '.[:$keep] | map(select(.key | endswith($suffix) | not)) | length' <<< "$matching")" -eq 0 ]; then
-        echo "::warning title=Cache prune::$family holds no entry on $ref but companions ending in $suffix, so the jobs that restore it start cold until a push to $ref saves one (#2477)."
+    if [ -n "$suffix" ] && [ "$count" -eq 0 ]; then
+        echo "::warning title=Cache prune::$family holds no entry on $ref, so the jobs that restore it start cold until a push to $ref saves one (#2477)."
     fi
     if [ "$count" -le "$keep" ]; then
         echo "prune-cache: $family: $count on $ref, keeping $keep, nothing to delete"
-        continue
+    else
+        echo "prune-cache: $family: $count on $ref, keeping the newest $keep, $(jq -r '.[0].key' <<< "$matching") first"
+        while read -r id key; do
+            if gh api --method DELETE "repos/$repo/actions/caches/$id" > /dev/null; then
+                echo "prune-cache:   deleted $key"
+            else
+                echo "::warning title=Cache prune::could not delete the cache entry $key (ID $id)"
+                failed=1
+            fi
+        done < <(jq -r --argjson keep "$keep" '.[$keep:][] | "\(.id) \(.key)"' <<< "$matching")
     fi
-    echo "prune-cache: $family: $count on $ref, keeping the newest $keep, $(jq -r '.[0].key' <<< "$matching") first"
-    while read -r id key; do
+    [ -n "$suffix" ] || continue
+    # The companions of the entries this family doesn't keep, or no longer has.
+    while read -r id key owner; do
         if gh api --method DELETE "repos/$repo/actions/caches/$id" > /dev/null; then
-            echo "prune-cache:   deleted $key"
+            echo "prune-cache:   deleted $key, the companion of $owner, which is not kept"
         else
-            echo "::warning title=Cache prune::could not delete the cache entry $key (ID $id)"
+            echo "::warning title=Cache prune::could not delete the cache entry $key (ID $id), the companion of $owner, which is not kept"
             failed=1
         fi
-    done < <(jq -r --argjson keep "$keep" '.[$keep:][] | "\(.id) \(.key)"' <<< "$matching")
+    done < <(jq -r --arg re "$family" --arg suffix "$suffix" --argjson kept "$(jq -c --argjson keep "$keep" '.[:$keep] | map(.key)' <<< "$matching")" '
+        .[]
+        | select(.key | endswith($suffix))
+        | (.key | .[:length - ($suffix | length)]) as $owner
+        | select(($owner | test($re)) and ($owner | IN($kept[]) | not))
+        | "\(.id) \(.key) \($owner)"' <<< "$caches")
 done
 
 # An entry no family claims is one nothing prunes: a cache a later change added
