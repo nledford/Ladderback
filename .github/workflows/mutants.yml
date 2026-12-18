@@ -12,6 +12,12 @@ on:
         type: string
         default: ""
 
+# A called workflow's jobs inherit the calling job's grants (`actions: read`
+# and `issues: write` for the jobs below that need them), so every job gets
+# only `contents: read` unless it declares its own, as in ci.yml.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
