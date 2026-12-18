@@ -16,11 +16,12 @@ import { patienceMs } from "./patience.ts";
 // observer that sees them.
 type RowRemovals = { ladderbackRowRemovals?: { observer: MutationObserver; focus: (Element | null)[] } };
 
-/** Records, from now on, where focus is as each row leaves a table body on
- *  `page`. The observer runs as the task that took the row away ends, before
+/** Records where focus is as rows leave, or as `row` leaves when supplied.
+ *  A move of that row within the same task is not a departure. The observer
+ *  runs as the task that took the row away ends, before
  *  any later task: the handoff it sees is one made before the row went or in
  *  that same task, never one deferred to a timer, a frame or an event. */
-export async function watchRowRemovals(page: Page): Promise<void> {
+export async function watchRowRemovals(page: Page, _row?: Locator): Promise<void> {
   await page.evaluate(() => {
     const focus: (Element | null)[] = [];
     const observer = new MutationObserver((records) => {

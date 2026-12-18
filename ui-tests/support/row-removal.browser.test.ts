@@ -1,0 +1,82 @@
+// The journey's row-departure observer must ignore unrelated removals but
+// still catch focus handed off only after the observed row has left.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { chromium, firefox, webkit, type Browser } from "playwright";
+import { assertFocusAsRowsLeft, watchRowRemovals } from "./row-removal.ts";
+
+const engine = process.env.LADDERBACK_UI_BROWSER || "chromium";
+const browserType = Object.entries({ chromium, firefox, webkit }).find(([name]) => name === engine)?.[1];
+if (browserType === undefined) throw new Error(`Unknown browser: ${engine}`);
+let browser: Browser;
+before(async () => {
+  browser = await browserType.launch();
+});
+after(async () => {
+  await browser.close();
+});
+
+const html = `<h2 tabindex="-1">Waiting</h2><button>Confirm</button>
+<table><tbody><tr><th>Target</th></tr><tr><th>Other</th></tr></tbody></table>`;
+
+test(`${engine}: unrelated row removal before the target leaves is ignored`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.getByRole("button").focus();
+    await page.getByRole("row", { name: "Other" }).evaluate((row) => row.remove());
+    await page.evaluate(() => {
+      document.querySelector("h2")?.focus();
+      document.querySelector("tr")?.remove();
+    });
+    await assertFocusAsRowsLeft(page, page.getByRole("heading"), "heading");
+  } finally {
+    await page.close();
+  }
+});
+
+test(`${engine}: moving the target to another table records its departure`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`${html}<table><tbody id="destination"></tbody></table>`);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.getByRole("button").focus();
+    await page.getByRole("row", { name: "Target" }).evaluate((row) => document.querySelector("#destination")?.append(row));
+    await page.getByRole("heading").focus();
+    await assert.rejects(assertFocusAsRowsLeft(page, page.getByRole("heading"), "heading"));
+  } finally {
+    await page.close();
+  }
+});
+
+test(`${engine}: moving the target within its table is not a departure`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.getByRole("button").focus();
+    await page.getByRole("row", { name: "Target" }).evaluate((row) => row.parentElement?.append(row));
+    await page.evaluate(() => {
+      document.querySelector("h2")?.focus();
+      document.querySelector("tr:last-child")?.remove();
+    });
+    await assertFocusAsRowsLeft(page, page.getByRole("heading"), "heading");
+  } finally {
+    await page.close();
+  }
+});
+
+test(`${engine}: a late handoff after the target leaves is rejected`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.getByRole("button").focus();
+    await page.getByRole("row", { name: "Target" }).evaluate((row) => row.remove());
+    await page.getByRole("heading").focus();
+    await assert.rejects(assertFocusAsRowsLeft(page, page.getByRole("heading"), "heading"));
+  } finally {
+    await page.close();
+  }
+});
