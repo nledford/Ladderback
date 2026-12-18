@@ -19,15 +19,15 @@ use std::fs;
 use std::future;
 use std::io;
 use std::path::Path;
+use std::pin::pin;
 use std::time::{Duration, SystemTime};
 
 use domain::repository_activity::LockCheck;
-use futures::{StreamExt as _, TryStreamExt as _};
+use futures::{Stream, StreamExt as _};
 use opendal::layers::TimeoutLayer;
-use rustic_backend::SupportedBackend;
 use rustic_backend::util::location_to_type_and_path;
+use rustic_backend::{BackendOptions, SupportedBackend};
 
-use super::repository::missing_fs_root;
 use crate::job::RepositorySpec;
 
 /// How long after restic last refreshed a lock it counts as stale.
@@ -35,6 +35,24 @@ const STALE_AFTER: Duration = Duration::from_secs(30 * 60);
 
 /// How many entries of `locks/` one look reads at most.
 const MAX_ENTRIES: usize = 1_024;
+
+/// How long one look on OpenDAL lists at most, its every page together.
+/// A listing has `READ_TIMEOUT` (10 minutes) for its two looks and its
+/// read of the snapshots: a minute a look, OpenDAL's own limit on one
+/// request, leaves the read eight of them. OpenDAL's limit of 10 s on each
+/// page alone would let a server that trickles entries hold a look for
+/// over 1,000 pages.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The OpenDAL services whose listing gives each file's modification time
+/// as an instant, read in OpenDAL 0.59.5: `fs` (and its alias `file`) the
+/// file system's; `sftp` the server's Unix time; `s3` and `gcs` RFC 3339
+/// times with their offset, which OpenDAL refuses without one; `azblob`
+/// and `webdav` HTTP dates, in GMT. Any other is unchecked: `ftp` gives
+/// the server's local time read as UTC, so a lock restic just refreshed
+/// can look hours old; `b2` and `obs` give no time; and a service not read
+/// here can't be trusted to give one.
+const TRUSTED_TIMES: [&str; 7] = ["fs", "file", "sftp", "s3", "gcs", "azblob", "webdav"];
 
 /// What the `locks/` of the repository `spec` names shows at `now`: a
 /// local folder's, or one on OpenDAL's. Any other backend, a `locks/` that
@@ -72,43 +90,80 @@ enum Modified {
 #[derive(Debug)]
 struct Doubt;
 
-/// An entry OpenDAL listed at `path`, named `name`: a file or not, with
-/// the modification time the listing gave, if any.
+/// An entry OpenDAL listed at `path`, named `name`, the last part of the
+/// path, by which rustic's backend names a file too: a file or not, with
+/// the modification time the listing gave, if any. A listing of `locks/`
+/// gives nothing outside it, so an entry at another path is a service
+/// mapping paths in a way the look can't follow, and in doubt.
 fn listed(
-    _path: &str,
-    _name: &str,
-    _is_file: bool,
-    _modified: Option<SystemTime>,
+    path: &str,
+    name: &str,
+    is_file: bool,
+    modified: Option<SystemTime>,
 ) -> Result<Seen, Doubt> {
-    todo!()
+    if !path.starts_with("locks/") {
+        return Err(Doubt);
+    }
+    let modified = if is_file {
+        modified.map_or(Modified::Unknown, Modified::At)
+    } else {
+        Modified::NotAFile
+    };
+    Ok(Seen {
+        name: name.to_owned(),
+        modified,
+    })
 }
 
-/// Reads the entries of `locks/` from `listing`.
+/// Reads the entries of `locks/` from `listing`, one past [`MAX_ENTRIES`]
+/// at most, until it ends or fails, or `within` passes. What it read
+/// before stays, so a fresh lock it gave is kept; a failure, or the end of
+/// the time, is an entry in doubt after them.
 async fn gather(
-    _listing: impl futures::Stream<Item = Result<Seen, Doubt>>,
-    _within: Duration,
+    listing: impl Stream<Item = Result<Seen, Doubt>>,
+    within: Duration,
 ) -> Vec<Result<Seen, Doubt>> {
-    todo!()
+    let mut read = Vec::new();
+    let reading = async {
+        let mut listing = pin!(listing);
+        while read.len() <= MAX_ENTRIES {
+            match listing.next().await {
+                None => return,
+                Some(Err(Doubt)) => {
+                    read.push(Err(Doubt));
+                    return;
+                }
+                Some(entry) => read.push(entry),
+            }
+        }
+    };
+    if tokio::time::timeout(within, reading).await.is_err() {
+        read.push(Err(Doubt));
+    }
+    read
 }
 
 /// What the entries of `locks/` show at `now`: [`LockCheck::Fresh`] at the
-/// first lock restic refreshed in the last [`STALE_AFTER`], and
-/// [`LockCheck::Unchecked`] at the first entry that can't be read, the
-/// first lock with no time, or an entry past the first [`MAX_ENTRIES`].
+/// first lock restic refreshed in the last [`STALE_AFTER`], whatever came
+/// before it, as [`LockCheck::together`] ranks a fresh lock first. Without
+/// one, [`LockCheck::Unchecked`] if an entry was in doubt or a lock had no
+/// time, or once there are more than [`MAX_ENTRIES`] entries.
 fn judge(entries: impl IntoIterator<Item = Result<Seen, Doubt>>, now: SystemTime) -> LockCheck {
+    let mut doubt = false;
     for (count, entry) in entries.into_iter().enumerate() {
         if count == MAX_ENTRIES {
             return LockCheck::Unchecked;
         }
         let Ok(seen) = entry else {
-            return LockCheck::Unchecked;
+            doubt = true;
+            continue;
         };
         if !is_lock_name(&seen.name) {
             continue;
         }
         match seen.modified {
             Modified::NotAFile => {}
-            Modified::Unknown => return LockCheck::Unchecked,
+            Modified::Unknown => doubt = true,
             // A time ahead of `now` is a clock that differs: still fresh.
             Modified::At(modified) => {
                 if now
@@ -120,7 +175,11 @@ fn judge(entries: impl IntoIterator<Item = Result<Seen, Doubt>>, now: SystemTime
             }
         }
     }
-    LockCheck::Absent
+    if doubt {
+        LockCheck::Unchecked
+    } else {
+        LockCheck::Absent
+    }
 }
 
 /// The look into the `locks/` of the local repository in `folder`.
@@ -149,16 +208,28 @@ fn in_folder(folder: &Path, now: SystemTime) -> LockCheck {
 
 /// The look into `locks/` of the repository on the OpenDAL `service` (the
 /// part of its location after `opendal:`), with the options rustic gives
-/// the cold half: `options_cold` over `options`. The operator is set up as
-/// rustic's backend sets its own up, with OpenDAL's timeouts and without
-/// retries, so a server that doesn't answer leaves the locks unchecked. A
-/// root of OpenDAL's `fs` that isn't there is left so (decision 53): the
-/// operator would make it.
+/// the cold half: `options_cold` over `options`. Only a service in
+/// [`TRUSTED_TIMES`] is looked into. The operator is set up as rustic's
+/// backend sets its own up, with OpenDAL's timeouts, without retries and
+/// within [`LOOK_TIMEOUT`], so a server that doesn't answer leaves the
+/// locks unchecked. A folder of OpenDAL's `fs` that isn't there, its root
+/// or its `atomic_write_dir`, is left so (decision 53), and the locks
+/// unchecked: the operator would make it.
 fn on_opendal(service: &str, spec: &RepositorySpec, now: SystemTime) -> LockCheck {
-    if missing_fs_root(spec).is_some() {
+    let scheme = service.split(':').next().unwrap_or(service);
+    if !TRUSTED_TIMES
+        .iter()
+        .any(|trusted| scheme.eq_ignore_ascii_case(trusted))
+    {
         return LockCheck::Unchecked;
     }
-    let scheme = service.split(':').next().unwrap_or(service);
+    let cold = BackendOptions::default()
+        .repository(spec.repository.clone())
+        .options(spec.options.clone())
+        .options_cold(spec.options_cold.clone());
+    if crate::fs_guard::missing_directory(&cold, false).is_some() {
+        return LockCheck::Unchecked;
+    }
     let mut options = spec.options.clone();
     options.extend(spec.options_cold.clone());
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -167,36 +238,36 @@ fn on_opendal(service: &str, spec: &RepositorySpec, now: SystemTime) -> LockChec
     else {
         return LockCheck::Unchecked;
     };
-    let listed = runtime.block_on(async {
-        let operator = opendal::Operator::via_iter(scheme, options)?.layer(TimeoutLayer::default());
-        operator
-            .lister("locks/")
-            .await?
-            // The listing names the folder itself too.
-            .try_filter(|entry| future::ready(entry.path() != "locks/"))
-            .take(MAX_ENTRIES.saturating_add(1))
-            .map_ok(|entry| {
-                let metadata = entry.metadata();
-                let modified = if !metadata.is_file() {
-                    Modified::NotAFile
-                } else {
-                    metadata
-                        .last_modified()
-                        .map_or(Modified::Unknown, |time| Modified::At(time.into()))
-                };
-                let path = entry.path();
-                Seen {
-                    name: path.strip_prefix("locks/").unwrap_or(path).to_owned(),
-                    modified,
-                }
+    let read = runtime.block_on(async {
+        let Ok(operator) = opendal::Operator::via_iter(scheme, options) else {
+            return vec![Err(Doubt)];
+        };
+        let operator = operator.layer(TimeoutLayer::default());
+        // The listing's start, the connection included, counts against
+        // the look's time too.
+        let entries = futures::stream::once(async move { operator.lister("locks/").await })
+            .flat_map(|listing| match listing {
+                Ok(listing) => listing.left_stream(),
+                Err(error) => futures::stream::once(future::ready(Err(error))).right_stream(),
             })
-            .try_collect::<Vec<_>>()
-            .await
+            // The listing names the folder itself too.
+            .filter(|entry| future::ready(!matches!(entry, Ok(entry) if entry.path() == "locks/")))
+            .map(|entry| {
+                let entry = entry.map_err(|_| Doubt)?;
+                let metadata = entry.metadata();
+                listed(
+                    entry.path(),
+                    entry.name(),
+                    metadata.is_file(),
+                    metadata.last_modified().map(SystemTime::from),
+                )
+            });
+        gather(entries, LOOK_TIMEOUT).await
     });
-    match listed {
-        Ok(entries) => judge(entries.into_iter().map(Ok), now),
-        Err(_) => LockCheck::Unchecked,
-    }
+    // Blocking work OpenDAL started (a file system call on a mount that
+    // stalled) is left to end by itself, not waited for.
+    runtime.shutdown_background();
+    judge(read, now)
 }
 
 /// The folder of a local repository: a path, or one after `local:`. Any
