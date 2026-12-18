@@ -4,6 +4,8 @@
 
 **Amended 2026-12-06 (the maintainer):** the daily run's cap of shards is eight, not four. The four PRs merged on 12-05 changed 2,416 gated lines, which needs five shards. With a cap of four, that range failed its plan and would have held every daily run back until Saturday. Eight is the full run's limit of shards at once, so the cap uses no more runners than the full run already does. A pull request's shards still stop at four.
 
+**Amended by [decision 235](235-pull-request-mutation-shards-sized-by-mutant-count.md)** (2026-12-18): a pull request's shards are sized by their mutant count, one per 25, one to eight, and no longer by a pull request's 590 lines or its cap of four. The daily run keeps the 590 lines and its cap of eight below. A pull request's shards run at most four at once, within the 12 runners item 1 leaves. A crate joining the gate is no longer mutated whole by `just mutants`, so `just mutants-since` no longer does so (item 3) and item 4's gap is gone: a manual run on `main` given its name mutates it whole, and never counts as a completed run.
+
 ## Why
 
 - **The full run took the maintainer's day.** It needs about 70 runner-hours: 48 shards of about 88 minutes each, two mutants at a time. GitHub starts a scheduled run hours late, and about 12 shards ran at once, so for 6 to 9 hours of the day pull requests and `main` waited for runners. The scheduled runs of the week before this decision:

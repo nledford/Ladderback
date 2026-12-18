@@ -269,6 +269,20 @@ test("a run whose shards were all skipped, or that ran none, doesn't count", () 
   assert.equal(result.label, "c2");
 });
 
+test("a manual run that mutated only crates joining the gate never counts, though every shard passed", () => {
+  const joining: [string, string][] = [
+    ["Check the crates to mutate whole", "success"],
+    ...[0, 1, 2].map((k): [string, string] => [`Mutation testing (joining, shard ${k} of 64)`, "success"]),
+  ];
+  const result = lookup([
+    { id: 1, event: "schedule", commit: "c2", createdAt: "2026-12-05T03:17:00Z", jobs: full("success") },
+    { id: 2, event: "workflow_dispatch", commit: "c3", createdAt: "2026-12-06T10:00:00Z", jobs: joining },
+  ]);
+  assert.equal(result.status, 0);
+  assert.equal(result.label, "c2");
+  assert.equal(result.run, "1");
+});
+
 test("a completed run at a commit main doesn't hold is passed over", () => {
   const result = lookup([
     { id: 1, event: "schedule", commit: "c1", createdAt: "2026-12-05T03:17:00Z", jobs: full("success") },

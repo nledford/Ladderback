@@ -1,8 +1,8 @@
-// Tests for scripts/estimate-mutant-shards.sh, which ci.yml's `changes` job
-// runs to size the mutation shards. Each test builds a small repository (a
-// Justfile with the gate's list, two crates and a mutants.toml), commits a
-// change on a branch and reads the shard count the script answers. `just
-// lint` runs them with `node --test`.
+// Tests for scripts/estimate-mutant-shards.sh, which ci.yml's
+// `mutants-daily-plan` job runs to size the daily mutation run's shards. Each
+// test builds a small repository (a Justfile with the gate's list, two crates
+// and a mutants.toml), commits a change on a branch and reads the shard count
+// the script answers. `just lint` runs them with `node --test`.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -91,9 +91,9 @@ function repo(setup: Files = {}, env: NodeJS.ProcessEnv = {}) {
       git("add", "-A");
       git("commit", "-q", "-m", "change");
       const result = spawnSync("bash", [join(dir, "scripts", "estimate-mutant-shards.sh"), "main", "HEAD", ...crates], {
-        // A cap set in the shell that runs the tests is left out, so a
-        // fixture gives the script's own four unless `env` says otherwise.
-        env: { ...gitEnv(), MUTANT_SHARD_CAP: undefined, ...env },
+        // A cap of four, not the script's own eight, keeps the changes that
+        // reach it small; `env` may give another, or none.
+        env: { ...gitEnv(), MUTANT_SHARD_CAP: "4", ...env },
         encoding: "utf8",
       });
       const count = /^mutant-shard-count=(\d+)$/m.exec(result.stdout)?.[1];
@@ -369,23 +369,26 @@ test("mutants.toml is compared with where the branch was cut, not with main's ti
   }
 });
 
-test("a cap given in MUTANT_SHARD_CAP replaces the four, as the daily run's eight", () => {
-  const capped = (n: number | string, files: Files) => {
-    const r = repo({}, { MUTANT_SHARD_CAP: String(n) });
+test("the cap is eight, the daily run's, unless MUTANT_SHARD_CAP gives another", () => {
+  const capped = (n: number | string | undefined, files: Files) => {
+    const r = repo({}, { MUTANT_SHARD_CAP: n === undefined ? undefined : String(n) });
     try {
       return r.estimate(files);
     } finally {
       r.done();
     }
   };
-  const five = capped(8, { "crates/domain/src/lib.rs": lines(2416) });
+  const five = capped(undefined, { "crates/domain/src/lib.rs": lines(2416) });
   assert.equal(five.count, 5, five.why);
   assert.equal(five.needed, 5);
-  const big = capped(8, { "crates/domain/src/lib.rs": lines(5000) });
+  const big = capped(undefined, { "crates/domain/src/lib.rs": lines(5000) });
   assert.equal(big.count, 8, big.why);
   assert.equal(big.needed, 9);
-  const toml = capped(8, { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
-  assert.equal(toml.count, 8, "a change that gets the most shards gets the cap given");
+  const toml = capped(undefined, { ".cargo/mutants.toml": mutantsToml(["crates/domain/src/generated/**"]) });
+  assert.equal(toml.count, 8, "a change that gets the most shards gets the cap");
+  const six = capped(6, { "crates/domain/src/lib.rs": lines(5000) });
+  assert.equal(six.count, 6, "a cap given replaces the eight");
+  assert.equal(six.needed, 9);
   for (const n of ["0", "100", "18446744073709551616"]) {
     const bad = capped(n, { "crates/domain/src/lib.rs": lines(3) });
     assert.equal(bad.status, 2, `a cap of ${n} is refused`);

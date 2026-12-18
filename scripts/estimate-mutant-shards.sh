@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Estimates, from the diff alone, how many shards the pull request's mutation
-# run needs (technical design §13.1), so the CI job that tells the shards
-# apart needs no toolchain and no runner of its own: `ci.yml`'s `changes` job
-# runs this and appends its output to `$GITHUB_OUTPUT`.
+# Estimates, from the diff alone, how many shards the daily mutation run
+# needs (technical design §13.1, decision 208), so the job that plans it needs
+# no toolchain: `ci.yml`'s `mutants-daily-plan` job runs this and appends its
+# output to `$GITHUB_OUTPUT`. A pull request's shards are sized by the
+# mutants `cargo mutants --list` counts instead (scripts/plan-mutant-shards.sh,
+# decision 235).
 #
 #   scripts/estimate-mutant-shards.sh BASE HEAD [DIR…]
 #
-# BASE and HEAD are commits; the diff is the pull request's (`BASE...HEAD`).
-# Each DIR, a crate's folder (`crates/domain`), narrows the count to the
-# gated crates among them, the ones a pull request's shards mutate until 1.0
-# (decision 180); with none, every gated crate counts.
+# BASE and HEAD are commits; the diff is `BASE...HEAD`. Each DIR, a crate's
+# folder (`crates/domain`), narrows the count to the gated crates among them;
+# with none, every gated crate counts.
 #
 # Output on stdout, three lines for `$GITHUB_OUTPUT`, and one line on stderr
 # that says why:
@@ -18,12 +19,12 @@
 #   mutant-shard-count=2
 #   mutant-shards-needed=2
 #
-# `mutant-shards-needed` is the count before the cap, four unless
-# `MUTANT_SHARD_CAP` gives another. A pull request's shards stop at four;
-# ci.yml's daily mutation run gives eight, the full run's limit of shards at
-# once, and fails rather than start shards that can't finish when a range
-# needs more (decision 208). A change that gets the most shards for what it
-# can change (below) needs the cap, or more when its lines need more.
+# `mutant-shards-needed` is the count before the cap, eight, the full run's
+# limit of shards at once, unless `MUTANT_SHARD_CAP` gives another (the tests
+# give four, to keep their changes small). ci.yml's daily mutation run fails
+# rather than start shards that can't finish when a range needs more
+# (decision 208). A change that gets the most shards for what it can change
+# (below) needs the cap, or more when its lines need more.
 #
 # What it counts: the lines added and deleted in the Rust source of the crates
 # `just mutants` gates (the `mutants_packages` list in the Justfile, read at
@@ -42,17 +43,16 @@
 #
 # The gate (the Justfile's list, the manifests, the exclusions) is read from
 # the checked-out tree, HEAD, which is what the shards run on; the diff is
-# the pull request's own.
+# the range's own.
 #
 # The ratio. Of the last 460 merged pull requests (those with fewer than
 # 1,000 mutants), 186 changed lines of gated source. Their mutants per
 # changed line had a median of 0.05 and a 90th percentile of 0.12, and 97 in
 # 100 were at most 0.17. A shard of 100 mutants is then 590 lines (100 /
-# 0.17): one shard per 590 lines, rounded up, at most four. The five of them
-# that had more than 100 mutants and were sized by this rule got two to four
-# shards, and none a shard of more than 93 mutants. development.md §13.1
-# gives the rule; recompute the ratio if the gate or the exclusions change a
-# lot.
+# 0.17): one shard per 590 lines, rounded up, up to the cap. The ratio was
+# measured on pull requests, whose shards it sized until decision 235;
+# development.md §13.1 gives the rule; recompute the ratio if the gate or the
+# exclusions change a lot.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -67,7 +67,7 @@ shift 2
 given=" $* "
 
 lines_per_shard=590
-max_shards=${MUTANT_SHARD_CAP:-4}
+max_shards=${MUTANT_SHARD_CAP:-8}
 # At most two digits: a cap past 99 is no run's, and a longer number would
 # wrap in Bash's 64-bit arithmetic into a count of none or below.
 if ! [[ $max_shards =~ ^[1-9][0-9]?$ ]]; then

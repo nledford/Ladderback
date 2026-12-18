@@ -314,6 +314,8 @@ test("a script no skippable job runs, or a script's test, is code that turns on 
     "scripts/decision-index.ts",
     "scripts/red-first.ts",
     "scripts/last-completed-mutation-run.sh",
+    "scripts/estimate-mutant-shards.sh",
+    "scripts/mutant-packages.sh",
     "scripts/changed-paths.test.ts",
   ]) {
     const result = lanes({ [path]: "x\n" });
@@ -361,7 +363,7 @@ test("the services' script turns on the services alone", () => {
 });
 
 test("the script that sizes the mutation shards runs them over every gated crate, unless no-behavior-change", () => {
-  const sizing = { "scripts/estimate-mutant-shards.sh": "x\n" };
+  const sizing = { "scripts/plan-mutant-shards.sh": "x\n" };
   assert.deepEqual(lanes(sizing).lanes, { ...noLane, mutants: "true", "mutants-crates": "" });
   assert.equal(lanes(sizing, {}, "no-behavior-change").lanes.mutants, "false");
 });

@@ -13,7 +13,9 @@
 # has finished, and every job named `Mutation testing (…` in its latest
 # attempt that ran completed, at least one of them. Skipped ones don't count:
 # every scheduled or manual run lists the pull request's mutation jobs, and
-# the other schedule's shards, as skipped. A run whose shards were all
+# the other schedule's shards, as skipped. A manual run given crates to mutate
+# whole, whose shards are named `Mutation testing (joining, …`, tested no
+# other crate and never counts (decision 235). A run whose shards were all
 # skipped (nothing had changed) is at the commit of the run before it, and a
 # dependency check that failed beside them doesn't hold the base back.
 #
@@ -26,10 +28,7 @@
 # filed, and moving past its code loses nothing; a report that failed holds
 # the run back, so the next run tests that code again. A shard that ran out of
 # time, failed to set up or was canceled didn't test all its mutants, and its
-# run doesn't count. The run's commit must be an ancestor of HEAD. One gap: a
-# crate that joined the gate since the base is mutated whole first, and a
-# missed mutant there ends `just mutants` before the changed code of the
-# others (decision 208, item 4).
+# run doesn't count. The run's commit must be an ancestor of HEAD.
 #
 # With no such run among the newest 30 of each event, it prints HEAD~1, the
 # last merge alone: the full run instead would spend about 70 runner-hours on
@@ -56,7 +55,8 @@ while read -r id sha; do
   [[ -n $id ]] || continue
   completed=$(gh run view "$id" --json jobs < /dev/null --jq '
     . as $run
-    | [$run.jobs[] | select(.name | startswith("Mutation testing (")) | select(.conclusion != "skipped")] as $shards
+    | [$run.jobs[] | select(.name | startswith("Mutation testing (") and (startswith("Mutation testing (joining,") | not))
+        | select(.conclusion != "skipped")] as $shards
     | ($shards | length > 0)
       and ($shards | all(.conclusion == "success" or (.conclusion == "failure"
         and any(.steps[]?; .name == "Tested every mutant, some not caught" and .conclusion == "success"))))
