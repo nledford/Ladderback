@@ -852,3 +852,46 @@ async fn a_listing_that_tells_no_look_at_the_locks_lets_the_prune_go_ahead_with_
     let preview = previewed(&engine).await.expect("the preview goes ahead");
     assert_eq!(preview.warnings, [unchecked()]);
 }
+
+/// A paired machine that holds no lease on the repository is still told,
+/// by a prune's preview, that restic writes to it (#2399): restic comes
+/// first among a preview's refusals, and its run, refused for the lease at
+/// its start, never lists the repository.
+#[tokio::test]
+async fn an_unleased_preview_is_refused_while_restic_writes() {
+    use domain::fleet::{HubAddress, HubPin, PublicKey, TokenTls};
+
+    use crate::fakes::{InMemoryIdentity, InMemoryLeaseCache};
+    use crate::ports::Identity as _;
+
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+    let clock = clock();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
+    identity
+        .write_pin(&HubPin::new(
+            key(7),
+            TokenTls::Ca,
+            key(9),
+            HubAddress::parse("https://hub.example:9898").expect("an address"),
+        ))
+        .await
+        .expect("the pin is kept");
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        identity,
+        Arc::new(InMemoryLeaseCache::default()),
+        clock.clone(),
+    ));
+    let use_case = maintaining_on(engine.clone(), clock)
+        .await
+        .with_leases(leases);
+    crate::test_log::capture_the_log();
+    assert!(matches!(
+        use_case
+            .preview(op(), &alias(), &MaintenanceKind::Prune)
+            .await,
+        Err(MaintenanceError::ResticActive)
+    ));
+    assert!(logged_restic_refusal());
+    assert!(!engine.sent().contains(&"prune-plan"));
+}
