@@ -260,12 +260,14 @@ function ciArgs(): string[] {
   const workflow = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
   const call = workflow.slice(workflow.indexOf("scripts/prune-cache.sh \\\n"));
   const block = call.slice(0, call.indexOf("env:"));
-  return [...block.matchAll(/--keep \d+|'([^']+)'/g)].flatMap((m) => (m[1] === undefined ? m[0].split(" ") : [m[1]]));
+  return [...block.matchAll(/--keep \d+|--companion \S+|'([^']+)'/g)].flatMap((m) => (m[1] === undefined ? m[0].split(" ") : [m[1]]));
 }
+
+const options = ["--keep", "--companion"];
 
 test("the families ci.yml prunes by keep the newest entries of every key layout and claim every key", () => {
   const args = ciArgs();
-  const families = args.filter((a, i) => a !== "--keep" && args[i - 1] !== "--keep");
+  const families = args.filter((a, i) => !options.includes(a) && !options.includes(args[i - 1] ?? ""));
   assert.deepEqual([...families].sort(), Object.keys(real).sort(), "ci.yml's families and this test's keys differ");
 
   const entries: Entry[] = [];
@@ -275,8 +277,9 @@ test("the families ci.yml prunes by keep the newest entries of every key layout 
     const layout = real[family];
     assert.ok(layout, `ci.yml prunes the family ${family}, which this test has no keys for`);
     const { keep, keys } = layout;
+    // A companion (`-source-times`) is saved after its build, as mbx saves it.
     keys.forEach((key, i) => {
-      entries.push(entry(id, key, `2026-11-1${i + 1}T10:00:00Z`));
+      entries.push(entry(id, key, `2026-11-1${i + 1}T10:00:0${key.endsWith("-source-times") ? 1 : 0}Z`));
       if (i < keys.length - keep) doomed.push(id);
       id++;
     });
@@ -321,11 +324,81 @@ test("the families ci.yml prunes by keep each Rust build beside its newer source
   }
   const result = prune([entries], ciArgs());
   assert.equal(result.status, 0, result.stdout);
-  assert.doesNotMatch(result.stdout, /no family/);
+  assert.doesNotMatch(result.stdout, /::warning/);
   assert.deepEqual(
     result.deleted.sort((a, b) => a - b),
     superseded,
   );
+});
+
+// What main held on 2026-12-18 at 19:27Z, after #2477's prune: the Linux and
+// macOS source times of manifest hash m3634e6c8544b without their builds, and
+// the wasm build of m535898daa589 with its source times, saved 0.2 s after it.
+const linuxTimes = entry(
+  12377961643,
+  "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f-source-times",
+  "2026-12-18T18:55:44.946630Z",
+);
+const darwinTimes = entry(
+  12378285378,
+  "darwin-arm64-mbx-v1-m3634e6c8544b-target-rust-4a6d2236aaf2-deps-ffe972c960bfcd5f-source-times",
+  "2026-12-18T19:03:16.835126Z",
+);
+const wasmBuild = entry(
+  12378606962,
+  "linux-x64-mbx-v1-wasm-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+  "2026-12-18T19:10:49.700082Z",
+);
+const wasmTimes = entry(12378608206, `${wasmBuild.key}-source-times`, "2026-12-18T19:10:49.935206Z");
+const warnings = (stdout: string) => stdout.split("\n").filter((l) => l.startsWith("::warning"));
+
+// The next push of that digest restores no build, builds from nothing and
+// saves the build, but not its source times: GitHub keeps the entry already
+// under that key, so the source times are an earlier save's, and their
+// restore plan no longer matches the build. Every job that restores the build
+// would warn and download it twice, until the source times go and the next
+// push saves them anew.
+test("source times saved before their build are deleted, with a warning", () => {
+  const linuxBuild = entry(12379112345, linuxTimes.key.replace(/-source-times$/, ""), "2026-12-18T19:58:02.113408Z");
+  const darwinBuild = entry(12379118888, darwinTimes.key.replace(/-source-times$/, ""), "2026-12-18T20:07:41.502210Z");
+  const darwinFresh = entry(12379119999, darwinTimes.key, "2026-12-18T20:07:41.502210Z");
+  const result = prune([[linuxTimes, linuxBuild, wasmBuild, wasmTimes, darwinBuild, darwinFresh]], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(result.deleted, [linuxTimes.id]);
+  const lines = warnings(result.stdout);
+  assert.equal(lines.length, 1, result.stdout);
+  assert.ok(lines[0]?.includes(`${linuxTimes.key} was saved before ${linuxBuild.key}`), result.stdout);
+});
+
+test("a family of builds that holds only source times, or nothing, warns that its build is gone", () => {
+  const result = prune([[linuxTimes, darwinTimes, wasmBuild, wasmTimes]], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(result.deleted, []);
+  const lines = warnings(result.stdout);
+  assert.equal(lines.length, 2, result.stdout);
+  assert.match(lines[0] ?? "", /\^linux-x64-mbx-v1-m.* holds no entry on refs\/heads\/main but companions ending in -source-times/);
+  assert.match(lines[1] ?? "", /\^darwin-arm64-mbx-v1-m.* holds no entry on refs\/heads\/main but companions ending in -source-times/);
+});
+
+// The families before #2477 matched a build and its source times both, and
+// kept the newer. A run of them now warns of the build it deleted.
+test("a family that keeps only its companion warns, as #2477's families would have", () => {
+  const family = "^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-";
+  const build = entry(1, "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f", "2026-12-18T10:00:00Z");
+  const times = entry(2, `${build.key}-source-times`, "2026-12-18T12:00:00Z");
+  const result = prune([[build, times]], ["--companion", "-source-times", family]);
+  assert.deepEqual(result.deleted, [build.id]);
+  assert.match(warnings(result.stdout).join("\n"), /holds no entry on refs\/heads\/main but companions ending in -source-times/);
+});
+
+test("--companion marks only the family after it, and needs a suffix and that family", () => {
+  const result = prune([[entry(1, "b-1-s", "2026-12-18T10:00:00Z")]], ["--companion", "-s", "^a-", "^b-"]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(warnings(result.stdout).length, 1, result.stdout);
+  assert.match(result.stdout, /\^a- holds no entry/);
+  for (const bad of [["--companion"], ["--companion", ""], ["--companion", "-s"], ["^a-", "--companion", "-s"]]) {
+    assert.equal(prune([[]], bad).status, 2, bad.join(" "));
+  }
 });
 
 test("it needs a family", () => {
