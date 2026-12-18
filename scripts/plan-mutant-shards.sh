@@ -13,11 +13,13 @@
 #   mutant-shards=[0,1]
 #   mutant-shard-count=2
 #
-# One shard per 25 mutants, rounded up, at least one, at most eight. 25 `app`
-# mutants, about 115 seconds each on a shard's runner, two at a time, take
-# about 24 of the shard's 60 minutes after its build, which leaves room for
-# a slower runner or slower mutants (#2444: 158 mutants in one shard, 54
-# tested). A list that needs more than eight shards plans none and fails:
+# One shard per 50 mutants, rounded up, at least one, at most four, which is
+# also how many run at once, so every shard starts in one wave. Since #2474's
+# incremental builds, #2444's three shards tested `app` mutants in about 25
+# seconds of a shard's time each, two at a time, after a baseline of about
+# three minutes: 50 take about 21 of the shard's 60 minutes after it, which
+# leaves room for slower crates' mutants (`engine`) or a cold runner. A list
+# that needs more than four shards (200 mutants) plans none and fails:
 # its first line on stderr names the count and says to split the pull
 # request, then come the mutants of each file and the command that lists
 # them.
@@ -36,8 +38,8 @@ if (($# > 1)); then
 fi
 base=${1:-origin/main}
 
-per_shard=25
-max_shards=8
+per_shard=50
+max_shards=4
 mutant='^[^[:space:]]+\.rs:[0-9]+:[0-9]+: '
 joining='^Joining the gate'
 
