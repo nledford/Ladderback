@@ -12,14 +12,18 @@ use futures::stream::BoxStream;
 /// Reads the daemon this machine runs.
 ///
 /// Contract (checked by `contract::daemon_feed`):
-/// - a daemon that answers gives its build and its status, and a stream of
-///   its events that says [`DaemonEvent::Changed`] after its state changed;
+/// - a daemon that answers gives its build and its status, its plans'
+///   states and its live operations as it shows them, and a stream of its
+///   events that says [`DaemonEvent::Changed`] after its state changed and
+///   carries a running operation's [`DaemonEvent::Progress`];
 /// - the stream ends when the daemon stops, and every read after is
 ///   [`FeedError::NotAnswering`];
 /// - a daemon that doesn't run answers each read with
 ///   [`FeedError::NotAnswering`];
 /// - a daemon whose local client lacks Backups answers each read with
-///   [`FeedError::NoAccess`].
+///   [`FeedError::NoAccess`];
+/// - a status the daemon answers with but that fails or can't be read is
+///   [`FeedError::Unreadable`], never [`FeedError::NotAnswering`].
 #[async_trait]
 pub trait DaemonFeed: Send + Sync {
     /// The daemon's build, read alone, so a build whose status this one
@@ -52,4 +56,9 @@ pub enum FeedError {
     NotAnswering,
     /// The daemon answered and refused: its local client lacks Backups.
     NoAccess,
+    /// The daemon answered, but the answer failed or couldn't be read: an
+    /// error of its own, a read cut off after it connected, or an answer
+    /// this build can't parse. Something serves the socket, so who holds
+    /// the data folder says nothing more.
+    Unreadable,
 }

@@ -68,7 +68,7 @@ Feature: The tray's state
       When the tray starts
       Then the tray's outcome is nothing set up yet
 
-    Scenario: The tray needs nothing when every plan backed up
+    Scenario: The tray needs nothing when no plan failed, is overdue or warned
       Given Ladderback has a plan "home" whose state is OK
       And Ladderback has a plan "photos" whose state is never run
       And Ladderback has a plan "music" whose state is no schedule
@@ -114,6 +114,18 @@ Feature: The tray's state
       When the tray starts
       Then the tray needs attention for:
         | the repository "nas" needs attention |
+
+    Scenario: The tray needs attention for skipped maintenance
+      Given Ladderback has a plan "home" whose state is OK
+      And the repository "nas" had its scheduled checks skipped three times in a row
+      When the tray starts
+      Then the tray needs attention for:
+        | the repository "nas" had its scheduled checks skipped three times in a row |
+
+    Scenario: A plan in a state the tray doesn't know still counts as a plan
+      Given Ladderback has a plan "home" whose state the tray doesn't know
+      When the tray starts
+      Then the tray's outcome is none
 
     Scenario: The tray needs attention for an overdue plan
       Given Ladderback has a plan "home" whose state is overdue
@@ -181,6 +193,22 @@ Feature: The tray's state
       And that backup reports 5 of 10 done
       Then the tray's activity is running a backup, 5 of 10 done
 
+    Scenario: The tray reads again on progress from a backup it read as queued
+      Given Ladderback has a plan "home" whose state is OK
+      And a backup is queued
+      And the tray has started
+      When that backup starts running, with no event
+      And that backup reports 5 of 10 done
+      Then the tray's activity is running a backup, 5 of 10 done
+
+    Scenario: The tray reads again on progress from a second run it didn't know of
+      Given Ladderback has a plan "home" whose state is OK
+      And a backup is running
+      And the tray has started
+      When a backup starts running, with no event
+      And that backup reports 5 of 10 done
+      Then the tray's activity is running 2 backups, the newest 5 of 10 done
+
     Scenario: The tray reconnects after a dropped stream and reads again
       Given Ladderback has a plan "home" whose state is OK
       And the tray has started
@@ -215,13 +243,37 @@ Feature: The tray's state
       When the tray starts
       Then the tray's outcome is can't read Ladderback, because it is starting
       And the tray's state changes on its own in 50 seconds
-      When the tray waits for what comes next until a minute has passed
+      When the tray waits for what comes next until its outcome changes
       Then the tray's outcome is can't read Ladderback, because it is running without a socket
+      And the tray's outcome changed 50 seconds after it started
+      And the tray read the data folder's lock 1 times
+
+    Scenario: The tray can't say since when Ladderback runs without a socket when the lock has no time
+      Given Ladderback doesn't answer and its service holds the data folder since a time the lock doesn't say
+      When the tray starts
+      Then the tray's outcome is can't read Ladderback, because it is running without a socket, since a time it can't tell
 
     Scenario: The tray names another program holding the data folder
       Given Ladderback doesn't answer and process 4242 holds the data folder
       When the tray starts
       Then the tray's outcome is can't read Ladderback, because process 4242 holds the data folder
+
+    Scenario: The tray says another program holds the data folder when the lock names none
+      Given Ladderback doesn't answer and a process the lock doesn't name holds the data folder
+      When the tray starts
+      Then the tray's outcome is can't read Ladderback, because another program holds the data folder
+
+    Scenario: The tray says when the data folder's lock can't be read
+      Given Ladderback doesn't answer and its data folder's lock can't be read
+      When the tray starts
+      Then the tray's outcome is can't read Ladderback, because the data folder's lock can't be read
+
+    Scenario: The tray says when Ladderback's answer can't be read
+      Given Ladderback has a plan "home" whose state is OK
+      And Ladderback answers with a status the tray can't read
+      When the tray starts
+      Then the tray's outcome is can't read Ladderback, because its answer can't be read
+      And the tray read the data folder's lock 0 times
 
     Scenario: The tray says this machine's programs have no access
       Given Ladderback has a plan "home" whose state is OK

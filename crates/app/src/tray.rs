@@ -84,6 +84,11 @@ impl FollowDaemon {
         }
     }
 
+    /// Cuts the wait before the next try to reach the daemon short.
+    pub fn try_now(&mut self) {
+        todo!()
+    }
+
     /// Reaches the daemon and reads it: the tray's state now.
     pub async fn start(&mut self) -> TrayState {
         self.connect().await
@@ -185,6 +190,7 @@ impl FollowDaemon {
         let why = match error {
             FeedError::NoAccess => CantRead::NoAccess,
             FeedError::NotAnswering => self.not_answering().await,
+            FeedError::Unreadable => todo!(),
         };
         TrayState::cant_read(why)
     }

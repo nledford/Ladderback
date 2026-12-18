@@ -14,11 +14,12 @@ use domain::desktop::builds::{Build, Commit, Older};
 use domain::desktop::not_answering::{CantRead, LockHolder, ProcessId};
 use domain::desktop::tray_state::{
     Activity, Attention, DaemonStatus, Live, LiveOperation, Outcome, PlanReading, Progress,
-    RunKind, Scope, TrayState,
+    RunKind, Scope, SkippedMaintenance, TrayState,
 };
 use domain::execution::OperationKind;
 use domain::execution::full_disk_access::FullDiskAccess;
 use domain::execution::plan_state::PlanState;
+use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, Timestamp, Uuid};
 
@@ -54,6 +55,7 @@ impl Default for TrayWorld {
             operations: Vec::new(),
             unreadable_repositories: Vec::new(),
             repository_attention: Vec::new(),
+            skipped_maintenance: Vec::new(),
             full_disk_access: None,
             review_at: None,
         };
@@ -122,7 +124,7 @@ impl TrayWorld {
         );
     }
 
-    fn set_plan(&mut self, plan: &str, state: PlanState) {
+    fn set_plan(&mut self, plan: &str, state: Option<PlanState>) {
         let plan = PlanId::parse(plan).unwrap();
         match self.status.plans.iter_mut().find(|p| p.plan == plan) {
             Some(reading) => reading.state = state,
@@ -227,8 +229,24 @@ fn attention_named(text: &str) -> Attention {
         Attention::RepositoryNeedsAttention(alias(&name))
     } else if text.ends_with("is overdue") {
         Attention::Overdue(PlanId::parse(&name).unwrap())
+    } else if text.ends_with("skipped three times in a row") {
+        Attention::MaintenanceSkipped(SkippedMaintenance {
+            repository: alias(&name),
+            kind: maintenance_named(text),
+        })
     } else {
         panic!("no reason to need attention reads {text}")
+    }
+}
+
+/// The kind of scheduled maintenance `text` names: its checks or prunes.
+fn maintenance_named(text: &str) -> ScheduledMaintenance {
+    if text.contains("checks") {
+        ScheduledMaintenance::Check
+    } else if text.contains("prunes") {
+        ScheduledMaintenance::Prune
+    } else {
+        panic!("no scheduled maintenance is named in {text}")
     }
 }
 
@@ -241,8 +259,34 @@ fn seconds(text: &str) -> i64 {
 
 #[given(regex = r#"^Ladderback has a plan "([^"]+)" whose state is (.+)$"#)]
 async fn a_plan(agent: &mut Agent, plan: String, state: String) {
-    agent.tray.set_plan(&plan, plan_state_named(&state));
+    agent.tray.set_plan(&plan, Some(plan_state_named(&state)));
     agent.tray.shown();
+}
+
+#[given(expr = "Ladderback has a plan {string} whose state the tray doesn't know")]
+async fn a_plan_of_an_unknown_state(agent: &mut Agent, plan: String) {
+    agent.tray.set_plan(&plan, None);
+    agent.tray.shown();
+}
+
+#[given(
+    regex = r#"^the repository "([^"]+)" had its scheduled (checks|prunes) skipped three times in a row$"#
+)]
+async fn maintenance_skipped(agent: &mut Agent, name: String, kind: String) {
+    agent
+        .tray
+        .status
+        .skipped_maintenance
+        .push(SkippedMaintenance {
+            repository: alias(&name),
+            kind: maintenance_named(&kind),
+        });
+    agent.tray.shown();
+}
+
+#[given("Ladderback answers with a status the tray can't read")]
+async fn garbled(agent: &mut Agent) {
+    agent.tray.daemon().garble_status();
 }
 
 #[given("Ladderback has no plans")]
@@ -308,6 +352,34 @@ async fn service_starting(agent: &mut Agent, ago: i64) {
     agent.tray.holder.set_service(Some(ProcessId::new(SERVICE)));
 }
 
+#[given("Ladderback doesn't answer and its data folder's lock can't be read")]
+async fn lock_unreadable(agent: &mut Agent) {
+    agent.tray.daemon().stop();
+    agent.tray.holder.set(LockHolder::Unreadable);
+}
+
+#[given("Ladderback doesn't answer and a process the lock doesn't name holds the data folder")]
+async fn unnamed_holder(agent: &mut Agent) {
+    agent.tray.daemon().stop();
+    agent.tray.holder.set(LockHolder::Held {
+        process: None,
+        since: None,
+    });
+    agent.tray.holder.set_service(Some(ProcessId::new(SERVICE)));
+}
+
+#[given(
+    "Ladderback doesn't answer and its service holds the data folder since a time the lock doesn't say"
+)]
+async fn service_since_unknown(agent: &mut Agent) {
+    agent.tray.daemon().stop();
+    agent.tray.holder.set(LockHolder::Held {
+        process: Some(ProcessId::new(SERVICE)),
+        since: None,
+    });
+    agent.tray.holder.set_service(Some(ProcessId::new(SERVICE)));
+}
+
 #[given(expr = "Ladderback doesn't answer and process {int} holds the data folder")]
 async fn another_program(agent: &mut Agent, process: u32) {
     let since = agent.tray.clock.now() - SignedDuration::from_mins(5);
@@ -361,10 +433,10 @@ async fn waits_times(agent: &mut Agent, times: usize) {
     }
 }
 
-#[when("the tray waits for what comes next until a minute has passed")]
-async fn waits_a_minute(agent: &mut Agent) {
-    let started = agent.tray.started_at.expect("the tray has started");
-    while agent.tray.clock.now() < started + SignedDuration::from_mins(1) {
+#[when("the tray waits for what comes next until its outcome changes")]
+async fn waits_for_a_change(agent: &mut Agent) {
+    let before = agent.tray.state().outcome.clone();
+    while agent.tray.state().outcome == before {
         agent.tray.next().await;
     }
 }
@@ -392,21 +464,35 @@ async fn progress(agent: &mut Agent, step: &Step) {
 
 #[when(expr = "the plan {string} backs up and Ladderback says so")]
 async fn plan_backs_up(agent: &mut Agent, plan: String) {
-    agent.tray.set_plan(&plan, PlanState::Ok);
+    agent.tray.set_plan(&plan, Some(PlanState::Ok));
     agent.tray.daemon().change(agent.tray.status.clone());
     agent.tray.next().await;
 }
 
 #[when(expr = "the plan {string} becomes overdue, with no event")]
 async fn plan_overdue(agent: &mut Agent, plan: String) {
-    agent.tray.set_plan(&plan, PlanState::Overdue);
+    agent.tray.set_plan(&plan, Some(PlanState::Overdue));
     agent.tray.status.review_at = None;
     agent.tray.shown();
 }
 
 #[when(expr = "the plan {string} fails, with no event")]
 async fn plan_fails(agent: &mut Agent, plan: String) {
-    agent.tray.set_plan(&plan, PlanState::Failed);
+    agent.tray.set_plan(&plan, Some(PlanState::Failed));
+    agent.tray.shown();
+}
+
+#[when("that backup starts running, with no event")]
+async fn queued_backup_starts_unseen(agent: &mut Agent) {
+    let operation = agent.tray.operation();
+    let live = agent
+        .tray
+        .status
+        .operations
+        .iter_mut()
+        .find(|live| live.operation == operation)
+        .expect("a backup queued");
+    live.live = Live::Running;
     agent.tray.shown();
 }
 
@@ -489,6 +575,25 @@ async fn activity_running(agent: &mut Agent, step: &Step) {
     assert_eq!(run.progress, expected);
 }
 
+#[then(regex = r"^the tray's activity is running (\d+) backups, the newest (\d+) of (\d+) done$")]
+async fn activity_running_backups(agent: &mut Agent, count: usize, done: u64, total: u64) {
+    let Activity::Running { runs } = &agent.tray.state().activity else {
+        panic!("the tray runs: {:?}", agent.tray.state().activity);
+    };
+    assert_eq!(runs.len(), count, "{runs:?}");
+    assert!(
+        runs.iter().all(|run| run.kind == RunKind::Backup),
+        "{runs:?}"
+    );
+    assert_eq!(
+        runs.first().and_then(|run| run.progress),
+        Some(Progress {
+            done,
+            total: Some(total)
+        })
+    );
+}
+
 #[then("the tray's outcome is none")]
 async fn outcome_none(agent: &mut Agent) {
     assert_eq!(agent.tray.state().outcome, Outcome::None);
@@ -554,6 +659,15 @@ async fn outcome_cant_read(agent: &mut Agent, why: String) {
             matches!(found, CantRead::RunningWithoutSocket { .. }),
             "{found:?}"
         ),
+        ("it is running without a socket, since a time it can't tell", _) => {
+            assert_eq!(found, CantRead::RunningWithoutSocket { since: None });
+        }
+        ("another program holds the data folder", _) => assert!(
+            matches!(found, CantRead::HeldByAnotherProgram { process: None, .. }),
+            "{found:?}"
+        ),
+        ("the data folder's lock can't be read", _) => assert_eq!(found, CantRead::LockUnreadable),
+        ("its answer can't be read", _) => assert_eq!(found, CantRead::AnswerUnreadable),
         ("this machine's programs have no access", _) => assert_eq!(found, CantRead::NoAccess),
         ("it is a different build, Ladderback older", _) => assert_eq!(
             found,
@@ -580,6 +694,15 @@ async fn review_in(agent: &mut Agent, seconds: i64) {
     assert_eq!(
         agent.tray.state().review_at,
         Some(started + SignedDuration::from_secs(seconds))
+    );
+}
+
+#[then(expr = "the tray's outcome changed {int} seconds after it started")]
+async fn changed_after(agent: &mut Agent, seconds: i64) {
+    let started = agent.tray.started_at.expect("the tray has started");
+    assert_eq!(
+        agent.tray.clock.now(),
+        started + SignedDuration::from_secs(seconds)
     );
 }
 

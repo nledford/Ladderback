@@ -106,6 +106,26 @@ fn from_one_point_oh_a_daemon_reads_a_tray_of_its_major_and_no_newer_minor() {
 }
 
 #[test]
+fn from_one_point_oh_a_prerelease_reads_only_its_own_version() {
+    assert_eq!(skew(&build("1.3.0-rc.1"), &build("1.3.0-rc.1")), None);
+    assert_eq!(
+        skew(&build("1.3.0"), &build("1.3.0-rc.1")),
+        Some(Older::Daemon),
+        "the daemon runs a prerelease"
+    );
+    assert_eq!(
+        skew(&build("1.3.0-rc.1"), &build("1.3.0")),
+        Some(Older::Tray),
+        "the tray is a prerelease"
+    );
+    assert_eq!(
+        skew(&build("1.2.0"), &build("1.3.0-rc.1")),
+        Some(Older::Tray),
+        "a later minor's prerelease"
+    );
+}
+
+#[test]
 fn a_build_between_releases_reads_only_the_same_build() {
     assert_eq!(skew(&build("0.6.0+3f937cf"), &build("0.6.0+3f937cf")), None);
     assert_eq!(

@@ -25,6 +25,10 @@ struct State {
     streams: Vec<UnboundedSender<DaemonEvent>>,
     tries: Vec<Timestamp>,
     status_reads: usize,
+    /// Whether its status answer can't be read.
+    garbled: bool,
+    /// Whether each stream it gives ends at once.
+    streams_end_at_once: bool,
 }
 
 impl State {
@@ -48,6 +52,8 @@ impl FakeDaemonFeed {
                 streams: Vec::new(),
                 tries: Vec::new(),
                 status_reads: 0,
+                garbled: false,
+                streams_end_at_once: false,
             }),
         }
     }
@@ -102,6 +108,18 @@ impl FakeDaemonFeed {
         state.streams.clear();
     }
 
+    /// The daemon answers its status with what can't be read, from now on;
+    /// its build and its events still answer.
+    pub fn garble_status(&self) {
+        self.state().garbled = true;
+    }
+
+    /// Each stream the daemon gives from now on ends at once, as a daemon
+    /// that drops each connection it takes.
+    pub fn end_streams_at_once(&self) {
+        self.state().streams_end_at_once = true;
+    }
+
     /// Each stream ends, as a dropped connection does; the daemon still
     /// answers.
     pub fn drop_streams(&self) {
@@ -132,6 +150,9 @@ impl DaemonFeed for FakeDaemonFeed {
     async fn status(&self) -> Result<DaemonStatus, FeedError> {
         let mut state = self.state();
         state.answer?;
+        if state.garbled {
+            return Err(FeedError::Unreadable);
+        }
         state.status_reads += 1;
         Ok(state.status.clone())
     }
@@ -140,7 +161,9 @@ impl DaemonFeed for FakeDaemonFeed {
         let mut state = self.state();
         state.answer?;
         let (stream, events) = mpsc::unbounded();
-        state.streams.push(stream);
+        if !state.streams_end_at_once {
+            state.streams.push(stream);
+        }
         Ok(events.boxed())
     }
 }

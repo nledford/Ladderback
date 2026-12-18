@@ -11,6 +11,9 @@ pub trait DataFolderHolderHarness: Send + Sync {
     /// A reader over a data folder no process holds, with no service
     /// installed.
     fn free(&self) -> Arc<dyn DataFolderHolder>;
+    /// Takes the lock of the data folder [`free`](Self::free) gave last,
+    /// alone, as a daemon starting does: whether it could.
+    fn take_free(&self) -> bool;
     /// A reader over a data folder a process holds, and that process.
     fn held(&self) -> (Arc<dyn DataFolderHolder>, ProcessId);
     /// A reader over a data folder whose lock file can't be read.
@@ -29,12 +32,11 @@ pub async fn run(harness: &dyn DataFolderHolderHarness) {
 async fn a_free_data_folder_stays_free_when_read(harness: &dyn DataFolderHolderHarness) {
     let reader = harness.free();
     assert_eq!(reader.holder().await, LockHolder::Free);
-    assert_eq!(
-        reader.holder().await,
-        LockHolder::Free,
-        "reading the lock doesn't hold it"
-    );
     assert_eq!(reader.service_process().await, None);
+    assert!(
+        harness.take_free(),
+        "reading the lock doesn't hold it: a daemon starting takes it"
+    );
 }
 
 async fn a_held_data_folder_names_its_holder_and_since_when(harness: &dyn DataFolderHolderHarness) {

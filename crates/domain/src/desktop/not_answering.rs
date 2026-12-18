@@ -69,6 +69,10 @@ pub enum CantRead {
     /// Ladderback doesn't answer, and who holds the data folder can't be
     /// read.
     LockUnreadable,
+    /// Ladderback answered, but its answer failed or couldn't be read: an
+    /// error of its own, a read cut off after it connected, or an answer
+    /// this build can't parse.
+    AnswerUnreadable,
     /// Ladderback's Settings give this machine's programs no access to
     /// Backups.
     NoAccess,
@@ -104,6 +108,7 @@ impl CantRead {
             | Self::RunningWithoutSocket { .. }
             | Self::HeldByAnotherProgram { .. }
             | Self::LockUnreadable
+            | Self::AnswerUnreadable
             | Self::NoAccess
             | Self::DifferentBuild { .. } => None,
         }

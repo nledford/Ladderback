@@ -48,15 +48,29 @@ fn the_service_holding_the_lock_under_a_minute_is_starting() {
     );
     assert_eq!(
         CantRead::of(
-            held(Some(SERVICE), Some("2027-01-15T12:00:30Z")),
+            held(Some(SERVICE), Some("2027-01-15T12:00:05Z")),
             Some(SERVICE),
             now
         ),
         CantRead::Starting {
-            since: at("2027-01-15T12:00:30Z")
+            since: at("2027-01-15T12:00:05Z")
         },
-        "a lock taken after the clock was set back is still a start"
+        "a lock time up to five seconds ahead of the clock is still a start"
     );
+}
+
+#[test]
+fn a_lock_time_more_than_five_seconds_ahead_runs_without_a_socket() {
+    let now = at("2027-01-15T12:00:00Z");
+    for since in ["2027-01-15T12:00:05.001Z", "2027-01-15T13:00:00Z"] {
+        assert_eq!(
+            CantRead::of(held(Some(SERVICE), Some(since)), Some(SERVICE), now),
+            CantRead::RunningWithoutSocket {
+                since: Some(at(since))
+            },
+            "{since}"
+        );
+    }
 }
 
 #[test]
@@ -125,6 +139,7 @@ fn a_start_is_reviewed_when_it_reads_as_running_without_a_socket() {
             since: Some(at("2027-01-15T11:59:30Z")),
         },
         CantRead::LockUnreadable,
+        CantRead::AnswerUnreadable,
         CantRead::NoAccess,
         CantRead::DifferentBuild {
             older: Older::Daemon,

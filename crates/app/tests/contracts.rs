@@ -1968,12 +1968,28 @@ fn tray_build() -> domain::desktop::builds::Build {
     }
 }
 
+/// The backup the answering daemon runs.
+fn tray_backup() -> domain::OperationId {
+    domain::OperationId::from_uuid(domain::Uuid::from_u128(1))
+}
+
+/// The status the harness's daemon shows: `home` last failed, and its
+/// backup runs.
 fn tray_status() -> domain::desktop::tray_state::DaemonStatus {
+    use domain::desktop::tray_state::{Live, LiveOperation, PlanReading};
     domain::desktop::tray_state::DaemonStatus {
-        plans: Vec::new(),
-        operations: Vec::new(),
+        plans: vec![PlanReading {
+            plan: domain::PlanId::parse("home").unwrap(),
+            state: Some(domain::execution::plan_state::PlanState::Failed),
+        }],
+        operations: vec![LiveOperation {
+            operation: tray_backup(),
+            kind: domain::execution::OperationKind::Backup,
+            live: Live::Running,
+        }],
         unreadable_repositories: Vec::new(),
         repository_attention: Vec::new(),
+        skipped_maintenance: Vec::new(),
         full_disk_access: None,
         review_at: None,
     }
@@ -1986,8 +2002,25 @@ impl contract::daemon_feed::DaemonFeedHarness for FakeDaemons {
     ) -> (
         Arc<dyn app::ports::DaemonFeed>,
         domain::desktop::builds::Build,
+        domain::OperationId,
     ) {
-        (self.daemon(), tray_build())
+        (self.daemon(), tray_build(), tray_backup())
+    }
+
+    async fn report_progress(&self) {
+        self.last().progress(
+            tray_backup(),
+            domain::desktop::tray_state::Progress {
+                done: 40,
+                total: Some(100),
+            },
+        );
+    }
+
+    async fn garbling(&self) -> Arc<dyn app::ports::DaemonFeed> {
+        let daemon = self.daemon();
+        daemon.garble_status();
+        daemon
     }
 
     async fn change(&self) {
@@ -2019,14 +2052,22 @@ async fn fake_daemon_feed_meets_the_daemon_feed_contract() {
 }
 
 /// The fake data folder, told who holds it and which process its service
-/// runs.
-struct FakeDataFolders;
+/// runs; it keeps the free one it gave last, to take its lock.
+#[derive(Default)]
+struct FakeDataFolders(Mutex<Option<Arc<app::fakes::FakeDataFolderHolder>>>);
 
 impl contract::data_folder_holder::DataFolderHolderHarness for FakeDataFolders {
     fn free(&self) -> Arc<dyn app::ports::DataFolderHolder> {
-        Arc::new(app::fakes::FakeDataFolderHolder::new(
+        let holder = Arc::new(app::fakes::FakeDataFolderHolder::new(
             domain::desktop::not_answering::LockHolder::Free,
-        ))
+        ));
+        *self.0.lock().unwrap() = Some(holder.clone());
+        holder
+    }
+
+    fn take_free(&self) -> bool {
+        let holder = self.0.lock().unwrap().clone().expect("a free data folder");
+        holder.take(domain::desktop::not_answering::ProcessId::new(4300))
     }
 
     fn held(
@@ -2067,5 +2108,5 @@ impl contract::data_folder_holder::DataFolderHolderHarness for FakeDataFolders {
 
 #[tokio::test]
 async fn fake_data_folder_holder_meets_the_data_folder_holder_contract() {
-    contract::data_folder_holder::run(&FakeDataFolders).await;
+    contract::data_folder_holder::run(&FakeDataFolders::default()).await;
 }

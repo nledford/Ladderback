@@ -21,7 +21,14 @@ fn op(n: u128) -> OperationId {
 fn reading(id: &str, state: PlanState) -> PlanReading {
     PlanReading {
         plan: plan(id),
-        state,
+        state: Some(state),
+    }
+}
+
+fn skipped(repository: &str, kind: ScheduledMaintenance) -> SkippedMaintenance {
+    SkippedMaintenance {
+        repository: alias(repository),
+        kind,
     }
 }
 
@@ -40,6 +47,7 @@ fn status() -> DaemonStatus {
         operations: Vec::new(),
         unreadable_repositories: Vec::new(),
         repository_attention: Vec::new(),
+        skipped_maintenance: Vec::new(),
         full_disk_access: None,
         review_at: None,
     }
@@ -216,6 +224,10 @@ fn every_reason_to_need_attention_is_listed_in_order() {
     status.full_disk_access = Some(FullDiskAccess::Missing);
     status.unreadable_repositories = vec![alias("nas"), alias("usb")];
     status.repository_attention = vec![alias("cloud")];
+    status.skipped_maintenance = vec![
+        skipped("nas", ScheduledMaintenance::Check),
+        skipped("nas", ScheduledMaintenance::Prune),
+    ];
     assert_eq!(
         outcome(&status),
         Outcome::NeedsAttention {
@@ -226,6 +238,8 @@ fn every_reason_to_need_attention_is_listed_in_order() {
                 Attention::RepositoryNeedsAttention(alias("cloud")),
                 Attention::Overdue(plan("home")),
                 Attention::Overdue(plan("photos")),
+                Attention::MaintenanceSkipped(skipped("nas", ScheduledMaintenance::Check)),
+                Attention::MaintenanceSkipped(skipped("nas", ScheduledMaintenance::Prune)),
             ]
         }
     );
@@ -258,6 +272,35 @@ fn each_reason_alone_needs_attention() {
     let mut overdue = status();
     overdue.plans = vec![reading("home", PlanState::Overdue)];
     assert_eq!(outcome(&overdue), needs(Attention::Overdue(plan("home"))));
+
+    let mut skips = status();
+    skips.skipped_maintenance = vec![skipped("nas", ScheduledMaintenance::Prune)];
+    assert_eq!(
+        outcome(&skips),
+        needs(Attention::MaintenanceSkipped(skipped(
+            "nas",
+            ScheduledMaintenance::Prune
+        )))
+    );
+}
+
+#[test]
+fn a_plan_in_a_state_the_tray_doesnt_know_is_a_plan_with_no_outcome() {
+    let mut status = status();
+    status.plans = vec![PlanReading {
+        plan: plan("home"),
+        state: None,
+    }];
+    assert_eq!(outcome(&status), Outcome::None, "never nothing set up yet");
+    status
+        .plans
+        .push(reading("photos", PlanState::BackedUpWithWarnings));
+    assert_eq!(
+        outcome(&status),
+        Outcome::Warnings {
+            plans: vec![plan("photos")]
+        }
+    );
 }
 
 #[test]

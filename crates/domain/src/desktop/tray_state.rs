@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use crate::execution::OperationKind;
 use crate::execution::full_disk_access::FullDiskAccess;
 use crate::execution::plan_state::PlanState;
+use crate::planning::ScheduledMaintenance;
 use crate::{OperationId, PlanId, RepositoryAlias, Timestamp};
 
 use super::not_answering::CantRead;
@@ -29,6 +30,10 @@ pub struct DaemonStatus {
     /// The repositories that need attention for what they hold (decision
     /// 231).
     pub repository_attention: Vec<RepositoryAlias>,
+    /// Each kind of a repository's scheduled maintenance skipped three
+    /// times in a row (`SkippedInARow`), which makes the machine need
+    /// attention in its coverage too (decision 198).
+    pub skipped_maintenance: Vec<SkippedMaintenance>,
     /// What the Full Disk Access probe found; `None` where the daemon isn't
     /// on macOS, which has no such grant.
     pub full_disk_access: Option<FullDiskAccess>,
@@ -37,11 +42,22 @@ pub struct DaemonStatus {
     pub review_at: Option<Timestamp>,
 }
 
-/// One plan's state, as the daemon worked it out (decision 243).
+/// One plan's state, as the daemon worked it out (decision 243): `None`
+/// for a state this build doesn't know, which a later minor added (the
+/// wire's `Unknown`, decision 242). Such a plan counts as a plan, and adds
+/// no outcome of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanReading {
     pub plan: PlanId,
-    pub state: PlanState,
+    pub state: Option<PlanState>,
+}
+
+/// A repository's scheduled maintenance of one kind, skipped three times
+/// in a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedMaintenance {
+    pub repository: RepositoryAlias,
+    pub kind: ScheduledMaintenance,
 }
 
 /// An operation queued or running.
@@ -171,6 +187,9 @@ pub enum Attention {
     RepositoryNeedsAttention(RepositoryAlias),
     /// A plan is overdue.
     Overdue(PlanId),
+    /// A repository's scheduled maintenance of one kind was skipped three
+    /// times in a row.
+    MaintenanceSkipped(SkippedMaintenance),
 }
 
 impl TrayState {
@@ -234,10 +253,13 @@ fn outcome(status: &DaemonStatus) -> Outcome {
         status
             .plans
             .iter()
-            .filter(|reading| reading.state == state)
+            .filter(|reading| reading.state == Some(state))
             .map(|reading| reading.plan.clone())
             .collect()
     };
+    if status.plans.iter().any(|reading| reading.state.is_none()) {
+        todo!("a plan state the tray doesn't know")
+    }
     let failed = plans_in(PlanState::Failed);
     if !failed.is_empty() {
         return Outcome::Failed { plans: failed };
