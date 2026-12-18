@@ -270,6 +270,26 @@ async fn trying_now_cuts_the_backoff_short() {
 }
 
 #[tokio::test]
+async fn a_try_due_when_a_start_turns_to_running_is_made_then() {
+    let mut tray = tray();
+    tray.daemon.stop();
+    tray.holder.set(LockHolder::Held {
+        process: Some(SERVICE),
+        since: Some(tray.clock.now() - SignedDuration::from_secs(29)),
+    });
+    tray.holder.set_service(Some(SERVICE));
+    tray.follow.start().await;
+    for _ in 0..5 {
+        tray.follow.next().await;
+    }
+    assert_eq!(
+        gaps(&tray),
+        [1, 2, 4, 8, 16],
+        "the try 31 s in, when the start turns, is made"
+    );
+}
+
+#[tokio::test]
 async fn a_review_at_or_before_the_read_wakes_nothing() {
     let mut tray = tray();
     let mut status = status(PlanState::Ok);
