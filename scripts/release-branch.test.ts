@@ -11,7 +11,17 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { gitEnv } from "./git-env.ts";
-import { contractChanges, nextPatch, notAFix, releasedTag, releasePlzMisreads, soakBranch, squashCommit } from "./release-branch.ts";
+import {
+  contractChanges,
+  draftRelease,
+  draftsFirst,
+  nextPatch,
+  notAFix,
+  releasedTag,
+  releasePlzMisreads,
+  soakBranch,
+  squashCommit,
+} from "./release-branch.ts";
 
 test("a hotfix is the patch after the last release, cut from that release's tag", () => {
   const tags = ["v0.7.0", "v0.8.0", "v0.9.0-rc.1", "v0.9.0-rc.2"];
@@ -137,15 +147,16 @@ test("release-plz misreads main when a release outside its history is newer than
   ]);
 });
 
-// The crates release-plz.toml never tags, which release-plz reports released
-// on every push of a release commit (#2441).
+// The crates release-plz.toml never tags, which release-plz 0.5.0 reports
+// released on every push of a release commit while their entries last
+// (#2441); a push may report none of them.
 const untagged = ["lifeline", "mcp", "releases-adapter", "signing-adapter", "tls-adapter"].map((name) => ({
   package_name: name,
   prs: [],
   tag: `unreleased-${name}-v0.9.0-rc.3`,
 }));
 
-/** The files release.yml's `release` and `publish` jobs attach to the release of `version`. */
+/** The files release.yml's `publish` job attaches to the release of `version`. */
 const published = (version: string) => [
   "SHA256SUMS",
   "install.sh",
@@ -157,55 +168,130 @@ const published = (version: string) => [
   `ladderback_${version}_arm64.deb`,
 ];
 
-test("a push of a release commit whose ladderback release is published, as a soak branch's first, releases nothing and passes", () => {
-  // Run 50160575216: release/0.9's first push, at v0.9.0-rc.3.
-  const version = "0.9.0-rc.3";
-  const at = (commit: string | undefined, assets: string[] | undefined) => ({
-    releases: untagged,
-    version,
-    head: "abc123",
-    tagCommit: () => commit,
-    assets: () => assets,
-  });
-  assert.equal(releasedTag(at("abc123", [...published(version), "notes.txt"])), "");
-  assert.throws(
-    () => releasedTag(at(undefined, undefined)),
-    /release-plz released no ladderback tag, and v0\.9\.0-rc\.3 doesn't exist: .*unreleased-lifeline-v0\.9\.0-rc\.3/,
-  );
-  // A version whose tag is on another commit is no release of this one.
-  assert.throws(() => releasedTag(at("def456", published(version))), /v0\.9\.0-rc\.3 is at def456, not at this commit, abc123/);
+type GitHubRelease = { draft: boolean; assets: string[] } | undefined;
+
+/** releasedTag's input for a push of `head` with the tag of `version` at `commit`, its GitHub release `release`, and whether the version's image is tagged. */
+const state = (input: {
+  releases?: typeof untagged;
+  commit?: string;
+  release?: GitHubRelease;
+  image?: boolean;
+  version?: string;
+}) => ({
+  releases: input.releases ?? [],
+  version: input.version ?? "0.9.0",
+  head: "abc123",
+  tagCommit: () => input.commit,
+  release: () => input.release,
+  imageTagged: () => input.image ?? false,
 });
 
-test("a push of a release commit whose ladderback release run didn't finish fails, saying how to finish it", () => {
-  const version = "0.9.0";
-  const at = (assets: string[] | undefined) => ({
-    releases: untagged,
-    version,
-    head: "abc123",
-    tagCommit: () => "abc123",
-    assets: () => assets,
-  });
-  // release-plz tagged it, and the run stopped before the GitHub release, the install script or the archives.
-  assert.throws(
-    () => releasedTag(at(undefined)),
-    /v0\.9\.0 is at this commit, but its GitHub release doesn't exist: the release run that made it hasn't finished\. .*rerun its failed jobs.*§12\.1/,
+const unasked = () => {
+  throw new Error("asked");
+};
+
+test("a push that released ladderback builds and publishes its draft, without asking origin, GitHub or the registries", () => {
+  const releases = [...untagged, { package_name: "ladderback", prs: [], tag: "v0.9.0" }];
+  assert.deepEqual(
+    releasedTag({ releases, version: "0.9.0", head: "abc123", tagCommit: unasked, release: unasked, imageTagged: unasked }),
+    { tag: "v0.9.0", next: "build" },
   );
+});
+
+test("a push whose version's tag isn't at the pushed commit releases nothing, whatever release-plz reports", () => {
+  for (const releases of [[], untagged]) {
+    // An ordinary push to main: the version's tag is on the release commit before it.
+    assert.equal(releasedTag({ ...state({ releases, commit: "def456" }), release: unasked, imageTagged: unasked }), undefined);
+    // A release commit whose tag release-plz didn't make: nothing to finish.
+    assert.equal(releasedTag({ ...state({ releases }), release: unasked, imageTagged: unasked }), undefined);
+  }
+});
+
+test("a release commit already tagged is finished from the state of its release, whether or not release-plz reports any crate (#2480)", () => {
+  for (const releases of [[], untagged]) {
+    // release-plz stopped after the tag, or the draft was deleted: the workflow drafts it from the tag's changelog entry.
+    assert.deepEqual(releasedTag(state({ releases, commit: "abc123" })), { tag: "v0.9.0", next: "create" });
+    // A draft, with none, some or all of its files: the builds and `publish` run.
+    for (const assets of [[], ["install.sh"], published("0.9.0")]) {
+      assert.deepEqual(releasedTag(state({ releases, commit: "abc123", release: { draft: true, assets } })), {
+        tag: "v0.9.0",
+        next: "build",
+      });
+    }
+    // Published whole without its image: only the image jobs run.
+    assert.deepEqual(releasedTag(state({ releases, commit: "abc123", release: { draft: false, assets: published("0.9.0") } })), {
+      tag: "v0.9.0",
+      next: "image",
+    });
+    // Published whole with its image, as a soak branch's first push finds its candidate (run 50160575216): nothing runs.
+    const done = { draft: false, assets: [...published("0.9.0-rc.3"), "notes.txt"] };
+    assert.equal(releasedTag(state({ releases, version: "0.9.0-rc.3", commit: "abc123", release: done, image: true })), undefined);
+  }
+});
+
+test("a release published without its files fails the run: an immutable release can't take them", () => {
+  const at = (assets: string[]) => state({ commit: "abc123", release: { draft: false, assets }, image: true });
   assert.throws(
     () => releasedTag(at([])),
-    /its GitHub release lacks SHA256SUMS, install\.sh, ladderback-aarch64-unknown-linux-gnu\.tar\.xz,/,
+    /v0\.9\.0 is at this commit, but its GitHub release was published without SHA256SUMS, install\.sh, ladderback-aarch64-unknown-linux-gnu\.tar\.xz,/,
   );
   assert.throws(
-    () => releasedTag(at(published(version).filter((name) => name !== "SHA256SUMS" && name !== "ladderback-0.9.0-1.x86_64.rpm"))),
-    /its GitHub release lacks SHA256SUMS, ladderback-0\.9\.0-1\.x86_64\.rpm: the release run/,
+    () => releasedTag(at(published("0.9.0").filter((name) => name !== "SHA256SUMS" && name !== "ladderback-0.9.0-1.x86_64.rpm"))),
+    /published without SHA256SUMS, ladderback-0\.9\.0-1\.x86_64\.rpm: .*immutable.*the next patch releases its changes/,
   );
 });
 
-test("a push that released ladderback gives its tag without asking origin or GitHub", () => {
-  const unasked = () => {
-    throw new Error("asked");
-  };
-  const released = [...untagged, { package_name: "ladderback", prs: [], tag: "v0.9.0" }];
-  assert.equal(releasedTag({ releases: released, version: "0.9.0", head: "abc123", tagCommit: unasked, assets: unasked }), "v0.9.0");
+test("a draft made from a tag is titled and flagged as release-plz makes it, with the tag's changelog entry as its notes", () => {
+  const entries = `# Changelog
+
+## [Unreleased]
+
+## [0.9.0](https://github.com/nledford/Ladderback/compare/v0.8.0...v0.9.0) - 2026-12-22
+
+### Fixed
+
+- Keep the plan ([#5](https://github.com/nledford/Ladderback/pull/5))
+
+## [0.9.0-rc.3](https://github.com/nledford/Ladderback/compare/v0.9.0-rc.2...v0.9.0-rc.3) - 2026-12-17
+
+### Added
+
+- Name the plan ([#4](https://github.com/nledford/Ladderback/pull/4))
+`;
+  assert.deepEqual(draftRelease("v0.9.0", entries), {
+    args: ["release", "create", "v0.9.0", "--draft", "--verify-tag", "--title", "Ladderback v0.9.0", "--notes-file", "-"],
+    notes: "### Fixed\n\n- Keep the plan ([#5](https://github.com/nledford/Ladderback/pull/5))\n",
+  });
+  assert.deepEqual(draftRelease("v0.9.0-rc.3", entries), {
+    args: [
+      "release",
+      "create",
+      "v0.9.0-rc.3",
+      "--draft",
+      "--verify-tag",
+      "--title",
+      "Ladderback v0.9.0-rc.3",
+      "--notes-file",
+      "-",
+      "--prerelease",
+    ],
+    notes: "### Added\n\n- Name the plan ([#4](https://github.com/nledford/Ladderback/pull/4))\n",
+  });
+  assert.throws(() => draftRelease("v0.8.0", entries), /CHANGELOG\.md at v0\.8\.0 has no entry for 0\.8\.0/);
+});
+
+test("a tag drafts first only when its release-plz.toml makes ladderback's GitHub release a draft", () => {
+  const ladderback = (line: string) =>
+    `[workspace]\ngit_release_enable = false\n\n[[package]]\nname = "ladderback"\ngit_release_enable = true\n${line}\n\n[[package]]\nname = "mcp"\n`;
+  assert.equal(draftsFirst(ladderback("git_release_draft = true")), true);
+  assert.equal(draftsFirst(ladderback("git_release_draft=true   # decision 246")), true);
+  assert.equal(draftsFirst(ladderback("git_release_draft = false")), false);
+  assert.equal(draftsFirst(ladderback("# git_release_draft = true")), false);
+  assert.equal(draftsFirst(ladderback("")), false);
+  // Another table's line isn't ladderback's.
+  assert.equal(draftsFirst(`[workspace]\ngit_release_draft = true\n\n[[package]]\nname = "ladderback"\n`), false);
+  assert.equal(draftsFirst(`[[package]]\nname = "ladderback"\n\n[[package]]\nname = "mcp"\ngit_release_draft = true\n`), false);
+  assert.equal(draftsFirst(`[[package]]\nname = "ladderback"\n\n[changelog]\ngit_release_draft = true\n`), false);
 });
 
 /** A `release-plz` that sets `[workspace.package] version`, and a `gh` that knows no pull request, for the credits. */
@@ -230,10 +316,14 @@ const changelog = `# Changelog
 - Same-day hotfixes
 `;
 
+/** release-plz.toml's `ladderback` package as it makes each GitHub release a draft (decision 246). */
+const draftFirst = '[[package]]\nname = "ladderback"\ngit_release_enable = true\ngit_release_draft = true\n';
+
 /**
- * An `origin` whose main has the tags given, `scripts/release-branch.ts` and
- * the release notes' scripts from v0.2.0 on, and a clone of it to run the
- * script in, with stand-ins for `release-plz` and `gh` on its PATH.
+ * An `origin` whose main has the tags given, `scripts/release-branch.ts`, a
+ * draft-first release-plz.toml and the release notes' scripts from v0.2.0 on,
+ * and a clone of it to run the script in, with stand-ins for `release-plz`
+ * and `gh` on its PATH.
  */
 function repositories(): {
   origin: string;
@@ -269,6 +359,7 @@ function repositories(): {
     write(`scripts/${script}`, readFileSync(join(import.meta.dirname, script), "utf8"));
   }
   write("Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n');
+  write("release-plz.toml", draftFirst);
   write("CHANGELOG.md", changelog);
   git(origin, "commit", "--quiet", "-m", "ci: cut a same-day hotfix release from the last tag (#2)");
   git(origin, "tag", "v0.2.0");
@@ -368,12 +459,16 @@ test("check-main tells release-plz's misreading, exit 3, from a failure to check
   }
 });
 
-/** A `gh` that knows the GitHub release of a tag when `release-<tag>` beside it lists its assets. */
+/**
+ * A `gh` that knows the GitHub release of a tag when `release-<tag>` beside
+ * it holds its `--json isDraft,assets` view, and a `docker` that finds an
+ * image when `image-<registry>` beside it exists.
+ */
 const fakeGhReleases = `#!/usr/bin/env node
 const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const [command, verb, tag] = process.argv.slice(2);
-if (command !== "release" || verb !== "view") process.exit(2);
+const [command, verb, tag, ...rest] = process.argv.slice(2);
+if (command !== "release" || verb !== "view" || rest.join(" ") !== "--json isDraft,assets") process.exit(2);
 const file = join(__dirname, \`release-\${tag}\`);
 if (!existsSync(file)) {
   process.stderr.write("release not found\\n");
@@ -381,47 +476,68 @@ if (!existsSync(file)) {
 }
 process.stdout.write(readFileSync(file, "utf8"));
 `;
+const fakeDocker = `#!/usr/bin/env node
+const { existsSync } = require("node:fs");
+const { join } = require("node:path");
+const [buildx, imagetools, inspect, ref, ...rest] = process.argv.slice(2);
+if (buildx !== "buildx" || imagetools !== "imagetools" || inspect !== "inspect" || rest.length > 0) process.exit(2);
+if (existsSync(join(__dirname, \`image-\${ref.split("/")[0]}\`))) process.exit(0);
+process.stderr.write(\`ERROR: \${ref}: not found\\n\`);
+process.exit(1);
+`;
 
-test("released-tag prints the ladderback tag released, nothing when its release at this commit is published, and fails otherwise", () => {
+test("released-tag prints the tag and the next step for GITHUB_OUTPUT, nothing when the release is whole, and fails otherwise", () => {
   const { origin, work, git, run } = repositories();
   const root = join(work, "..");
   const bin = join(root, "bin");
   writeFileSync(join(bin, "gh"), fakeGhReleases);
+  writeFileSync(join(bin, "docker"), fakeDocker);
+  chmodSync(join(bin, "docker"), 0o755);
   const release = join(bin, "release-v0.2.0");
+  // As `gh release view --json isDraft,assets` prints it.
+  const view = (draft: boolean, names: string[]) =>
+    JSON.stringify({ assets: names.map((name) => ({ name, size: 1, state: "uploaded" })), isDraft: draft });
   try {
-    // At v0.2.0's commit, as a branch cut from it first is.
+    // At v0.2.0's commit, as a rerun of its release run or a branch cut from it first is, with release-plz reporting nothing.
     git(work, "checkout", "--quiet", "v0.2.0");
-    const unpublished = run("released-tag", JSON.stringify(untagged));
-    assert.equal(unpublished.status, 1);
-    assert.match(
-      unpublished.stderr,
-      /v0\.2\.0 is at this commit, but its GitHub release doesn't exist: the release run that made it hasn't finished/,
-    );
-    writeFileSync(release, `${published("0.2.0").join("\n")}\n`);
-    const none = run("released-tag", JSON.stringify(untagged));
+    const missing = run("released-tag", "[]");
+    assert.equal(missing.status, 0, String(missing.stderr));
+    assert.equal(missing.stdout, "tag=v0.2.0\nnext=create\n");
+    writeFileSync(release, view(true, ["install.sh"]));
+    const draft = run("released-tag", "[]");
+    assert.equal(draft.status, 0, String(draft.stderr));
+    assert.equal(draft.stdout, "tag=v0.2.0\nnext=build\n");
+    writeFileSync(release, view(false, published("0.2.0")));
+    // Signed out, in both registries.
+    writeFileSync(join(bin, "image-ghcr.io"), "");
+    const image = run("released-tag", "[]");
+    assert.equal(image.status, 0, String(image.stderr));
+    assert.equal(image.stdout, "tag=v0.2.0\nnext=image\n");
+    writeFileSync(join(bin, "image-docker.io"), "");
+    const none = run("released-tag", "[]");
     assert.equal(none.status, 0, String(none.stderr));
-    assert.equal(none.stdout, "");
-    writeFileSync(release, `${published("0.2.0").slice(1).join("\n")}\n`);
-    const partial = run("released-tag", JSON.stringify(untagged));
+    assert.equal(none.stdout, "tag=\nnext=\n");
+    writeFileSync(release, view(false, published("0.2.0").slice(1)));
+    const partial = run("released-tag", "[]");
     assert.equal(partial.status, 1);
-    assert.match(partial.stderr, /its GitHub release lacks SHA256SUMS: the release run/);
-    // main's head has version 0.2.0 too, but v0.2.0 isn't its release.
-    writeFileSync(release, `${published("0.2.0").join("\n")}\n`);
+    assert.match(partial.stderr, /its GitHub release was published without SHA256SUMS: /);
+    // main's head has version 0.2.0 too, but v0.2.0 isn't its release: an ordinary push.
     git(work, "checkout", "--quiet", "main");
     const elsewhere = run("released-tag", JSON.stringify(untagged));
-    assert.equal(elsewhere.status, 1);
-    assert.match(elsewhere.stderr, /v0\.2\.0 is at [0-9a-f]{40}, not at this commit, [0-9a-f]{40}/);
+    assert.equal(elsewhere.status, 0, String(elsewhere.stderr));
+    assert.equal(elsewhere.stdout, "tag=\nnext=\n");
     // A push that released ladderback doesn't ask origin, here unreachable.
     renameSync(origin, `${origin}.away`);
-    const made = run("released-tag", JSON.stringify([...untagged, { package_name: "ladderback", prs: [], tag: "v0.2.0" }]));
+    const made = run("released-tag", JSON.stringify([{ package_name: "ladderback", prs: [], tag: "v0.2.0" }]));
     renameSync(`${origin}.away`, origin);
     assert.equal(made.status, 0, String(made.stderr));
-    assert.equal(made.stdout, "v0.2.0\n");
-    // Asked of origin, not of the clone's tags.
+    assert.equal(made.stdout, "tag=v0.2.0\nnext=build\n");
+    // Asked of origin, not of the clone's tags: without the tag there, nothing to finish.
+    git(work, "checkout", "--quiet", "v0.2.0");
     git(origin, "tag", "--delete", "v0.2.0");
-    const missing = run("released-tag", JSON.stringify(untagged));
-    assert.equal(missing.status, 1);
-    assert.match(missing.stderr, /v0\.2\.0 doesn't exist/);
+    const untaggedVersion = run("released-tag", "[]");
+    assert.equal(untaggedVersion.status, 0, String(untaggedVersion.stderr));
+    assert.equal(untaggedVersion.stdout, "tag=\nnext=\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -460,6 +576,14 @@ test("a tag cut before releases from a branch existed has workflows that would p
     const old = run("soak-branch", "v0.3.0-rc.1");
     assert.equal(old.status, 1);
     assert.match(old.stderr, /v0\.3\.0-rc\.1 predates releases from a branch cut from a tag/);
+    // A tag whose release-plz.toml publishes the GitHub release before the workflow attaches its files.
+    git(origin, "checkout", "--quiet", "-b", "published-first", "v0.2.0");
+    merge(origin, git, "release-plz.toml", draftFirst.replace("git_release_draft = true\n", ""), "chore: release v0.3.0-rc.2");
+    git(origin, "tag", "v0.3.0-rc.2");
+    git(origin, "checkout", "--quiet", "main");
+    const publishedFirst = run("soak-branch", "v0.3.0-rc.2");
+    assert.equal(publishedFirst.status, 1);
+    assert.match(publishedFirst.stderr, /v0\.3\.0-rc\.2 predates draft-first releases \(decision 246\)/);
     git(origin, "tag", "v0.4.0-rc.1", "main");
     const cut = run("soak-branch", "v0.4.0-rc.1");
     assert.equal(cut.status, 0, String(cut.stderr));

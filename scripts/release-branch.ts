@@ -21,11 +21,15 @@
 //     one `release/X.Y`. Only a fix; one that changes the contract makes the
 //     branch's next release a candidate, so that is named, not refused.
 //   node scripts/release-branch.ts released-tag <releases>
-//     Prints the tag of the `ladderback` release in <releases>, release-plz's
-//     `releases` output, or nothing when the push released no version of it
-//     and its version's tag is at the pushed commit with its GitHub release
-//     published in full (`releasedTag`). The Release workflow runs it after
-//     `release`, with its token in GH_TOKEN.
+//     Prints `tag=` and `next=` for GITHUB_OUTPUT: the tag of the
+//     `ladderback` release in <releases>, release-plz's `releases` output,
+//     or of its version's tag at the pushed commit, and what the run does
+//     next by the state of its GitHub release and image, or both empty when
+//     nothing runs (`releasedTag`, decision 246). The Release workflow runs
+//     it after release-plz on every push, with its token in GH_TOKEN.
+//   node scripts/release-branch.ts draft <tag>
+//     Drafts the GitHub release of <tag>, which has none, from the tag's
+//     CHANGELOG.md entry, as release-plz would have (`draftRelease`).
 //   node scripts/release-branch.ts check-main <rev> [--pulls]
 //     Fails, saying why, when release-plz would make the wrong release PR
 //     from `main` at <rev>: a release tag outside its history is newer than
@@ -37,7 +41,10 @@
 //     to make such a release PR itself.
 //
 // A tag cut before this script existed has release workflows that release
-// nothing from a branch other than `main`, so neither command cuts from one.
+// nothing from a branch other than `main`, and one cut before draft-first
+// releases (decision 246) workflows that publish its GitHub release before
+// attaching any file, which immutable releases then refuse; neither command
+// cuts from either.
 // The pure parts are exported for scripts/release-branch.test.ts.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -46,7 +53,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { manifestVersion } from "./build-identity.ts";
-import { compare, parseVersion, type Version } from "./release-notes.ts";
+import { entries as changelogEntries, compare, parseVersion, type Version } from "./release-notes.ts";
 
 /** The version after the last release `tag`, `vX.Y.Z`: its patch. Throws unless `tag` is the newest release among `tags`. */
 export function nextPatch(tag: string, tags: string[]): string {
@@ -153,12 +160,30 @@ export function releasePlzMisreads(input: {
   return reasons;
 }
 
+/** The files the Release workflow's `publish` job attaches to the GitHub release of `version`: the install script, the archives, the packages and SHA256SUMS (release.yml). */
+export function releaseFiles(version: string): string[] {
+  return [
+    "SHA256SUMS",
+    "install.sh",
+    ...["aarch64", "x86_64"].flatMap((arch) => [`ladderback-${arch}-unknown-linux-gnu.tar.xz`, `ladderback-${version}-1.${arch}.rpm`]),
+    ...["amd64", "arm64"].map((arch) => `ladderback_${version}_${arch}.deb`),
+  ];
+}
+
 /**
- * The tag of the `ladderback` release that release-plz's `release` just made,
- * from its `releases` output, or `""` when the push released none because
- * `v<version>`, the workspace version's tag, is at `head` already and its
- * GitHub release has every file the Release workflow attaches. Throws when it
- * released none otherwise, saying why.
+ * What the Release workflow does next for the push of `head` (decision 246,
+ * item 5), by the state of `v<version>`, the workspace version's tag, never
+ * by how the run was started:
+ * - `build`: release-plz just tagged it and made its draft, or its draft is
+ *   there: the builds and `publish` run;
+ * - `create`: the tag has no GitHub release (release-plz stopped between the
+ *   two, or the draft was deleted): the workflow drafts it from the tag's
+ *   CHANGELOG.md entry, then the builds and `publish` run;
+ * - `image`: published with every file, but the version has no image tag:
+ *   only the image jobs run;
+ * - `undefined`: the tag isn't at `head`, an ordinary push, or the release
+ *   and its image are whole: nothing runs.
+ * Throws for a release published without its files, which no run can mend.
  */
 export function releasedTag(input: {
   releases: { package_name: string; tag: string }[];
@@ -167,40 +192,32 @@ export function releasedTag(input: {
   head: string;
   /** The commit `v<version>` is at on origin, if it exists; asked only when ladderback wasn't released. */
   tagCommit: () => string | undefined;
-  /** The names of the files attached to the GitHub release of `v<version>`, if it exists. */
-  assets: () => string[] | undefined;
-}): string {
-  const released = input.releases.find((release) => release.package_name === "ladderback");
-  if (released) return released.tag;
-  // A push of a release commit already tagged, as the first push of a branch
-  // cut from a tag is: release-plz reports the crates release-plz.toml never
-  // tags as released every time (#2441). It releases nothing only once the
-  // run that made the tag published it; a run that stopped after release-plz
-  // tagged would otherwise pass here on a rerun with nothing published.
-  const { version } = input;
-  const tag = `v${version}`;
-  const commit = input.tagCommit();
-  if (commit === undefined) {
-    throw new Error(`release-plz released no ladderback tag, and ${tag} doesn't exist: ${JSON.stringify(input.releases)}`);
-  }
-  if (commit !== input.head) {
-    throw new Error(
-      `release-plz released no ladderback tag, and ${tag} is at ${commit}, not at this commit, ${input.head}: ${JSON.stringify(input.releases)}`,
-    );
-  }
-  const assets = input.assets();
-  // What the Release workflow attaches: the install script in `release`, then
-  // the archives, the packages and SHA256SUMS in `publish` (release.yml).
-  const missing = [
-    "SHA256SUMS",
-    "install.sh",
-    ...["aarch64", "x86_64"].flatMap((arch) => [`ladderback-${arch}-unknown-linux-gnu.tar.xz`, `ladderback-${version}-1.${arch}.rpm`]),
-    ...["amd64", "arm64"].map((arch) => `ladderback_${version}_${arch}.deb`),
-  ].filter((name) => !assets?.includes(name));
-  if (assets && missing.length === 0) return "";
-  throw new Error(
-    `${tag} is at this commit, but its GitHub release ${assets ? `lacks ${missing.join(", ")}` : "doesn't exist"}: the release run that made it hasn't finished. Wait for it, or rerun its failed jobs. If the job that failed is the one that tagged ${tag}, a rerun ends here again: as a tag is never moved or deleted, the next patch releases its changes (operations.md §12.1)`,
-  );
+  /** The GitHub release of `v<version>`, if it exists: whether it is a draft, and the names of the files attached. */
+  release: () => { draft: boolean; assets: string[] } | undefined;
+  /** Whether the version's image tag is in both registries; asked only of a release published whole. */
+  imageTagged: () => boolean;
+}): { tag: string; next: "build" | "create" | "image" } | undefined {
+  throw new Error("todo: releasedTag");
+}
+
+/**
+ * The `gh` arguments that draft the GitHub release of `tag` as release-plz
+ * does (release-plz.toml: its name, a candidate as a pre-release), and its
+ * notes, read from standard input: the tag's CHANGELOG.md entry without its
+ * heading, as release-plz writes them.
+ */
+export function draftRelease(tag: string, changelog: string): { args: string[]; notes: string } {
+  throw new Error("todo: draftRelease");
+}
+
+/**
+ * Whether `toml`, a release-plz.toml, makes the `ladderback` package's
+ * GitHub release a draft: `git_release_draft = true` in its `[[package]]`
+ * table, which the Release workflow publishes once every file is attached
+ * (decision 246).
+ */
+export function draftsFirst(toml: string): boolean {
+  throw new Error("todo: draftsFirst");
 }
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -219,10 +236,20 @@ function fetch(): void {
   );
 }
 
-/** Throws unless `tag`'s tree has this script, and with it workflows that release from its branch. */
+/**
+ * Throws unless `tag`'s tree has this script, and with it workflows that
+ * release from its branch, and a release-plz.toml that makes the GitHub
+ * release a draft (`draftsFirst`).
+ */
 function supported(tag: string): void {
   if (spawnSync("git", ["cat-file", "-e", `${tag}:scripts/release-branch.ts`]).status !== 0) {
     throw new Error(`${tag} predates releases from a branch cut from a tag (#2367): its release workflows would publish nothing`);
+  }
+  const config = spawnSync("git", ["show", `${tag}:release-plz.toml`], { encoding: "utf8" });
+  if (config.status !== 0 || !draftsFirst(config.stdout)) {
+    throw new Error(
+      `${tag} predates draft-first releases (decision 246): with immutable releases on, its release workflow would publish the GitHub release before attaching any file, and leave it without them`,
+    );
   }
 }
 
@@ -415,7 +442,7 @@ function checkMain(rev: string, withPulls: boolean): void {
 function releasedTagOf(releases: string): void {
   const version = manifestVersion(git("show", "HEAD:Cargo.toml"));
   const tag = `v${version}`;
-  const released = releasedTag({
+  const next = releasedTag({
     releases: JSON.parse(releases) as { package_name: string; tag: string }[],
     version,
     head: git("rev-parse", "HEAD"),
@@ -425,15 +452,37 @@ function releasedTagOf(releases: string): void {
       const refs = lines(git("ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`));
       return (refs.find((line) => line.endsWith("^{}")) ?? refs[0])?.split("\t")[0];
     },
-    // With the workflow's token, GH_TOKEN; `gh` fails on a release that doesn't exist.
-    assets: () => {
-      const view = spawnSync("gh", ["release", "view", tag, "--json", "assets", "--jq", ".assets[].name"], { encoding: "utf8" });
-      if (view.status === 0) return lines(view.stdout);
+    // With the workflow's token, GH_TOKEN, which can see a draft; `gh` fails
+    // on a release that doesn't exist.
+    release: () => {
+      const view = spawnSync("gh", ["release", "view", tag, "--json", "isDraft,assets"], { encoding: "utf8" });
+      if (view.status === 0) {
+        const { isDraft, assets } = JSON.parse(view.stdout) as { isDraft: boolean; assets: { name: string }[] };
+        return { draft: isDraft, assets: assets.map((asset) => asset.name) };
+      }
       if (/release not found/.test(view.stderr)) return undefined;
       throw new Error(`gh release view ${tag} failed: ${view.stderr.trim() || view.error?.message}`);
     },
+    // Signed out, as anyone pulls it; a registry that can't be asked fails
+    // the run rather than skip or repeat the images.
+    imageTagged: () =>
+      ["ghcr.io/nledford/ladderback", "docker.io/nledford/ladderback"].every((image) => {
+        const inspect = spawnSync("docker", ["buildx", "imagetools", "inspect", `${image}:${version}`], { encoding: "utf8" });
+        if (inspect.status === 0) return true;
+        if (/: not found$/m.test(inspect.stderr)) return false;
+        throw new Error(
+          `docker buildx imagetools inspect ${image}:${version} failed: ${inspect.stderr.trim() || inspect.error?.message}`,
+        );
+      }),
   });
-  if (released) console.log(released);
+  // Lines of GITHUB_OUTPUT.
+  console.log(`tag=${next?.tag ?? ""}\nnext=${next?.next ?? ""}`);
+}
+
+/** Drafts the GitHub release of `tag`, which has none, from its CHANGELOG.md entry (`draftRelease`), with the token in GH_TOKEN. */
+function draftOf(tag: string): void {
+  const { args, notes } = draftRelease(tag, git("show", `${tag}:CHANGELOG.md`));
+  execFileSync("gh", args, { input: notes, stdio: ["pipe", "inherit", "inherit"] });
 }
 
 function main(args: string[]): void {
@@ -445,9 +494,11 @@ function main(args: string[]): void {
     checkMain(first, second === "--pulls");
   } else if (command === "released-tag" && first && second === undefined) {
     releasedTagOf(first);
+  } else if (command === "draft" && first && second === undefined) {
+    draftOf(first);
   } else {
     console.error(
-      "usage: node scripts/release-branch.ts hotfix <tag> <pr> | soak-branch <rc tag> | soak-fix <pr> | check-main <rev> [--pulls] | released-tag <releases>",
+      "usage: node scripts/release-branch.ts hotfix <tag> <pr> | soak-branch <rc tag> | soak-fix <pr> | check-main <rev> [--pulls] | released-tag <releases> | draft <tag>",
     );
     process.exit(2);
   }
