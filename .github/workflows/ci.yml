@@ -1170,10 +1170,10 @@ jobs:
   # One runner, even two mutants at a time, outran the 60-minute limit on a
   # large change (#443: 371 mutants; #2444: 158 in one shard, 54 tested), so
   # a shard takes every nth mutant (round-robin, which spreads the slow `app`
-  # mutants evenly), up to 25: about 24 minutes of `app` mutants after the
-  # build, within that limit. At most four run at once, so eight shards run
-  # in two waves and leave GitHub Free's runners to other pull requests and
-  # main (decisions 208 and 235). A docs-only pull request, one labeled
+  # mutants evenly), up to 50: about 21 minutes of mutants after the
+  # baseline, within that limit. At most four, all at once (`max-parallel`),
+  # leaving GitHub Free's runners to other pull requests and main
+  # (decisions 208 and 235). A docs-only pull request, one labeled
   # `no-behavior-change`, and until 1.0 one that changes no invariant
   # crate's source, skip them ("false" in `mutants`); a failed
   # `changes` or `mutants-plan` runs none, and the check below fails. Until

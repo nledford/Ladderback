@@ -54,7 +54,7 @@ test("more mutants than four shards hold plans none, says to split the pull requ
   assert.deepEqual(
     result.why.split("\n").map((line) => line.trim()),
     [
-      "201 mutants need 5 shards of 50, more than a pull request's 4, which would run out of time: split the pull request into smaller ones.",
+      "201 mutants need 5 shards of 50, more than a pull request's 4, too large a change to review in one piece: split the pull request into smaller ones.",
       "The mutants of each file:",
       "150 crates/app/src/leases.rs",
       "51 crates/domain/src/plan.rs",
