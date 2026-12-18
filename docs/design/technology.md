@@ -79,6 +79,7 @@ ladderback/
 │  ├─ spawn-gate/             # the spawn gate: one child process starts at a time (decision 58); shared by every
 │  │                          # adapter that starts a child, the HTTP server's accept on macOS (decision 66) and the @e2e runner
 │  ├─ lifeline/               # a guard per child that stops the child's group once the daemon is gone (decision 221)
+│  ├─ build-info/             # not built yet (M11): the build stamp both binaries name (decision 90, amended by 242)
 │  ├─ client/                 # not built yet (M15): the daemon's API client over the local socket or TCP, for
 │  │                          # `ladderback mcp`, the CLI's commands and the tray (decision 242)
 │  ├─ tray/                   # not built yet (M11): `ladderback-tray`, its library the tray's composition root,
