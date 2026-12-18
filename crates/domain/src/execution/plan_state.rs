@@ -10,7 +10,7 @@
 //! overdue comes in, worked out on the caller's clock from
 //! [`Schedule::overdue_at`](crate::planning::Schedule::overdue_at).
 
-use super::OperationStatus;
+use super::{FailureReason, OperationStatus};
 
 /// How a plan stands, from its schedule and the backups that ran to an end.
 /// The first that holds, in this order:
@@ -34,8 +34,10 @@ pub enum PlanState {
 
 /// How a plan's last backup that ran to an end came out. A canceled backup
 /// didn't run to an end: someone stopped it, which says nothing of the plan.
-/// Nor did one that never started: refused, superseded by a newer run, or
-/// dropped as a run owed or a stop's, which the plan's next run answers for.
+/// Nor did one that gave way or was dropped before it ran (superseded by a
+/// newer run, its plan removed or moved, an owed run dropped), or that a
+/// stop of the daemon cut off: the plan's next run, or the run it is owed
+/// (decision 183), answers for those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BackupEnd {
     Succeeded,
@@ -49,8 +51,22 @@ impl BackupEnd {
     /// was cut off by a stop. A failure before the engine started, such as
     /// a repository that couldn't be opened, did run to an end.
     pub fn of(status: &OperationStatus) -> Option<Self> {
-        let _ = status;
-        todo!("#1456")
+        use FailureReason as Why;
+        match status {
+            OperationStatus::Succeeded => Some(Self::Succeeded),
+            OperationStatus::SucceededWithWarnings => Some(Self::SucceededWithWarnings),
+            OperationStatus::Failed {
+                reason:
+                    Why::Superseded
+                    | Why::PlanRemoved
+                    | Why::PlanMoved
+                    | Why::OwedRunMissed
+                    | Why::DaemonStopped
+                    | Why::DaemonShutDown,
+            } => None,
+            OperationStatus::Failed { .. } => Some(Self::Failed),
+            OperationStatus::Queued | OperationStatus::Running | OperationStatus::Canceled => None,
+        }
     }
 }
 
@@ -69,8 +85,14 @@ impl PlanState {
     /// How a plan stands: `schedule` where it stands with its schedule, and
     /// `last` how its last backup that ran to an end came out, if one has.
     pub fn of(schedule: ScheduleStanding, last: Option<BackupEnd>) -> Self {
-        let _ = (schedule, last);
-        todo!("#1456")
+        match (schedule, last) {
+            (_, Some(BackupEnd::Failed)) => Self::Failed,
+            (ScheduleStanding::Overdue, _) => Self::Overdue,
+            (_, Some(BackupEnd::SucceededWithWarnings)) => Self::BackedUpWithWarnings,
+            (_, None) => Self::NeverRun,
+            (ScheduleStanding::Unscheduled, Some(BackupEnd::Succeeded)) => Self::NoSchedule,
+            (ScheduleStanding::OnTime, Some(BackupEnd::Succeeded)) => Self::Ok,
+        }
     }
 }
 
@@ -90,8 +112,13 @@ impl PlanActivity {
     /// The plan's activity from the statuses of its backups that haven't
     /// ended: running when one runs, else waiting when one is queued.
     pub fn of<'a>(statuses: impl IntoIterator<Item = &'a OperationStatus>) -> Self {
-        let _ = statuses.into_iter();
-        todo!("#1456")
+        statuses
+            .into_iter()
+            .fold(Self::Idle, |found, status| match status {
+                OperationStatus::Running => Self::Running,
+                OperationStatus::Queued if found == Self::Idle => Self::Waiting,
+                _ => found,
+            })
     }
 }
 

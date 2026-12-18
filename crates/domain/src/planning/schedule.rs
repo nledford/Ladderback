@@ -134,6 +134,11 @@ fn change_to(zone: &TimeZone, instant: Timestamp, offset: Offset) -> Result<Time
 /// only queue behind itself.
 pub const MIN_INTERVAL: SignedDuration = SignedDuration::from_mins(1);
 
+/// How long a backup has, after the run a plan missed, to make up for it
+/// before the plan is overdue (§3.1, decision 243): a laptop that wakes and
+/// catches up within it isn't flagged.
+pub const OVERDUE_GRACE: SignedDuration = SignedDuration::from_hours(1);
+
 /// How long after a run starts the next one is due, for a plan that runs
 /// "every 6 h" rather than on a cron expression. Real time: a change of the
 /// clocks for daylight saving time neither shortens nor lengthens it. At
@@ -363,12 +368,23 @@ impl Schedule {
     /// schedule's zone, or else of `machine`.
     pub fn overdue_at(&self, machine: &TimeZone, since: Timestamp) -> Option<Timestamp> {
         let zone = self.zone.as_ref().map_or(machine, ScheduleZone::zone);
-        let first = self.cadence.moment_after(since, zone).ok()?;
-        let second = self.cadence.moment_after(first, zone).ok()?;
-        let delay = self.jitter.map_or(SignedDuration::ZERO, |jitter| {
-            jitter.min(first.duration_until(second) - SignedDuration::from_millis(1))
-        });
-        second.checked_add(delay).ok()
+        let missed = self.cadence.moment_after(since, zone).ok()?;
+        // The delay the scheduler may draw for the missed moment's run: the
+        // jitter, cut short of the moment after it (`next_run`'s stretch).
+        let delay = match self.jitter {
+            None => SignedDuration::ZERO,
+            Some(jitter) => {
+                let next = self.cadence.moment_after(missed, zone).ok()?;
+                let gap = missed
+                    .duration_until(next)
+                    .checked_sub(SignedDuration::from_millis(1))?;
+                jitter.min(gap)
+            }
+        };
+        missed
+            .checked_add(delay)
+            .and_then(|run| run.checked_add(OVERDUE_GRACE))
+            .ok()
     }
 }
 
