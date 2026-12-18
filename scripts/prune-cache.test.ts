@@ -380,6 +380,42 @@ test("a family of builds that holds only source times, or nothing, warns that it
   assert.match(lines[1] ?? "", /\^darwin-arm64-mbx-v1-m.* holds no entry on refs\/heads\/main but companions ending in -source-times/);
 });
 
+// Retention follows the builds: source times stay only while their build does,
+// whatever the family of source times would keep by its own count. Left
+// behind, the source times of a deleted build would block a fresh save of them
+// when a later push builds that key again.
+const linuxBuilds = "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$";
+const linuxSourceTimes = "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$";
+const [olderBuild, newerBuild] = linuxRust as [string, string];
+
+test("source times are deleted with their build, though no newer source times exist", () => {
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const aTimes = entry(2, `${olderBuild}-source-times`, "2026-12-17T10:00:01Z");
+  const b = entry(3, newerBuild, "2026-12-18T10:00:00Z");
+  const result = prune([[a, aTimes, b]], ["--companion", "-source-times", linuxBuilds, linuxSourceTimes]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
+});
+
+test("a build that is kept keeps its source times, though newer ones belong to a build that is not", () => {
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const b = entry(2, newerBuild, "2026-12-18T10:00:00Z");
+  const bTimes = entry(3, `${newerBuild}-source-times`, "2026-12-18T10:00:01Z");
+  // Lost and saved again by a push that restored the older build.
+  const aTimes = entry(4, `${olderBuild}-source-times`, "2026-12-18T12:00:00Z");
+  const result = prune([[a, b, bTimes, aTimes]], ["--companion", "-source-times", linuxBuilds, linuxSourceTimes]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
+});
+
 // The families before #2477 matched a build and its source times both, and
 // kept the newer. A run of them now warns of the build it deleted.
 test("a family that keeps only its companion warns, as #2477's families would have", () => {
