@@ -71,10 +71,13 @@ pub enum FeedError {
 
 /// What a progress event's `unit` on the wire counts, as the tray reads
 /// it: a unit this build doesn't know, which a later build added, counts
-/// things, which the shell shows as a plain number, as a page does.
+/// things, which the shell shows as a plain number, as a page does. The
+/// adapter (#2459) reads each `OperationProgress` unit through it.
 pub fn progress_unit(unit: api::ProgressUnit) -> ProgressUnit {
-    let _ = unit;
-    todo!()
+    match unit {
+        api::ProgressUnit::Bytes => ProgressUnit::Bytes,
+        api::ProgressUnit::Count | api::ProgressUnit::Unknown => ProgressUnit::Count,
+    }
 }
 
 #[cfg(test)]
