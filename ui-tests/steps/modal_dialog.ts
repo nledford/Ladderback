@@ -78,8 +78,8 @@ When("I press {word} while the browser holds back the dialog's close event", asy
   await journey(this.page).press(key);
 });
 
-// Watch the particular row the confirmation removes, not unrelated table
-// updates that may occur while the review is still open.
+// As above, but watching only the row the confirm takes away, named by its
+// row header and its table: a removal of any other row is no departure.
 When(
   "I press {word} while the browser holds back the dialog's close event, watching row {string} of table {string}",
   async function (this: BrowserWorld, key: string, row: string, table: string) {
