@@ -297,12 +297,20 @@ jobs:
       # item 2). So rerunning this job attaches what an earlier attempt
       # didn't, from the same build. A file the draft has already must be
       # the same, byte for byte, as a rebuild's archives aren't: one that
-      # differs fails the job, saying how to go on.
+      # differs fails the job, saying how to go on. A file whose upload
+      # never finished, listed in a state other than `uploaded`, holds
+      # nothing anyone could have downloaded: it is deleted from the draft
+      # and attached again.
       - name: Attach what the draft lacks
         if: steps.state.outputs.draft == 'true'
         working-directory: assets
         run: |
-          held=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.state != "uploaded") | "\(.apiUrl) \(.name)"' |
+            while read -r url name; do
+              echo "::notice::$name never finished uploading to the draft: deleting it to attach it again"
+              gh api --method DELETE "$url"
+            done
+          held=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
           mkdir ../attached
           for file in *; do
             if grep -qxF -- "$file" <<<"$held"; then

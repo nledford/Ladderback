@@ -495,8 +495,9 @@ function releasedTagOf(releases: string): void {
     release: () => {
       const view = spawnSync("gh", ["release", "view", tag, "--json", "isDraft,assets"], { encoding: "utf8" });
       if (view.status === 0) {
-        const { isDraft, assets } = JSON.parse(view.stdout) as { isDraft: boolean; assets: { name: string }[] };
-        return { draft: isDraft, assets: assets.map((asset) => asset.name) };
+        const { isDraft, assets } = JSON.parse(view.stdout) as { isDraft: boolean; assets: { name: string; state: string }[] };
+        // An upload that never finished is listed in another state, and can't be downloaded.
+        return { draft: isDraft, assets: assets.filter((asset) => asset.state === "uploaded").map((asset) => asset.name) };
       }
       if (/release not found/.test(view.stderr)) return undefined;
       throw new Error(`gh release view ${tag} failed: ${view.stderr.trim() || view.error?.message}`);
