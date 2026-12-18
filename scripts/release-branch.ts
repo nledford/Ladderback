@@ -518,8 +518,19 @@ function releasedTagOf(releases: string): void {
   console.log(`tag=${next?.tag ?? ""}\nnext=${next?.next ?? ""}`);
 }
 
-/** Drafts the GitHub release of `tag`, which has none, from its CHANGELOG.md entry (`draftRelease`), with the token in GH_TOKEN. */
+/**
+ * Drafts the GitHub release of `tag`, which has none, from its CHANGELOG.md
+ * entry (`draftRelease`), with the token in GH_TOKEN. Asked by tag, gh says
+ * "release not found" when its read of a published release fails and the
+ * tag has no draft, so the releases are listed first: a tag that has one
+ * is never given a second.
+ */
 function draftOf(tag: string): void {
+  const listed = spawnSync("gh", ["api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", ".[].tag_name"], { encoding: "utf8" });
+  if (listed.status !== 0) throw new Error(`gh couldn't list the GitHub releases: ${listed.stderr.trim() || listed.error?.message}`);
+  if (lines(listed.stdout).includes(tag)) {
+    throw new Error(`${tag} has a GitHub release already, which gh couldn't read: rerun the failed jobs`);
+  }
   const { args, notes } = draftRelease(tag, git("show", `${tag}:CHANGELOG.md`));
   execFileSync("gh", args, { input: notes, stdio: ["pipe", "inherit", "inherit"] });
 }
