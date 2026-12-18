@@ -73,4 +73,5 @@ When the hub doesn't answer the page, the Dashboard says **The hub didn't answer
 
 ## Known limits
 
+- **A machine on 0.10 or earlier reports when a plan becomes overdue by the older rule**, a whole run of its schedule behind its last good backup, and the hub reads it as sent. For a plan that runs every hour or less often, that is later than [the rule above](#when-a-machine-needs-attention): the hub flags a daily plan of that machine about a day later. Upgrade the machine.
 - **A machine on 0.8.0 or earlier needs attention for a plan's schedule only when a run is more than 5 minutes past while it is offline or nothing runs**: it doesn't tell its hub when a plan becomes overdue, so the hub keeps the older rule for it. A machine still on 0.6.0 also doesn't say when a plan last backed up, so its card may say **None yet** while a plan runs again ([#1693](https://github.com/nledford/Ladderback/issues/1693)). Upgrade the machine.

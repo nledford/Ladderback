@@ -34,5 +34,16 @@ The maintainer chose the hour of grace on 2026-12-18, for every plan, new ones i
 
 - A laptop asleep past its run shows Overdue from an hour after the run until its catch-up starts, and its machine needs attention on the hub meanwhile.
 - A backup someone starts on a plan that runs on an interval moves the count to when it was queued, while the scheduler keeps the run it had planned, so the plan turns overdue that much later.
-- After the upgrade, plans turn overdue sooner, so the hub flags machines it didn't flag before, with no change on the machine but the version. A machine before this decision reports the old instant, and the hub reads it as sent until the machine is upgraded.
-- **Where the plan state and coverage still differ.** With no plan scheduled, coverage holds each plan to 7 days (decision 198), while the plan state of a plan without a schedule is No schedule however old its backup. And coverage reads a plan's newest operation, so a failed backup followed by a canceled one is Failed in the plan state but not in coverage.
+- After the upgrade, plans that run every hour or less often turn overdue sooner, so the hub flags machines it didn't flag before, with no change on the machine but the version. A machine before this decision reports the old instant, and the hub reads it as sent until the machine is upgraded; the user guide's known limits say so.
+- **Plans that run more often than hourly turn overdue later.** The hour of grace is longer than a whole run behind was. For a backup shorter than the interval, counted from when the run that succeeded started:
+
+  | Schedule | Before | After |
+  |---|---|---|
+  | `*/15 * * * *` | 30 min | 75 min |
+  | `every = "10m"` | 20 min | 70 min, from when it was queued |
+- **Editing a schedule keeps when the plan was first scheduled.** A changed schedule is planned again without resetting `since` (the store's `PLAN_RUN` keeps it, and the scheduler's `refresh` replans through it), so a weekly plan made daily on a Wednesday counts from its last Sunday run and is overdue the moment it is edited, against point 2's reason. It predates this decision (decision 198 behaved the same); see #ISSUE.
+- **Where the plan state and coverage still differ.** With no plan scheduled, coverage holds each plan to 7 days (decision 198), while the plan state of a plan without a schedule is No schedule however old its backup. And coverage reads a plan's newest operation of any kind, as the wire's last run:
+  - A failed backup followed by a canceled one is Failed in the plan state but not in coverage.
+  - The reverse: a newest backup that didn't run to an end (point 7: `daemon-shut-down`, `daemon-stopped`, `owed-run-missed`, `superseded`, `plan-removed`, `plan-moved`) is a failure to coverage, which the plan state passes over. A laptop shut down mid-backup is Failed on the hub and OK in the plan state.
+  - A failed Adopt of the plan makes coverage say Failed; the plan state reads backups only.
+  - Coverage holds off the overdue instant while the newest operation waits or runs; the status summary while any backup of the plan on the log's newest page does.
