@@ -4,6 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+/** How long the gate waits for main's running push CI. */
+const WATCH_MINUTES = 150;
+
 export interface ReleaseGatePorts {
   head(): Promise<string>;
   releasePr(): Promise<number | undefined>;
@@ -20,7 +23,7 @@ export async function releaseGate(ports: ReleaseGatePorts): Promise<{ head?: str
     let reason: string | undefined;
     if (!run) reason = `No push CI run was found for main at ${head}.`;
     else if (run.conclusion === null) {
-      if (!(await ports.watch(run.id))) reason = `CI run ${run.id} failed or did not finish within 150 minutes.`;
+      if (!(await ports.watch(run.id))) reason = `CI run ${run.id} failed or did not finish within ${WATCH_MINUTES} minutes.`;
     } else if (run.conclusion !== "success") {
       reason = `CI run ${run.id} concluded ${run.conclusion}.`;
     }
@@ -85,9 +88,12 @@ async function main(): Promise<void> {
       const run = runs[0];
       return run ? { id: run.databaseId, conclusion: run.conclusion || null } : undefined;
     },
+    // Node's own limit, not coreutils' `timeout`, which macOS before 27.2 lacks.
     watch: async (id) =>
-      spawnSync("timeout", ["150m", "gh", "run", "watch", String(id), "--repo", repo, "--exit-status"], { stdio: "inherit" })
-        .status === 0,
+      spawnSync("gh", ["run", "watch", String(id), "--repo", repo, "--exit-status"], {
+        stdio: "inherit",
+        timeout: WATCH_MINUTES * 60_000,
+      }).status === 0,
   };
   let result: { head?: string; reason?: string };
   if (process.argv[2] === "--recheck") {
