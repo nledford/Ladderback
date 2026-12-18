@@ -174,6 +174,25 @@ pub(super) fn recovering(agent: AgentId) -> String {
     )
 }
 
+/// The hub's answer to `agent`'s report, of `grants` grants, `refused`
+/// refusals and `deferred` deferrals, needs more pages than an answer may
+/// take, so the machine is answered with nothing and its connection ends
+/// (#2213).
+pub(super) fn answer_past_pages(
+    agent: AgentId,
+    grants: usize,
+    refused: usize,
+    deferred: usize,
+) -> String {
+    format!(
+        "the answer to agent {}'s report, of {grants} grants, {refused} refusals and {deferred} \
+         deferrals, needs more than {} pages: the connection ends, and the hub counts the leases \
+         it granted until they run out",
+        agent.as_uuid(),
+        domain::maintenance::MAX_REPORT_PAGES,
+    )
+}
+
 /// The line for the first grants the hub's recovery hold withholds since
 /// its start, at `agent`'s report: it grants and renews no lease until the
 /// hold has run, and nothing ends it early (decision 185).

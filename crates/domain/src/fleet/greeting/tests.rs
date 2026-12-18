@@ -61,7 +61,7 @@ fn a_welcome_answers_the_hello_it_follows() {
     assert_eq!(
         answer,
         Welcome {
-            reads: crate::fleet::ShapesRead::NONE,
+            reads: crate::fleet::ShapesRead::OWN_SESSION,
             protocol: Some(1),
             hub_protocols: PROTOCOLS,
             agent_protocols: asked,

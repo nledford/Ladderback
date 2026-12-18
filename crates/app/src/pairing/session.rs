@@ -141,6 +141,9 @@ enum Stage {
 pub enum HubStep {
     /// Send the frame and wait for the agent's next.
     Reply(HubFrame),
+    /// Send the frames, in order, and wait for the agent's next: the pages
+    /// of the hub's grants (#2213).
+    Replies(Vec<HubFrame>),
     /// Send nothing and wait for the agent's next frame.
     Wait,
     /// Send the frame and close: the pairing or the greeting is answered.
@@ -282,7 +285,8 @@ impl HubPairing {
                         session.machine_shapes =
                             read.as_ref().map_or(ShapesRead::NONE, |read| read.reads);
                         let accepts = read.and_then(|read| read.accepts);
-                        match self.syncing(handshake, &agent, outbox_stated, accepts) {
+                        let reads = session.machine_shapes;
+                        match self.syncing(handshake, &agent, outbox_stated, accepts, reads) {
                             Some(syncing) => {
                                 session.stage = Stage::Syncing(Box::new(syncing));
                                 HubStep::Reply(hub_envelope_frame(&envelope))
@@ -307,11 +311,15 @@ impl HubPairing {
                     .take_message(&session.keys, &mut syncing, &message)
                     .await
                 {
-                    Ok(Ok(answer)) => {
+                    Ok(Ok(answers)) => {
                         session.stage = Stage::Syncing(syncing);
-                        answer.map_or(HubStep::Wait, |answer| {
-                            HubStep::Reply(hub_envelope_frame(&answer))
-                        })
+                        let mut frames: Vec<HubFrame> =
+                            answers.iter().map(hub_envelope_frame).collect();
+                        match frames.len() {
+                            0 => HubStep::Wait,
+                            1 => frames.pop().map_or(HubStep::Wait, HubStep::Reply),
+                            _ => HubStep::Replies(frames),
+                        }
                     }
                     Ok(Err(refused)) => {
                         // A message after the `Welcome`, even one the hub

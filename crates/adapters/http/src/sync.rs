@@ -594,6 +594,14 @@ mod served {
                     .await
                     .is_err()
                     .then_some(End::Dropped),
+                HubStep::Replies(answers) => {
+                    for answer in answers {
+                        if socket.send(Message::text(answer.to_text())).await.is_err() {
+                            return Some(End::Dropped);
+                        }
+                    }
+                    None
+                }
                 HubStep::Wait => None,
                 HubStep::Last(answer) => {
                     let _ = socket.send(Message::text(answer.to_text())).await;

@@ -68,8 +68,10 @@ impl ShapesRead {
     pub const OWN_HANDSHAKE: Self = Self::NONE;
 
     /// The session's shapes this build reads, which its `Hello` and
-    /// `Welcome` list: none of the later ones yet.
-    pub const OWN_SESSION: Self = Self::NONE;
+    /// `Welcome` list: reports and grants in pages (#2213).
+    pub const OWN_SESSION: Self = Self {
+        paged_reports: true,
+    };
 
     /// The shapes `shapes` names.
     pub fn of(shapes: impl IntoIterator<Item = Shape>) -> Self {

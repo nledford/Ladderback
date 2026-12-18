@@ -15,10 +15,10 @@ use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReports, RunningBack
 use domain::{AgentId, RepositoryId, SignedDuration};
 
 use super::wire::{
-    HubMessage, agent_envelope_frame, command_result_payload, from_an_older_hub, heartbeat_payload,
-    hub_message, plans_payload, progress_payload, read_ack, read_command, read_grants,
-    read_heartbeat_ack, read_plans_ack, read_read, read_released, read_result_payload,
-    read_withheld, release_payload, report_payload, repos_payload,
+    HubMessage, PageOf, agent_envelope_frame, command_result_payload, from_an_older_hub,
+    heartbeat_payload, hub_message, joined, plans_payload, progress_payload, read_ack,
+    read_command, read_grants, read_heartbeat_ack, read_plans_ack, read_read, read_released,
+    read_result_payload, read_withheld, release_payload, report_payload, repos_payload,
 };
 use crate::hub_commands::{CommandAnswer, Heard, ReadAnswer, ReceivedCommand};
 use crate::ports::{Clock, HubLink, LinkError, OutboxEntry, Signing, SigningError};
@@ -182,24 +182,43 @@ impl AgentChannel {
     /// Sends `reports` as every repository the agent uses
     /// (`ReposSnapshot`), signed with the next sequence number.
     pub async fn send_repos(&mut self, reports: &RepositoryReports) -> Result<(), ChannelError> {
-        self.send(repos_kind(), repos_payload(reports)).await
+        self.send(repos_kind(), repos_payload(reports.entries(), None))
+            .await
     }
 
     /// The hub's next answer to the agent's report of its repositories,
-    /// once it holds: its grants, or that it withholds them in recovery
-    /// mode (`GrantsWithheld`), so the machine keeps what it holds, or that
-    /// it runs an older Ladderback, whose grants name no verdicts and are
-    /// refused (decision 210). A signed message of another kind is counted
-    /// and passed over.
+    /// once it holds: its grants, once every page of them is in, or that it
+    /// withholds them in recovery mode (`GrantsWithheld`), so the machine
+    /// keeps what it holds, or that it runs an older Ladderback, whose
+    /// grants name no verdicts and are refused (decision 210). A page out
+    /// of order, of another count, generation or signing time, or naming a
+    /// repository an earlier page named, refuses the whole answer, and a
+    /// `GrantsWithheld` stands for it whole (#2213). A signed message of
+    /// another kind is counted and passed over.
     pub async fn receive_grants(&mut self) -> Result<HubGrants, ChannelError> {
+        let mut so_far: Option<(RepoGrants, PageOf)> = None;
         loop {
             let envelope = self.receive().await?;
             if envelope.kind == grants_kind() {
-                return match read_grants(&envelope.payload) {
-                    Ok(grants) => Ok(HubGrants::Granted(grants)),
-                    Err(_) if from_an_older_hub(&envelope.payload) => Ok(HubGrants::FromAnOlderHub),
-                    Err(_) => Err(ChannelError::OutOfTurn),
+                let (page, page_of) = match read_grants(&envelope.payload) {
+                    Ok(read) => read,
+                    Err(_) if so_far.is_none() && from_an_older_hub(&envelope.payload) => {
+                        return Ok(HubGrants::FromAnOlderHub);
+                    }
+                    Err(_) => return Err(ChannelError::OutOfTurn),
                 };
+                let grants = match so_far.take() {
+                    None if page_of.is_first() => page,
+                    Some((before, last)) if page_of.follows(last) => {
+                        joined(before, page).ok_or(ChannelError::OutOfTurn)?
+                    }
+                    _ => return Err(ChannelError::OutOfTurn),
+                };
+                if page_of.is_last() {
+                    return Ok(HubGrants::Granted(grants));
+                }
+                so_far = Some((grants, page_of));
+                continue;
             }
             if envelope.kind == withheld_kind() {
                 return read_withheld(&envelope.payload)

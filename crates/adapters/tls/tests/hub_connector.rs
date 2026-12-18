@@ -124,6 +124,11 @@ where
         syncing = syncing.or_else(|| session.syncing_agent());
         match step {
             HubStep::Reply(answer) => socket.send(Message::text(answer.to_text())).await.unwrap(),
+            HubStep::Replies(answers) => {
+                for answer in answers {
+                    socket.send(Message::text(answer.to_text())).await.unwrap();
+                }
+            }
             HubStep::Wait => {}
             HubStep::Last(answer) => {
                 socket.send(Message::text(answer.to_text())).await.unwrap();

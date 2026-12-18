@@ -365,7 +365,7 @@ async fn i1_a_session_takes_the_hubs_grants_on_its_time_and_releases_what_isnt_a
 }
 
 /// The repository numbered `n`, whose IDs sort as their numbers do.
-fn numbered(n: u8) -> domain::RepositoryId {
+pub(super) fn numbered(n: u8) -> domain::RepositoryId {
     domain::RepositoryId::parse(&format!("{n:064x}")).unwrap()
 }
 

@@ -1099,7 +1099,7 @@ fn a_full_report_of_repositories_and_its_grants_each_fit_a_frame() {
     let sent = agent_envelope_frame(&AgentEnvelope {
         kind: repos_kind(),
         seq: u64::MAX,
-        payload: repos_payload(&reports),
+        payload: repos_payload(reports.entries(), None),
         signature: signature(7),
     })
     .to_text();
@@ -1154,7 +1154,7 @@ fn a_full_report_of_repositories_and_its_grants_each_fit_a_frame() {
             kind: grants_kind(),
             seq: u64::MAX,
             expires_at: EpochSeconds::from_seconds(u64::MAX),
-            payload: grants_payload(&answer),
+            payload: grants_payload(&answer, None),
             signature: signature(7),
         })
         .to_text();
@@ -1202,14 +1202,17 @@ fn grants_read_back_from_their_bytes_up_to_the_largest_the_store_holds() {
     let largest = i64::MAX as u64;
     for (generation, epoch) in [(7, 3), (largest, largest)] {
         let sent = grants(generation, epoch);
-        assert_eq!(read_grants(&grants_payload(&sent)), Ok(sent));
+        assert_eq!(
+            read_grants(&grants_payload(&sent, None)),
+            Ok((sent, PageOf::WHOLE))
+        );
     }
     assert_eq!(
-        read_grants(&grants_payload(&grants(largest + 1, 3))),
+        read_grants(&grants_payload(&grants(largest + 1, 3), None)),
         Err(WireRefused)
     );
     assert_eq!(
-        read_grants(&grants_payload(&grants(7, largest + 1))),
+        read_grants(&grants_payload(&grants(7, largest + 1), None)),
         Err(WireRefused)
     );
 }
@@ -1265,7 +1268,10 @@ fn a_floor_reads_back_with_its_proof() {
             ),
             report("b", None),
         ]);
-        assert_eq!(read_repos(&repos_payload(&sent)), Ok(sent));
+        assert_eq!(
+            read_repos(&repos_payload(sent.entries(), None)),
+            Ok((sent.entries().to_vec(), None))
+        );
     }
 }
 
@@ -1284,10 +1290,13 @@ fn a_legacy_report_is_capped_when_read() {
                 floor: None,
             })
             .collect(),
+        page: None,
+        pages: None,
     }
     .to_bytes();
-    let reports = read_repos(&bytes).expect("the legacy report is readable");
-    assert_eq!(reports.entries().len(), MAX_REPORTED_REPOSITORIES);
+    let (reports, page) = read_repos(&bytes).expect("the legacy report is readable");
+    assert_eq!(reports.len(), MAX_REPORTED_REPOSITORIES);
+    assert_eq!(page, None);
 }
 
 /// A grant from a pre-recovery hub has no floor proof, but remains a usable
@@ -1295,7 +1304,7 @@ fn a_legacy_report_is_capped_when_read() {
 #[test]
 fn a_legacy_grant_without_a_signature_reads_as_unproved() {
     let bytes = br#"{"generation":1,"signed_at":1000,"grants":[{"repo_id":"0000000000000000000000000000000000000000000000000000000000000000","epoch":1,"expires_at":2000}],"refused":[],"deferred":[]}"#;
-    let grants = read_grants(bytes).expect("the legacy grant is readable");
+    let (grants, _) = read_grants(bytes).expect("the legacy grant is readable");
     assert_eq!(grants.grants.len(), 1);
     assert_eq!(grants.grants[0].signature.as_bytes(), &[0; SIGNATURE_BYTES]);
 }
@@ -1707,7 +1716,10 @@ fn verdicts_read_back_from_their_bytes() {
         (id("c"), Verdict::Deferred),
     ]);
     assert_eq!(sent.refused.len(), 2);
-    assert_eq!(read_grants(&grants_payload(&sent)), Ok(sent));
+    assert_eq!(
+        read_grants(&grants_payload(&sent, None)),
+        Ok((sent, PageOf::WHOLE))
+    );
 }
 
 /// A repository the hub's answer names twice, granted and refused, refused

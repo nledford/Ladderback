@@ -6,13 +6,15 @@ use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentRecord, Approval, Binding, BindingKind, EpochSeconds,
     FIRST_SEQUENCE, Holder, HubEnvelope, HubRecoveries, Ingest, KeyFile, KitGroupAsks, KitOpenings,
     MESSAGE_LIFE, MachineZone, Nonce, PairRefusal, PayloadDigest, PublicKey, Refused, SameSittings,
-    SeedFile, SignedMessage, SigningSeed, WireName, ack_kind, grants_kind, heartbeat_kind,
-    plans_kind, progress_kind, release_kind, released_kind, report_kind, repos_kind, withheld_kind,
+    SeedFile, Shape, ShapesRead, SignedMessage, SigningSeed, WireName, ack_kind, grants_kind,
+    heartbeat_kind, plans_kind, progress_kind, release_kind, released_kind, report_kind,
+    repos_kind, withheld_kind,
 };
+use domain::maintenance::RepositoryReports;
 use domain::{AgentId, TimeZoneDatabase, Timestamp};
 
 use super::wire::{
-    ack_payload, grants_payload, read_release, read_report, read_repos, released_payload,
+    ack_payload, grant_pages, grants_payload, read_release, read_report, released_payload,
     withheld_payload,
 };
 use crate::access::Access;
@@ -32,6 +34,7 @@ mod lease_proof;
 mod live;
 mod logged;
 mod offline;
+mod pages_in;
 mod presence;
 mod proof;
 mod reads;
@@ -56,6 +59,7 @@ pub use kit::{
 pub use lease_proof::{proven_floors, signed_grants};
 pub use live::{progress_dto, time_of};
 pub use offline::{MACHINES_WATCHED_EVERY, WatchMachines};
+use pages_in::PagesIn;
 pub use presence::{CloseConnection, CommandQueue, OutgoingCommand};
 pub use reads::{ReadAsk, ReadAskRefused};
 pub use recover::{
@@ -198,8 +202,10 @@ pub enum MessageRefused {
     /// the transport closes it by the builds (#2031).
     Unexpected,
     /// A message the hub read and won't take: from a machine removed or
-    /// registered since its proof, or of a kind this hub keeps nothing of.
-    /// The hub closes `protocol-error` and records nothing (#2031).
+    /// registered since its proof, of a kind this hub keeps nothing of, or
+    /// a report's page out of order or holding more than a page can
+    /// (#2213). The hub closes `protocol-error` and records nothing
+    /// (#2031).
     NotTaken,
     /// A report at a place the hub took that isn't the report it took
     /// there, from an agent whose `Hello` stated its outbox: the hub
@@ -540,6 +546,7 @@ impl HubPairing {
         agent: &AgentRecord,
         outbox_stated: bool,
         accepts: Option<Accepts>,
+        reads: ShapesRead,
     ) -> Option<Syncing> {
         let approved = Approval::of(agent.status) == Approval::Approved;
         (approved && self.inbox.is_some()).then(|| {
@@ -552,6 +559,8 @@ impl HubPairing {
                 next_received: next,
                 next_sent: next,
                 accepts,
+                paged: reads.reads(Shape::PagedReports),
+                report: None,
             }
         })
     }
@@ -559,17 +568,19 @@ impl HubPairing {
     /// The hub's answer to `message`, the agent's next after its `Hello`,
     /// when it holds: signed by the agent's key on this connection with the
     /// next sequence number. A report is kept unless the hub took it
-    /// before, and acknowledged either way; a `ReposSnapshot` is answered
-    /// with the agent's grants and a `ReleaseAck` with `Released`; a
+    /// before, and acknowledged either way; a `ReposSnapshot` is answered,
+    /// once its last page is in, with the agent's grants, in pages to an
+    /// agent that reads them, and a `ReleaseAck` with `Released`; a
     /// snapshot of plans is kept and acknowledged; a progress is kept and
     /// not answered; a message of another kind is counted and acted on in
-    /// no way.
+    /// no way. A message between the pages of a report refuses the report
+    /// (#2213).
     pub(super) async fn take_message(
         &self,
         keys: &HubKeys,
         syncing: &mut Syncing,
         message: &AgentEnvelope,
-    ) -> Result<Result<Option<HubEnvelope>, MessageRefused>, HubPairingError> {
+    ) -> Result<Result<Vec<HubEnvelope>, MessageRefused>, HubPairingError> {
         let handshake = &syncing.handshake;
         let signed = SignedMessage::AgentMessage {
             hub_key: keys.key,
@@ -591,6 +602,20 @@ impl HubPairing {
             return Ok(Err(MessageRefused::OutOfSequence));
         }
         syncing.next_received = syncing.next_received.saturating_add(1);
+        if message.kind == repos_kind() {
+            let answers = match self.take_repos(keys, syncing, &message.payload).await? {
+                Ok(answers) => answers,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            return answers
+                .into_iter()
+                .map(|(kind, payload)| self.signed_for(keys, syncing, kind, payload))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Ok);
+        }
+        if syncing.report.is_some() {
+            return Ok(Err(MessageRefused::NotTaken));
+        }
         let now = self.clock.now();
         let answered = if message.kind == report_kind() {
             self.take_report(
@@ -600,8 +625,6 @@ impl HubPairing {
                 now,
             )
             .await?
-        } else if message.kind == repos_kind() {
-            self.grant(keys, syncing.agent_id, &message.payload).await?
         } else if message.kind == release_kind() {
             self.take_release(syncing.agent_id, &message.payload, now)
                 .await?
@@ -617,14 +640,14 @@ impl HubPairing {
         } else if message.kind == domain::fleet::read_result_kind() {
             self.take_read_result(syncing.agent_id, &message.payload)
         } else {
-            return Ok(Ok(None));
+            return Ok(Ok(Vec::new()));
         };
         let (kind, payload) = match answered {
             Ok(Some(answer)) => answer,
-            Ok(None) => return Ok(Ok(None)),
+            Ok(None) => return Ok(Ok(Vec::new())),
             Err(refused) => return Ok(Err(refused)),
         };
-        Ok(Ok(Some(self.signed_for(keys, syncing, kind, payload)?)))
+        Ok(Ok(vec![self.signed_for(keys, syncing, kind, payload)?]))
     }
 
     /// `kind` holding `payload`, the hub's next message to the agent
@@ -709,32 +732,28 @@ impl HubPairing {
         Ok(Ok(Some((ack_kind(), payload))))
     }
 
-    /// Decides the repositories `agent`'s `ReposSnapshot` names, with the
-    /// floors whose proof holds, and answers with every lease it holds,
-    /// each entry signed apart as well, at the hub's time; in recovery
-    /// mode, with `GrantsWithheld`. An agent no longer approved is answered
-    /// with nothing and the connection ends.
+    /// Decides the repositories `agent`'s report names, every page of it,
+    /// with the floors whose proof holds, and answers with every lease it
+    /// holds, each entry signed apart as well, at the hub's time, in pages
+    /// when `paged`; in recovery mode, with `GrantsWithheld`. An agent no
+    /// longer approved is answered with nothing and the connection ends.
     async fn grant(
         &self,
+        owners: &RepositoryOwners,
         keys: &HubKeys,
         agent: AgentId,
-        payload: &[u8],
-    ) -> Result<Answered, HubPairingError> {
-        let Some(owners) = &self.owners else {
-            return Ok(Ok(None));
-        };
+        reports: &RepositoryReports,
+        paged: bool,
+    ) -> Result<Result<Vec<(WireName, Vec<u8>)>, MessageRefused>, HubPairingError> {
         let _granting = self.granting.lock().await;
-        let Ok(reports) = read_repos(payload) else {
-            return Ok(Err(MessageRefused::Unexpected));
-        };
         let proven = proven_floors(
             self.signing.as_ref(),
             keys,
             agent,
-            &reports,
+            reports,
             self.clock.now(),
         );
-        let granting = owners.grant(agent, &reports, &proven).await;
+        let granting = owners.grant(agent, reports, &proven).await;
         // Decision 210: told before the answer is signed or sent, and even
         // when a step after the report's transaction fails, since that
         // transaction may have changed the claims it refused; only a
@@ -760,7 +779,29 @@ impl HubPairing {
                     leases,
                 )?
                 .with_verdicts(verdicts);
-                Ok(Ok(Some((grants_kind(), grants_payload(&grants)))))
+                if !paged {
+                    return Ok(Ok(vec![(grants_kind(), grants_payload(&grants, None))]));
+                }
+                // Unreachable today: a report's pages hold at most
+                // `page_fits` claims each, and an answer entry is never
+                // larger than a claim at its largest, so the answer fits
+                // as many pages. Should a change break that, it is said.
+                let Some(pages) = grant_pages(&grants) else {
+                    log::warn!(
+                        "{}",
+                        logged::answer_past_pages(
+                            agent,
+                            grants.grants.len(),
+                            grants.refused.len(),
+                            grants.deferred.len(),
+                        )
+                    );
+                    return Ok(Err(MessageRefused::NotTaken));
+                };
+                Ok(Ok(pages
+                    .into_iter()
+                    .map(|page| (grants_kind(), page))
+                    .collect()))
             }
             Granting::Held => {
                 {
@@ -773,11 +814,11 @@ impl HubPairing {
                         log::warn!("{}", logged::held(agent));
                     }
                 }
-                Ok(Ok(Some((withheld_kind(), withheld_payload()))))
+                Ok(Ok(vec![(withheld_kind(), withheld_payload())]))
             }
             Granting::Withheld => {
                 self.warn_recovering(agent);
-                Ok(Ok(Some((withheld_kind(), withheld_payload()))))
+                Ok(Ok(vec![(withheld_kind(), withheld_payload())]))
             }
             Granting::NotApproved => Ok(Err(MessageRefused::NotTaken)),
         }
@@ -974,6 +1015,12 @@ pub(super) struct Syncing {
     /// The commands the agent's `Hello` said it takes, `None` when it
     /// didn't say (decision 176).
     accepts: Option<Accepts>,
+    /// Whether the agent's signed `Hello` lists `paged-reports`, so the
+    /// hub's grants go to it in pages (#2213).
+    paged: bool,
+    /// The pages of the agent's report taken so far, until its last
+    /// (#2213).
+    report: Option<PagesIn>,
 }
 
 impl Syncing {

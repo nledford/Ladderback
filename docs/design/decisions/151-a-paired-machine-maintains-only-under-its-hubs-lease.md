@@ -8,6 +8,8 @@
 
 **Amended by [decision 213](213-a-machine-that-leaves-its-hub-holds-its-maintenance.md)** (2026-12-08, #2078): the machine keeps `asked_at + min(expires_at − signed_at, 7 days)`, never more than a lease's life from its request, so a hub that renews to a later expiry it gave while its clock ran fast can't lengthen the lease past what the hold after leaving a hub assumes (I1).
 
+**Amended** (2026-12-17, #2213): to a hub and from a machine that list `paged-reports` in `reads`, `ReposSnapshot` and `RepoGrants` go in up to 8 pages, so a report names up to 72 claims (`sync-protocol.md`, Pages). The size limit of a page, every entry counted at its largest as `ReposSnapshot` carries it now, is part of that shape's wire contract: a later build makes no entry larger, with a new field or a longer one, without a new `reads` name, since a hub that weighed pages heavier would refuse an older machine's full pages and it would never hold a lease again.
+
 ## Why
 
 §7.3 says an agent maintains only while its lease holds, judged on the hub's time, and that a grant below the highest seen is refused (`epoch-lower`). [Decision 147](147-the-hub-decides-leases-on-each-report.md) decides the leases on the hub. This decision is the machine's side of the wire (§7.2, `ReposSnapshot`, `RepoGrants`, `ReleaseAck`, `Released`), so I1 holds end to end.
