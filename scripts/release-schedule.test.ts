@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { releaseGate, type ReleaseGatePorts } from "./release-schedule.ts";
 
+const GATE = fileURLToPath(new URL("./release-schedule.ts", import.meta.url));
+
 function ports(overrides: Partial<ReleaseGatePorts> = {}): ReleaseGatePorts {
   return {
     head: async () => "head",
@@ -109,7 +111,7 @@ esac
     chmodSync(fake, 0o755);
     const run = (pulls: object[]) => {
       writeFileSync(output, "");
-      execFileSync(process.execPath, [fileURLToPath(new URL("./release-schedule.ts", import.meta.url))], {
+      execFileSync(process.execPath, [GATE], {
         env: {
           ...process.env,
           PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
@@ -123,6 +125,36 @@ esac
     const fork = { number: 1, headRefName: "release-plz-fork", isCrossRepository: true };
     assert.equal(run([fork]), "head=abc123\n");
     assert.match(run([fork, { number: 2, headRefName: "release-plz-manual", isCrossRepository: false }]), /^reason=.*#2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The GitHub stand-in is the only program on PATH, as on a runner without
+// coreutils (macOS before 27.2 has no `timeout`), and uses shell builtins only.
+test("given running CI that passes, the gate needs no program but gh to wait for it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-gate-"));
+  try {
+    const fake = join(dir, "gh");
+    const output = join(dir, "output");
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+case "$1 $2" in
+  "pr list") echo '[]' ;;
+  "api repos/example/repo/commits/main") echo abc123 ;;
+  "run list") echo '[{"databaseId":42,"conclusion":""}]' ;;
+  "run watch") exit 0 ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    chmodSync(fake, 0o755);
+    writeFileSync(output, "");
+    execFileSync(process.execPath, [GATE], {
+      env: { ...process.env, PATH: dir, GITHUB_REPOSITORY: "example/repo", GITHUB_OUTPUT: output },
+    });
+    assert.equal(readFileSync(output, "utf8"), "head=abc123\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
