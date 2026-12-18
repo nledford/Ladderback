@@ -1,0 +1,26 @@
+name: Timeout log experiment 2494
+on:
+  push:
+    branches: [issue-2494-timeout-experiment]
+permissions: {}
+jobs:
+  baseline:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 2
+    steps:
+      - name: Hang without step timeout
+        run: |
+          echo "TIMEOUT_EXPERIMENT_BASELINE_MARKER"
+          sleep 300
+  bounded:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 4
+    steps:
+      - name: Hang with step timeout
+        timeout-minutes: 1
+        run: |
+          echo "TIMEOUT_EXPERIMENT_BOUNDED_MARKER"
+          sleep 300
+      - name: Run after failed step
+        if: ${{ !cancelled() }}
+        run: echo "TIMEOUT_EXPERIMENT_AFTER_MARKER"
