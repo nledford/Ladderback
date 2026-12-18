@@ -244,6 +244,7 @@ test("guarded child starters and macOS test configuration run the macOS check", 
     "crates/adapters/engine/src/retention.rs",
     "crates/adapters/engine/tests/retention.rs",
     "crates/adapters/engine/tests/retention_shutdown.rs",
+    "tests/steps/rclone_stand_in.rs",
     "src/composition.rs",
     "src/composition/startup.rs",
     ".config/nextest.toml",
@@ -273,7 +274,6 @@ test("what macOS builds differently turns on its Check", () => {
     "crates/domain/src/lib.rs",
     "crates/web/style.css",
     "features/ui/x.feature",
-    "src/composition.rs",
     ".cargo/mutants.toml",
   ]) {
     assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.macos, "false", path);
