@@ -23,7 +23,9 @@ use domain::fleet::{
     RepositoryAttention, RepositoryCondition, coverage,
 };
 use domain::notifications::Untold;
-use domain::planning::{AgentConfig, DataRead, Maintenance, Plan, ScheduledMaintenance};
+use domain::planning::{
+    AgentConfig, CountedFrom, DataRead, Maintenance, Plan, ScheduledMaintenance,
+};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
@@ -166,6 +168,16 @@ impl LastSuccess {
     pub fn ended_at(&self) -> Timestamp {
         let run = &self.operation;
         run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+    }
+
+    /// The run its plan's overdue instant counts from: from when it was
+    /// queued, the instant the scheduler fired it and counts an interval
+    /// from, to when it ended.
+    pub fn counted_from(&self) -> CountedFrom {
+        CountedFrom {
+            started: self.operation.queued_at,
+            ended: self.ended_at(),
+        }
     }
 }
 
@@ -559,10 +571,10 @@ impl ReadStatus {
         // its instant is one long past that never moves, rather than one
         // counted from now that would stay ahead of the clock. It isn't
         // overdue (§3.1), which needs a time to count from.
-        let ended = last_success.as_ref().map(LastSuccess::ended_at);
-        let since = match (ended, planned.map(|run| run.since)) {
-            (Some(ended), Some(scheduled)) => Some(ended.max(scheduled)),
-            (ended, scheduled) => ended.or(scheduled),
+        let ran = last_success.as_ref().map(LastSuccess::counted_from);
+        let since = match (ran, planned.map(|run| run.since)) {
+            (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),
+            (ran, scheduled) => ran.or(scheduled.map(CountedFrom::instant)),
         };
         let cadence = match (plan.schedule.as_ref(), since) {
             (Some(schedule), Some(since)) => PlanCadence::Scheduled {
