@@ -14,4 +14,4 @@ if (($# != 1)); then
   exit 2
 fi
 
-git diff "$1...HEAD"
+git diff --no-renames "$1...HEAD"
