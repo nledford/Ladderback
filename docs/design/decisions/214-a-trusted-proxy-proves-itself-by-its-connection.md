@@ -2,6 +2,8 @@
 
 **Ladderback can accept one configured admin account from an authenticated reverse proxy, on each request, but only when the proxy proves itself by its connection: on Ladderback's proxy socket, a Unix socket, as the one operating-system account `trusted-proxies` names (`"unix:<account>"`). An IP address proves nothing and is refused** (§10.1, #339). The [guide](../../guide/remote-access.md#sign-in-through-a-trusted-reverse-proxy) describes what the person configures on both ends.
 
+**Amended by [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md)** (2026-12-18, #1351): the proxy socket's listener code becomes a general Unix-listener module that also serves the daemon's **local socket**. The two stay separate sockets: `socket-group` would otherwise open the local client's access to the group. Nothing here changes for the proxy socket.
+
 ## Why
 
 - Authelia and Authentik can already authenticate a person before a request reaches Ladderback. A single `Remote-User` contract works with either, without implementing an identity protocol or creating another user database.

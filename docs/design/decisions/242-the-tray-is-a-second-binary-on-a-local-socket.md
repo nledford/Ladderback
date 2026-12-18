@@ -1,0 +1,170 @@
+# Decision 242: The tray is a second binary that reads the daemon through a local socket
+
+**The menu bar and tray icon is `ladderback-tray`, a second binary in a package of its own, which reads the daemon only through `/api/v1` and its events stream. It connects through the daemon's local socket, a Unix socket that only the daemon's own user can reach, where the operating system, not a credential, says who connected; what the local client may do is a permission table of its own, `[local-client]`, with decision 127's rows. The tray, `ladderback mcp` and the CLI's client commands share one client crate. The daemon computes each plan's state and sends it in the status; the tray only shows it** (recorded 2026-12-18, §3.2, §8.1, §10.1, §12.1; #1351, part of #385). It amends decisions [54](54-early-release-builds.md), [123](123-deb-and-rpm-packages.md), [127](127-per-token-permissions.md) and [214](214-a-trusted-proxy-proves-itself-by-its-connection.md), and §13.5 item 6, which gains a second place where unsafe code may be written.
+
+The terms are in the glossary first (§3.1): the **tray**, the **local socket** and the **local client**.
+
+## Why
+
+- **The daemon stays headless.** Cargo has no dependencies per binary, so a `[[bin]]` or a subcommand in the `ladderback` package would compile the GUI crates into every daemon, the Docker image's and a server's included. A package of its own keeps them out with no `tray` feature and no feature matrix.
+- **macOS needs a bundle, and the daemon must stay outside it.** `UNUserNotificationCenter` works only from an app bundle. The daemon is a launchd agent with its own identifier and Full Disk Access grant (decision 71), so the bundle holds the tray alone. Decision 71 is neutral on the split itself: a rebuild signed with the same certificate keeps its grant whatever it links.
+- **AppKit needs the main thread,** which the daemon's runtime shouldn't give up, and a crash or hang in the tray can't reach a backup (§13.5).
+- **No secret is the strongest secret rule.** On a Unix socket the system says which account connected (`SO_PEERCRED`, `getpeereid`), as decision 214 already relies on. The tray holds no token, so nothing can reach argv, an environment, a log or a file (I4), and nothing has to be provisioned at first launch, sign-in on or off. Decision 99 already trusts the daemon's own user with the data folder, which is exactly who the socket admits.
+- **One local door.** The CLI's commands for scripts (#2060) and, later, a local mode of `ladderback mcp` need what the tray needs. One socket, one client and one permission table serve all three, rather than three credentials and three clients.
+- **One rule for a plan's state.** Computed once in the daemon, from #1456's domain rule, the web UI, the tray and `ladderback status --json` can't disagree, and a script gets the state without reimplementing it.
+
+## The decision
+
+### Where the local socket is
+
+- **A path every program can compute.** The socket's path is a pure function of the data folder and the user ID, in `domain`, which the daemon and every client call: `local/ladderback.sock` in the data folder; or, when that path is past 103 bytes (macOS's limit), `/tmp/ladderback-<uid>/<hash>.sock`, where the hash is the FNV-1a 64-bit hash of the data folder's absolute path in hex, so two data folders (`just try`'s and the real one) never share a socket. There is no setting for it: a path a person configures is one the clients can't find.
+- **Its folder.** The daemon makes the socket's folder 0700 before the socket, and the socket 0600, as the proxy socket's are. A folder that is another account's, or that another account may write to, is refused, as the proxy socket's `closed_to_others` refuses it. **A client checks the same before it connects:** the folder is its own user's and closed to others, so no other account can have put a socket there, the shared `/tmp` included.
+- **At start and stop.** A socket no process serves is replaced; the socket is removed at stop.
+
+### When the daemon can't serve it
+
+- **It never stops a start.** Any refusal (a folder shared with others, as a NAS mount at 0775 is; a file system without sockets; a socket another process serves; a path that isn't a socket) leaves the daemon serving without a local socket. Backups don't stop for a socket a container or a server never uses.
+- **It says so where a person looks.** The daemon logs it once, by code, and the status carries it (`local-socket` with the refusal's code), which the web UI shows as a notice.
+- **A client tells the cases apart.** It computes the path. No socket there, the tray asks the service manager whether the daemon's service is running (#2456's port): running, it says Ladderback is running but can't be reached on this machine, and that its web page says why; stopped, it offers Start Ladderback. The CLI's message says the same.
+
+### The local client
+
+- **Who.** A connection is the **local client** only when the system says its peer's user ID is the daemon's own. Any other peer is refused at accept and logged once.
+- **One listener implementation, two sockets.** `crates/adapters/http/src/proxy_socket.rs` becomes a general Unix-listener module, which already handles a socket in use, a path that isn't a socket and the folder's owner; the length check is the domain's path function. It serves the proxy socket (decision 214, opt-in, 0660 with `socket-group`) and the local socket (always, 0600), kept apart: merged, `socket-group` would open the local socket to the group.
+- **What it may do.** The local client is a principal beside a token, a session and `[without-token]`, checked by the one table `required_permission` reads (decision 127). Its rows come from the `[local-client]` table in `config.toml`: the same seven rows and levels. The defaults are Backups (read) and Backup runs (start-and-cancel), what the tray and the CLI's commands need. A refused row is `403 local-client-permission`, naming the row, or `session` for a session's route. Setting every row to `none` turns the local client off.
+- **Who changes it.** A person only, through `GET` and `PUT /api/v1/settings/local-client` and a section of Settings, as `[without-token]`'s: with sign-in on, the admin's session and the current admin password; with sign-in off, any request but an AI agent's. Never through the socket itself.
+- **What it reads about itself.** `GET /api/v1/permissions` answers the local client's rows. `GET /api/v1/session` answers it the build (`version`, `commit`, `dirty`, `release`), as it answers a request with a token that holds Backups (decision 95, which gave it to a `read` token), so the tray can compare versions with sign-in on.
+
+### Precedence on the socket
+
+- **Sign-in on:** a request with an API token is the token's, as on TCP, with or without the AI-agent header (decision 127). Without a token, it is the local client's.
+- **Sign-in off:** a token on the socket is ignored, as on TCP, where none is checked; the local client's table applies, so a stray header can't step around it.
+- **The AI-agent header without a token**, sign-in on or off, is held to the rows both `[local-client]` and `[without-token]` grant. `GET /api/v1/permissions` answers that intersection to such a request, so `ladderback mcp`'s `tools/list` offers only what works.
+- **A cookie is ignored on the socket,** so a session never comes through it.
+- **An open events stream** asks every 5 s, as a token's does, whether its rows (the intersection, for an AI agent's) still open Backups.
+- **The `Host`, `Origin` and `Content-Type` checks are unchanged;** a client sends `Host: localhost`.
+- **What the table is for.** Least privilege: it limits what a client's bug can do. By decision 99 it is not a boundary against the daemon's own user, who can edit `config.toml`.
+
+### One client
+
+- **`crates/client`** takes the HTTP client out of `adapters/mcp`'s connect mode. It sits outside the rings, depends on `api` and `domain` (for the socket's path) among workspace crates, and connects either to the local socket (reqwest's `ClientBuilder::unix_socket`, in the pinned reqwest, so no new crate) or to a URL with an API token it is handed. Reading a token file stays with its caller.
+- **Its users:** `adapters/mcp`, `adapters/desktop` and the daemon's composition root for the CLI's client commands (#2060). On the same machine those commands use the local socket by default; `--connect <url>` with a token file reaches another machine.
+
+### The state
+
+- **Each plan's state on the wire.** `PlanStatusDto` gains the plan's state, computed by the daemon with #1456's domain rule, as an additive change in M14 beside the rule, so that the web UI's overview (#1457), in the same milestone, reads it from the start.
+- **The snapshot is the truth.** The tray's state is a function of `GET /api/v1/status`; the events stream only says when to read it again. A dropped event, a reconnect, a restart or a laptop waking can't leave the icon wrong past one read.
+- **A daemon that doesn't answer is a state,** not an error, told apart as above.
+- **Version skew is a state too.** The tray compares the daemon's build (the session answer's `version`, `commit` and `release` fields) with its own: the versions must be equal before 1.0, and the API's major version from 1.0; when either build isn't a release, the commits must be equal too, since the API changes in place between releases. A mismatch has its own icon and menu line, offers nothing that writes, and says what to do: an older daemon is restarted (Restart Ladderback, through the service manager, offered while nothing runs); an older tray is quit and opened again.
+
+### The menu and the notifications
+
+- **The menu is data.** `domain` builds it from the state as typed values (`MenuItem::BackUpNow { plan }`), never message IDs or sentences; `adapters/desktop` maps them to `l10n` messages and draws them, and sends back the chosen item. Every rule (which items, when Back up now is unavailable, what Cancel names) is host-tested and gated by mutation testing with the rest of `domain`.
+- **Notifications fire on transitions** of a plan's state, when it becomes failed and when a failed plan succeeds again, decided in `domain`, so a restart never announces a failure again. Their text comes from `l10n` by the plan's name and the failure's code, never outside text. The person turns them off in the tray's menu. Notification channels (§11) are unchanged; the two don't deduplicate each other.
+- **One tray per data folder.** The tray takes an exclusive lock on `tray/tray.lock` in the data folder, as the daemon does on its own (§9). A second tray exits 0 and says so on stderr. The last-announced state of each plan is kept in `tray/state.json`, written only while the lock is held, keyed by machine and plan, so the hub's tray (#1361) reads the same format.
+- **Which daemon.** The tray finds the data folder as the daemon does: `LADDERBACK_DATA_DIR`, else the platform's. A daemon started with `just try` is reached by starting the tray with the same variable.
+
+### Start at login
+
+The tray's menu has a Start at login item, which the tray sets itself: on macOS `SMAppService.mainApp` for its bundle, shown under Login Items; on Linux an XDG autostart file, `~/.config/autostart/io.github.nledford.ladderback.tray.desktop`, which KDE and GNOME read, and which a systemd session turns into a unit of its own. `install-service` doesn't write either: it sets up the daemon, which servers run without a desktop. If the spike shows `SMAppService` can't register a self-signed bundle, macOS gets a LaunchAgent for the tray, written by the same menu item (#1358).
+
+### The crates
+
+Approved by the maintainer for the tray and its notifications. Each is added at its latest stable release when its slice lands.
+
+| Crate | Release now | License | Where | For |
+|---|---|---|---|---|
+| `tray-icon` | 0.28.0 | MIT OR Apache-2.0 | macOS, Linux | The icon and its menu. On Linux `default-features = false, features = ["ksni"]`: no GTK and no libappindicator |
+| `muda` | 0.22.3 | Apache-2.0 OR MIT | through `tray-icon` | The menu |
+| `ksni` | 0.3.9 | Unlicense | Linux, through `tray-icon` | StatusNotifierItem and dbusmenu over `zbus` |
+| `objc2`, `objc2-app-kit` | 0.6.5, 0.3.2 | MIT; Zlib OR Apache-2.0 OR MIT | macOS | `NSApplication` in accessory mode (no Dock icon), on the main thread |
+| `objc2-user-notifications` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS | `UNUserNotificationCenter` |
+| `objc2-service-management` | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macOS | `SMAppService.mainApp`, start at login |
+| `notify-rust` | 4.19.0 | MIT OR Apache-2.0 | Linux only | Desktop notifications over `zbus` |
+
+Every license is on `deny.toml`'s list. `zbus` and `async-io` are pure Rust, so the Linux binary still links nothing beyond glibc and `libgcc_s` (decision 54).
+
+### Threads
+
+The main thread runs the platform's loop: AppKit on macOS; on Linux a small loop of the tray's own. `ksni` and `notify-rust` each run `zbus` on the `async-io` runtime of their own threads. One worker thread runs a tokio runtime for `crates/client` and the events stream. They talk over bounded channels: a chosen menu item's ID one way, the menu and icon to show the other. No code of ours depends on `async-io`.
+
+### The spike, and unsafe code
+
+Before the shells (#1354, #1355) start, a spike on a Mac and on Fedora checks, in a throwaway crate under `#![forbid(unsafe_code)]` first:
+
+1. requesting notification permission, posting a notification and handling its click through `objc2-user-notifications`;
+2. `SMAppService.mainApp` registering a bundle signed with the self-signed certificate (decision 71);
+3. a self-signed bundle that isn't notarized getting notification permission on the current macOS;
+4. `tray-icon` with `ksni` showing the icon and menu on Fedora KDE, and on GNOME with the AppIndicator extension.
+
+Its results amend this decision, listing for each item what was tried and what happened.
+
+**Unsafe code where nothing safe does the job** (the maintainer's rule of 2026-12-18). `objc2`'s generated bindings mark many methods `unsafe fn` (decision 80 found it for CoreWLAN), and handling a notification's click needs a delegate class, which `objc2` declares with `define_class!`: `unsafe impl`s of its protocols and `unsafe` method attributes. The maintainer allows them on three conditions:
+
+1. **No safe alternative does the job:** no safe API of the binding, no crate the maintainer approves, no operating-system command. The spike's amendment names each alternative tried and why it fails the requirement. `osascript`'s `display notification`, for example, posts as Script Editor and can't open Ladderback when clicked; whether that fails the requirement is the maintainer's call in that amendment.
+2. **Honest and transparent:** the amendment says when, where and why, and §13.5 item 6 lists the place.
+3. **Documented and justified,** by §13.5 item 6's rules for each place:
+   - one module of `crates/adapters/desktop`, macOS only, holding every `unsafe` call, `unsafe impl` and unsafe attribute the spike names, and nothing else;
+   - that crate's lint tables written out with `unsafe_code = "deny"`, `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block`, and `#![expect(unsafe_code, reason = "…")]` on that module alone;
+   - a `// SAFETY:` comment on every block, every `unsafe impl` and every unsafe method attribute, stating the contract from Apple's header (the protocol's, the selector's and its types');
+   - every `unsafe fn` it calls listed in its header with the upstream line stating its contract;
+   - the smallest safe surface, each function listed in its header;
+   - a review of every comment against Apple's documentation, which is the only check inside `define_class!`, where clippy may not see the blocks.
+
+A safe alternative that does the job is used instead. If neither a safe route nor a module that meets the three conditions works, the feature waits: notifications on macOS until a Developer ID (#344), or start at login as a LaunchAgent.
+
+### Building and releasing it
+
+- **The same release, installed together.** Both packages carry the workspace's version, and each release builds both at its tag. dist builds each its own archive, all in `SHA256SUMS`. Linux gets a `ladderback-tray` `.deb` and `.rpm` beside `ladderback`'s, holding the tray's binary, its `.desktop` file for the applications menu and its icons, and depending on `ladderback` of exactly the same version, so the system's package tool installs and upgrades them together, and a server never installs the tray.
+- **The running daemon lags an upgrade.** A package upgrade doesn't restart the running service (decision 123, point 5), so a tray from the new release meets the old daemon until it restarts. That is the version-skew state above, with Restart Ladderback.
+- **The smoke test** checks the tray's dynamic libraries and glibc floor, installs its package beside the daemon's, and checks that the tray, started on a machine with no desktop session bus, exits with a stated message rather than a crash.
+- **Not in the Docker image.** It copies the daemon's binary alone; `just architecture` checks that the image has no tray.
+- **macOS.** No macOS archive is published until #344 (decision 71), so `just install` builds `Ladderback.app`, holding `ladderback-tray` alone (`LSUIElement`), with the identifier `io.github.nledford.ladderback.tray`, signed with the daemon's identity.
+
+### Where the code goes
+
+| Code | Crate |
+|---|---|
+| The socket's path, the state model, the menu model, the notification transitions | `domain` |
+| The use case that reads the daemon, follows its events and calls the shell, the notifier and the store | `app`, with its ports: `DaemonFeed` (the status, the session's build, the events, Back up now and Cancel), `TrayShell`, `DesktopNotifier`, `TrayStateStore` and `ServiceManager` (#2456), each with a contract suite |
+| `DaemonFeed` over `crates/client`; `tray-icon`, `objc2-*`, `notify-rust`; start at login; `TrayStateStore` and the single-instance lock; the mapping to `l10n` | `crates/adapters/desktop`, a new adapter |
+| `ServiceManager`: asking launchd or systemd whether the daemon's service runs, starting and restarting it | `crates/adapters/platform`, beside `install-service` |
+| The daemon's client, over the local socket or TCP | `crates/client`, outside the rings |
+| The local socket, its peer check and the local client's principal | `crates/adapters/http` |
+| Wiring | `crates/tray`: a library with its `composition` module, and a `main.rs` that only calls it |
+
+- **The crate graph.** `crates/tray` depends on `app`, `domain`, `l10n`, `adapters/desktop`, `adapters/platform` and `spawn-gate`. `adapters/desktop` depends on `app`, `domain`, `api`, `l10n` and `client`. `adapters/mcp` and `adapters/desktop` are the only adapters that may depend on `client`, which is no adapter itself.
+- **Contract suites.** `DaemonFeed`'s real adapter runs its suite in the `@e2e` runner against the real daemon; the others run theirs in `adapters/desktop` and `adapters/platform`, against scratch folders and stand-in programs, as `install-service`'s do.
+- **Lints.** `crates/tray`, `crates/client` and `adapters/desktop` take `[lints] workspace = true`: the no-panic rules and `unsafe_code = "forbid"` hold there as everywhere (§13.5). The one exception is `adapters/desktop`'s lint tables, written out, if the spike shows a macOS call with no safe route (above). `scripts/check-architecture.sh` already refuses any other manifest's lints and any `unsafe`; the change that adds the module adds its narrow exception there.
+- **The daemon stays headless, enforced.** `just architecture` fails when the `ladderback` package's dependency tree (normal and build, any target, through any path) holds `tray`, `adapters/desktop`, `tray-icon`, `muda`, `ksni`, `objc2-app-kit`, `objc2-user-notifications`, `objc2-service-management` or `notify-rust`. A dev-dependency on `tray` is allowed, for the `@e2e` runner. Other `objc2` crates aren't listed: the daemon already reaches some on macOS, through `whoami`.
+- **No test seam in a shipped binary.** The `@e2e` runner links the tray's library as a dev-dependency, plugs a recording `TrayShell` into the use case and runs it against the real daemon over the real local socket: the socket, the permission table, the events and the menu, with no cargo feature.
+- **Accessibility.** A state is never shown by color alone: the icons are monochrome template images whose shape says the outcome (#1353), and the tooltip and the menu's first line say it in words. The menus are native, with a text label from `l10n` on every item, so VoiceOver and Orca read them.
+
+### The order of the work
+
+- **In M14:** each plan's state in the status, with #1456's rule and #1457's overview (#2457).
+- **In M15, before the tray:** `crates/client` taken out of `adapters/mcp` (#2458); the local socket, `[local-client]` and its Settings section (#2459); #2060 on the local socket.
+- **In M11:** the spike (#2460); the state model (#1352) and the menu model (#1356) with the `@e2e` above; the shells (#1354, #1355) and icons (#1353); notifications (#1359) and the bundle (#1360); start at login (#1358) and starting Ladderback from the tray (#2456); the docs, release builds and manual test (#1362).
+
+## Rejected
+
+- **A subcommand of the `ladderback` binary,** as #385 first proposed, or behind a `tray` cargo feature: every daemon build would carry the GUI crates, or every release would need a feature matrix that the Docker image and the packages must each get right.
+- **An API token in a file for the tray.** It has to be minted at first launch, kept, rotated and scoped, and it is one more secret to keep out of argv, environments and logs, where the socket needs none.
+- **Loopback TCP with no credential.** Every account on the machine can reach loopback; sign-in on is exactly what refuses that.
+- **One socket for the proxy and the local client.** `socket-group` makes the proxy socket 0660, which would open the local client to the group.
+- **A setting for the socket's path.** The clients would have to read the daemon's `config.toml` to find it; a path computed from the data folder needs nothing.
+- **A local socket that stops the start when it can't be served.** A data folder on a shared mount runs today, and backups matter more than the tray.
+- **The tray in `ladderback`'s package.** Servers and Raspberry Pis would install a desktop program and its menu entry; a package of its own, pinned to the same version, gives the same lockstep.
+- **The tray computing a plan's state from operations.** A second copy of the rule's inputs on every client, and scripts would have to reimplement it.
+- **The daemon posting desktop notifications.** A systemd user service has no reliable session bus at boot, and on macOS the daemon would have to live in the bundle.
+- **`user-notify`, as a fallback for macOS notifications.** It is LGPL-3.0-or-later, which `deny.toml` doesn't allow.
+- **`tray-icon`'s default libappindicator backend, and GTK.** They link GTK and libappindicator, which the release binaries don't (decision 54).
+
+## Risk that remains
+
+- **A program running as the person can use what `[local-client]` opens,** with no credential. Decision 99 already trusts it with more: the data folder and `config.toml`.
+- **Another account can deny the fallback socket** by making `/tmp/ladderback-<uid>` first. The daemon and the clients refuse that folder, so it is a denial, not a takeover, and it matters only for a data folder whose path is too long.
+- **Stock GNOME shows no StatusNotifierItem** without the AppIndicator extension. Ubuntu ships it; Fedora Workstation doesn't. KDE works as installed. The guide says so (#1362).
+- **A daemon running as another user** (a future `--system` unit, a container with another user ID) refuses the tray at accept. A `local-socket-group` setting, reusing the proxy socket's group code, is the way when one is needed.
+- **Notifications on macOS depend on the spike.** Its outcome may be a documented unsafe module (above) or, if none of the conditions can be met, no notifications there until a Developer ID exists. An unsafe module is code no compiler checks; its soundness rests on the `// SAFETY:` comments and the review against Apple's documentation.
+- **After a package upgrade, the tray and the daemon differ** until the service restarts, and the tray offers nothing that writes until then.

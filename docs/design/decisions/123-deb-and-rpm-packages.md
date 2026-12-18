@@ -2,6 +2,8 @@
 
 **From 0.5.0, each release also publishes a `.deb` and an `.rpm` for each Linux target, built by nfpm from the binary the release's archive holds, so that `apt install ./ladderback_<version>_arm64.deb` on a Raspberry Pi (Debian 13) and `dnf install ./ladderback-<version>-1.x86_64.rpm` on Fedora install Ladderback. They are unsigned, and there is no apt or dnf repository yet, so an update means installing the next package** (recorded 2026-11-18, §12, §12.1; #362, #363).
 
+**Amended by [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md)** (2026-12-18, #1351): from M11 each Linux target also gets a `ladderback-tray` `.deb` and `.rpm`: `/usr/bin/ladderback-tray`, its `.desktop` file under `/usr/share/applications/`, its icons and the two license texts, depending on `ladderback` of exactly the same version, and still with no maintainer scripts and nothing under `/etc`. `ladderback`'s own package is unchanged, so a server never installs the tray. The publishing job's list grows by the tray's archive and packages, and the smoke test installs both packages.
+
 ## Why
 
 The archive and the install script need a person to know where a binary goes and which folder is on the `PATH`. A package puts the program at `/usr/bin/ladderback`, where every shell finds it, lets the system's own tool list what it installed and remove it, and checks the glibc the binary needs. Debian and Fedora are the two systems the maintainer's servers and Raspberry Pis run.

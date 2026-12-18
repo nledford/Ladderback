@@ -104,7 +104,7 @@ Decide by what the code knows about. The full layout is §8.3; the rule behind i
 | The wire contract: request and response types, error and warning codes | `crates/api` |
 | User-facing text | `crates/l10n` and its Fluent catalogs |
 | The browser and the DOM | `crates/web` |
-| Wiring adapters together | `src/main.rs` and its `composition` module (`src/composition.rs`, `src/composition/`) only |
+| Wiring adapters together | A binary's composition root only: the daemon's is `src/main.rs` and its `composition` module (`src/composition.rs`, `src/composition/`); the tray will have its own (decision 242) |
 
 Adding or changing an error or warning code, a port, a workspace crate, a gated crate, a package's first `wasm_bindgen_test`, a shared UI component or a store migration: follow its checklist in [development.md §13.7](docs/design/development.md#137-changes-that-touch-several-places). Leave out a step and something breaks later, often far from the edit.
 

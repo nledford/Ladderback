@@ -84,9 +84,12 @@ admin-user = "demo-admin"        # the exact account name the proxy sends in Rem
 socket = "/run/ladderback/ladderback.sock" # optional; absolute, at most 103 bytes; defaults to proxy/ladderback.sock in the data folder
 socket-group = "caddy"           # optional; the socket is shared with this group (0660) rather than the daemon's user's alone (0600)
 
-[without-token]                  # optional; what AI agents may do without an API token while sign-in is off (§10.1, decision 127)
+[without-token]                  # optional; what AI agents may do without an API token while sign-in is off, and on the local socket always (§10.1, decisions 127 and 242)
 backup-runs = "none"             # a row as an API token has it: "none" or its one level; a row left out keeps its default
 daemon-log = "read"              # defaults: backups, backup-runs, previews and configuration on; the rest off
+
+[local-client]                   # optional; what the tray and the CLI's commands may do on the local socket (§10.1, decision 242); set by a person only
+backups = "read"                 # the same rows; defaults: backups and backup-runs on, the rest off; all "none" turns the local client off
 
 [hub]                            # optional; not read yet: hub mode is `hub` in [serve] (decision 167)
 url = "https://hub.example.lan:9899"

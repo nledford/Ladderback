@@ -4,7 +4,7 @@
 
 | Option | Pros | Cons |
 |---|---|---|
-| **CSR with explicit REST + WebSocket API** (chosen) | Single `trunk` build output that's easy to embed. The API is a real, versioned contract that the hub, the CLI and a future Tauri shell can all reuse. Shared types via an `api` crate | A bit more boilerplate than server functions |
+| **CSR with explicit REST + WebSocket API** (chosen) | Single `trunk` build output that's easy to embed. The API is a real, versioned contract that its other clients reuse: the hub, `ladderback mcp`, the CLI's commands for scripts and the tray, the last three through one client crate, `crates/client` (§16, decision 242). Shared types via an `api` crate | A bit more boilerplate than server functions |
 | SSR + hydration with server functions | Less API code. Fast first paint | Couples UI and server build (`cargo-leptos`, two targets). Server fns aren't a stable contract for agents or a CLI. SEO and first paint don't matter for a localhost dashboard |
 
 UI kit: plain Leptos with Tailwind (with the `trunk` Tailwind hook) for styling, and Ladderback's own small component set for every widget, built to the accessibility contracts in §4.5. Tailwind arrives with that component set in M1b; M0's hello page uses one plain stylesheet with the color, focus and motion tokens. Charts (snapshot sizes over time, durations) use SVG rendered in Leptos, with no JS chart library.
@@ -79,6 +79,10 @@ ladderback/
 │  ├─ spawn-gate/             # the spawn gate: one child process starts at a time (decision 58); shared by every
 │  │                          # adapter that starts a child, the HTTP server's accept on macOS (decision 66) and the @e2e runner
 │  ├─ lifeline/               # a guard per child that stops the child's group once the daemon is gone (decision 221)
+│  ├─ client/                 # not built yet (M15): the daemon's API client over the local socket or TCP, for
+│  │                          # `ladderback mcp`, the CLI's commands and the tray (decision 242)
+│  ├─ tray/                   # not built yet (M11): `ladderback-tray`, its library the tray's composition root,
+│  │                          # its `main.rs` only calling it (decision 242)
 │  ├─ web/                    # Leptos CSR app (trunk); inbound adapter in the browser
 │  │  ├─ src/<page>.rs        # one module per page: what the page decides, tested on the host; `<page>_page.rs`
 │  │  │                       # is the glue that draws it (`plans.rs`, `plans_page.rs`); older pages still mix the two (#739)
@@ -108,13 +112,15 @@ ladderback/
 │     ├─ tls/                 # the hub's built-in TLS 1.3 listener and certificate, the agent's pinned client
 │     │                       # (`TlsKeys` port, `app::hub_tls`; §16, decision 120)
 │     ├─ mcp/                 # `ladderback mcp`: JSON-RPC 2.0 over stdio; in-process and /api/v1 backends (§4.6)
+│     ├─ desktop/             # not built yet (M11): the tray's icon, menu, desktop notifications and start at
+│     │                       # login (tray-icon, objc2-*, notify-rust; decision 242)
 │     └─ platform/            # clock, power, network, service install (systemd/launchd); key files (`Identity`
 │                             # port; §16, decision 120)
 ├─ features/                  # Gherkin scenarios, one folder per bounded context (§13.2)
 ├─ tests/e2e.rs               # cucumber-rs runner for @e2e scenarios against the real binary
 ├─ ui-tests/                  # Node: @cucumber/cucumber + Playwright + axe-core for @ui scenarios and the
 │                             #   component gallery (§4.5)
-├─ src/main.rs                # composition root; `ladderback` binary: serve | worker | mcp | pair | import-profile
+├─ src/main.rs                # the daemon's composition root; `ladderback` binary: serve | worker | mcp | pair | import-profile
 │                             #   | export-profile | install-service | db rebuild
 ├─ scripts/                   # CI checks behind the Justfile: banned crates (§3.2), red-first (§13.1), skip log (§13.5)
 ├─ Justfile                   # every workflow, for people, agents and CI alike
