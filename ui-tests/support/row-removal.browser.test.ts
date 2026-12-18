@@ -80,3 +80,45 @@ test(`${engine}: a late handoff after the target leaves is rejected`, async () =
     await page.close();
   }
 });
+
+const named = `<h2 id="waiting" tabindex="-1">Waiting</h2>
+<table aria-labelledby="waiting"><tbody><tr><th scope="row">Target</th></tr><tr><th scope="row">Other</th></tr></tbody></table>
+<dialog aria-labelledby="review"><h2 id="review">Review Target</h2><button>Approve Target</button></dialog>`;
+
+test(`${engine}: a failure names the row that left and the open dialog focus was in`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(named);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.evaluate(() => document.querySelector("dialog")?.showModal());
+    await page.getByRole("button", { name: "Approve Target" }).focus();
+    await page.evaluate(() => document.querySelector("tr")?.remove());
+    await assert.rejects(assertFocusAsRowsLeft(page, page.getByRole("heading", { name: "Waiting" }), "heading"), (error: Error) => {
+      assert.match(
+        error.message,
+        /as row "Target" of the table "Waiting" left, focus was on the button "Approve Target", in the open dialog "Review Target"/,
+      );
+      return true;
+    });
+  } finally {
+    await page.close();
+  }
+});
+
+test(`${engine}: a failure names the row that left and focus fallen to the page body`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(named);
+    await watchRowRemovals(page);
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      document.querySelector("tr:last-child")?.remove();
+    });
+    await assert.rejects(assertFocusAsRowsLeft(page, page.getByRole("heading", { name: "Waiting" }), "heading"), (error: Error) => {
+      assert.match(error.message, /as row "Other" of the table "Waiting" left, focus was on the page body/);
+      return true;
+    });
+  } finally {
+    await page.close();
+  }
+});

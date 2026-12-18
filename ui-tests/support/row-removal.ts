@@ -12,44 +12,106 @@ import type { Locator, Page } from "playwright";
 
 import { patienceMs } from "./patience.ts";
 
-// The focused element as each removal of a table's rows was seen, and the
-// observer that sees them.
-type RowRemovals = { ladderbackRowRemovals?: { observer: MutationObserver; focus: (Element | null)[] } };
+// Each removal of a table's rows as it was seen: the element focus was on,
+// and, said then, while the row's table and any dialog around focus were as
+// they were, which row left and where focus was (#2510).
+type RowDeparture = { focused: Element | null; row: string; focus: string };
+
+// The departures seen so far, and the observer that sees them.
+type RowRemovals = { ladderbackRowRemovals?: { observer: MutationObserver; departures: RowDeparture[] } };
 
 /** Records where focus is as rows leave, or as `row` leaves when supplied.
  *  A move of that row within the same task is not a departure. The observer
  *  runs as the task that took the row away ends, before
  *  any later task: the handoff it sees is one made before the row went or in
- *  that same task, never one deferred to a timer, a frame or an event. */
+ *  that same task, never one deferred to a timer, a frame or an event. Each
+ *  departure is said as it is seen: the row, by its header and its table's
+ *  name, and focus, by its element's role and name and the open dialog it is
+ *  in, so that a failure tells focus left in a dialog from focus fallen to
+ *  the page. */
 export async function watchRowRemovals(page: Page, row?: Locator): Promise<void> {
   const observedRow = row === undefined ? null : await row.elementHandle({ timeout: patienceMs() });
   if (row !== undefined) assert.ok(observedRow, "the row to watch is missing");
   await page.evaluate((observedRow) => {
-    const focus: (Element | null)[] = [];
+    const text = (element: Element | null | undefined) => JSON.stringify((element?.textContent ?? "").trim().slice(0, 60));
+    // An element's accessible name, near enough to tell one from another.
+    const nameOf = (element: Element) => {
+      const ids = element.getAttribute("aria-labelledby");
+      if (ids !== null) {
+        const words = ids
+          .split(/\s+/)
+          .map((id) => (document.getElementById(id) ?? element.querySelector(`#${CSS.escape(id)}`))?.textContent?.trim() ?? "")
+          .filter((word) => word !== "");
+        if (words.length > 0) return JSON.stringify(words.join(" ").slice(0, 60));
+      }
+      const label = element.getAttribute("aria-label");
+      if (label !== null) return JSON.stringify(label.slice(0, 60));
+      if (element instanceof HTMLTableElement && element.caption !== null) return text(element.caption);
+      const labels = (element as HTMLInputElement).labels;
+      if (labels && labels.length > 0) return text(labels[0]);
+      return text(element);
+    };
+    const roles: Record<string, string> = {
+      a: "link",
+      button: "button",
+      dialog: "dialog",
+      h1: "heading",
+      h2: "heading",
+      h3: "heading",
+      h4: "heading",
+      h5: "heading",
+      h6: "heading",
+      input: "textbox",
+      select: "combobox",
+      summary: "button",
+      table: "table",
+      textarea: "textbox",
+    };
+    const roleOf = (element: Element) => element.getAttribute("role") ?? roles[element.localName] ?? `<${element.localName}>`;
+    const describeRow = (row: Element, table: Element | null | undefined) =>
+      `row ${text(row.querySelector("th"))} of ${table ? `the table ${nameOf(table)}` : "no table"}`;
+    const describeFocus = (focused: Element | null) => {
+      if (focused === null || focused === document.body || focused === document.documentElement) return "the page body";
+      if (!focused.isConnected) return `a removed ${roleOf(focused)} ${nameOf(focused)}`;
+      const dialog = focused.closest("dialog");
+      const place = dialog === null ? "outside any dialog" : `in the ${dialog.open ? "open" : "closed"} dialog ${nameOf(dialog)}`;
+      return `the ${roleOf(focused)} ${nameOf(focused)}, ${place}`;
+    };
+    const departures: RowDeparture[] = [];
     const originalTable = observedRow?.closest("table");
+    // Said now, while the row is still in its table.
+    const observedRowSaid = observedRow === null ? "" : describeRow(observedRow, originalTable);
     const observer = new MutationObserver((records) => {
-      const rowLeft = records.some((record) =>
-        [...record.removedNodes].some((node) =>
-          observedRow === null
-            ? record.target instanceof HTMLTableSectionElement && node instanceof HTMLTableRowElement
-            : node === observedRow || node.contains(observedRow),
-        ),
+      const left = records.flatMap((record) =>
+        [...record.removedNodes]
+          .filter((node) =>
+            observedRow === null
+              ? record.target instanceof HTMLTableSectionElement && node instanceof HTMLTableRowElement
+              : node === observedRow || node.contains(observedRow),
+          )
+          .map((node) =>
+            observedRow === null ? describeRow(node as Element, (record.target as Element).closest("table")) : observedRowSaid,
+          ),
       );
-      if (rowLeft && (observedRow === null || !originalTable?.isConnected || !originalTable.contains(observedRow))) {
-        focus.push(document.activeElement);
+      const [row] = left;
+      if (row !== undefined && (observedRow === null || !originalTable?.isConnected || !originalTable.contains(observedRow))) {
+        const focused = document.activeElement;
+        departures.push({ focused, row: [...new Set(left)].join(" and "), focus: describeFocus(focused) });
       }
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    (window as unknown as RowRemovals).ladderbackRowRemovals = { observer, focus };
+    (window as unknown as RowRemovals).ladderbackRowRemovals = { observer, departures };
   }, observedRow);
   await observedRow?.dispose();
 }
 
 /** Waits until a row has left a table body since {@link watchRowRemovals},
  *  then asserts that focus was on the one element `target` finds each time a
- *  row left: never on the page itself, nor anywhere else. */
+ *  row left: never on the page itself, nor anywhere else. A failure says,
+ *  for each departure focus was elsewhere, which row left and where focus
+ *  was. */
 export async function assertFocusAsRowsLeft(page: Page, target: Locator, description: string): Promise<void> {
-  await page.waitForFunction(() => ((window as unknown as RowRemovals).ladderbackRowRemovals?.focus.length ?? 0) > 0, undefined, {
+  await page.waitForFunction(() => ((window as unknown as RowRemovals).ladderbackRowRemovals?.departures.length ?? 0) > 0, undefined, {
     timeout: patienceMs(),
   });
   const element = await target.elementHandle({ timeout: patienceMs() });
@@ -58,15 +120,11 @@ export async function assertFocusAsRowsLeft(page: Page, target: Locator, descrip
     const removals = (window as unknown as RowRemovals).ladderbackRowRemovals;
     if (removals === undefined) return ["nowhere: no step watched the rows leave"];
     removals.observer.disconnect();
-    return removals.focus
-      .filter((focused) => focused !== wanted)
-      .map((focused) =>
-        focused === null || focused === document.body
-          ? "the page body"
-          : `<${focused.localName}> ${JSON.stringify((focused.textContent ?? "").trim().slice(0, 40))}`,
-      );
+    return removals.departures
+      .filter((departure) => departure.focused !== wanted)
+      .map((departure) => `as ${departure.row} left, focus was on ${departure.focus}`);
   }, element);
-  assert.deepEqual(elsewhere, [], `as a row left its table, focus was not on ${description}`);
+  assert.deepEqual(elsewhere, [], `as a row left its table, focus was not on ${description}:\n${elsewhere.join("\n")}`);
 }
 
 // Where focus had fallen as each item of a list, or a section, left the
