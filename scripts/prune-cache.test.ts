@@ -137,9 +137,9 @@ test("a delete that fails is reported, fails the run, and the others still go", 
   assert.match(result.stdout, /could not delete the cache entry k-a/);
 });
 
-test("an entry no family claims is reported, and kept", () => {
+test("an entry no family claims fails the run, is reported, and kept", () => {
   const result = prune([[entry(1, "k-a", "2026-11-15T10:00:00Z"), entry(2, "mystery-1", "2026-11-15T10:00:00Z")]], ["^k-"]);
-  assert.equal(result.status, 0);
+  assert.equal(result.status, 1);
   assert.deepEqual(result.deleted, []);
   assert.match(result.stdout, /belong to no family.*mystery-1/);
 });
@@ -236,6 +236,22 @@ const real: Record<string, { keep: number; keys: string[] }> = {
   "^playwright-chromium-firefox-webkit-Linux-": {
     keep: 1,
     keys: [`playwright-chromium-firefox-webkit-Linux-${lock}`, `playwright-chromium-firefox-webkit-Linux-${lock.replace("a", "b")}`],
+  },
+  "^playwright-firefox-Linux-": {
+    keep: 1,
+    keys: [`playwright-firefox-Linux-${lock}`, `playwright-firefox-Linux-${lock.replace("a", "b")}`],
+  },
+  "^playwright-webkit-Linux-": {
+    keep: 1,
+    keys: [`playwright-webkit-Linux-${lock}`, `playwright-webkit-Linux-${lock.replace("a", "b")}`],
+  },
+  "^playwright-debs-firefox-ubuntu[0-9]+-": {
+    keep: 2,
+    keys: [1, 2, 3].map((id) => `playwright-debs-firefox-ubuntu26-20261214.36.1-${lock}-${id}-1`),
+  },
+  "^playwright-debs-webkit-ubuntu[0-9]+-": {
+    keep: 2,
+    keys: [1, 2, 3].map((id) => `playwright-debs-webkit-ubuntu26-20261214.36.1-${lock}-${id}-1`),
   },
   "^playwright-debs-(chromium-)?ubuntu[0-9]+-": {
     keep: 2,
