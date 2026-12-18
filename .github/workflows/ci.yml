@@ -178,7 +178,8 @@ env:
   # target dir already makes a build incremental crate by crate; rustc's own
   # incremental mode would only add its session files to every cache entry.
   # The mbx action doesn't set it. Debug info is Cargo.toml's dev profile, the
-  # same as a local build's.
+  # same as a local build's. The mutants recipes turn it back on for
+  # cargo-mutants' own uncached copies (the Justfile's `mutants_env`).
   CARGO_INCREMENTAL: 0
   # Keeps Cargo 1.100's build dir in the layout mbx's cache can use. Since 1.100
   # (rust-toolchain.toml, #411) Cargo puts intermediate files under

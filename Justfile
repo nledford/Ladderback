@@ -56,6 +56,9 @@ leptosfmt_version := "0.1.34"
 # bump, check that `--list` still prints them so.
 cargo_mutants_version := "27.1.0"
 
+# The environment cargo-mutants runs in; the `mutants` recipe says why.
+mutants_env := "env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR CARGO_INCREMENTAL=1 MBX_DISABLE=1"
+
 # The mdBook release that builds the user docs site (§16, decision 128).
 # Another release renders the pages and their anchors differently, so `setup`
 # installs this one, CI too (it reads this line), and `docs-site` refuses
@@ -806,6 +809,12 @@ _ui-deps:
 # cargo mutants runs with CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR unset, so
 # each job builds in its own copy of the tree, not in one folder shared with the
 # other jobs and with the worktree (technical design §13.5, item 4).
+# It runs with rustc's incremental mode on and mbx off (`mutants_env`), since a
+# mutant's time is nearly all its build and a mutant changes one function: an
+# `app` mutant built in 38 s from scratch and 7.7 s incrementally (§13.1). CI
+# turns incremental off for its cached builds, which these copies aren't; mbx,
+# which a local cargo runs through, builds `acceptance` (`harness = false`) from
+# scratch with no incremental state on every mutant.
 [doc("Mutation-test the gated crates' code changed since `base`.")]
 [group('test')]
 [positional-arguments]
@@ -816,15 +825,15 @@ mutants base='origin/main' *args: _cargo-mutants-pinned
     diff=$(mktemp)
     trap 'rm -f "$diff"' EXIT
     git diff '{{ base }}...HEAD' > "$diff"
-    env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants --in-diff "$diff" {{ mutants_packages }} "$@"
+    {{ mutants_env }} cargo mutants --in-diff "$diff" {{ mutants_packages }} "$@"
 
 # Further arguments go to cargo mutants, as for `mutants`, which says why
-# CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR are unset.
+# it runs in `mutants_env`.
 [doc('Mutation-test all of the gated crates (slow; CI runs it weekly).')]
 [group('test')]
 [positional-arguments]
 mutants-all *args: _cargo-mutants-pinned
-    env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants {{ mutants_packages }} "$@"
+    {{ mutants_env }} cargo mutants {{ mutants_packages }} "$@"
 
 # The whole of each crate `packages` names (space-separated workspace packages,
 # checked by scripts/mutant-packages.sh), as a crate joining the gate needs
@@ -840,7 +849,7 @@ mutants-joining packages *args: _cargo-mutants-pinned
     flags=$(scripts/mutant-packages.sh "$1")
     shift
     # shellcheck disable=SC2086 # the checked `--package name` words
-    env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants $flags "$@"
+    {{ mutants_env }} cargo mutants $flags "$@"
 
 # CI's daily run (decision 208): `rev` is the commit of main's last completed
 # mutation run (scripts/last-completed-mutation-run.sh), and this mutates every
