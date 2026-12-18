@@ -147,8 +147,9 @@ script_lanes() {
     install-dist.sh | install-nfpm.sh | release-branch.ts | release-credits.ts | release-notes.ts | release-packages.ts) feeds='' ;;
     smoke-image.ts | smoke-release.ts | smoke-report.ts | prune-cache.sh | last-completed-mutation-run.sh) feeds='' ;;
     # The daily mutation run's plan alone, since pull requests' shards are
-    # sized by their mutant count (decision 235).
-    estimate-mutant-shards.sh) feeds='' ;;
+    # sized by their mutant count; and the check of a manual full run's
+    # joining crates (decision 235).
+    estimate-mutant-shards.sh | mutant-packages.sh) feeds='' ;;
     # Run by hand alone.
     gen-go-print-table.py | pr-size.ts | ui-timings.ts) feeds='' ;;
     *) return 1 ;;

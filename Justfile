@@ -7,7 +7,8 @@ root := justfile_directory()
 
 # The crates mutation testing gates (technical design §13.1). Add a crate here
 # when it lands, so `mutants` and `mutants-all` both cover it; one added later
-# is mutated whole by the `mutants` run of the pull request that adds it.
+# is mutated whole by a manual full run on main given its name (`packages`,
+# `mutants-joining`), which the pull request that adds it links (decision 235).
 mutants_packages := "--package domain --package app --package api --package l10n --package config-adapter --package web --package hooks --package interop --package secrets --package spawn-gate --package lifeline --package notify-adapter --package mcp --package releases-adapter --package signing-adapter --package tls-adapter"
 
 # The gated crates a pull request's mutation testing covers until 1.0
@@ -50,7 +51,9 @@ leptosfmt_version := "0.1.34"
 # deliberate bump of this line, with the exclusions it breaks fixed in the
 # same change. `setup` installs this one, CI too (`just --evaluate
 # cargo_mutants_version`), and `lint`, `mutants` and `mutants-all` refuse
-# another.
+# another. scripts/plan-mutant-shards.sh counts the lines `--list` prints as
+# `path.rs:line:column: …`, and fails on a list it finds no mutant in: on a
+# bump, check that `--list` still prints them so.
 cargo_mutants_version := "27.1.0"
 
 # The mdBook release that builds the user docs site (§16, decision 128).
@@ -793,19 +796,17 @@ ui-timings run:
 _ui-deps:
     cd ui-tests && if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then npm ci; fi
 
-# A crate this branch adds to `mutants_packages` is mutated whole, not only its
-# changed lines (§13.1): its code may have merged before it joined the gate,
-# and then no diff reaches it. "Added" compares the list with the one at the
-# merge base, the commit the diff starts from; if that Justfile has no list
-# this recipe can read, every gated crate counts as added, so a change of its
-# format costs a longer run, never an untested crate. The other gated crates
-# are mutated in the diff only.
+# Mutates the gated crates' lines changed since `base` alone, a crate this
+# branch adds to `mutants_packages` too: its code that merged before it joined
+# the gate is mutated by `mutants-joining`, in a manual full run on main that
+# the joining pull request links (§13.1, decision 235), so a pull request's
+# shards stay sized by its own diff.
 # Further arguments go to cargo mutants, e.g. `just mutants origin/main --jobs 3`
 # when several agents share the machine.
 # cargo mutants runs with CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR unset, so
 # each job builds in its own copy of the tree, not in one folder shared with the
 # other jobs and with the worktree (technical design §13.5, item 4).
-[doc("Mutation-test the gated crates' code changed since `base`, and the whole of any crate the branch adds to the gate.")]
+[doc("Mutation-test the gated crates' code changed since `base`.")]
 [group('test')]
 [positional-arguments]
 mutants base='origin/main' *args: _cargo-mutants-pinned
@@ -815,23 +816,7 @@ mutants base='origin/main' *args: _cargo-mutants-pinned
     diff=$(mktemp)
     trap 'rm -f "$diff"' EXIT
     git diff '{{ base }}...HEAD' > "$diff"
-    # The crate names in a `--package a --package b` list, space-separated.
-    names() { local word; for word in $1; do [ "$word" = --package ] || printf ' %s ' "$word"; done; }
-    at_base=$(names "$(git show "$(git merge-base '{{ base }}' HEAD):Justfile" | sed -n 's/^mutants_packages := "\(.*\)"$/\1/p')")
-    joined='' in_diff=''
-    for package in $(names '{{ mutants_packages }}'); do
-        case "$at_base" in
-            *" $package "*) in_diff="$in_diff --package $package" ;;
-            *) joined="$joined --package $package" ;;
-        esac
-    done
-    if [ -n "$joined" ]; then
-        echo "Joining the gate, so mutated whole:$joined"
-        env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants $joined "$@"
-    fi
-    if [ -n "$in_diff" ]; then
-        env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants --in-diff "$diff" $in_diff "$@"
-    fi
+    env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants --in-diff "$diff" {{ mutants_packages }} "$@"
 
 # Further arguments go to cargo mutants, as for `mutants`, which says why
 # CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR are unset.
@@ -841,11 +826,26 @@ mutants base='origin/main' *args: _cargo-mutants-pinned
 mutants-all *args: _cargo-mutants-pinned
     env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants {{ mutants_packages }} "$@"
 
+# The whole of each crate `packages` names (space-separated workspace packages,
+# checked by scripts/mutant-packages.sh), as a crate joining the gate needs
+# before the pull request that adds it to `mutants_packages` merges: ci.yml's
+# full run does this on main when a manual run is given `packages` (§13.1,
+# decision 235). Further arguments go to cargo mutants, as for `mutants`.
+[doc('Mutation-test the whole of the named crates, as one joining the gate needs.')]
+[group('test')]
+[positional-arguments]
+mutants-joining packages *args: _cargo-mutants-pinned
+    #!/usr/bin/env bash
+    set -euo pipefail
+    flags=$(scripts/mutant-packages.sh "$1")
+    shift
+    # shellcheck disable=SC2086 # the checked `--package name` words
+    env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR cargo mutants $flags "$@"
+
 # CI's daily run (decision 208): `rev` is the commit of main's last completed
 # mutation run (scripts/last-completed-mutation-run.sh), and this mutates every
-# gated crate's code changed since then, through `mutants`, which builds the
-# list and mutates whole a crate that joined the gate since `rev`. `rev`
-# must be an ancestor of HEAD; on a branch, `mutants` takes the merge base.
+# gated crate's code changed since then, through `mutants`. `rev` must be an
+# ancestor of HEAD; on a branch, `mutants` takes the merge base.
 # HEAD at `rev` has nothing to mutate, and passes. Further arguments go to
 # cargo mutants, e.g. `just mutants-since HEAD~3 --list`.
 [doc("Mutation-test every gated crate's code changed since `rev`, an ancestor of HEAD (CI runs it daily).")]

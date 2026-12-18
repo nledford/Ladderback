@@ -315,6 +315,7 @@ test("a script no skippable job runs, or a script's test, is code that turns on 
     "scripts/red-first.ts",
     "scripts/last-completed-mutation-run.sh",
     "scripts/estimate-mutant-shards.sh",
+    "scripts/mutant-packages.sh",
     "scripts/changed-paths.test.ts",
   ]) {
     const result = lanes({ [path]: "x\n" });

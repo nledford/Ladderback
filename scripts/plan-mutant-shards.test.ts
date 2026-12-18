@@ -45,24 +45,54 @@ test("the list of shards matches the count", () => {
   assert.equal(plan(list(200)).shards, "[0,1,2,3,4,5,6,7]");
 });
 
-test("more mutants than eight shards hold plans none and says to split the pull request", () => {
-  const result = plan(list(201));
+test("more mutants than eight shards hold plans none, says to split the pull request, and shows where they are", () => {
+  const input = list(150) + list(51).replaceAll("app/src/leases.rs", "domain/src/plan.rs");
+  const result = plan(input, "origin/release");
   assert.equal(result.status, 1);
   assert.equal(result.count, undefined);
   assert.equal(result.shards, undefined);
-  assert.equal(
-    result.why,
-    "201 mutants need 9 shards of 25, more than a pull request's 8, which would run out of time: split the pull request into smaller ones.",
+  assert.deepEqual(
+    result.why.split("\n").map((line) => line.trim()),
+    [
+      "201 mutants need 9 shards of 25, more than a pull request's 8, which would run out of time: split the pull request into smaller ones.",
+      "The mutants of each file:",
+      "150 crates/app/src/leases.rs",
+      "51 crates/domain/src/plan.rs",
+      "`just mutants origin/release --list` lists them.",
+    ],
   );
+  assert.match(plan(list(201)).why, /`just mutants origin\/main --list` lists them\.$/, "origin/main by default");
+});
+
+test("a refused list that mutates a joining crate whole names that crate's route, not a split", () => {
+  const result = plan(`Joining the gate, so mutated whole: --package store\n${list(201)}`);
+  assert.equal(result.status, 1);
+  assert.equal(result.count, undefined);
+  assert.match(
+    result.why.split("\n")[0] ?? "",
+    /^201 mutants need 9 shards .* a manual run of CI on main given its name in `packages`/,
+  );
+  assert.doesNotMatch(result.why, /split/);
 });
 
 test("only mutant lines count, not what else `just mutants` prints", () => {
-  const input = `Joining the gate, so mutated whole: --package lifeline\n\n${list(26)}crates/app/src/x.rs: not a mutant\n`;
-  assert.equal(plan(input).count, 2);
+  const input = `Joining the gate, so mutated whole: --package lifeline\n\n${list(25)}crates/app/src/x.rs: not a mutant\n`;
+  const result = plan(input);
+  assert.equal(result.count, 1, result.why);
+  assert.equal(result.why, "25 mutants, so 1 shard(s) of up to 25 each");
 });
 
-test("arguments are refused", () => {
-  const result = plan(list(1), "origin/main");
+test("a list with lines but no mutant in the expected format fails, naming the cargo-mutants version", () => {
+  const result = plan("crates/app/src/leases.rs line 3 col 5: replace > with >=\nanother line\n");
+  assert.equal(result.status, 1);
+  assert.equal(result.count, undefined);
+  assert.match(result.why, /^none of the 2 lines listed is a mutant as cargo-mutants \d+\.\d+\.\d+ prints them/);
+  assert.match(result.why, /`cargo_mutants_version`/);
+  assert.equal(plan("\n  \n").count, 1, "blank lines are an empty list");
+});
+
+test("more than one argument is refused", () => {
+  const result = plan(list(1), "origin/main", "extra");
   assert.equal(result.status, 2);
   assert.equal(result.count, undefined);
 });

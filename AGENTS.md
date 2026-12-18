@@ -19,7 +19,7 @@ Every workflow is a `just` recipe, and CI runs the same recipes. `just` lists th
 | `just deny` | `cargo deny` (§13.6). Needs the network; a new advisory can fail it with no change of yours. Not a required check |
 | `just test [args]` | Unit and contract tests (nextest; `args` go to it), doc tests, the acceptance and `@e2e` runners (each runs even when one before it fails; the recipe then names the failed ones), then the skipped-test list. `NEXTEST_PROFILE=ci` adds retries and a JUnit report |
 | `just test-release [args]` | Tests of every package with default features (`l10n`, the daemon, `mcp`, `web`), each built alone with `--no-default-features` and the features a release turns on in it, which `just test` can't run. Fails first if a package's test build turns a crate's `pseudo` back on |
-| `just mutants [base] [args]` | `cargo mutants` on code changed since `base` (default `origin/main`) in the gated crates, and on the whole of a crate the branch adds to the gate |
+| `just mutants [base] [args]` | `cargo mutants` on code changed since `base` (default `origin/main`) in the gated crates. A crate the branch adds to the gate is mutated whole by a manual CI run on `main` given its name in `packages`, linked from the pull request (§13.7.3) |
 | `just red-first [base]` | Checks that the first commit is a `test:` commit whose tests fail at run time (§13.1) |
 
 The other recipes (setup, formatting, one runner or browser engine, the docs site, translations, `try`, install, release) are in `just --list`, one line each; the comment above each in the `Justfile` says more. `just serve` runs on your real configuration; for a daemon of your own, use `just try` (`--demo` for a repository with months of history).
