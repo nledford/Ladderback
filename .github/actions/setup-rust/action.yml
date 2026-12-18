@@ -36,8 +36,12 @@
 # What restores what:
 # - a push to main restores only an entry of its own manifest hash, or none.
 #   mbx (1.9 on) keys the build on a digest of the manifests, the lockfile,
-#   the toolchain, `.cargo/config.toml` and the job's RUST* and CARGO_*
-#   variables, and never saves an exact hit again, so only a push that
+#   `rust-toolchain` and `rust-toolchain.toml`, `.cargo/config` and
+#   `.cargo/config.toml`, and `.mbx.toml`, and of the job's RUST* and CARGO_*
+#   variables (not CARGO_TERM_*) and the C compiler's (CC, CFLAGS, AR and the
+#   rest, with their HOST_, TARGET_ and per-target forms), leaving out names
+#   that end in _TOKEN, _SECRET or _PASSWORD (mbx's `dependency-key.ts`). It
+#   never saves an exact hit again, so only a push that
 #   restored no build of its key saves one. An entry holds the build of the
 #   first push of its digest, and later pushes rebuild the workspace crates
 #   changed since. Beside the build mbx saves its source times

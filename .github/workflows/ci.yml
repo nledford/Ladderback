@@ -184,6 +184,10 @@ env:
   # The mbx action doesn't set it. Debug info is Cargo.toml's dev profile, the
   # same as a local build's. The mutants recipes turn it back on for
   # cargo-mutants' own uncached copies (the Justfile's `mutants_env`).
+  # `cache-prune` relies on it too: with incremental state to carry, mbx
+  # saves `<key>-incremental-<commit>` beside each Rust build on every push
+  # that saves, and no family claims that layout, so removing this needs a
+  # family for it (end-anchored, keep 1).
   CARGO_INCREMENTAL: 0
   # Keeps Cargo 1.100's build dir in the layout mbx's cache can use. Since 1.100
   # (rust-toolchain.toml, #411) Cargo puts intermediate files under
@@ -1577,8 +1581,13 @@ jobs:
       # changes. So `--companion` names the suffix: the script deletes source
       # times saved before their build, and the next push that restores the
       # build saves them anew. It warns of that, and of a build family that
-      # holds no build after pruning, the state #2477 left. The browsers' and
-      # package sets'
+      # holds no build after pruning, the state #2477 left. Matched to the
+      # end, the Rust families claim only the keys of a dependency digest:
+      # not mbx's `<key>-incremental-<commit>`, which CARGO_INCREMENTAL: 0
+      # (top of this file) keeps it from saving, nor the key on the commit
+      # (`...-rust-<toolchain>-<commit>`) it falls back to when git can't list
+      # the manifests. Either shows as an entry of no family, and setup-rust's
+      # layout check catches neither. The browsers' and package sets'
       # keys before the engine sets (`playwright-Linux-`, `playwright-debs-ubuntu`)
       # are the chromium set's. The package sets keep two entries: GitHub rolls
       # a runner image out beside the one before it, each run restores the set
