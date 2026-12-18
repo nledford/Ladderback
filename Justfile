@@ -285,6 +285,7 @@ accept-translations tag *ids:
 [doc('Lint the GitHub Actions workflows and actions with actionlint and zizmor.')]
 [group('quality')]
 lint-workflows:
+    node scripts/check-mbx-pin.ts
     actionlint
     zizmor --no-progress .github/workflows .github/actions
 
