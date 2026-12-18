@@ -60,12 +60,12 @@ fn the_service_holding_the_lock_under_a_minute_is_starting() {
 }
 
 #[test]
-fn a_lock_time_more_than_five_seconds_ahead_runs_without_a_socket() {
+fn a_lock_time_more_than_five_seconds_ahead_runs_but_doesnt_answer() {
     let now = at("2027-01-15T12:00:00Z");
     for since in ["2027-01-15T12:00:05.001Z", "2027-01-15T13:00:00Z"] {
         assert_eq!(
             CantRead::of(held(Some(SERVICE), Some(since)), Some(SERVICE), now),
-            CantRead::RunningWithoutSocket {
+            CantRead::RunningButNotAnswering {
                 since: Some(at(since))
             },
             "{since}"
@@ -74,19 +74,19 @@ fn a_lock_time_more_than_five_seconds_ahead_runs_without_a_socket() {
 }
 
 #[test]
-fn the_service_holding_the_lock_a_minute_or_more_runs_without_a_socket() {
+fn the_service_holding_the_lock_a_minute_or_more_runs_but_doesnt_answer() {
     let now = at("2027-01-15T12:00:00Z");
     for since in ["2027-01-15T11:59:00Z", "2027-01-15T11:00:00Z"] {
         assert_eq!(
             CantRead::of(held(Some(SERVICE), Some(since)), Some(SERVICE), now),
-            CantRead::RunningWithoutSocket {
+            CantRead::RunningButNotAnswering {
                 since: Some(at(since))
             }
         );
     }
     assert_eq!(
         CantRead::of(held(Some(SERVICE), None), Some(SERVICE), now),
-        CantRead::RunningWithoutSocket { since: None },
+        CantRead::RunningButNotAnswering { since: None },
         "with no time to read, a start can't be told"
     );
 }
@@ -121,7 +121,7 @@ fn any_other_holder_is_another_program() {
 }
 
 #[test]
-fn a_start_is_reviewed_when_it_reads_as_running_without_a_socket() {
+fn a_start_is_reviewed_when_it_reads_as_running_but_not_answering() {
     assert_eq!(
         CantRead::Starting {
             since: at("2027-01-15T11:59:30Z")
@@ -131,7 +131,7 @@ fn a_start_is_reviewed_when_it_reads_as_running_without_a_socket() {
     );
     for settled in [
         CantRead::Stopped,
-        CantRead::RunningWithoutSocket {
+        CantRead::RunningButNotAnswering {
             since: Some(at("2027-01-15T11:59:30Z")),
         },
         CantRead::HeldByAnotherProgram {

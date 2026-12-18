@@ -8,7 +8,8 @@ use super::builds::Older;
 
 /// How long after the installed service's process took the data folder's
 /// lock it reads as starting: the lock is taken before the store, recovery
-/// and the listeners. Held longer, it reads as running without a socket.
+/// and the listeners. Held longer, it reads as running but not answering on
+/// this machine.
 pub const STARTING_FOR: SignedDuration = SignedDuration::from_mins(1);
 
 /// How far ahead of this machine's clock a lock file's time may be and
@@ -71,7 +72,7 @@ pub enum CantRead {
     /// whose refusal Settings shows, or it serves one this build can't
     /// reach. `since` is when it took the data folder, when that can be
     /// read.
-    RunningWithoutSocket { since: Option<Timestamp> },
+    RunningButNotAnswering { since: Option<Timestamp> },
     /// Another Ladderback program holds the data folder (a `serve` run by
     /// hand, `set-password`, an upgrade), by its process when the lock
     /// file names it.
@@ -110,19 +111,20 @@ impl CantRead {
                 {
                     Self::Starting { since }
                 }
-                since => Self::RunningWithoutSocket { since },
+                since => Self::RunningButNotAnswering { since },
             },
             LockHolder::Held { process, since } => Self::HeldByAnotherProgram { process, since },
         }
     }
 
     /// When this reading next changes on its own: a start reads as running
-    /// without a socket [`STARTING_FOR`] after it took the lock.
+    /// but not answering on this machine [`STARTING_FOR`] after it took the
+    /// lock.
     pub fn review_at(&self) -> Option<Timestamp> {
         match self {
             Self::Starting { since } => since.checked_add(STARTING_FOR).ok(),
             Self::Stopped
-            | Self::RunningWithoutSocket { .. }
+            | Self::RunningButNotAnswering { .. }
             | Self::HeldByAnotherProgram { .. }
             | Self::LockUnreadable
             | Self::AnswerUnreadable

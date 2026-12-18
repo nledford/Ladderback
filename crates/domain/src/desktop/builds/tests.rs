@@ -143,15 +143,15 @@ fn a_build_between_releases_reads_only_the_same_build() {
     );
     assert_eq!(
         skew(&build("0.6.0+3f937cf"), &build("0.6.0+1234567")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
     assert_eq!(
         skew(&build("0.6.0+3f937cf"), &build("0.6.0+3f937cf.dirty")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
     assert_eq!(
         skew(&build("0.6.0+3f937cf.dirty"), &build("0.6.0+3f937cf")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
     assert_eq!(
         skew(&build("0.7.0+3f937cf"), &build("0.6.0+1234567")),
@@ -167,15 +167,15 @@ fn a_build_between_releases_reads_only_the_same_build() {
 fn a_build_with_no_commit_matches_none() {
     assert_eq!(
         skew(&build("0.6.0+"), &build("0.6.0+")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
     assert_eq!(
         skew(&build("0.6.0+"), &build("0.6.0+3f937cf")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
     assert_eq!(
         skew(&build("0.6.0+3f937cf"), &build("0.6.0+")),
-        Some(Older::Neither)
+        Some(Older::AnotherBuild)
     );
 }
 
@@ -191,22 +191,22 @@ fn a_release_is_read_by_version_only_when_both_are_clean_releases() {
     assert_eq!(skew(&release, &other_commit(false, true)), None);
     assert_eq!(
         skew(&release, &other_commit(false, false)),
-        Some(Older::Neither),
+        Some(Older::AnotherBuild),
         "the daemon isn't its version's release"
     );
     assert_eq!(
         skew(&other_commit(false, false), &release),
-        Some(Older::Neither),
+        Some(Older::AnotherBuild),
         "the tray isn't its version's release"
     );
     assert_eq!(
         skew(&release, &other_commit(true, true)),
-        Some(Older::Neither),
+        Some(Older::AnotherBuild),
         "the daemon's tree had changes"
     );
     assert_eq!(
         skew(&other_commit(true, true), &release),
-        Some(Older::Neither),
+        Some(Older::AnotherBuild),
         "the tray's tree had changes"
     );
     assert_eq!(

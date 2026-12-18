@@ -664,12 +664,12 @@ async fn outcome_cant_read(agent: &mut Agent, why: String) {
         ("it is starting", _) => {
             assert!(matches!(found, CantRead::Starting { .. }), "{found:?}");
         }
-        ("it is running without a socket", _) => assert!(
-            matches!(found, CantRead::RunningWithoutSocket { .. }),
+        ("it is running but not answering on this machine", _) => assert!(
+            matches!(found, CantRead::RunningButNotAnswering { .. }),
             "{found:?}"
         ),
-        ("it is running without a socket, since a time it can't tell", _) => {
-            assert_eq!(found, CantRead::RunningWithoutSocket { since: None });
+        ("it is running but not answering on this machine, since a time it can't tell", _) => {
+            assert_eq!(found, CantRead::RunningButNotAnswering { since: None });
         }
         ("another program holds the data folder", _) => assert!(
             matches!(found, CantRead::HeldByAnotherProgram { process: None, .. }),
@@ -687,10 +687,10 @@ async fn outcome_cant_read(agent: &mut Agent, why: String) {
         ("it is a different build, the tray older", _) => {
             assert_eq!(found, CantRead::DifferentBuild { older: Older::Tray });
         }
-        ("it is a different build, neither older", _) => assert_eq!(
+        ("it is another build of its version", _) => assert_eq!(
             found,
             CantRead::DifferentBuild {
-                older: Older::Neither
+                older: Older::AnotherBuild
             }
         ),
         (other, _) => panic!("no reason reads {other}"),

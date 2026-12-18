@@ -264,20 +264,20 @@ Feature: The tray's state
       And the tray waits for what comes next 7 times
       Then the tray tried to reach Ladderback again after 1 second, then 2 seconds, then 4 seconds, then 8 seconds, then 16 seconds, then 30 seconds, then 30 seconds
 
-    Scenario: The tray says Ladderback is starting, then running without a socket
+    Scenario: The tray says Ladderback is starting, then running but not answering on this machine
       Given Ladderback doesn't answer and its service took the data folder 10 seconds ago
       When the tray starts
       Then the tray's outcome is can't read Ladderback, because it is starting
       And the tray's state changes on its own in 50 seconds
       When the tray waits for what comes next until its outcome changes
-      Then the tray's outcome is can't read Ladderback, because it is running without a socket
+      Then the tray's outcome is can't read Ladderback, because it is running but not answering on this machine
       And the tray's outcome changed 50 seconds after it started
       And the tray read the data folder's lock 1 time
 
-    Scenario: The tray can't say since when Ladderback runs without a socket when the lock has no time
+    Scenario: The tray can't say since when Ladderback runs but doesn't answer when the lock has no time
       Given Ladderback doesn't answer and its service holds the data folder since a time the lock doesn't say
       When the tray starts
-      Then the tray's outcome is can't read Ladderback, because it is running without a socket, since a time it can't tell
+      Then the tray's outcome is can't read Ladderback, because it is running but not answering on this machine, since a time it can't tell
 
     Scenario: The tray names another program holding the data folder
       Given Ladderback doesn't answer and process 4242 holds the data folder
@@ -336,19 +336,19 @@ Feature: The tray's state
       And Ladderback is build <daemon>
       And Ladderback has a plan "home" whose state is failed
       When the tray starts
-      Then the tray's outcome is can't read Ladderback, because it is a different build, <older>
+      Then the tray's outcome is can't read Ladderback, because it is <which>
       And the tray read Ladderback's status 0 times
 
       Examples:
-        | tray                | daemon              | older                |
-        | 0.6.0               | 0.5.0               | Ladderback older     |
-        | 0.5.0               | 0.6.0               | the tray older       |
-        | 1.3.0               | 1.2.9               | Ladderback older     |
-        | 1.2.0               | 2.0.0               | the tray older       |
-        | 0.6.0+3f937cf       | 0.6.0+1234567       | neither older        |
-        | 0.6.0+3f937cf       | 0.6.0+3f937cf.dirty | neither older        |
-        | 0.6.0 with no commit | 0.6.0 with no commit | neither older      |
-        | 0.7.0+3f937cf       | 0.6.0+1234567       | Ladderback older     |
+        | tray                 | daemon               | which                               |
+        | 0.6.0                | 0.5.0                | a different build, Ladderback older |
+        | 0.5.0                | 0.6.0                | a different build, the tray older   |
+        | 1.3.0                | 1.2.9                | a different build, Ladderback older |
+        | 1.2.0                | 2.0.0                | a different build, the tray older   |
+        | 0.6.0+3f937cf        | 0.6.0+1234567        | another build of its version        |
+        | 0.6.0+3f937cf        | 0.6.0+3f937cf.dirty  | another build of its version        |
+        | 0.6.0 with no commit | 0.6.0 with no commit | another build of its version        |
+        | 0.7.0+3f937cf        | 0.6.0+1234567        | a different build, Ladderback older |
 
     Scenario: The tray reads Ladderback once it restarts as the tray's build
       Given the tray is build 0.6.0

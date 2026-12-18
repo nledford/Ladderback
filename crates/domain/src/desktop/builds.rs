@@ -64,8 +64,9 @@ pub enum Older {
     Daemon,
     /// The tray is an older version than the daemon.
     Tray,
-    /// The same version in two builds: neither is older.
-    Neither,
+    /// Another build of the same version: neither is older, as
+    /// `fleet::Older::AnotherBuild` says of a machine and its hub.
+    AnotherBuild,
 }
 
 /// Whether the `tray`'s build reads the `daemon`'s: `None` when it does,
@@ -100,7 +101,7 @@ pub fn skew(tray: &Build, daemon: &Build) -> Option<Older> {
     Some(match tray.version.cmp(&daemon.version) {
         Ordering::Less => Older::Tray,
         Ordering::Greater => Older::Daemon,
-        Ordering::Equal => Older::Neither,
+        Ordering::Equal => Older::AnotherBuild,
     })
 }
 
