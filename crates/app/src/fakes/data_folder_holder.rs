@@ -26,31 +26,29 @@ impl FakeDataFolderHolder {
 
     /// `holder` holds the lock from now on.
     pub fn set(&self, holder: LockHolder) {
-        let _ = (holder, &self.holder, PoisonError::<()>::into_inner);
-        todo!()
+        *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = holder;
     }
 
     /// The installed service runs `process` from now on; `None` when none
     /// runs.
     pub fn set_service(&self, process: Option<ProcessId>) {
-        let _ = (process, &self.service);
-        todo!()
+        *self.service.lock().unwrap_or_else(PoisonError::into_inner) = process;
     }
 
     /// How many times the lock was read.
     pub fn reads(&self) -> usize {
-        let _ = (&self.reads, Ordering::SeqCst);
-        todo!()
+        self.reads.load(Ordering::SeqCst)
     }
 }
 
 #[async_trait]
 impl DataFolderHolder for FakeDataFolderHolder {
     async fn holder(&self) -> LockHolder {
-        todo!()
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        *self.holder.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn service_process(&self) -> Option<ProcessId> {
-        todo!()
+        *self.service.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

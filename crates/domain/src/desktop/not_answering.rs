@@ -81,14 +81,32 @@ impl CantRead {
     /// the data folder's lock, and the process of the installed service,
     /// when one is installed and runs.
     pub fn of(holder: LockHolder, service: Option<ProcessId>, now: Timestamp) -> Self {
-        let _ = (holder, service, now);
-        todo!()
+        match holder {
+            LockHolder::Free => Self::Stopped,
+            LockHolder::Unreadable => Self::LockUnreadable,
+            LockHolder::Held {
+                process: Some(process),
+                since,
+            } if service == Some(process) => match since {
+                Some(since) if since.duration_until(now) < STARTING_FOR => Self::Starting { since },
+                since => Self::RunningWithoutSocket { since },
+            },
+            LockHolder::Held { process, since } => Self::HeldByAnotherProgram { process, since },
+        }
     }
 
     /// When this reading next changes on its own: a start reads as running
     /// without a socket [`STARTING_FOR`] after it took the lock.
     pub fn review_at(&self) -> Option<Timestamp> {
-        todo!()
+        match self {
+            Self::Starting { since } => since.checked_add(STARTING_FOR).ok(),
+            Self::Stopped
+            | Self::RunningWithoutSocket { .. }
+            | Self::HeldByAnotherProgram { .. }
+            | Self::LockUnreadable
+            | Self::NoAccess
+            | Self::DifferentBuild { .. } => None,
+        }
     }
 }
 
@@ -96,8 +114,11 @@ impl CantRead {
 /// of `previous` (none after a connection that held): [`FIRST_RECONNECT`],
 /// doubled each time up to [`LONGEST_RECONNECT`].
 pub fn reconnect_after(previous: Option<SignedDuration>) -> SignedDuration {
-    let _ = previous;
-    todo!()
+    previous.map_or(FIRST_RECONNECT, |previous| {
+        previous
+            .checked_mul(2)
+            .map_or(LONGEST_RECONNECT, |doubled| doubled.min(LONGEST_RECONNECT))
+    })
 }
 
 #[cfg(test)]

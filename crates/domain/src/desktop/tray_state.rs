@@ -132,8 +132,13 @@ impl RunKind {
     /// doesn't show: a download, which its browser shows, a repository's
     /// setup, a listing and a test's scripted job.
     pub fn of(kind: OperationKind) -> Option<Self> {
-        let _ = kind;
-        todo!()
+        use OperationKind as K;
+        match kind {
+            K::Backup => Some(Self::Backup),
+            K::Forget | K::Prune | K::Check | K::Adopt => Some(Self::Maintenance),
+            K::Restore => Some(Self::Restore),
+            K::Download | K::Init | K::Identify | K::Ls | K::Fake => None,
+        }
     }
 }
 
@@ -172,14 +177,105 @@ impl TrayState {
     /// The state of a daemon that answered with `status`, the running
     /// operations' `progress` as their last progress events said.
     pub fn of(status: &DaemonStatus, progress: &BTreeMap<OperationId, Progress>) -> Self {
-        let _ = (status, progress);
-        todo!()
+        Self {
+            scope: Scope::ThisMachine,
+            activity: activity(status, progress),
+            outcome: outcome(status),
+            review_at: status.review_at,
+        }
     }
 
     /// The state while the tray can't read Ladderback, and `why`.
     pub fn cant_read(why: CantRead) -> Self {
-        let _ = why;
-        todo!()
+        Self {
+            scope: Scope::ThisMachine,
+            activity: Activity::Idle,
+            outcome: Outcome::CantRead(why),
+            review_at: why.review_at(),
+        }
+    }
+}
+
+/// Running work, else waiting work, else idle, each of the kinds the tray
+/// shows.
+fn activity(status: &DaemonStatus, progress: &BTreeMap<OperationId, Progress>) -> Activity {
+    let shown = |live: Live| {
+        status
+            .operations
+            .iter()
+            .filter(move |operation| operation.live == live)
+            .filter_map(|operation| {
+                RunKind::of(operation.kind).map(|kind| (operation.operation, kind))
+            })
+    };
+    let runs: Vec<Run> = shown(Live::Running)
+        .map(|(operation, kind)| Run {
+            operation,
+            kind,
+            progress: progress.get(&operation).copied(),
+        })
+        .collect();
+    if !runs.is_empty() {
+        return Activity::Running { runs };
+    }
+    let queued: Vec<Queued> = shown(Live::Queued)
+        .map(|(operation, kind)| Queued { operation, kind })
+        .collect();
+    if queued.is_empty() {
+        Activity::Idle
+    } else {
+        Activity::Waiting { queued }
+    }
+}
+
+/// The first outcome that holds, most urgent first.
+fn outcome(status: &DaemonStatus) -> Outcome {
+    let plans_in = |state: PlanState| -> Vec<PlanId> {
+        status
+            .plans
+            .iter()
+            .filter(|reading| reading.state == state)
+            .map(|reading| reading.plan.clone())
+            .collect()
+    };
+    let failed = plans_in(PlanState::Failed);
+    if !failed.is_empty() {
+        return Outcome::Failed { plans: failed };
+    }
+    let reasons: Vec<Attention> = (status.full_disk_access == Some(FullDiskAccess::Missing))
+        .then_some(Attention::FullDiskAccessMissing)
+        .into_iter()
+        .chain(
+            status
+                .unreadable_repositories
+                .iter()
+                .cloned()
+                .map(Attention::RepositoryUnreadable),
+        )
+        .chain(
+            status
+                .repository_attention
+                .iter()
+                .cloned()
+                .map(Attention::RepositoryNeedsAttention),
+        )
+        .chain(
+            plans_in(PlanState::Overdue)
+                .into_iter()
+                .map(Attention::Overdue),
+        )
+        .collect();
+    if !reasons.is_empty() {
+        return Outcome::NeedsAttention { reasons };
+    }
+    let warned = plans_in(PlanState::BackedUpWithWarnings);
+    if !warned.is_empty() {
+        return Outcome::Warnings { plans: warned };
+    }
+    if status.plans.is_empty() {
+        Outcome::NothingSetUp
+    } else {
+        Outcome::None
     }
 }
 

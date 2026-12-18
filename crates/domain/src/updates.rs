@@ -103,6 +103,16 @@ impl Version {
             .map_or(Err(InvalidVersion), Self::parse)
     }
 
+    /// Its major version: `0` before 1.0.
+    pub fn major(&self) -> u64 {
+        self.major
+    }
+
+    /// Its minor version.
+    pub fn minor(&self) -> u64 {
+        self.minor
+    }
+
     /// Whether it is a prerelease (`0.4.0-rc.1`).
     pub fn is_prerelease(&self) -> bool {
         !self.pre.is_empty()

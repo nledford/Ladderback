@@ -1,11 +1,11 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use domain::OperationId;
-use domain::Timestamp;
 use domain::desktop::builds::Build;
 use domain::desktop::tray_state::{DaemonStatus, Progress};
-use futures::channel::mpsc::UnboundedSender;
+use domain::{OperationId, Timestamp};
+use futures::StreamExt;
+use futures::channel::mpsc::{self, UnboundedSender};
 use futures::stream::BoxStream;
 
 use crate::ports::{Clock, DaemonEvent, DaemonFeed, FeedError};
@@ -27,6 +27,14 @@ struct State {
     status_reads: usize,
 }
 
+impl State {
+    /// Tells each stream still followed of `event`.
+    fn tell(&mut self, event: DaemonEvent) {
+        self.streams
+            .retain(|stream| stream.unbounded_send(event).is_ok());
+    }
+}
+
 impl FakeDaemonFeed {
     /// A daemon that answers, runs `build` and shows `status`; `clock`
     /// times each try to reach it.
@@ -44,80 +52,95 @@ impl FakeDaemonFeed {
         }
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+    fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The status shows `status` from now on, and no event says so: as an
     /// event the tray missed.
     pub fn set_status(&self, status: DaemonStatus) {
-        let _ = status;
-        todo!()
+        self.state().status = status;
     }
 
     /// The status shows `status` from now on, and each stream says so.
     pub fn change(&self, status: DaemonStatus) {
-        let _ = status;
-        todo!()
+        let mut state = self.state();
+        state.status = status;
+        state.tell(DaemonEvent::Changed);
     }
 
     /// Each stream tells of `operation`'s `progress`.
     pub fn progress(&self, operation: OperationId, progress: Progress) {
-        let _ = (operation, progress);
-        todo!()
+        self.state().tell(DaemonEvent::Progress {
+            operation,
+            progress,
+        });
     }
 
     /// The daemon runs `build` from now on.
     pub fn set_build(&self, build: Build) {
-        let _ = build;
-        todo!()
+        self.state().build = build;
     }
 
     /// The daemon stops: each stream ends, and nothing answers.
     pub fn stop(&self) {
-        todo!()
+        let mut state = self.state();
+        state.answer = Err(FeedError::NotAnswering);
+        state.streams.clear();
     }
 
     /// The daemon answers again.
     pub fn start(&self) {
-        todo!()
+        self.state().answer = Ok(());
     }
 
-    /// The daemon refuses the local client: it lacks Backups.
+    /// The daemon refuses the local client, which lacks Backups: each
+    /// stream ends, as the daemon's check of an open stream ends it.
     pub fn refuse_access(&self) {
-        todo!()
+        let mut state = self.state();
+        state.answer = Err(FeedError::NoAccess);
+        state.streams.clear();
     }
 
     /// Each stream ends, as a dropped connection does; the daemon still
     /// answers.
     pub fn drop_streams(&self) {
-        todo!()
+        self.state().streams.clear();
     }
 
     /// When each try to reach the daemon read its build.
     pub fn tries(&self) -> Vec<Timestamp> {
-        todo!()
+        self.state().tries.clone()
     }
 
-    /// How many times its status was read.
+    /// How many times its status was read and answered.
     pub fn status_reads(&self) -> usize {
-        todo!()
+        self.state().status_reads
     }
 }
 
 #[async_trait]
 impl DaemonFeed for FakeDaemonFeed {
     async fn build(&self) -> Result<Build, FeedError> {
-        let _ = &self.clock;
-        drop(self.state());
-        todo!()
+        let now = self.clock.now();
+        let mut state = self.state();
+        state.tries.push(now);
+        state.answer?;
+        Ok(state.build.clone())
     }
 
     async fn status(&self) -> Result<DaemonStatus, FeedError> {
-        todo!()
+        let mut state = self.state();
+        state.answer?;
+        state.status_reads += 1;
+        Ok(state.status.clone())
     }
 
     async fn follow(&self) -> Result<BoxStream<'static, DaemonEvent>, FeedError> {
-        todo!()
+        let mut state = self.state();
+        state.answer?;
+        let (stream, events) = mpsc::unbounded();
+        state.streams.push(stream);
+        Ok(events.boxed())
     }
 }

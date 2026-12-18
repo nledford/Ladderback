@@ -3,6 +3,8 @@
 //! first"). Between releases the API changes in place, so only the same
 //! build reads the other; from 1.0, a release reads an older tray's minor.
 
+use std::cmp::Ordering;
+
 use crate::updates::Version;
 
 /// The fewest hex digits of a commit compared: as many as `git`'s short
@@ -25,15 +27,17 @@ impl Commit {
     /// The commit `text` names: hex digits, in either case, as many as
     /// [`SHORTEST_COMMIT`] to [`LONGEST_COMMIT`].
     pub fn parse(text: &str) -> Result<Self, InvalidCommit> {
-        let _ = text;
-        todo!()
+        let length = (SHORTEST_COMMIT..=LONGEST_COMMIT).contains(&text.len());
+        if !length || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(InvalidCommit);
+        }
+        Ok(Self(text.to_ascii_lowercase()))
     }
 
     /// Whether the two name one commit: the shorter hash is the start of
     /// the longer.
     pub fn is(&self, other: &Self) -> bool {
-        let _ = other;
-        todo!()
+        self.0.starts_with(&other.0) || other.0.starts_with(&self.0)
     }
 
     pub fn as_str(&self) -> &str {
@@ -75,8 +79,27 @@ pub enum Older {
 ///   the shorter hash, and the same dirty. A build with no commit matches
 ///   none.
 pub fn skew(tray: &Build, daemon: &Build) -> Option<Older> {
-    let _ = (tray, daemon);
-    todo!()
+    let clean_releases = tray.release && daemon.release && !tray.dirty && !daemon.dirty;
+    let reads = if clean_releases {
+        let (tray, daemon) = (&tray.version, &daemon.version);
+        tray.major() == daemon.major()
+            && if tray.major() == 0 {
+                tray == daemon
+            } else {
+                daemon.minor() >= tray.minor()
+            }
+    } else {
+        tray.dirty == daemon.dirty
+            && matches!((&tray.commit, &daemon.commit), (Some(ours), Some(its)) if ours.is(its))
+    };
+    if reads {
+        return None;
+    }
+    Some(match tray.version.cmp(&daemon.version) {
+        Ordering::Less => Older::Tray,
+        Ordering::Greater => Older::Daemon,
+        Ordering::Equal => Older::Neither,
+    })
 }
 
 #[cfg(test)]
