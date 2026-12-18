@@ -11,7 +11,9 @@
 #
 #   docs-only=true|false   every path is docs, which skip the code suites
 #   guide=true|false       a path is in the user guide, docs/guide/
-#   service=true|false     a path can change what the `service` jobs check
+#   service=true|false     a path can change what the service managers' checks
+#                          check: the `service` job and the launchd steps of
+#                          `Check (macos-latest)`, which then runs (decision 236)
 #   ui=true|false          Firefox and WebKit run
 #   macos=true|false       `Check (macos-latest)` runs its steps
 #   mutants=true|false     the pull request's mutation testing runs
@@ -105,7 +107,8 @@ if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})
 #            macOS's BSD tools and its bash differ from Linux's
 #   ui       the Firefox and WebKit journeys run it, or the build of the page
 #            they all test does
-#   service  the service-manager jobs run it
+#   service  the service managers' checks run it: the `service` job and the
+#            launchd steps of `Check (macos-latest)` (decision 236)
 #   mutants  it sizes the mutation shards, so they run, over every gated
 #            crate's changed code, as for a change to CI
 #
@@ -207,8 +210,8 @@ while IFS= read -r -d '' file; do
       fi
       ;;
   esac
-  # What the `service` jobs run (#995): `install-service` against the real
-  # service managers, through the platform adapter.
+  # What the service managers' checks run (#995): `install-service` against
+  # the real service managers, through the platform adapter.
   case "$file" in
     crates/adapters/platform/* | src/service.rs) service=true ;;
   esac
