@@ -15,7 +15,8 @@ use futures::stream;
 
 use super::*;
 use crate::fakes::{
-    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryOperationStore,
+    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore,
+    InMemoryOperationStore, InMemoryScheduleStore,
 };
 use crate::ports::{JobControl, PrunePlanSummary};
 
@@ -293,17 +294,44 @@ fn maintained_by(maintenance: Maintenance) -> AgentConfig {
     .expect("a valid configuration")
 }
 
+/// [`maintaining`], recording into `store`.
+async fn maintaining_into(
+    engine: Arc<Repository>,
+    store: Arc<InMemoryOperationStore>,
+) -> RunMaintenance {
+    let configs = Arc::new(InMemoryConfigStore::new());
+    configs
+        .save(&maintained_by(Maintenance::Local))
+        .await
+        .expect("the configuration saves");
+    maintaining_with(engine, clock(), configs, store)
+}
+
 fn maintaining_from(
     engine: Arc<Repository>,
     clock: Arc<FakeClock>,
     configs: Arc<InMemoryConfigStore>,
+) -> RunMaintenance {
+    maintaining_with(
+        engine,
+        clock,
+        configs,
+        Arc::new(InMemoryOperationStore::new()),
+    )
+}
+
+fn maintaining_with(
+    engine: Arc<Repository>,
+    clock: Arc<FakeClock>,
+    configs: Arc<InMemoryConfigStore>,
+    store: Arc<InMemoryOperationStore>,
 ) -> RunMaintenance {
     let writes: Arc<ConfigWrites> = Arc::default();
     *engine.writes.lock().unwrap_or_else(PoisonError::into_inner) = Some(writes.clone());
     RunMaintenance::new(
         engine,
         clock,
-        Arc::new(InMemoryOperationStore::new()),
+        store,
         ResolveRepository::new(Arc::new(FakeSecrets::default())),
         Arc::new(FakeRetention),
         configs,
@@ -660,6 +688,38 @@ async fn a_listing_that_fails_with_no_fresh_lock_fails_the_review_as_the_listing
         previewed(&engine).await,
         Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
     ));
+}
+
+/// A listing that fails with no fresh lock refuses the assessment as the
+/// listing did, not as restic writing: a person's prune says so, and a
+/// scheduled prune ends with that error, storing nothing (decision 184,
+/// point 4), as only a refusal for restic is stored (#2398).
+#[tokio::test]
+async fn a_listing_that_fails_with_no_fresh_lock_refuses_the_assessment_as_the_listing_did() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    engine.fails_listing();
+    let store = Arc::new(InMemoryOperationStore::new());
+    let use_case = maintaining_into(engine, store.clone()).await;
+    assert!(matches!(
+        assessed(&use_case).await,
+        Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
+    ));
+    let due = DueMaintenance {
+        repository: alias(),
+        kind: ScheduledMaintenance::Prune,
+        trigger: Trigger::Schedule,
+        due: Timestamp::from_second(NOW).expect("a time"),
+        until: None,
+    };
+    use_case.keep_scheduled(op(), &due);
+    let started = use_case
+        .queue_scheduled(op(), &due, &InMemoryScheduleStore::new(), || Some(()))
+        .await;
+    assert!(matches!(
+        started,
+        Err(MaintenanceError::Failed(FailureReason::EngineFailed { .. }))
+    ));
+    assert!(store.get(op()).await.expect("the log answers").is_none());
 }
 
 /// Whether `app::maintenance` logged a prune refused for restic since the

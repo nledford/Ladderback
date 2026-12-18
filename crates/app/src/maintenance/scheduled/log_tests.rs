@@ -22,8 +22,10 @@ use crate::fakes::{
     FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore,
     InMemoryOperationStore, InMemoryScheduleStore,
 };
-use crate::ports::JobControl;
+use crate::ports::{EventBus, EventSubscription, JobControl};
 use crate::running::RunningBackups;
+use domain::execution::OperationStatus;
+use futures::stream::BoxStream;
 
 /// An engine that reads `nas`'s ID and lists no snapshots: all a run asks
 /// of it before it runs, which these tests never come to.
@@ -56,6 +58,46 @@ impl Engine for Opening {
             events: stream::iter([started, EngineEvent::Succeeded(result)]).boxed(),
             control: Box::new(Nothing),
         })
+    }
+}
+
+/// [`Opening`], but each listing finds a lock restic refreshed just now:
+/// restic writes to `nas`.
+struct ResticWriting;
+
+#[async_trait]
+impl Engine for ResticWriting {
+    async fn run(&self, op: OperationId, job: Job) -> Result<RunningJob, EngineError> {
+        let listing = matches!(job, Job::Ls(_));
+        let mut running = Opening.run(op, job).await?;
+        if listing {
+            running.events = stream::once(async {
+                EngineEvent::Locks(domain::repository_activity::LockCheck::Fresh)
+            })
+            .chain(running.events)
+            .boxed();
+        }
+        Ok(running)
+    }
+}
+
+/// A bus whose publish never ends: what a run announces holds it there,
+/// as a stop may find it. Its subscriptions are a bus's of its own.
+#[derive(Default)]
+struct Stuck(crate::event_bus::BroadcastEventBus);
+
+#[async_trait]
+impl EventBus for Stuck {
+    async fn publish(&self, _event: api::UiEvent) {
+        futures::future::pending::<()>().await;
+    }
+
+    async fn subscribe_from(&self, after: Option<api::EventCursor>) -> EventSubscription {
+        self.0.subscribe_from(after).await
+    }
+
+    async fn subscribe(&self) -> BoxStream<'static, api::UiEvent> {
+        self.0.subscribe().await
     }
 }
 
@@ -154,8 +196,12 @@ impl Machine {
     }
 
     fn use_case(&self) -> RunMaintenance {
+        self.use_case_on(Arc::new(Opening))
+    }
+
+    fn use_case_on(&self, engine: Arc<dyn Engine>) -> RunMaintenance {
         RunMaintenance::new(
-            Arc::new(Opening),
+            engine,
             self.clock.clone(),
             self.skips.operations(),
             ResolveRepository::new(Arc::new(FakeSecrets::default())),
@@ -275,6 +321,43 @@ async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
     assert!(matches!(*queued, Queued::Turn(_)), "its turn came at once");
     drop(queued);
     machine.skips.refuse_skips();
+
+    let cut_off = machine.cut_off().await;
+    assert!(cut_off.is_empty(), "{cut_off:?}");
+}
+
+/// A prune refused for restic at its assessment is no longer the stop's
+/// to record once its failed row is saved, even cut off as it is
+/// announced: had it been kept, the stop would skip, as cut off by the
+/// restart, a run already failed in the history (#2398).
+#[tokio::test]
+async fn a_stop_records_nothing_of_a_prune_refused_for_restic_as_it_is_announced() {
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let use_case = machine
+        .use_case_on(Arc::new(ResticWriting))
+        .with_events(Arc::new(Stuck::default()));
+    let due = due(SignedDuration::from_hours(24));
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    {
+        let mut started = pin!(use_case.queue_scheduled(
+            scheduled_operation(),
+            &due,
+            machine.skips.as_ref(),
+            || Some(()),
+        ));
+        assert!(futures::poll!(&mut started).is_pending(), "it is announced");
+    }
+    let stored = machine
+        .skips
+        .operations()
+        .get(scheduled_operation())
+        .await
+        .expect("the log answers")
+        .expect("the refusal is stored");
+    assert!(matches!(
+        stored.record.status,
+        OperationStatus::Failed { .. }
+    ));
 
     let cut_off = machine.cut_off().await;
     assert!(cut_off.is_empty(), "{cut_off:?}");

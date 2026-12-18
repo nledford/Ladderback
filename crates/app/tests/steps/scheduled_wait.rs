@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::deadline::KeepDelete;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{FailureReason, Operation, OperationStatus, Trigger};
+use domain::execution::{FailureReason, Operation, OperationKind, OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
 use domain::planning::{
@@ -450,6 +450,9 @@ fn ran(operation: OperationId, ended: ScheduledEnd) -> Outcome {
 #[derive(Default)]
 struct Immediate {
     opened: AtomicUsize,
+    /// Whether restic holds a lock its listings see in the repository's
+    /// `locks/`.
+    restic_locked: AtomicBool,
     keep_deletes: Mutex<Vec<KeepDelete>>,
     reads: Mutex<Vec<DataRead>>,
     prunes: Stall,
@@ -520,10 +523,14 @@ impl Engine for Immediate {
             index_read_at: due_at(),
             repository: None,
         };
-        // A listing finds no lock in the repository's `locks/`.
-        let looked = matches!(job, Job::Ls(_)).then_some(EngineEvent::Locks(
-            domain::repository_activity::LockCheck::Absent,
-        ));
+        // A listing finds in the repository's `locks/` a lock restic
+        // refreshed just now, once a step gave it one, and none otherwise.
+        let locks = if self.restic_locked.load(Ordering::SeqCst) {
+            domain::repository_activity::LockCheck::Fresh
+        } else {
+            domain::repository_activity::LockCheck::Absent
+        };
+        let looked = matches!(job, Job::Ls(_)).then_some(EngineEvent::Locks(locks));
         Ok(RunningJob {
             events: stream::iter(
                 std::iter::once(started)
@@ -946,6 +953,10 @@ fn spawn_due(
                 unrecorded,
             }) => Outcome::Skipped(skipped, unrecorded),
             Ok(ScheduledStart::Unscheduled) => Outcome::Unscheduled,
+            Ok(ScheduledStart::Ended(finished)) => {
+                assert_eq!(finished.operation.id(), operation);
+                Outcome::Ran(operation)
+            }
             Err(refused) => Outcome::Refused(refused),
         }
     })
@@ -1364,6 +1375,57 @@ fn ended_unscheduled(agent: &mut Agent, kind: String, name: String) {
         matches!(world.outcome, Some(Outcome::Unscheduled)),
         "{:?}",
         world.outcome
+    );
+}
+
+#[given(expr = "restic holds a lock on the repository {string}")]
+#[when(expr = "restic takes a lock on the repository {string}")]
+fn restic_locked(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent
+        .scheduled_wait
+        .engine
+        .restic_locked
+        .store(true, Ordering::SeqCst);
+}
+
+#[then(
+    expr = "the scheduled {word} of the repository {string} is in the operation history, failed with the code {string}"
+)]
+async fn failed_in_history(agent: &mut Agent, kind: String, name: String, code: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    assert_eq!(world.kind(), kind_named(&kind));
+    let record = world
+        .store
+        .get(scheduled_operation())
+        .await
+        .expect("the log answers")
+        .unwrap_or_else(|| panic!("the run isn't in the log; it ended {:?}", world.outcome))
+        .record;
+    assert_eq!(record.kind, OperationKind::Prune);
+    assert_eq!(record.trigger, Trigger::Schedule);
+    assert_eq!(record.repository_alias.as_ref(), Some(&nas()));
+    assert_eq!(record.target.repository.as_ref(), Some(&nas_id()));
+    match &record.status {
+        OperationStatus::Failed { reason } => assert_eq!(reason.code(), code),
+        other => panic!("the run ended {other:?}"),
+    }
+}
+
+#[then(expr = "the repository {string} wasn't pruned")]
+fn not_pruned(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let ran = agent
+        .scheduled_wait
+        .engine
+        .ran
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert!(
+        !ran.contains(&ScheduledMaintenance::Prune),
+        "the engine ran {ran:?}"
     );
 }
 
