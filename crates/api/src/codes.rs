@@ -16,7 +16,11 @@ macro_rules! code_declarations {
         }
 
         impl $name {
-            /// The arguments this code's message takes. Producers may omit optional arguments.
+            /// The arguments this code's message takes. A producer sends exactly
+            /// these, except that it may leave out an optional one, and the
+            /// catalog tests check that the message reads exactly these. A new
+            /// code lists its own in its declaration, so the compiler asks for
+            /// them.
             pub const fn args(self) -> &'static [ArgSpec] {
                 match self {
                     $(Self::$variant => $args),*
