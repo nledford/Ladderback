@@ -12,7 +12,8 @@ pub trait DataFolderHolderHarness: Send + Sync {
     /// installed.
     fn free(&self) -> Arc<dyn DataFolderHolder>;
     /// Takes the lock of the data folder [`free`](Self::free) gave last,
-    /// alone, as a daemon starting does: whether it could.
+    /// alone, as a daemon starting does: whether it could, which it can't
+    /// once a take before it holds the lock.
     fn take_free(&self) -> bool;
     /// A reader over a data folder a process holds, and that process.
     fn held(&self) -> (Arc<dyn DataFolderHolder>, ProcessId);
@@ -36,6 +37,10 @@ async fn a_free_data_folder_stays_free_when_read(harness: &dyn DataFolderHolderH
     assert!(
         harness.take_free(),
         "reading the lock doesn't hold it: a daemon starting takes it"
+    );
+    assert!(
+        !harness.take_free(),
+        "a held data folder can't be taken by a second daemon starting"
     );
 }
 
