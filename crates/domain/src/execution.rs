@@ -9,6 +9,7 @@ pub mod locations;
 pub mod logged_entry;
 pub mod next_run;
 pub mod owed;
+pub mod plan_state;
 pub mod plan_tags;
 #[cfg(test)]
 mod properties;

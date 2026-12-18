@@ -351,22 +351,20 @@ impl Schedule {
         self.on_ac_power
     }
 
-    /// When a plan on this schedule becomes overdue (§3.1), counting from
-    /// `since`: when its last successful backup started, or, before it had
-    /// one, when it was first scheduled. That is a whole run of the
-    /// schedule behind, the schedule's first moment after `since` and the
-    /// moment after that both past. The first moment alone may be the run
-    /// still going; and as jitter may start that run as late as just before
-    /// the second moment, the second counts only once as much time again
-    /// has passed. None when the schedule has no moment left. A cron
-    /// expression is read on the wall clock of the schedule's zone, or else
-    /// of `machine`.
+    /// When a plan on this schedule becomes overdue (§3.1, decision 243),
+    /// counting from `since`: when its last successful backup started, or,
+    /// before it had one, when it was first scheduled. The schedule's first
+    /// moment after `since` is the run the plan may miss; jitter may start
+    /// that run as late as just before the moment after it; and a backup has
+    /// [`OVERDUE_GRACE`] from then to make up for it, as a laptop that wakes
+    /// and catches up does. None when the schedule has no moment left (with
+    /// jitter, none after the missed one either), or the instant is past the
+    /// last one there is. A cron expression is read on the wall clock of the
+    /// schedule's zone, or else of `machine`.
     pub fn overdue_at(&self, machine: &TimeZone, since: Timestamp) -> Option<Timestamp> {
         let zone = self.zone.as_ref().map_or(machine, ScheduleZone::zone);
         let first = self.cadence.moment_after(since, zone).ok()?;
         let second = self.cadence.moment_after(first, zone).ok()?;
-        // The delay the scheduler may draw for the first moment's run: the
-        // jitter, cut short of the second moment (`next_run`'s stretch).
         let delay = self.jitter.map_or(SignedDuration::ZERO, |jitter| {
             jitter.min(first.duration_until(second) - SignedDuration::from_millis(1))
         });
@@ -902,14 +900,20 @@ mod tests {
         Schedule::new(cron("0 * * * *"))
     }
 
+    /// Every two hours, so the hour of grace is shorter than the gap to the
+    /// next moment and the two can't be taken for each other.
+    fn two_hourly() -> Schedule {
+        Schedule::new(cron("0 */2 * * *"))
+    }
+
     #[test]
-    fn a_plan_is_overdue_only_once_the_moment_after_the_first_one_since_its_success_passed() {
+    fn a_plan_is_overdue_only_once_the_hour_after_the_run_it_missed_passed() {
         let utc = zone("UTC");
         let success = at("2027-01-15T05:10:00Z");
-        // The first moment after the success (06:00) may be the run still
-        // going; the one after it (07:00) is a whole run missed.
-        assert!(!hourly().is_overdue(&utc, success, at("2027-01-15T06:59:59Z")));
-        assert!(hourly().is_overdue(&utc, success, at("2027-01-15T07:00:00Z")));
+        // The first moment after the success (06:00) is the run it missed;
+        // a backup has until 07:00 to make up for it, not until 08:00.
+        assert!(!two_hourly().is_overdue(&utc, success, at("2027-01-15T06:59:59Z")));
+        assert!(two_hourly().is_overdue(&utc, success, at("2027-01-15T07:00:00Z")));
     }
 
     #[test]
@@ -923,22 +927,34 @@ mod tests {
     #[test]
     fn overdue_reads_a_cron_on_the_schedules_own_zone_before_the_machines() {
         // Daily at 09:00 in Berlin (08:00 UTC in winter); the machine's zone
-        // is New York, whose 09:00 is 14:00 UTC.
+        // is New York, whose 09:00 is 14:00 UTC. The success started on the
+        // 14th's run, so the 15th's at 08:00 UTC is the one it may miss.
         let berlin = ScheduleZone::new("Europe/Berlin", zone("Europe/Berlin")).unwrap();
         let daily = Schedule::new(cron("0 9 * * *")).with_zone(berlin);
         let success = at("2027-01-14T08:00:00Z");
         let new_york = zone("America/New_York");
-        assert!(!daily.is_overdue(&new_york, success, at("2027-01-16T07:59:59Z")));
-        assert!(daily.is_overdue(&new_york, success, at("2027-01-16T08:00:00Z")));
+        assert!(!daily.is_overdue(&new_york, success, at("2027-01-15T08:59:59Z")));
+        assert!(daily.is_overdue(&new_york, success, at("2027-01-15T09:00:00Z")));
     }
 
     #[test]
-    fn an_interval_is_overdue_two_intervals_after_the_success_started() {
+    fn a_daily_plan_is_overdue_an_hour_after_the_run_it_missed() {
+        let daily = Schedule::new(cron("0 2 * * *"));
+        let utc = zone("UTC");
+        let success = at("2027-01-14T02:00:30Z");
+        // The 15th's 02:00 run is the one it missed; the hour of grace is a
+        // laptop that wakes and catches up.
+        assert!(!daily.is_overdue(&utc, success, at("2027-01-15T02:59:59Z")));
+        assert!(daily.is_overdue(&utc, success, at("2027-01-15T03:00:00Z")));
+    }
+
+    #[test]
+    fn an_interval_is_overdue_an_hour_after_the_interval_from_the_success() {
         let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap());
         let success = at("2027-01-15T00:00:00Z");
         let utc = zone("UTC");
-        assert!(!every.is_overdue(&utc, success, at("2027-01-15T11:59:59Z")));
-        assert!(every.is_overdue(&utc, success, at("2027-01-15T12:00:00Z")));
+        assert!(!every.is_overdue(&utc, success, at("2027-01-15T06:59:59Z")));
+        assert!(every.is_overdue(&utc, success, at("2027-01-15T07:00:00Z")));
     }
 
     #[test]
@@ -949,12 +965,14 @@ mod tests {
     }
 
     #[test]
-    fn jitter_gives_the_run_it_may_delay_as_long_again_before_a_plan_is_overdue() {
-        let jittered = hourly().with_jitter(SignedDuration::from_mins(59)).unwrap();
+    fn jitter_puts_back_the_run_a_plan_may_miss_before_its_hour_of_grace() {
+        let jittered = two_hourly()
+            .with_jitter(SignedDuration::from_mins(59))
+            .unwrap();
         let utc = zone("UTC");
-        // The 05:00 run drawn to 05:58; the 06:00 one may start as late as
-        // 06:59 and is given its hour from there.
-        let success = at("2027-01-15T05:58:00Z");
+        // The 04:00 run drawn to 04:58; the 06:00 one may start as late as
+        // 06:59, and its hour of grace runs from there.
+        let success = at("2027-01-15T04:58:00Z");
         assert!(!jittered.is_overdue(&utc, success, at("2027-01-15T07:58:59Z")));
         assert!(jittered.is_overdue(&utc, success, at("2027-01-15T07:59:00Z")));
     }
@@ -966,22 +984,24 @@ mod tests {
             .unwrap();
         let utc = zone("UTC");
         // Moments at 00:10 and 00:20; the 00:10 run may start as late as
-        // 00:19:59.999 and is given its ten minutes from there.
+        // 00:19:59.999 and is given its hour of grace from there.
         let success = at("2027-01-15T00:00:00Z");
-        assert!(!every.is_overdue(&utc, success, at("2027-01-15T00:29:59.998Z")));
-        assert!(every.is_overdue(&utc, success, at("2027-01-15T00:29:59.999Z")));
+        assert!(!every.is_overdue(&utc, success, at("2027-01-15T01:19:59.998Z")));
+        assert!(every.is_overdue(&utc, success, at("2027-01-15T01:19:59.999Z")));
     }
 
     #[test]
-    fn a_plan_becomes_overdue_at_the_moment_after_the_first_since_it_was_counted_from() {
+    fn a_plan_becomes_overdue_an_hour_after_the_first_moment_since_it_was_counted_from() {
         let utc = zone("UTC");
         assert_eq!(
-            hourly().overdue_at(&utc, at("2027-01-15T05:10:00Z")),
+            two_hourly().overdue_at(&utc, at("2027-01-15T05:10:00Z")),
             Some(at("2027-01-15T07:00:00Z"))
         );
-        let jittered = hourly().with_jitter(SignedDuration::from_mins(59)).unwrap();
+        let jittered = two_hourly()
+            .with_jitter(SignedDuration::from_mins(59))
+            .unwrap();
         assert_eq!(
-            jittered.overdue_at(&utc, at("2027-01-15T05:58:00Z")),
+            jittered.overdue_at(&utc, at("2027-01-15T04:58:00Z")),
             Some(at("2027-01-15T07:59:00Z"))
         );
     }
@@ -989,17 +1009,21 @@ mod tests {
     #[test]
     fn a_schedule_with_no_moment_left_has_no_overdue_instant() {
         assert_eq!(hourly().overdue_at(&zone("UTC"), Timestamp::MAX), None);
+        // The missed moment is half an hour before the last time there is;
+        // its hour of grace runs past it.
         let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap());
-        let late = Timestamp::MAX - SignedDuration::from_hours(7);
+        let late = Timestamp::MAX - SignedDuration::from_mins(390);
         assert_eq!(every.overdue_at(&zone("UTC"), late), None);
     }
 
     #[test]
-    fn a_schedule_whose_jitter_alone_runs_past_the_last_time_has_no_overdue_instant() {
+    fn a_schedule_whose_jitter_needs_a_moment_past_the_last_time_has_no_overdue_instant() {
+        // The missed moment is an hour and a half before the last time there
+        // is, and the moment after it, which bounds the jitter, past it.
         let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap())
-            .with_jitter(SignedDuration::from_hours(2))
+            .with_jitter(SignedDuration::from_mins(10))
             .unwrap();
-        let late = Timestamp::MAX - SignedDuration::from_hours(13);
+        let late = Timestamp::MAX - SignedDuration::from_mins(450);
         assert_eq!(every.overdue_at(&zone("UTC"), late), None);
         assert!(
             Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap())
@@ -1010,9 +1034,12 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_whose_moment_after_the_next_is_past_the_last_time_is_never_overdue() {
+    fn a_schedule_whose_grace_runs_past_the_last_time_is_never_overdue() {
         let every = Schedule::new(Interval::new(SignedDuration::from_hours(6)).unwrap());
-        let success = Timestamp::MAX - SignedDuration::from_hours(7);
+        let success = Timestamp::MAX - SignedDuration::from_mins(390);
         assert!(!every.is_overdue(&zone("UTC"), success, Timestamp::MAX));
+        // A run missed an hour before the last time there is still counts.
+        let success = Timestamp::MAX - SignedDuration::from_hours(7);
+        assert!(every.is_overdue(&zone("UTC"), success, Timestamp::MAX));
     }
 }

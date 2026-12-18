@@ -16,6 +16,7 @@ use std::sync::Arc;
 use domain::execution::skipped::{
     SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
 };
+use domain::execution::plan_state::{PlanActivity, PlanState};
 use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
 use domain::fleet::{
     Attention, Coverage, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, ReportedSkips,
@@ -145,6 +146,11 @@ pub struct PlanStanding {
     /// Its next planned run; none while the scheduler plans none, or its
     /// planned runs can't be read.
     pub next_run: Option<Timestamp>,
+    /// How it stands (§3.1, decision 243): from its schedule and its last
+    /// backup that ran to an end.
+    pub state: PlanState,
+    /// Whether a backup of it is running, or waiting its turn, now.
+    pub activity: PlanActivity,
 }
 
 /// A plan's last successful backup, and how long ago it finished.
@@ -563,6 +569,8 @@ impl ReadStatus {
             overdue,
             cadence,
             next_run: planned.map(|run| run.at),
+            state: todo!("#1456"),
+            activity: todo!("#1456"),
         })
     }
 

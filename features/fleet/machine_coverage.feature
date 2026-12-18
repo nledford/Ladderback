@@ -15,12 +15,12 @@ Feature: Whether a machine is backed up
     Then the machine needs attention because the plan "photos" has no backup yet, and none of its plans runs on a schedule
     And the machine's last good backup is none yet, for the plan "photos"
 
-  Scenario: A new scheduled plan is given a whole run of its schedule
+  Scenario: A new scheduled plan is given its first run and an hour
     Given the machine's plan "photos" runs daily at 02:00, first scheduled at "2027-01-15T01:00:00Z"
-    When it is "2027-01-16T01:59:59Z"
+    When it is "2027-01-15T02:59:59Z"
     Then the machine needs no attention
-    And the answer is read again at "2027-01-16T02:00:00Z"
-    When it is "2027-01-16T02:00:00Z"
+    And the answer is read again at "2027-01-15T03:00:00Z"
+    When it is "2027-01-15T03:00:00Z"
     Then the machine needs attention because the plan "photos" has no backup yet
 
   Scenario: A first backup that runs past the grace holds its plan off until it ends
@@ -31,13 +31,13 @@ Feature: Whether a machine is backed up
     When the run of the machine's plan "photos" ends canceled
     Then the machine needs attention because the plan "photos" has no backup yet
 
-  Scenario: A scheduled plan is overdue once a whole run of its schedule is behind
-    Given the machine's plan "photos" runs every hour, first scheduled at "2027-01-01T00:00:00Z"
-    And the machine's plan "photos" last backed up successfully at "2027-01-15T10:00:00Z"
-    When it is "2027-01-15T11:59:59Z"
+  Scenario: A scheduled plan is overdue an hour after the run it missed
+    Given the machine's plan "photos" runs daily at 02:00, first scheduled at "2027-01-01T00:00:00Z"
+    And the machine's plan "photos" last backed up successfully at "2027-01-15T02:00:00Z"
+    When it is "2027-01-16T02:59:59Z"
     Then the machine needs no attention
-    When it is "2027-01-15T12:00:00Z"
-    Then the machine needs attention because the plan "photos" is overdue, last backed up at "2027-01-15T10:00:00Z"
+    When it is "2027-01-16T03:00:00Z"
+    Then the machine needs attention because the plan "photos" is overdue, last backed up at "2027-01-15T02:00:00Z"
 
   Scenario: The last good backup tells the plan that has none
     Given the machine's plan "documents" runs daily at 02:00, first scheduled at "2027-01-01T00:00:00Z"
@@ -49,11 +49,11 @@ Feature: Whether a machine is backed up
 
   Scenario: A plan without a schedule beside a scheduled one doesn't count
     Given the machine's plan "documents" runs daily at 02:00, first scheduled at "2027-01-01T00:00:00Z"
-    And the machine's plan "documents" last backed up successfully at "2027-01-14T02:00:00Z"
+    And the machine's plan "documents" last backed up successfully at "2027-01-15T02:00:00Z"
     And the machine's plan "before-upgrade" has no schedule
     When it is "2027-01-15T12:00:00Z"
     Then the machine needs no attention
-    And the machine's last good backup is at "2027-01-14T02:00:00Z", from the plan "documents" alone
+    And the machine's last good backup is at "2027-01-15T02:00:00Z", from the plan "documents" alone
 
   Scenario: With nothing scheduled, each plan is held to 7 days
     Given the machine's plan "photos" has no schedule
