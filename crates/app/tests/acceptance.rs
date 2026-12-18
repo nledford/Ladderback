@@ -110,6 +110,8 @@ mod sign_in_steps;
 mod stats_steps;
 #[path = "steps/status.rs"]
 mod status_steps;
+#[path = "steps/tray_state.rs"]
+mod tray_state_steps;
 #[path = "steps/untold.rs"]
 mod untold_steps;
 #[path = "steps/updates.rs"]
@@ -163,6 +165,7 @@ struct Agent {
     prune_guard: prune_guard_steps::PruneGuardWorld,
     coverage: coverage_steps::CoverageWorld,
     untold: untold_steps::UntoldWorld,
+    tray: tray_state_steps::TrayWorld,
 }
 
 impl std::fmt::Debug for Agent {
@@ -231,6 +234,7 @@ impl Agent {
             status: Default::default(),
             ownership: Default::default(),
             untold: Default::default(),
+            tray: Default::default(),
         }
     }
 

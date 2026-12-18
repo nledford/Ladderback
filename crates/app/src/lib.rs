@@ -62,6 +62,7 @@ pub mod snapshots;
 pub mod stats;
 pub mod status;
 pub mod sync;
+pub mod tray;
 pub mod updates;
 pub mod watchdog;
 pub mod without_token;

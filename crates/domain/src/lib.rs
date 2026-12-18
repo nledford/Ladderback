@@ -16,6 +16,7 @@
 pub mod access;
 pub mod browse;
 pub mod daemon_log;
+pub mod desktop;
 pub mod execution;
 pub mod find;
 pub mod fleet;
