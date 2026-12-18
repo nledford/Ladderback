@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use domain::maintenance::RepositoryReports;
+use domain::fleet::Shape;
 use domain::planning::{AgentConfig, Maintenance};
 
 use super::{SyncFailure, SyncWithHub};
@@ -56,18 +56,29 @@ impl SyncWithHub {
             .collect();
         // The report names what the plan names, the repositories this
         // machine maintains itself first, as each one's standing says
-        // (#2046). Each one's recent snapshots of other agents are judged
-        // on the machine's clock now, from its last listing (decision 62).
+        // (#2046), in pages to a hub that reads them (#2213). Each one's
+        // recent snapshots of other agents are judged on the machine's
+        // clock now, from its last listing (decision 62).
         let now = self.clock.now();
-        let plan = crate::leases::report_plan(&config);
+        let paged = channel.hub_shapes().reads(Shape::PagedReports);
+        leasing.leases.heard_hub_reads_pages(paged);
+        let plan = leasing
+            .leases
+            .report_plan(&config, paged)
+            .await
+            .map_err(SyncFailure::Store)?;
         self.warn_of_left_out_uses(&config, &plan);
-        let reports: Vec<_> = plan
-            .reported()
+        let pages: Vec<Vec<_>> = plan
+            .pages()
             .iter()
-            .map(|(id, request)| {
-                leasing
-                    .others
-                    .report(id.clone(), *request, &self.agent_id, now)
+            .map(|page| {
+                page.iter()
+                    .map(|(id, request)| {
+                        leasing
+                            .others
+                            .report(id.clone(), *request, &self.agent_id, now)
+                    })
+                    .collect()
             })
             .collect();
         let held = leasing.leases.held().await.map_err(SyncFailure::Store)?;
@@ -111,16 +122,21 @@ impl SyncWithHub {
         }
         // Each report carries the proof of its floor, so a hub restored from
         // an older copy learns of the epochs it gave since (decision 137).
-        let reports = leasing
-            .leases
-            .with_floors(reports)
-            .await
-            .map_err(SyncFailure::Store)?;
+        let mut floored = Vec::with_capacity(pages.len());
+        for page in pages {
+            floored.push(
+                leasing
+                    .leases
+                    .with_floors(page)
+                    .await
+                    .map_err(SyncFailure::Store)?,
+            );
+        }
         // The machine's clock before the request leaves: the hub signs
         // after, so the lease the machine counts never outlasts the hub's.
         let asked_at = self.clock.now();
         channel
-            .send_repos(&RepositoryReports::new(reports))
+            .send_repos(&floored)
             .await
             .map_err(SyncFailure::Channel)?;
         // A hub in recovery mode withholds its grants: the machine keeps

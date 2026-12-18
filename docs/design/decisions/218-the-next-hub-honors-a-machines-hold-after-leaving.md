@@ -23,7 +23,7 @@
 
 ## Known limits
 
-- **The hub learns only of repositories the machine reports,** at most 9 per report. A repository it starts using after this session's report waits for its next one (#2045).
+- **The hub learns only of repositories the machine reports,** at most 9 per report to a hub before pages; to one that reads pages, as many as 8 pages hold, its claims first: up to 72 claims, and more repositories that ask no lease (#2213). A repository it starts using after this session's report waits for its next one (#2045).
 - **A run the hub started before it heard of the hold runs to its end.** A prune stops at its first delete.
 - **A clock set forward on the hub ends the hold early.**
 - **A data folder restored from before the hub heard of the hold** drops what it kept: the hub behaves as before this decision until the machine's next `Hello`, as decision 207's restore from an old backup.

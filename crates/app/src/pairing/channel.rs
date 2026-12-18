@@ -6,12 +6,12 @@ use api::sync::HubFrame;
 use domain::fleet::{
     Ack, AgentEnvelope, Binding, CommandId, EpochSeconds, FIRST_SEQUENCE, HubEnvelope,
     MAX_COMMANDS_IN_FLIGHT, Nonce, PayloadDigest, PlansReport, PublicKey, ReadId, ReadRequest,
-    ReportedProgress, ShapesRead, SignedMessage, SigningSeed, Welcome, WireName, ack_kind,
+    ReportedProgress, Shape, ShapesRead, SignedMessage, SigningSeed, Welcome, WireName, ack_kind,
     command_result_kind, fresh_on_hub_time, grants_kind, heartbeat_ack_kind, heartbeat_kind,
     plans_ack_kind, plans_kind, progress_kind, read_result_kind, release_kind, released_kind,
     report_kind, repos_kind, withheld_kind,
 };
-use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReports, RunningBackup};
+use domain::maintenance::{LeaseEpoch, RepoGrants, RepositoryReport, RunningBackup};
 use domain::{AgentId, RepositoryId, SignedDuration};
 
 use super::wire::{
@@ -179,11 +179,29 @@ impl AgentChannel {
         }
     }
 
-    /// Sends `reports` as every repository the agent uses
-    /// (`ReposSnapshot`), signed with the next sequence number.
-    pub async fn send_repos(&mut self, reports: &RepositoryReports) -> Result<(), ChannelError> {
-        self.send(repos_kind(), repos_payload(reports.entries(), None))
-            .await
+    /// Sends `pages`, the report's pages, as every repository the agent
+    /// uses (`ReposSnapshot`), each signed with the next sequence number:
+    /// in pages to a hub whose signed `Welcome` lists them, and to another
+    /// only the first page, whole, as a hub before pages would take each
+    /// page as the whole report (#2213).
+    pub async fn send_repos(
+        &mut self,
+        pages: &[Vec<RepositoryReport>],
+    ) -> Result<(), ChannelError> {
+        if !self.hub_shapes.reads(Shape::PagedReports) {
+            let first = pages.first().map_or(&[][..], Vec::as_slice);
+            return self.send(repos_kind(), repos_payload(first, None)).await;
+        }
+        let count = pages.len();
+        for (at, page) in pages.iter().enumerate() {
+            let page_of = at
+                .checked_add(1)
+                .and_then(|number| PageOf::new(number, count))
+                .ok_or(ChannelError::OutOfTurn)?;
+            self.send(repos_kind(), repos_payload(page, Some(page_of)))
+                .await?;
+        }
+        Ok(())
     }
 
     /// The hub's next answer to the agent's report of its repositories,

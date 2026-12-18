@@ -422,9 +422,10 @@ async fn ten_of_its_own(leasing: &Leasing) -> domain::planning::AgentConfig {
 }
 
 /// A machine that gives the 3 repositories with the lowest IDs to the hub
-/// and maintains 10 others itself reports the first 9 of its own by ID,
-/// which the hub grants, and the 10th's standing says it was left out of
-/// the report: the report and the pause agree (#2046).
+/// and maintains 10 others itself reports to a hub before pages the first
+/// 9 of its own by ID, which the hub grants, and the 10th's standing says
+/// it was left out of the report: the report and the pause agree (#2046,
+/// #2213).
 #[tokio::test]
 async fn a_session_reports_the_repositories_the_machine_maintains_ahead_of_the_hubs() {
     use domain::maintenance::{MaintenanceStanding, PauseReason};
@@ -432,6 +433,7 @@ async fn a_session_reports_the_repositories_the_machine_maintains_ahead_of_the_h
     use crate::sync::Synced;
 
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.connector.before_pages();
     let config = ten_of_its_own(&leasing).await;
     assert_eq!(
         leasing.sync.sync_once().await,
@@ -464,15 +466,16 @@ async fn a_session_reports_the_repositories_the_machine_maintains_ahead_of_the_h
     );
 }
 
-/// Each repository the machine gives to the hub that its report leaves out
-/// is warned of once a daemon run, by its alias, as nothing on its page
-/// says the hub doesn't know the machine uses it; a claim left out isn't,
-/// as its standing says so (#2046).
+/// Each repository the machine gives to the hub that its report to a hub
+/// before pages leaves out is warned of once a daemon run, by its alias,
+/// as nothing on its page says the hub doesn't know the machine uses it; a
+/// claim left out isn't, as its standing says so (#2046, #2213).
 #[tokio::test]
 async fn a_repository_given_to_the_hub_and_left_out_of_the_report_is_warned_of_once() {
     use crate::sync::Synced;
 
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.connector.before_pages();
     ten_of_its_own(&leasing).await;
     crate::test_log::capture_the_log();
     for _ in 0..2 {

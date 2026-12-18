@@ -6,8 +6,9 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
   granted a lease yet, refused the claim because another machine maintains
   or uses the repository, put off its answer, or the machine's lease ran
   out, its entry records no repository ID, listing the repository fails,
-  or its report to the hub left it out: a report names at most 9
-  repositories, those the machine maintains itself first, each by ID.
+  or its report to the hub left it out: a report to a hub before pages
+  names at most 9 repositories, those the machine maintains itself
+  first, each by ID (a hub that reads pages takes more, `fleet/reports_in_pages.feature`).
   When the hub refuses a claim the machine tells its notification rules,
   once, with `repo.claim_rejected`, naming the machine that holds the
   lease (§16, decision 210). The hub tells its own rules of each
@@ -64,23 +65,23 @@ Feature: A paired machine says why it doesn't maintain a repository it asks to
     When "laptop" claims the repository "photos" and hears the hub's grants
     Then the maintenance standing of "photos" on "laptop" is a listing failing since now
 
-  Scenario: A report names the repositories a machine maintains itself first
+  Scenario: A report to a hub before pages names the repositories a machine maintains itself first
     Given "laptop" asks to maintain 9 repositories and gives 3 others, of lower IDs, to the hub
-    When "laptop" reports its repositories and hears the hub's grants
+    When "laptop" reports its repositories to a hub before pages and hears its grants
     Then "laptop" maintains the first 9 repositories it asks to maintain, by ID
 
-  Scenario: A repository past the most a report names is left out, and its standing says so
+  Scenario: A repository past the most a report to a hub before pages names is left out, and its standing says so
     Given "laptop" asks to maintain 10 repositories and gives 3 others, of lower IDs, to the hub
-    When "laptop" reports its repositories and hears the hub's grants
+    When "laptop" reports its repositories to a hub before pages and hears its grants
     Then "laptop" maintains the first 9 repositories it asks to maintain, by ID
     And the maintenance standing of the repository "laptop" asks to maintain 10th by ID is left out of its report
 
   # Claims come first, so a repository given to the hub is the one left
   # out; the hub doesn't know the machine uses it, and the standing says so
   # (#2211, decision 156).
-  Scenario: A repository given to the hub past the most a report names is left out, and its standing says so
+  Scenario: A repository given to the hub past the most a report to a hub before pages names is left out, and its standing says so
     Given "laptop" asks to maintain 9 repositories and gives 3 others, of lower IDs, to the hub
-    When "laptop" reports its repositories and hears the hub's grants
+    When "laptop" reports its repositories to a hub before pages and hears its grants
     Then "laptop" maintains the first 9 repositories it asks to maintain, by ID
     And the maintenance standing of the first repository by ID that "laptop" gives the hub is not its own, and left out of its report
 

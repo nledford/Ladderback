@@ -268,6 +268,26 @@ fn a_floor_kept_with_no_proof_is_not_reported() {
     assert_eq!(held.reported_floor(&repository('b'), hub(1)), None);
 }
 
+/// A floor counts as reported, as a report's page weighs it, only with its
+/// proof, whatever the time (#2213).
+#[test]
+fn a_floor_is_had_only_with_its_proof() {
+    let mut held = HeldLeases::default();
+    held.take(&grants(2, hub(0)), 0, hub(0));
+    assert!(held.has_floor(&repository('a')));
+    assert!(!held.has_floor(&repository('b')));
+    let floors: Vec<_> = held
+        .floors()
+        .map(|(repository, floor)| (repository.clone(), *floor))
+        .collect();
+    let proofs: Vec<_> = held
+        .proofs()
+        .map(|(repository, proof)| (repository.clone(), *proof))
+        .collect();
+    assert!(!HeldLeases::from_parts([], floors, []).has_floor(&repository('a')));
+    assert!(!HeldLeases::from_parts([], [], proofs).has_floor(&repository('a')));
+}
+
 /// A machine on the hub's time that took the grant of `photos` at hub(0).
 fn granted() -> HeldLeases {
     let mut held = HeldLeases::default();

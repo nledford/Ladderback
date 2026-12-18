@@ -542,10 +542,15 @@ impl OwnershipWorld {
         self.hear_reports(machine, vec![report]).await;
     }
 
-    /// `machine` reports the repositories its report plan names, holding
-    /// no other machine's snapshots, takes the hub's answer, and tells its
-    /// notification rules of each refusal, as its sync does.
+    /// `machine` reports the repositories its report plan to a hub before
+    /// pages names, holding no other machine's snapshots, takes the hub's
+    /// answer, and tells its notification rules of each refusal, as its
+    /// sync does (#2213).
     async fn hear_planned(&mut self, machine: &str) {
+        self.holder(machine)
+            .await
+            .leases
+            .heard_hub_reads_pages(false);
         let config = self
             .watchers
             .get(machine)
@@ -554,8 +559,9 @@ impl OwnershipWorld {
             .load()
             .await
             .expect("the config reads");
-        let reports = app::leases::report_plan(&config)
-            .reported()
+        let reports = app::leases::report_plan(&config, false, &Default::default())
+            .pages()
+            .concat()
             .iter()
             .map(|(repository, request)| RepositoryReport {
                 repository: repository.clone(),
@@ -2964,7 +2970,7 @@ async fn asks_to_maintain_many(world: &mut Agent, machine: String, local: usize,
     keeps_config(world, &machine, &config, Arc::new(FakeSecrets::new())).await;
 }
 
-#[when(expr = "{string} reports its repositories and hears the hub's grants")]
+#[when(expr = "{string} reports its repositories to a hub before pages and hears its grants")]
 async fn reports_and_hears(world: &mut Agent, machine: String) {
     world.ownership.hear_planned(&machine).await;
 }

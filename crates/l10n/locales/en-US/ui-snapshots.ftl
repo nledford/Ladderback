@@ -94,12 +94,12 @@ ui-maintenance-paused-deferred = { $dated ->
        *[no] Maintenance from this { -machine } is paused, because its { -hub } hasn't decided on its claim yet, for instance while the { -hub } waits for other { -machine(form: "other") } to report or for this { -machine } to prove its lease.
     }
 
-# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the machine keeps more repositories than one report to its hub names, so the hub never heard its claim on this one (technical design §7.3, decision 210).
+# A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the machine maintains more repositories itself than one report to its hub can carry, so the hub never heard its claim on this one; it says to set some of them to "hub" or "none" (technical design §7.3, decision 210).
 # $dated (text): "yes" when the page says since when maintenance is paused, "no" when the machine noted no time it can read.
 # $since (instant): since when maintenance is paused, read in the viewer's zone; given only when $dated is "yes".
 ui-maintenance-paused-left-out-of-report = { $dated ->
-        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because this { -machine } keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
-       *[no] Maintenance from this { -machine } is paused, because this { -machine } keeps more repositories than one report to its { -hub } can name, so the { -hub } never heard its claim on this one.
+        [yes] Maintenance from this { -machine } has been paused since { DATETIME($since, dateStyle: "medium") }, because this { -machine } maintains more repositories itself than one report to its { -hub } can carry, so the { -hub } never heard its claim on this one. Set the maintenance of some of them to { "hub" } or { "none" }.
+       *[no] Maintenance from this { -machine } is paused, because this { -machine } maintains more repositories itself than one report to its { -hub } can carry, so the { -hub } never heard its claim on this one. Set the maintenance of some of them to { "hub" } or { "none" }.
     }
 
 # A warning above the maintenance section's buttons when this paired machine's maintenance of the repository is paused because the repository's entry records no repository ID, so the machine can't ask its hub for a lease on it (technical design §7.3, decision 210).

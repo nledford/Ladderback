@@ -240,13 +240,12 @@ impl SyncWithHub {
             if told.left_out_uses.insert(id.clone()) {
                 log::warn!(
                     "the report to the hub leaves out the repository \"{}\", whose entry \
-                     asks for maintenance \"{}\": a report names at most {} \
-                     repositories, those this machine maintains itself first, so the hub \
+                     asks for maintenance \"{}\": this machine uses more repositories than \
+                     its report can name, those it maintains itself first, so the hub \
                      doesn't know this machine uses it, and refuses another machine's claim \
                      on it only when that machine's own listing finds this one's snapshots",
                     alias.as_str(),
                     entry.maintenance.as_str(),
-                    crate::pairing::MAX_REPORTED_REPOSITORIES,
                 );
             }
         }

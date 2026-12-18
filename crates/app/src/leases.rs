@@ -13,12 +13,13 @@
 //! answer holds, nor one when it heard no answer in the last 90 seconds.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::maintenance::{
-    EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MaintenanceNeeds, MaintenanceStanding,
-    NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants, ReportPlan, ReportedHold,
-    RepositoryReport, StandingFacts, maintenance_needs,
+    EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MAX_REPORT_PAGES, MaintenanceNeeds,
+    MaintenanceStanding, NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants,
+    ReportPlan, ReportedHold, RepositoryReport, StandingFacts, maintenance_needs,
 };
 use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -27,11 +28,28 @@ use futures::future::join_all;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
-/// Which repositories `config` uses that a report to the hub names, and
-/// which it leaves out: the sync's report and the pause each repository's
-/// standing shows come from this one plan (#2046).
-pub fn report_plan(config: &AgentConfig) -> ReportPlan {
-    ReportPlan::of(config, crate::pairing::MAX_REPORTED_REPOSITORIES)
+/// Which repositories `config` uses that a report to the hub names, page
+/// by page, and which it leaves out: the sync's report and the pause each
+/// repository's standing shows come from this one plan (#2046). To a hub
+/// that reads pages (`paged`), at most [`MAX_REPORT_PAGES`] pages, each
+/// filled while [`page_fits`](crate::pairing::page_fits), counting each
+/// repository `held` keeps a floor on with its floor; to one that doesn't,
+/// one page of at most
+/// [`MAX_REPORTED_REPOSITORIES`](crate::pairing::MAX_REPORTED_REPOSITORIES)
+/// (#2213).
+pub fn report_plan(config: &AgentConfig, paged: bool, held: &HeldLeases) -> ReportPlan {
+    if paged {
+        ReportPlan::of(config, MAX_REPORT_PAGES, |page| {
+            crate::pairing::page_fits(
+                page.iter()
+                    .map(|(id, request)| crate::pairing::weighs_most(*request, held.has_floor(id))),
+            )
+        })
+    } else {
+        ReportPlan::of(config, 1, |page| {
+            page.len() <= crate::pairing::MAX_REPORTED_REPOSITORIES
+        })
+    }
 }
 
 /// The machine's leases.
@@ -48,6 +66,10 @@ pub struct MaintenanceLeases {
     /// The hub's recovery hold, on the machine that runs the hub: while it
     /// runs, the hub's own maintenance waits for it (§7.3, decision 185).
     hold: Option<Arc<CountedHold>>,
+    /// Whether the hub, at this process's last session, read reports in
+    /// pages; until a session says, it is taken not to, so the standings
+    /// err toward warning of a repository left out (#2213).
+    hub_reads_pages: AtomicBool,
 }
 
 impl MaintenanceLeases {
@@ -63,6 +85,7 @@ impl MaintenanceLeases {
             taken: Mutex::new(None),
             holds: Mutex::new(None),
             hold: None,
+            hub_reads_pages: AtomicBool::new(false),
         }
     }
 
@@ -76,6 +99,12 @@ impl MaintenanceLeases {
             hold: Some(hold),
             ..self
         }
+    }
+
+    /// Keeps whether the hub this session reached reads reports in pages,
+    /// which the standings' plan follows, as the report does (#2213).
+    pub fn heard_hub_reads_pages(&self, paged: bool) {
+        self.hub_reads_pages.store(paged, Ordering::Relaxed);
     }
 
     /// Keeps `held`, the prunes the hub's answer to a heartbeat holds, as
@@ -242,6 +271,16 @@ impl MaintenanceLeases {
         Ok(refused)
     }
 
+    /// The [`report_plan`] of `config`, to a hub that reads pages when
+    /// `paged`, by the floors the machine keeps now.
+    pub async fn report_plan(
+        &self,
+        config: &AgentConfig,
+        paged: bool,
+    ) -> Result<ReportPlan, StoreError> {
+        Ok(report_plan(config, paged, &self.cache.load().await?))
+    }
+
     /// `reports`, each with the floor the machine holds on its repository
     /// and the hub's proof of it, judged at the machine's time, so a hub
     /// restored from an older copy learns of the epochs it gave since.
@@ -336,7 +375,7 @@ impl MaintenanceLeases {
             Err(_) if holding => HeldLeases::default(),
             Err(_) => return BTreeMap::new(),
         };
-        let plan = report_plan(config);
+        let plan = report_plan(config, self.hub_reads_pages.load(Ordering::Relaxed), &held);
         config
             .repositories()
             .iter()

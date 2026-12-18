@@ -172,7 +172,10 @@ async fn agent_claims(agent: &mut Agent, repository: String) {
         )
         .await
         .expect("the agent connects");
-    channel.send_repos(&reports).await.expect("the report goes");
+    channel
+        .send_repos(&[reports.entries().to_vec()])
+        .await
+        .expect("the report goes");
     channel
         .receive_grants()
         .await
