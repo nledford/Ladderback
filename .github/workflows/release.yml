@@ -1,7 +1,7 @@
 # Releases (technical design §12.1, decision 224).
-# - Every Tuesday the schedule opens or updates the release PR, which bumps
+# - Every Tuesday the schedule opens the release PR, which bumps
 #   the workspace version and CHANGELOG.md from the Conventional Commits since
-#   the last tag. It skips the week when main's CI hasn't passed on the head,
+#   the last tag. It waits for main's head CI and leaves an open release PR alone,
 #   and release-plz opens nothing when no feat, fix, perf, revert or breaking
 #   commit landed since the last tag (release-plz.toml). Running the workflow
 #   by hand does the same at once: a same-day safety release, or the week's
@@ -42,13 +42,42 @@ permissions:
   contents: read
 
 jobs:
-  release-pr:
-    name: Open or update the release PR
+  release-gate:
+    name: Wait for main's CI
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'schedule' && github.repository == 'nledford/Ladderback')
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 185
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      reason: ${{ steps.green.outputs.reason }}
+      head: ${{ steps.green.outputs.head }}
+    steps:
+      - name: Check out the gate
+        if: github.event_name == 'schedule'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: green
+        name: Wait for main's CI
+        if: github.event_name == 'schedule'
+        timeout-minutes: 180
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-schedule.ts
+
+  release-pr:
+    name: Open or update the release PR
+    needs: release-gate
+    if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    # Only the release-plz operation holds this lock, never the CI wait.
     # One release PR run at a time: GitHub keeps one waiting run per group
     # and drops older ones. Not the `release` job's group, a group per commit
     # (#2490), so a release PR run never drops a tagging job; one that
@@ -66,39 +95,23 @@ jobs:
     # another branch can't read the token.
     environment: release
     permissions:
-      actions: read # the skip rule reads main's CI runs
       contents: write
       pull-requests: write
+    outputs:
+      reason: ${{ steps.create.outputs.status == 'existing' && steps.create.outputs.reason || steps.recheck.outputs.reason }}
     steps:
-      # Decision 224's skip rule: a scheduled release PR opens only on a head
-      # whose push CI passed. A run still going or one that failed skips the
-      # week; a run by hand is the maintainer's choice and skips nothing.
-      - id: green
-        name: Check main's CI on the head
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
-        run: |
-          conclusion=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --branch main \
-            --event push --commit "$HEAD_SHA" --limit 1 --json conclusion --jq '.[0].conclusion // ""')
-          if [ "$conclusion" = success ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::No release PR this week: main's CI on $HEAD_SHA is '${conclusion:-not finished}'. Run this workflow by hand once it passes."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.green.outputs.ok != 'false'
+      - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - if: steps.green.outputs.ok != 'false'
+          ref: ${{ needs.release-gate.outputs.head || github.sha }}
+      - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         run: rustup toolchain install
       # release-plz.toml's postprocessor runs scripts/release-credits.ts,
       # which credits outside contributors in the entry and asks GitHub
       # through gh, with the GITHUB_TOKEN the step below sets (#2293).
-      - if: steps.green.outputs.ok != 'false'
+      - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui-tests/.nvmrc
@@ -109,12 +122,29 @@ jobs:
       # request, a hotfix's into its branch included, as its own, to close or
       # overwrite. Then the run fails, saying why, and `just release-pr
       # <version>` makes the release PR instead (scripts/release-branch.ts).
-      - if: steps.green.outputs.ok != 'false'
+      - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         name: Check that release-plz can make this release
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-branch.ts check-main HEAD --pulls
-      - if: steps.green.outputs.ok != 'false'
+      - id: recheck
+        name: Recheck main and open release PRs
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED_HEAD: ${{ needs.release-gate.outputs.head }}
+        run: node scripts/release-schedule.ts --recheck
+      - name: Install release-plz for the scheduled release
+        if: github.event_name == 'schedule' && steps.recheck.outputs.head != ''
+        run: cargo install --locked --version 0.5.0 release-plz
+      - id: create
+        name: Create a release PR without changing existing PRs
+        if: github.event_name == 'schedule' && steps.recheck.outputs.head != ''
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          CHECKED_HEAD: ${{ needs.release-gate.outputs.head }}
+        run: node scripts/scheduled-release-pr.ts
+      - if: github.event_name == 'workflow_dispatch'
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release-pr
@@ -122,6 +152,28 @@ jobs:
           # A PR opened with GITHUB_TOKEN doesn't trigger CI; a fine-grained
           # token in RELEASE_PLZ_TOKEN (contents and pull requests: write) does.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+
+  report-release-pr:
+    name: Report a skipped or failed scheduled release PR
+    needs: [release-gate, release-pr]
+    if: always() && github.event_name == 'schedule' && github.repository == 'nledford/Ladderback' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.release-gate.outputs.reason != '' || needs.release-pr.outputs.reason != '')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    concurrency:
+      group: release-pr-report
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      # `$/`: the action from the commit this workflow runs, with no checkout.
+      - uses: $/.github/actions/report-nightly-failure
+        with:
+          title: Scheduled release PR skipped or failed
+          # This job's condition already decides, a skip with its reason
+          # included, so the action is told to report.
+          results: '["failure"]'
+          report-canceled: "true"
+          body: "The scheduled release PR was skipped or failed: ${{ needs.release-gate.outputs.reason }} ${{ needs.release-pr.outputs.reason }} See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Run the Release workflow by hand after resolving the problem."
 
   release:
     name: Tag the release and draft its GitHub release

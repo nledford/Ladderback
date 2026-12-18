@@ -41,12 +41,20 @@ fn failed(agent: &mut Agent) {
 
 #[given("a same-repository release pull request into main is open")]
 fn own_pr(agent: &mut Agent) {
-    state(agent, "pulls", r#"[{"number":12,"headRefName":"release-plz-manual","isCrossRepository":false}]"#);
+    state(
+        agent,
+        "pulls",
+        r#"[{"number":12,"headRefName":"release-plz-manual","isCrossRepository":false}]"#,
+    );
 }
 
 #[given("a fork's release-named pull request into main is open")]
 fn fork_pr(agent: &mut Agent) {
-    state(agent, "pulls", r#"[{"number":13,"headRefName":"release-plz-fork","isCrossRepository":true}]"#);
+    state(
+        agent,
+        "pulls",
+        r#"[{"number":13,"headRefName":"release-plz-fork","isCrossRepository":true}]"#,
+    );
 }
 
 #[when("the scheduled release checks main")]
@@ -58,11 +66,13 @@ async fn check(agent: &mut Agent) {
     state(agent, "output", "");
     let fake = dir.join("gh");
     fs::write(&fake, GH).expect("write GitHub stand-in");
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("make stand-in executable");
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755))
+        .expect("make stand-in executable");
     let output = blocking(move || {
         let path = std::env::var_os("PATH").expect("PATH");
-        let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
-            .expect("stand-in PATH");
+        let path =
+            std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))
+                .expect("stand-in PATH");
         Command::new("node")
             .arg(GATE)
             .env("PATH", path)
@@ -73,28 +83,49 @@ async fn check(agent: &mut Agent) {
             .expect("run release gate")
     })
     .await;
-    assert!(output.status.success(), "release gate failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "release gate failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[then("the scheduled release may proceed for the checked head")]
 fn allowed(agent: &mut Agent) {
-    assert_eq!(fs::read_to_string(agent.scratch.path().join("output")).expect("gate output"), "head=abc123\n");
+    assert_eq!(
+        fs::read_to_string(agent.scratch.path().join("output")).expect("gate output"),
+        "head=abc123\n"
+    );
 }
 
 #[then("the release waited for main's push CI")]
 fn waited(agent: &mut Agent) {
-    assert!(agent.scratch.path().join("watched").exists(), "CI was not watched");
+    assert!(
+        agent.scratch.path().join("watched").exists(),
+        "CI was not watched"
+    );
 }
 
 #[then("the reason identifies the existing release pull request")]
 fn identifies_pr(agent: &mut Agent) {
     let output = fs::read_to_string(agent.scratch.path().join("output")).expect("gate output");
-    assert!(output.contains("#12"), "the existing pull request was not identified: {output}");
+    assert!(
+        output.contains("#12"),
+        "the existing pull request was not identified: {output}"
+    );
 }
 
 #[then("the release is skipped with a reason")]
 fn skipped(agent: &mut Agent) {
     let output = fs::read_to_string(agent.scratch.path().join("output")).expect("gate output");
-    assert!(output.lines().any(|line| line.strip_prefix("reason=").is_some_and(|reason| !reason.is_empty())), "no skip reason: {output}");
-    assert!(!output.lines().any(|line| line.starts_with("head=")), "a skipped release must not use a head");
+    assert!(
+        output.lines().any(|line| line
+            .strip_prefix("reason=")
+            .is_some_and(|reason| !reason.is_empty())),
+        "no skip reason: {output}"
+    );
+    assert!(
+        !output.lines().any(|line| line.starts_with("head=")),
+        "a skipped release must not use a head"
+    );
 }
