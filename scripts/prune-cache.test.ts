@@ -260,12 +260,17 @@ const real: Record<string, { keep: number; keys: string[] }> = {
   },
 };
 
-test("the families ci.yml prunes by keep the newest entries of every key layout and claim every key", () => {
+// The arguments ci.yml's `cache-prune` job passes the script, in order.
+function ciArgs(): string[] {
   const workflow = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
   const call = workflow.slice(workflow.indexOf("scripts/prune-cache.sh \\\n"));
   const block = call.slice(0, call.indexOf("env:"));
-  const args = [...block.matchAll(/--keep \d+|'([^']+)'/g)].map((m) => m[1] ?? m[0]);
-  const families = args.filter((a) => !a.startsWith("--keep"));
+  return [...block.matchAll(/--keep \d+|'([^']+)'/g)].flatMap((m) => (m[1] === undefined ? m[0].split(" ") : [m[1]]));
+}
+
+test("the families ci.yml prunes by keep the newest entries of every key layout and claim every key", () => {
+  const args = ciArgs();
+  const families = args.filter((a, i) => a !== "--keep" && args[i - 1] !== "--keep");
   assert.deepEqual([...families].sort(), Object.keys(real).sort(), "ci.yml's families and this test's keys differ");
 
   const entries: Entry[] = [];
@@ -281,15 +286,50 @@ test("the families ci.yml prunes by keep the newest entries of every key layout 
       id++;
     });
   }
-  const result = prune(
-    [entries],
-    args.flatMap((a) => (a.startsWith("--keep") ? a.split(" ") : [a])),
-  );
+  const result = prune([entries], args);
   assert.equal(result.status, 0, result.stdout);
   assert.doesNotMatch(result.stdout, /no family/);
   assert.deepEqual(
     result.deleted.sort((a, b) => a - b),
     doomed,
+  );
+});
+
+// mbx (1.10) saves a Rust build with its source times beside it, under the
+// build's key and `-source-times`, after the build. A later push restores the
+// build exactly and saves nothing, or only the source times when they were
+// lost, which are then newer than the build again. Keys from main, 2026-12-18
+// (#2477): the build of one manifest hash and its source times supersede
+// those of the hash before, and the build must survive its newer companion.
+test("the families ci.yml prunes by keep each Rust build beside its newer source times", () => {
+  const builds: [older: string, newer: string][] = [
+    [
+      "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+      "linux-x64-mbx-v1-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+    ],
+    [
+      "linux-x64-mbx-v1-wasm-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+      "linux-x64-mbx-v1-wasm-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+    ],
+    [
+      "darwin-arm64-mbx-v1-m3634e6c8544b-target-rust-4a6d2236aaf2-deps-ffe972c960bfcd5f",
+      "darwin-arm64-mbx-v1-m535898daa589-target-rust-4a6d2236aaf2-deps-27f441b99b8645cd",
+    ],
+  ];
+  const entries: Entry[] = [];
+  const superseded: number[] = [];
+  let id = 1;
+  for (const [older, newer] of builds) {
+    superseded.push(id, id + 1);
+    entries.push(entry(id++, older, "2026-12-17T10:00:00Z"), entry(id++, `${older}-source-times`, "2026-12-17T10:00:01Z"));
+    entries.push(entry(id++, newer, "2026-12-18T10:00:00Z"), entry(id++, `${newer}-source-times`, "2026-12-18T12:00:00Z"));
+  }
+  const result = prune([entries], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.doesNotMatch(result.stdout, /no family/);
+  assert.deepEqual(
+    result.deleted.sort((a, b) => a - b),
+    superseded,
   );
 });
 
