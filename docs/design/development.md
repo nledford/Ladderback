@@ -347,6 +347,8 @@ A port is four pieces:
 3. The contract suite in `crates/app/src/contract/`, run against the fake from `crates/app/tests/contracts.rs` and against the real adapter from that adapter's tests (`crates/adapters/store/tests/contract.rs` is one).
 4. The real adapter in its own crate under `crates/adapters/`, depending on no other adapter, and its wiring in the composition root (`src/main.rs` and its `composition` module).
 
+The tray's ports, `DaemonFeed` and `DataFolderHolder`, land in two steps: the trait, the fake and the contract suite with the use case that calls them (#1352), and each real adapter, its run of the suite and its wiring in `crates/tray` with the slice that builds that adapter (decision 242, "Where the code goes").
+
 A hub port's real adapter, its run of the contract suite and the migration its tables need ship in every build, as the rest of the hub does from the MVP's release (§16, decision 122 as amended). Its wiring in the composition root lands with the first use case that calls it, as `Signing`'s and `Identity`'s do in #567's later slices.
 
 #### 13.7.3 A gated crate
