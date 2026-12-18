@@ -96,7 +96,10 @@ test("a build the runner ended fails, naming the mutant and what was printed", (
       "error: failed to write `/tmp/cargo-mutants-x/target/mutants/deps/app.rlib`: No space left on device (os error 28)",
       " write `/tmp/cargo-mutants-x/target/mutants/deps/app.rlib`: No space left on device (os error 28)",
     ],
-    ["error: could not write output to app.o: Disk quota exceeded (os error 122)", "error: could not write output to app.o: Disk quota exceeded (os error 122)"],
+    [
+      "error: could not write output to app.o: Disk quota exceeded (os error 122)",
+      "error: could not write output to app.o: Disk quota exceeded (os error 122)",
+    ],
     [
       "error: internal compiler error: encountered incremental compilation error with mir_built(app[1a2b]::tray)",
       "error: internal compiler error: encountered incremental compilation error with mir_built(ap",
@@ -113,7 +116,7 @@ test("a build the runner ended fails, naming the mutant and what was printed", (
   ]) {
     const result = check([
       { name: OTHER, summary: "Unviable", output: TYPE_ERROR },
-      { name: NAME, summary: "Unviable", output: `${TYPE_ERROR}\n${colored(line)}` },
+      { name: NAME, summary: "Unviable", output: `${TYPE_ERROR}\n${colored(line ?? "")}` },
     ]);
     assert.equal(result.status, 1, line);
     assert.deepEqual(
@@ -126,7 +129,11 @@ test("a build the runner ended fails, naming the mutant and what was printed", (
 
 test("a build that failed with no compiler error in the source fails", () => {
   const result = check([
-    { name: NAME, summary: "Unviable", output: "error: could not compile `app` (lib)\nwarning: build failed, waiting for other jobs to finish..." },
+    {
+      name: NAME,
+      summary: "Unviable",
+      output: "error: could not compile `app` (lib)\nwarning: build failed, waiting for other jobs to finish...",
+    },
   ]);
   assert.equal(result.status, 1);
   assert.deepEqual(result.lines.slice(1), [NAME, "  its build failed with no compiler error in the source"]);
@@ -189,20 +196,23 @@ test("outcomes that can't be read fail rather than pass", () => {
   }
   const miscounted = check(mutants, { unviable: 2 });
   assert.equal(miscounted.status, 1);
-  assert.match(miscounted.lines[0], /outcomes\.json counts 2 unviable mutant\(s\), and 1 were read, so its mutants can't be checked$/);
+  assert.match(
+    miscounted.lines[0] ?? "",
+    /outcomes\.json counts 2 unviable mutant\(s\), and 1 were read, so its mutants can't be checked$/,
+  );
 });
 
 test("an unviable mutant whose log can't be read fails", () => {
   const result = check([{ name: NAME, summary: "Unviable", output: TYPE_ERROR, noLog: true }]);
   assert.equal(result.status, 1);
   assert.equal(result.lines[1], NAME);
-  assert.match(result.lines[2], /^ {2}its log, .*log\/mutant_0\.log, can't be read$/);
+  assert.match(result.lines[2] ?? "", /^ {2}its log, .*log\/mutant_0\.log, can't be read$/);
 });
 
 test("a run that left no outcomes has nothing to check, and says so", () => {
   const result = check(undefined);
   assert.equal(result.status, 0, result.lines.join("\n"));
-  assert.match(result.lines[0], /^no outcomes\.json in .*mutants-out-.*: cargo-mutants tested no mutant here$/);
+  assert.match(result.lines[0] ?? "", /^no outcomes\.json in .*mutants-out-.*: cargo-mutants tested no mutant here$/);
 });
 
 test("more than one folder is a usage error", () => {
