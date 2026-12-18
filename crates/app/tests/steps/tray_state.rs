@@ -14,7 +14,7 @@ use domain::desktop::builds::{Build, Commit, Older};
 use domain::desktop::not_answering::{CantRead, LockHolder, ProcessId};
 use domain::desktop::tray_state::{
     Activity, Attention, DaemonStatus, Live, LiveOperation, Outcome, PlanReading, Progress,
-    RunKind, Scope, SkippedMaintenance, TrayState,
+    ProgressUnit, RunKind, Scope, SkippedMaintenance, TrayState,
 };
 use domain::execution::OperationKind;
 use domain::execution::full_disk_access::FullDiskAccess;
@@ -445,24 +445,33 @@ async fn waits_for_a_change(agent: &mut Agent) {
     }
 }
 
-#[when(regex = r"^(?:the|that) backup reports \d+ of \d+ done$")]
-async fn progress(agent: &mut Agent, step: &Step) {
-    let numbers: Vec<u64> = step
-        .value
+/// The progress `text` says: `40 of 100 done` counts things, `40 of 100
+/// bytes done` bytes.
+fn progress_named(text: &str) -> Option<Progress> {
+    let numbers: Vec<u64> = text
         .split(' ')
         .filter_map(|word| word.parse().ok())
         .collect();
     let [done, total] = numbers[..] else {
-        panic!("a step of two numbers")
+        return None;
     };
+    let unit = if text.ends_with(" bytes done") {
+        ProgressUnit::Bytes
+    } else {
+        ProgressUnit::Count
+    };
+    Some(Progress {
+        done,
+        total: Some(total),
+        unit,
+    })
+}
+
+#[when(regex = r"^(?:the|that) backup reports \d+ of \d+(?: bytes)? done$")]
+async fn progress(agent: &mut Agent, step: &Step) {
+    let progress = progress_named(&step.value).expect("a step of two numbers");
     let operation = agent.tray.operation();
-    agent.tray.daemon().progress(
-        operation,
-        Progress {
-            done,
-            total: Some(total),
-        },
-    );
+    agent.tray.daemon().progress(operation, progress);
     agent.tray.next().await;
 }
 
@@ -557,7 +566,7 @@ async fn activity_waiting(agent: &mut Agent, kind: String) {
 }
 
 #[then(
-    regex = r"^the tray's activity is running (?:a backup|maintenance|a restore), (?:with no progress yet|\d+ of \d+ done)$"
+    regex = r"^the tray's activity is running (?:a backup|maintenance|a restore), (?:with no progress yet|\d+ of \d+(?: bytes)? done)$"
 )]
 async fn activity_running(agent: &mut Agent, step: &Step) {
     let Activity::Running { runs } = &agent.tray.state().activity else {
@@ -571,18 +580,7 @@ async fn activity_running(agent: &mut Agent, step: &Step) {
         .trim_start_matches("the tray's activity is running ");
     let (kind, progress) = text.split_once(", ").unwrap();
     assert_eq!(run.kind, run_kind_named(kind));
-    let numbers: Vec<u64> = progress
-        .split(' ')
-        .filter_map(|word| word.parse().ok())
-        .collect();
-    let expected = match numbers[..] {
-        [done, total] => Some(Progress {
-            done,
-            total: Some(total),
-        }),
-        _ => None,
-    };
-    assert_eq!(run.progress, expected);
+    assert_eq!(run.progress, progress_named(progress));
 }
 
 #[then(regex = r"^the tray's activity is running (\d+) backups, the newest (\d+) of (\d+) done$")]
@@ -599,7 +597,8 @@ async fn activity_running_backups(agent: &mut Agent, count: usize, done: u64, to
         runs.first().and_then(|run| run.progress),
         Some(Progress {
             done,
-            total: Some(total)
+            total: Some(total),
+            unit: ProgressUnit::Count,
         })
     );
 }

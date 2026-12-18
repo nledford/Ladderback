@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use domain::OperationId;
 use domain::desktop::builds::Build;
-use domain::desktop::tray_state::{DaemonStatus, Progress};
+use domain::desktop::tray_state::{DaemonStatus, Progress, ProgressUnit};
 use futures::stream::BoxStream;
 
 /// Reads the daemon this machine runs.
@@ -68,3 +68,14 @@ pub enum FeedError {
     /// the data folder says nothing more.
     Unreadable,
 }
+
+/// What a progress event's `unit` on the wire counts, as the tray reads
+/// it: a unit this build doesn't know, which a later build added, counts
+/// things, which the shell shows as a plain number, as a page does.
+pub fn progress_unit(unit: api::ProgressUnit) -> ProgressUnit {
+    let _ = unit;
+    todo!()
+}
+
+#[cfg(test)]
+mod tests;

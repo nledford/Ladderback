@@ -2013,6 +2013,7 @@ impl contract::daemon_feed::DaemonFeedHarness for FakeDaemons {
             domain::desktop::tray_state::Progress {
                 done: 40,
                 total: Some(100),
+                unit: domain::desktop::tray_state::ProgressUnit::Count,
             },
         );
     }

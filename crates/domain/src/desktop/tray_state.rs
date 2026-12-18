@@ -85,11 +85,20 @@ pub enum Live {
 }
 
 /// How far a running operation's step has come, as its last progress
-/// event said: `done` of `total`, when it knows one.
+/// event said: `done` of `total`, when it knows one, in its `unit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Progress {
     pub done: u64,
     pub total: Option<u64>,
+    pub unit: ProgressUnit,
+}
+
+/// What a progress counts (decision 83): things such as files or packs,
+/// which a shell shows as plain numbers, or bytes, which it shows as sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProgressUnit {
+    Count,
+    Bytes,
 }
 
 /// The tray's state.

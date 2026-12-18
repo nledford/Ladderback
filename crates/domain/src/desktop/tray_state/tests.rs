@@ -143,6 +143,7 @@ fn running_work_comes_before_waiting_work_with_its_progress() {
             Progress {
                 done: 40,
                 total: Some(100),
+                unit: ProgressUnit::Bytes,
             },
         ),
         (
@@ -150,6 +151,7 @@ fn running_work_comes_before_waiting_work_with_its_progress() {
             Progress {
                 done: 1,
                 total: None,
+                unit: ProgressUnit::Count,
             },
         ),
     ]);
@@ -167,7 +169,8 @@ fn running_work_comes_before_waiting_work_with_its_progress() {
                     kind: RunKind::Backup,
                     progress: Some(Progress {
                         done: 40,
-                        total: Some(100)
+                        total: Some(100),
+                        unit: ProgressUnit::Bytes,
                     })
                 },
             ]

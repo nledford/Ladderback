@@ -44,6 +44,13 @@ Feature: The tray's state
       Then the tray's activity is running a backup, 40 of 100 done
       And the tray read Ladderback's status 1 time
 
+    Scenario: The tray shows a running backup's progress in bytes when it counts bytes
+      Given Ladderback has a plan "home" whose state is OK
+      And a backup is running
+      When the tray starts
+      And the backup reports 400 of 1000 bytes done
+      Then the tray's activity is running a backup, 400 of 1000 bytes done
+
     Scenario: The tray shows a running prune as maintenance
       Given Ladderback has a plan "home" whose state is OK
       And a prune is running

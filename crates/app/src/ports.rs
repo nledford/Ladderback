@@ -56,7 +56,7 @@ pub use config_store::{
     CadenceProblem, ConfigError, ConfigStore, NotInPlace, PasswordProblem, Position, Problem,
     RecordError, config_unusable,
 };
-pub use daemon_feed::{DaemonEvent, DaemonFeed, FeedError};
+pub use daemon_feed::{DaemonEvent, DaemonFeed, FeedError, progress_unit};
 pub use daily_copy::{DailyCopy, DailyCopyError};
 pub use data_folder_holder::DataFolderHolder;
 pub use drive_flush::DriveFlush;
