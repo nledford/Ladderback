@@ -305,7 +305,7 @@ const fakeGh = `#!/usr/bin/env node
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const args = process.argv.slice(2);
-if (args[0] === "api") {
+if (args[0] === "api" && args[1] !== "graphql") {
   const settings = JSON.parse(readFileSync(join(__dirname, "settings.json"), "utf8"));
   const endpoint = args.find(a => a.startsWith("repos/")) || "";
   if (endpoint.includes("/environments/release/deployment-branch-policies")) {
@@ -328,18 +328,29 @@ if (args[0] === "api") {
 
 const settings = {
   main: {
-    id: 1, name: "Protect main", target: "branch", enforcement: "active",
+    id: 1,
+    name: "Protect main",
+    target: "branch",
+    enforcement: "active",
     rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "Check", integration_id: 15368 }] } }],
   },
   branches: {
-    id: 2, name: "Protect release branches", target: "branch", enforcement: "active",
+    id: 2,
+    name: "Protect release branches",
+    target: "branch",
+    enforcement: "active",
     conditions: { ref_name: { include: ["refs/heads/release/*", "refs/heads/hotfix/*"], exclude: [] } },
     rules: [
-      { type: "non_fast_forward" }, { type: "required_linear_history" }, { type: "pull_request" },
+      { type: "non_fast_forward" },
+      { type: "required_linear_history" },
+      { type: "pull_request" },
       { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Check", integration_id: 15368 }] } },
     ],
   },
-  policies: [{ name: "release/*", type: "branch" }, { name: "hotfix/*", type: "branch" }],
+  policies: [
+    { name: "release/*", type: "branch" },
+    { name: "hotfix/*", type: "branch" },
+  ],
 };
 
 const changelog = `# Changelog
@@ -458,6 +469,13 @@ test("branch creation refuses missing protection or release environment policies
       const noRules = run(...args);
       assert.equal(noRules.status, 1);
       assert.match(noRules.stderr, /ruleset/i);
+      writeFileSync(
+        config,
+        JSON.stringify({ ...settings, branches: { ...settings.branches, rules: settings.branches.rules.slice(0, 3) } }),
+      );
+      const noChecks = run(...args);
+      assert.equal(noChecks.status, 1);
+      assert.match(noChecks.stderr, /ruleset.*required checks/i);
       assert.equal(git(work, "branch", "--list").trim(), "* main");
     } finally {
       rmSync(root, { recursive: true, force: true });

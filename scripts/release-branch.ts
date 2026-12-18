@@ -291,6 +291,59 @@ function supported(tag: string): void {
   }
 }
 
+type Ruleset = {
+  id: number;
+  name: string;
+  target: string;
+  enforcement: string;
+  conditions?: { ref_name?: { include?: string[]; exclude?: string[] } };
+  rules?: { type: string; parameters?: { required_status_checks?: { context: string; integration_id: number | null }[] } }[];
+};
+
+/** Refuse to make a release branch until GitHub protects and permits it. */
+function branchSettings(kind: "release" | "hotfix"): void {
+  const api = (endpoint: string, paginated = false): unknown =>
+    JSON.parse(execFileSync("gh", ["api", ...(paginated ? ["--paginate", "--slurp"] : []), endpoint], { encoding: "utf8" }));
+  const root = "repos/{owner}/{repo}";
+  const pages = api(`${root}/rulesets?per_page=100`, true) as Ruleset[][];
+  const list = pages.flat();
+  const summary = (name: string) => list.find((r) => r.name === name && r.target === "branch" && r.enforcement === "active");
+  const main = summary("Protect main");
+  const branch = summary("Protect release branches");
+  if (!main || !branch)
+    throw new Error("active Protect main and Protect release branches rulesets are required before cutting a branch");
+  const mainRules = api(`${root}/rulesets/${main.id}`) as Ruleset;
+  const branchRules = api(`${root}/rulesets/${branch.id}`) as Ruleset;
+  const refs = branchRules.conditions?.ref_name;
+  const checks = (ruleset: Ruleset) =>
+    ruleset.rules?.find((r) => r.type === "required_status_checks")?.parameters?.required_status_checks ?? [];
+  const mainChecks = checks(mainRules);
+  const branchChecks = checks(branchRules);
+  if (
+    !refs?.include?.includes(`refs/heads/${kind}/*`) ||
+    (refs.exclude?.length ?? 0) !== 0 ||
+    !["non_fast_forward", "required_linear_history", "pull_request"].every((type) =>
+      branchRules.rules?.some((r) => r.type === type),
+    ) ||
+    mainChecks.length === 0 ||
+    !mainChecks.every((check) =>
+      branchChecks.some((other) => other.context === check.context && other.integration_id === check.integration_id),
+    )
+  ) {
+    throw new Error(`Protect release branches ruleset must protect ${kind}/* with the same required checks as main`);
+  }
+  const environment = api(`${root}/environments/release`) as { deployment_branch_policy?: { custom_branch_policies?: boolean } };
+  const policyPages = api(`${root}/environments/release/deployment-branch-policies?per_page=100`, true) as {
+    branch_policies: { name: string; type: string }[];
+  }[];
+  if (
+    !environment.deployment_branch_policy?.custom_branch_policies ||
+    !policyPages.some((page) => page.branch_policies.some((policy) => policy.type === "branch" && policy.name === `${kind}/*`))
+  ) {
+    throw new Error(`release environment needs the ${kind}/* deployment branch policy before cutting a branch`);
+  }
+}
+
 /** Throws if any of `branches` exists here or on `origin`. */
 function unused(...branches: string[]): void {
   for (const branch of branches) {
@@ -348,6 +401,7 @@ function hotfix(tag: string, pr: string): void {
   supported(tag);
   const base = `hotfix/${version}`;
   const head = `release-plz-hotfix-v${version}`;
+  branchSettings("hotfix");
   unused(base, head);
   const { oid, message, paths } = fix(pr);
   const broken = [notAFix(message) ?? [], contractChanges(paths)].flat();
@@ -402,6 +456,7 @@ function soak(tag: string): void {
   supported(tag);
   const open = lines(git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/release/"));
   if (open.length > 0) throw new Error(`${open.join(", ")} is soaking on origin: one soak branch at a time (decision 230)`);
+  branchSettings("release");
   unused(branch);
   git("branch", branch, `${tag}^{commit}`);
   const v = parseVersion(tag.slice(1)) as Version;
