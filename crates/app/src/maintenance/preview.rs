@@ -899,7 +899,8 @@ impl RunMaintenance {
     /// the prune while restic still writes to the repository (#2173) and
     /// warns when its locks couldn't be looked at. Only a repository this
     /// agent maintains gets this far. A paired machine that holds no lease
-    /// on it lists nothing and warns of no other host.
+    /// on it still looks at restic, so its preview tells restic writes there
+    /// (#2399), but warns of no other host.
     async fn listed_other_hosts(
         &self,
         op: OperationId,
@@ -907,9 +908,6 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
     ) -> Result<(OtherHosts, Option<Warning>), MaintenanceError> {
-        if self.unleased(config, alias).await {
-            return Ok((OtherHosts::default(), None));
-        }
         let (listed, warning) =
             self.restic_quiet(op, access)
                 .await
@@ -920,6 +918,9 @@ impl RunMaintenance {
                     }
                     ResticRefusal::Unlisted(error) => error,
                 })?;
+        if self.unleased(config, alias).await {
+            return Ok((OtherHosts::default(), warning));
+        }
         let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
         Ok((
             OtherHosts::of(
