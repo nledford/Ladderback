@@ -149,7 +149,9 @@ pub enum UntoldFailuresDto {
 
 /// One plan in the status summary: the plans list's entry, its last
 /// operation, its last successful backup, however long ago,
-/// and whether it is overdue (§3.1).
+/// whether it is overdue (§3.1), its state by decision 243's rule, which
+/// the daemon computes so no client derives it, and whether a backup of it
+/// is running or waiting its turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -161,6 +163,36 @@ pub struct PlanStatusDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_success: Option<LastSuccessDto>,
     pub overdue: bool,
+    /// Left out by a daemon before #2457, read as not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<PlanStateDto>,
+    /// Left out by a daemon before #2457, read as not said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<PlanActivityDto>,
+}
+
+/// How a plan stands (decision 243): the first that holds of `failed`,
+/// `overdue`, `backed-up-with-warnings`, `never-run`, `no-schedule` and
+/// `ok`, from its schedule and its last backup that ran to an end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub enum PlanStateDto {
+    Failed,
+    Overdue,
+    BackedUpWithWarnings,
+    NeverRun,
+    NoSchedule,
+    Ok,
+}
+
+/// Whether a backup of a plan is `running` now, `waiting` its turn in the
+/// queue, or neither (`idle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub enum PlanActivityDto {
+    Idle,
+    Waiting,
+    Running,
 }
 
 /// A plan's last successful backup: its operation's ID, when it finished,

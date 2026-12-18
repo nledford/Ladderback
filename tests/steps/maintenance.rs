@@ -2,7 +2,10 @@
 //! process, asked what the Snapshots page asks it: a repository's history
 //! grouped by owner, and a preview of each maintenance run before it starts.
 //! The repositories are made and inspected with `rustic_core` itself, never
-//! through Ladderback, so the checks don't trust the code under test.
+//! through Ladderback, so the checks don't trust the code under test. Its
+//! status summary steps serve `features/automation/plan_state_on_the_wire.feature`
+//! too: a plan's state as the daemon says it, its repository moved aside to
+//! fail a backup.
 //!
 //! The daemon owns the plan the serving step names; history the test makes
 //! in process (`the plan has been backed up`) carries the test's own agent
@@ -12,7 +15,7 @@
 
 use std::assert_matches;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use api::{
     MaintenancePreviewDto, OperationDetailDto, OperationResultDto, SnapshotDto, SnapshotGroupsDto,
@@ -1149,4 +1152,42 @@ fn preview_answers_a_prune(agent: &mut Agent) {
 async fn prune_succeeds(agent: &mut Agent) {
     let id = started(agent);
     assert_eq!(operation_status(agent, &id).await, "succeeded");
+}
+
+/// The scratch folder the plan's repository is moved to while it is aside.
+fn repository_aside(agent: &Agent) -> (PathBuf, PathBuf) {
+    let repository = agent.backup.repository.clone().expect("a repository");
+    let mut aside = repository.clone().into_os_string();
+    aside.push("-aside");
+    (repository, PathBuf::from(aside))
+}
+
+#[when("the plan's repository folder is moved aside")]
+fn repository_moved_aside(agent: &mut Agent) {
+    let (repository, aside) = repository_aside(agent);
+    std::fs::rename(repository, aside).expect("the repository folder moved aside");
+}
+
+#[when("the plan's repository folder is put back")]
+fn repository_put_back(agent: &mut Agent) {
+    let (repository, aside) = repository_aside(agent);
+    std::fs::rename(aside, repository).expect("the repository folder put back");
+}
+
+#[then(expr = "the status summary says the plan {string} is {string} and {string}")]
+async fn status_says_plan_state(agent: &mut Agent, plan: String, state: String, activity: String) {
+    let status = status_summary(agent).await;
+    let standing = status
+        .plans
+        .iter()
+        .find(|standing| standing.plan.id == plan)
+        .unwrap_or_else(|| panic!("the status summary lists the plan {plan}: {status:?}"));
+    assert_eq!(
+        (
+            serde_json::to_value(standing.state).unwrap(),
+            serde_json::to_value(standing.activity).unwrap()
+        ),
+        (serde_json::json!(state), serde_json::json!(activity)),
+        "the plan {plan}'s standing: {standing:?}"
+    );
 }

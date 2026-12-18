@@ -1370,3 +1370,39 @@ fn untold_failures_travel_by_state_and_a_later_state_still_reads() {
             .unwrap();
     assert_eq!(later, UntoldFailuresDto::Unknown);
 }
+
+/// A plan's state and activity travel as their kebab-case names, and read
+/// back as the same variant (#2457).
+#[test]
+fn a_plans_state_and_activity_travel_as_kebab_case_names() {
+    let states = [
+        (PlanStateDto::Ok, "ok"),
+        (PlanStateDto::Failed, "failed"),
+        (PlanStateDto::Overdue, "overdue"),
+        (
+            PlanStateDto::BackedUpWithWarnings,
+            "backed-up-with-warnings",
+        ),
+        (PlanStateDto::NeverRun, "never-run"),
+        (PlanStateDto::NoSchedule, "no-schedule"),
+    ];
+    for (state, name) in states {
+        assert_eq!(serde_json::to_value(state).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<PlanStateDto>(serde_json::json!(name)).unwrap(),
+            state
+        );
+    }
+    let activities = [
+        (PlanActivityDto::Idle, "idle"),
+        (PlanActivityDto::Waiting, "waiting"),
+        (PlanActivityDto::Running, "running"),
+    ];
+    for (activity, name) in activities {
+        assert_eq!(serde_json::to_value(activity).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<PlanActivityDto>(serde_json::json!(name)).unwrap(),
+            activity
+        );
+    }
+}

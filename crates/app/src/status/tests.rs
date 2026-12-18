@@ -22,7 +22,10 @@ use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp, Uuid};
 use serde_json::json;
 
-use super::{NextMaintenance, ReadStatus, Status, coverage_dto, untold_failures_dto};
+use super::{
+    NextMaintenance, ReadStatus, Status, coverage_dto, plan_activity_dto, plan_state_dto,
+    untold_failures_dto,
+};
 use crate::fakes::{FakeClock, InMemoryConfigStore, InMemoryOperationStore};
 use crate::ports::{
     ConfigStore, HistoryPage, HistoryQuery, OperationDetail, OperationStore, Owing, Recovered,
@@ -1603,4 +1606,42 @@ async fn a_check_of_another_repository_the_alias_pointed_at_doesnt_end_the_atten
         ..of(None)
     };
     assert!(opened_other.incomplete().await);
+}
+
+/// Each plan state and activity goes on the wire as its own (#2457).
+#[test]
+fn a_plans_state_and_activity_go_on_the_wire_as_their_own() {
+    use domain::execution::plan_state::{PlanActivity, PlanState};
+    assert_eq!(
+        [
+            PlanState::Failed,
+            PlanState::Overdue,
+            PlanState::BackedUpWithWarnings,
+            PlanState::NeverRun,
+            PlanState::NoSchedule,
+            PlanState::Ok,
+        ]
+        .map(plan_state_dto),
+        [
+            api::PlanStateDto::Failed,
+            api::PlanStateDto::Overdue,
+            api::PlanStateDto::BackedUpWithWarnings,
+            api::PlanStateDto::NeverRun,
+            api::PlanStateDto::NoSchedule,
+            api::PlanStateDto::Ok,
+        ]
+    );
+    assert_eq!(
+        [
+            PlanActivity::Idle,
+            PlanActivity::Waiting,
+            PlanActivity::Running,
+        ]
+        .map(plan_activity_dto),
+        [
+            api::PlanActivityDto::Idle,
+            api::PlanActivityDto::Waiting,
+            api::PlanActivityDto::Running,
+        ]
+    );
 }

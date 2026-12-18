@@ -703,6 +703,16 @@ pub fn untold_failures_dto(untold: &Untold) -> api::UntoldFailuresDto {
     }
 }
 
+/// A plan's state on the wire (decision 243).
+pub fn plan_state_dto(state: PlanState) -> api::PlanStateDto {
+    todo!("#2457: {state:?}")
+}
+
+/// Whether a backup of a plan is running or waiting its turn, on the wire.
+pub fn plan_activity_dto(activity: PlanActivity) -> api::PlanActivityDto {
+    todo!("#2457: {activity:?}")
+}
+
 /// Why a machine needs attention, on the wire.
 fn attention_dto(attention: &Attention) -> api::AttentionDto {
     match attention {

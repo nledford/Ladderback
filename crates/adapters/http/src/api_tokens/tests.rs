@@ -2126,6 +2126,8 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
             last: Some(failed_on_a_file()),
             last_success: None,
             overdue: false,
+            state: Some(api::PlanStateDto::Failed),
+            activity: Some(api::PlanActivityDto::Running),
         }],
         running: vec![failed_on_a_file()],
         unreadable_repositories: vec![api::UnreadableRepositoryDto {
@@ -2146,6 +2148,14 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
     assert_eq!(code_only.restored_to, None);
     let hidden = status_shown(granting(&[Permission::Backups]), status.clone());
     assert_eq!(hidden.plans[0].last.as_ref(), Some(&code_only));
+    // A plan's state and activity name no file, so every token sees them.
+    assert_eq!(
+        (hidden.plans[0].state, hidden.plans[0].activity),
+        (
+            Some(api::PlanStateDto::Failed),
+            Some(api::PlanActivityDto::Running)
+        )
+    );
     assert_eq!(hidden.running, std::slice::from_ref(&code_only));
     assert_eq!(hidden.unreadable_repositories[0].operation, code_only);
     let with = granting(&[Permission::Backups, Permission::SnapshotContents]);
