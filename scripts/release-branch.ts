@@ -23,7 +23,9 @@
 //   node scripts/release-branch.ts released-tag <releases>
 //     Prints the tag of the `ladderback` release in <releases>, release-plz's
 //     `releases` output, or nothing when the push released no version of it
-//     (`releasedTag`). The Release workflow runs it after `release`.
+//     and its version's tag is at the pushed commit with its GitHub release
+//     published in full (`releasedTag`). The Release workflow runs it after
+//     `release`, with its token in GH_TOKEN.
 //   node scripts/release-branch.ts check-main <rev> [--pulls]
 //     Fails, saying why, when release-plz would make the wrong release PR
 //     from `main` at <rev>: a release tag outside its history is newer than
@@ -154,18 +156,51 @@ export function releasePlzMisreads(input: {
 /**
  * The tag of the `ladderback` release that release-plz's `release` just made,
  * from its `releases` output, or `""` when the push released none because
- * `v<version>`, the workspace version's tag, is among `tags` already. Throws
- * when it released none and that tag doesn't exist.
+ * `v<version>`, the workspace version's tag, is at `head` already and its
+ * GitHub release has every file the Release workflow attaches. Throws when it
+ * released none otherwise, saying why.
  */
-export function releasedTag(input: { releases: { package_name: string; tag: string }[]; version: string; tags: string[] }): string {
+export function releasedTag(input: {
+  releases: { package_name: string; tag: string }[];
+  version: string;
+  /** The pushed commit. */
+  head: string;
+  /** The commit `v<version>` is at on origin, if it exists; asked only when ladderback wasn't released. */
+  tagCommit: () => string | undefined;
+  /** The names of the files attached to the GitHub release of `v<version>`, if it exists. */
+  assets: () => string[] | undefined;
+}): string {
   const released = input.releases.find((release) => release.package_name === "ladderback");
   if (released) return released.tag;
   // A push of a release commit already tagged, as the first push of a branch
   // cut from a tag is: release-plz reports the crates release-plz.toml never
-  // tags as released every time (#2441).
-  const tag = `v${input.version}`;
-  if (input.tags.includes(tag)) return "";
-  throw new Error(`release-plz released no ladderback tag, and ${tag} doesn't exist: ${JSON.stringify(input.releases)}`);
+  // tags as released every time (#2441). It releases nothing only once the
+  // run that made the tag published it; a run that stopped after release-plz
+  // tagged would otherwise pass here on a rerun with nothing published.
+  const { version } = input;
+  const tag = `v${version}`;
+  const commit = input.tagCommit();
+  if (commit === undefined) {
+    throw new Error(`release-plz released no ladderback tag, and ${tag} doesn't exist: ${JSON.stringify(input.releases)}`);
+  }
+  if (commit !== input.head) {
+    throw new Error(
+      `release-plz released no ladderback tag, and ${tag} is at ${commit}, not at this commit, ${input.head}: ${JSON.stringify(input.releases)}`,
+    );
+  }
+  const assets = input.assets();
+  // What the Release workflow attaches: the install script in `release`, then
+  // the archives, the packages and SHA256SUMS in `publish` (release.yml).
+  const missing = [
+    "SHA256SUMS",
+    "install.sh",
+    ...["aarch64", "x86_64"].flatMap((arch) => [`ladderback-${arch}-unknown-linux-gnu.tar.xz`, `ladderback-${version}-1.${arch}.rpm`]),
+    ...["amd64", "arm64"].map((arch) => `ladderback_${version}_${arch}.deb`),
+  ].filter((name) => !assets?.includes(name));
+  if (assets && missing.length === 0) return "";
+  throw new Error(
+    `${tag} is at this commit, but its GitHub release ${assets ? `lacks ${missing.join(", ")}` : "doesn't exist"}: the release run that made it hasn't finished. Wait for it, or rerun its failed jobs. If the job that failed is the one that tagged ${tag}, a rerun ends here again: as a tag is never moved or deleted, the next patch releases its changes (operations.md §12.1)`,
+  );
 }
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -379,12 +414,26 @@ function checkMain(rev: string, withPulls: boolean): void {
 
 function releasedTagOf(releases: string): void {
   const version = manifestVersion(git("show", "HEAD:Cargo.toml"));
-  // Origin's tags, not the checkout's, which may predate the push.
-  const tags = lines(git("ls-remote", "--tags", "--refs", "origin", `refs/tags/v${version}`)).map((line) =>
-    line.replace(/^\S+\trefs\/tags\//, ""),
-  );
-  const tag = releasedTag({ releases: JSON.parse(releases) as { package_name: string; tag: string }[], version, tags });
-  if (tag) console.log(tag);
+  const tag = `v${version}`;
+  const released = releasedTag({
+    releases: JSON.parse(releases) as { package_name: string; tag: string }[],
+    version,
+    head: git("rev-parse", "HEAD"),
+    // Origin's tag, not the checkout's, which may predate the push; for an
+    // annotated tag, the commit it peels to (`^{}`), not the tag object.
+    tagCommit: () => {
+      const refs = lines(git("ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`));
+      return (refs.find((line) => line.endsWith("^{}")) ?? refs[0])?.split("\t")[0];
+    },
+    // With the workflow's token, GH_TOKEN; `gh` fails on a release that doesn't exist.
+    assets: () => {
+      const view = spawnSync("gh", ["release", "view", tag, "--json", "assets", "--jq", ".assets[].name"], { encoding: "utf8" });
+      if (view.status === 0) return lines(view.stdout);
+      if (/release not found/.test(view.stderr)) return undefined;
+      throw new Error(`gh release view ${tag} failed: ${view.stderr.trim() || view.error?.message}`);
+    },
+  });
+  if (released) console.log(released);
 }
 
 function main(args: string[]): void {

@@ -22,7 +22,7 @@
 #   workflows of the tag it was cut from, so only a tag that has this file's
 #   `hotfix/*` and `release/*` can be cut (scripts/release-branch.ts). The
 #   branch's first push, at that tag's release commit, releases nothing and
-#   passes (#2441).
+#   passes once that tag's release is published (#2441).
 name: Release
 
 on:
@@ -150,11 +150,16 @@ jobs:
       # The tag of the release just made, for the archives; none when this
       # push released nothing. A push of a release commit already tagged, as
       # a branch cut from a tag first is, has release-plz report the crates it
-      # never tags as released; that passes with no tag, and only a missing
-      # `v<version>` fails (#2441, scripts/release-branch.ts released-tag).
+      # never tags as released; that passes with no tag only when `v<version>`
+      # is at this commit and its GitHub release has every file this workflow
+      # attaches, and fails otherwise, since a rerun of a run that stopped
+      # after tagging would publish nothing (#2441, scripts/release-branch.ts
+      # released-tag). The step only reads the release with the token.
       - id: tag
         if: steps.release-plz.outputs.releases_created == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           RELEASES: ${{ steps.release-plz.outputs.releases }}
         run: |
           tag=$(node scripts/release-branch.ts released-tag "$RELEASES")
