@@ -29,3 +29,5 @@ Left out: `git describe` output (`0.2.0-14-g3f937cf`), which reads as a pre-rele
 **Amended 2026-11-22 (decision 142):** the web UI shows the daemon's build in its footer, not its header.
 
 **Amended by [decision 163](163-the-wire-and-stored-names-say-machine.md)** (2026-11-25, #1220): `Hello.agent_version` is `Hello.machine_version`.
+
+**Amended by [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md)** (2026-12-18, #1351): the build probe and its stamp move from the root package into `crates/build-info`, a crate outside the rings whose probe finds the work tree from its own folder up, so `ladderback-tray` names its build exactly as the daemon does and the tray can compare the two. `LADDERBACK_BUILD_COMMIT` still names the commit where there is no git, and a commit is compared over the shorter hash, at least 7 digits.
