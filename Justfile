@@ -822,10 +822,10 @@ _ui-deps:
 mutants base='origin/main' *args: _cargo-mutants-pinned
     #!/usr/bin/env bash
     set -euo pipefail
-    shift
     diff=$(mktemp)
     trap 'rm -f "$diff"' EXIT
-    git diff '{{ base }}...HEAD' > "$diff"
+    scripts/mutants-diff.sh "$1" > "$diff"
+    shift
     {{ mutants_env }} cargo mutants --in-diff "$diff" {{ mutants_packages }} "$@"
 
 # Further arguments go to cargo mutants, as for `mutants`, which says why

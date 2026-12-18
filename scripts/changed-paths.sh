@@ -116,7 +116,7 @@ if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})
 script_lanes() {
   case "$1" in
     changed-paths.sh) feeds=all ;;
-    plan-mutant-shards.sh | check-mutant-builds.sh) feeds=mutants ;;
+    plan-mutant-shards.sh | check-mutant-builds.sh | mutants-diff.sh) feeds=mutants ;;
     service-contract.sh) feeds=service ;;
     # Trunk's pre-build hook, which crates/web/tests/trunk_hook.rs runs in
     # `just test`; the page's identity, which install-restart.ts and a UI step
