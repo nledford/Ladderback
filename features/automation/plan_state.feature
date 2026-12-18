@@ -140,6 +140,14 @@ Feature: A plan's state
     And the plan "home" is not overdue
     And the plan "home" has a backup running
 
+  Scenario: A plan isn't overdue while its own backup waits its turn
+    Given the plan "home" last backed up successfully 3 hours ago
+    And a backup of the plan "home" is waiting its turn
+    When an AI agent reads the status summary
+    Then the state of the plan "home" is OK
+    And the plan "home" is not overdue
+    And the plan "home" has a backup waiting its turn
+
   Scenario: A backup that gave way to a newer run doesn't change how the plan stands
     Given the plan "home" last backed up successfully 20 minutes ago
     And a backup of the plan "home" was superseded before it started, 10 minutes ago
