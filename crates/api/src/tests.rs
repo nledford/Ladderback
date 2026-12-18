@@ -1406,3 +1406,32 @@ fn a_plans_state_and_activity_travel_as_kebab_case_names() {
         );
     }
 }
+
+/// A status answer from a daemon before #2457 leaves out each plan's state
+/// and activity, and still reads, as not said.
+#[test]
+fn a_status_whose_plans_have_no_state_or_activity_reads_as_not_said() {
+    let status: StatusDto = serde_json::from_value(serde_json::json!({
+        "plans": [{"id": "home", "repository": "nas", "scheduled": true, "next-run": null, "overdue": false}],
+        "running": [],
+        "unreadable-repositories": [],
+        "full-disk-access": "not-applicable",
+    }))
+    .unwrap();
+    let plan = status.plans.first().unwrap();
+    assert_eq!((plan.state, plan.activity), (None, None));
+}
+
+/// A plan state or activity a later daemon gives reads as unknown, so the
+/// rest of the status still reads (#2457).
+#[test]
+fn a_later_plan_state_or_activity_still_reads() {
+    assert_eq!(
+        serde_json::from_value::<PlanStateDto>(serde_json::json!("paused")).unwrap(),
+        PlanStateDto::Unknown
+    );
+    assert_eq!(
+        serde_json::from_value::<PlanActivityDto>(serde_json::json!("verifying")).unwrap(),
+        PlanActivityDto::Unknown
+    );
+}

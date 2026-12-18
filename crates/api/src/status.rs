@@ -176,6 +176,7 @@ pub struct PlanStatusDto {
 /// `ok`, from its schedule and its last backup that ran to an end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
 pub enum PlanStateDto {
     Failed,
     Overdue,
@@ -183,16 +184,25 @@ pub enum PlanStateDto {
     NeverRun,
     NoSchedule,
     Ok,
+    /// A state a later daemon gives that this release doesn't know, so the
+    /// rest of the status still reads. Never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Whether a backup of a plan is `running` now, `waiting` its turn in the
 /// queue, or neither (`idle`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
 pub enum PlanActivityDto {
     Idle,
     Waiting,
     Running,
+    /// An activity a later daemon gives that this release doesn't know, so
+    /// the rest of the status still reads. Never sent.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A plan's last successful backup: its operation's ID, when it finished,
