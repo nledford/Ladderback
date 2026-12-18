@@ -1767,6 +1767,7 @@ dependencies = [
  "lifeline",
  "log",
  "nix 0.32.0",
+ "opendal",
  "reqwest",
  "rustic_backend",
  "rustic_core",

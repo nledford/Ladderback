@@ -134,21 +134,52 @@ async fn a_listing_that_fails_reading_the_snapshots_still_tells_of_a_lock_restic
     );
 }
 
+/// A listing of a repository on OpenDAL looks at restic's locks through
+/// OpenDAL (#2397): a lock restic refreshed lately is fresh at both looks,
+/// so the prune is refused, and one it last refreshed over 30 minutes ago
+/// is stale, so it isn't.
+#[tokio::test]
+async fn a_listing_of_a_repository_on_opendal_tells_of_the_locks_restic_holds() {
+    let scratch = Scratch::new();
+    let location = scratch.opendal_fs();
+    off_runtime(|| location.init());
+    let lock = scratch.repo_dir().join("locks").join("5f".repeat(32));
+    write_file(&lock, b"");
+    let events = run_to_end(&engine(), Job::Ls(location.access(PASSWORD))).await;
+    assert!(
+        matches!(events.last(), Some(EngineEvent::Succeeded(_))),
+        "the listing ends: {events:?}"
+    );
+    assert_eq!(looks(&events), [LockCheck::Fresh, LockCheck::Fresh]);
+
+    let stale = std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(stale)
+        .unwrap();
+    let events = run_to_end(&engine(), Job::Ls(location.access(PASSWORD))).await;
+    assert_eq!(looks(&events), [LockCheck::Absent, LockCheck::Absent]);
+}
+
+/// What each look at restic's locks in `events` showed, in order.
+fn looks(events: &[EngineEvent]) -> Vec<LockCheck> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Locks(locks) => Some(*locks),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A listing looks at the repository's `locks/` again once it has read
 /// the snapshots (#2173), so a restic backup that takes its lock during the
 /// read, and has saved no snapshot yet, is still seen. A read that fails
 /// sends only the look before it.
 #[tokio::test]
 async fn a_listing_looks_at_restics_locks_again_once_it_has_read_the_snapshots() {
-    let looks = |events: &[EngineEvent]| -> Vec<LockCheck> {
-        events
-            .iter()
-            .filter_map(|event| match event {
-                EngineEvent::Locks(locks) => Some(*locks),
-                _ => None,
-            })
-            .collect()
-    };
     let scratch = Scratch::new();
     let location = scratch.local();
     location.init();

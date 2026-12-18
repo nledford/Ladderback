@@ -81,7 +81,7 @@ pub(crate) fn ls(ctx: &Context, spec: &RepositorySpec) -> Result<Done, JobError>
     // writes, and the first look saw it if it had begun. The first look is
     // sent at once, so a read that fails can't lose a lock already seen.
     let look = || {
-        let locks = locks::restic_locks(&spec.repository, std::time::SystemTime::now());
+        let locks = locks::restic_locks(spec, std::time::SystemTime::now());
         ctx.events.emit(&WorkerEvent::Locks { locks })
     };
     look()?;
