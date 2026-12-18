@@ -46,17 +46,17 @@ pub enum ErrorCode {
     /// `exit_code` is its exit status, left out when none is known: a signal
     /// ended it, its status couldn't be read, or the daemon never learned it.
     EngineExited => &[ArgSpec {
-                name: "exit_code",
-                kind: ArgKind::Text,
-                optional: true,
-            }],
+        name: "exit_code",
+        kind: ArgKind::Text,
+        optional: true,
+    }],
     /// The engine reported events out of order. The argument `transition`
     /// names the step the operation refused.
     ProtocolViolated => &[ArgSpec {
-                name: "transition",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "transition",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The engine's process didn't start the operation in time, so it never
     /// ran: it didn't take its job, or took it and sent nothing.
     EngineStartTimedOut => &[],
@@ -72,27 +72,27 @@ pub enum ErrorCode {
     /// version kept doesn't have it. Never what the hook wrote: it can hold
     /// a secret (#853).
     HookFailed => &[
-                ArgSpec {
-                    name: "level",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                ArgSpec {
-                    name: "ended",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                ArgSpec {
-                    name: "exit_code",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "level",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+        ArgSpec {
+            name: "ended",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+        ArgSpec {
+            name: "exit_code",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// The daemon stopped while the operation was queued or running (a crash,
     /// a kill, a power cut), so the operation never reached its end and what
     /// it did is unknown. The next start ended it as failed.
@@ -130,72 +130,72 @@ pub enum ErrorCode {
     /// The configuration file couldn't be read or written (§6.1). The detail
     /// carries the operating system's own message.
     ConfigUnavailable => &[ArgSpec {
-                name: "file",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "file",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The configuration file is larger than any configuration needs, so it
     /// wasn't read.
     ConfigTooLarge => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+    ],
     /// The configuration file isn't a valid configuration: a key it shouldn't
     /// have, a value out of range, a plan that names a repository it doesn't
     /// have. The detail carries the key and what is wrong with it.
     ConfigInvalid => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "line",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "line",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// The configuration file doesn't say which version of the format it is
     /// in.
     ConfigSchemaMissing => &[ArgSpec {
-                name: "file",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "file",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The configuration file is in a version of the format newer than this
     /// build reads.
     ConfigSchemaNewer => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "found",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "supported",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "found",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "supported",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository already exists where one was to be initialized, so
     /// nothing was written. The argument `location` is where it is.
     RepositoryExists => &[ArgSpec {
-                name: "location",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "location",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// No repository is at the location: the engine found an empty folder
     /// on this machine there, so nothing was opened or written.
     RepositoryNotFound => &[],
@@ -210,10 +210,10 @@ pub enum ErrorCode {
     /// optional argument `half`, `cold` or `hot`, names the half whose server
     /// refused them, for a hot/cold repository only.
     CredentialsRefused => &[ArgSpec {
-                name: "half",
-                kind: ArgKind::Text,
-                optional: true,
-            }],
+        name: "half",
+        kind: ArgKind::Text,
+        optional: true,
+    }],
     /// A repository reached at several locations had none that could be
     /// used (decision 80): each was silent, refused, held no repository or
     /// another one, or a secret of it was unavailable. The operation names
@@ -236,18 +236,18 @@ pub enum ErrorCode {
     /// The configuration already holds a repository under the alias. The
     /// argument `alias` names it.
     RepositoryAliasTaken => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The configuration already holds the repository, by its location or
     /// its repository ID, under another alias: a repository has one alias
     /// (§7.3). The argument `alias` names the one it has.
     RepositoryAlreadyConfigured => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The location of a configured repository now holds another repository
     /// than the one whose ID the configuration recorded (§7.3), so the job
     /// read and wrote nothing there.
@@ -261,33 +261,33 @@ pub enum ErrorCode {
     /// nothing. The arguments name the setting (`field`) and the source
     /// (`source`), never a value.
     SecretMissing => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository's secret has a source that couldn't be reached: a file
     /// that can't be read, a program that can't be started, a keyring that
     /// can't be opened. As `SecretMissing`; the platform's words, redacted,
     /// are the `detail`.
     SecretUnreadable => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository's secret is in a keyring entry, and the machine has no
     /// keyring service that can be asked for it: on Linux no Secret Service
     /// runs, there is no session bus to reach one by (a server, a system
@@ -295,196 +295,196 @@ pub enum ErrorCode {
     /// has no collection. As `SecretMissing`; the platform's words,
     /// redacted, are the `detail`.
     SecretKeyringUnavailable => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository's secret is in a keyring entry, and the keyring service
     /// answered that its keyring is locked, or its unlock prompt was
     /// dismissed, which leaves it locked. As `SecretMissing`; the
     /// platform's words, redacted, are the `detail`.
     SecretKeyringLocked => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository's secret isn't text: its source holds bytes that are not
     /// UTF-8. As `SecretMissing`.
     SecretNotText => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A repository's secret is more than `limit` bytes. As `SecretMissing`,
     /// and `limit`.
     SecretTooLarge => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+    ],
     /// A command that gives a repository's secret ran and failed. As
     /// `SecretMissing`; its first line of stderr, redacted, is the `detail`.
     SecretCommandFailed => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A command that gives a repository's secret succeeded, but something
     /// it started kept its output open before the secret's line ended, so it
     /// gave no whole secret. As `SecretMissing`; nothing it printed is shown.
     SecretCommandOutputOpen => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A command that gives a repository's secret ran for longer than it
     /// may. As `SecretMissing`, and `seconds`.
     SecretCommandTimedOut => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "seconds",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "seconds",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A command that gives a repository's secret wasn't started: the guard
     /// that stops it if the daemon dies wasn't ready within the time limit.
     /// As `SecretMissing`, and `seconds`.
     SecretCommandGuardNotReady => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "seconds",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "seconds",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A keyring that holds a repository's secret didn't give it within the
     /// time limit: on macOS, the keychain may be waiting for its prompt to
     /// be answered. As `SecretMissing`, and `seconds`.
     SecretKeyringTimedOut => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "seconds",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "seconds",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A file that holds a repository's secret wasn't read within the time
     /// limit, as when the network share it is on stopped answering. As
     /// `SecretMissing`, and `seconds`.
     SecretFileTimedOut => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "source",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "seconds",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "source",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "seconds",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A repository's setting becomes an argument of a process and holds a
     /// reference, so the secret it names would show in the process list. The
     /// argument `field` names the setting.
     SecretInProcessArguments => &[ArgSpec {
-                name: "field",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "field",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A repository's setting, once its references are in, is longer than a
     /// secret may be. The arguments are `field` and `limit`.
     SecretExpansionTooLong => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+    ],
     /// A repository's secrets, each counted once, come to more than a job
     /// masks: `limit` bytes (§10.2), passed at the setting `field`: one of
     /// the repository's, or the proxy variable of the daemon's environment
@@ -492,50 +492,50 @@ pub enum ErrorCode {
     /// the job's. The engine leaves `field` out when the job's own secrets
     /// passed it. Neither argument is a secret or tells one.
     SecretsTooLargeToMask => &[
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A repository's setting is not a valid template: a `${` that is not a
     /// reference. The argument `field` names the setting, and `at`, when the
     /// fault has a place, the byte of the setting it starts at.
     TemplateInvalid => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "at",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "at",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A repository's location is an rclone connection string with more
     /// credentials written in it than a job takes: each is a secret to mask
     /// in every text the job shows (I4). The argument `field` names the
     /// setting (`repository` or `repo-hot`).
     LocationTooManyCredentials => &[ArgSpec {
-                name: "field",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "field",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A repository's setting names a file, a folder or a program on this
     /// machine by a relative path, which would be read from wherever the
     /// daemon was started. The argument `field` names the setting
     /// (`repository`, `repo-hot`, `password`, `options-cold.http-cacert`).
     RepositoryPathRelative => &[ArgSpec {
-                name: "field",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "field",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The password typed for a repository was to be kept in the system
     /// keyring, and this computer has no keyring service to keep it in: on
     /// Linux no Secret Service, no session bus to reach one by, or one that
@@ -544,84 +544,84 @@ pub enum ErrorCode {
     /// entry (`service/name`); the platform's words, masked, are the
     /// `detail`.
     KeyringUnavailable => &[ArgSpec {
-                name: "entry",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "entry",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The password typed for a repository was to be kept in the system
     /// keyring, and the keyring service answered that its keyring is locked,
     /// or its unlock prompt was dismissed, which leaves it locked. As
     /// `KeyringUnavailable`.
     KeyringLocked => &[ArgSpec {
-                name: "entry",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "entry",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The password typed for a repository was to be kept in the system
     /// keyring, and the keyring refused it, failed or didn't answer in time.
     /// As `KeyringUnavailable`.
     KeyringUnwritable => &[ArgSpec {
-                name: "entry",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "entry",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The password typed for a repository was to be kept in the system
     /// keyring, and its entry already holds another secret, which is never
     /// overwritten. Nothing was saved or created. The argument `entry` names
     /// the entry (`service/name`).
     KeyringEntryTaken => &[ArgSpec {
-                name: "entry",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "entry",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The configuration holds no plan by that name. The argument `plan`
     /// names it.
     PlanUnknown => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A backup of the plan started by hand was refused: a run of the plan
     /// is waiting for its turn already, and backs up the sources as they
     /// are when it starts, so nothing was queued (decision 75, point 4).
     /// The argument `plan` names the plan.
     PlanRunWaiting => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A plan sent to be created or changed is not one the configuration
     /// file would load, so nothing was saved (decision 96). The argument
     /// `field` is the plan's setting at fault, as its key in the plan's
     /// table (`schedule.cron`), and `problem` what is wrong with it, a
     /// [`PlanProblem`](crate::PlanProblem)'s wire name. Neither holds a value of the plan.
     PlanInvalid => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "problem",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "problem",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A plan was not deleted because a notification rule names it: the
     /// configuration file would no longer load. The argument `plan` names
     /// the plan, and `rule` the rule.
     PlanInUse => &[
-                ArgSpec {
-                    name: "plan",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "rule",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "plan",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "rule",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A backup was not started because its sources hold the data folder,
     /// which holds a secret key file, and the folder's path isn't UTF-8, so
     /// no glob can leave the key files out (§16, decision 120, "A copied
@@ -636,58 +636,58 @@ pub enum ErrorCode {
     /// problem's wire name, `unknown-plan` or `in-use`. None holds a value
     /// of the change.
     ProposalInvalid => &[
-                ArgSpec {
-                    name: "change",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "problem",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "change",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "problem",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A proposal is larger than a proposal may be. The argument `what`
     /// says what is over: `changes` or `rationale`; `limit` is how many
     /// changes, or characters of rationale, it may hold.
     ProposalTooLarge => &[
-                ArgSpec {
-                    name: "what",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "what",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// The proposer has as many proposals pending as it may, `limit`; one
     /// must end before it proposes again.
     ProposalLimit => &[ArgSpec {
-                name: "limit",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "limit",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// No proposal by that ID is kept that the asker may see. The argument
     /// `proposal` names it.
     ProposalUnknown => &[ArgSpec {
-                name: "proposal",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "proposal",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The proposal is not pending, so it can't be withdrawn. The argument
     /// `status` is its status's wire name.
     ProposalNotPending => &[ArgSpec {
-                name: "status",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "status",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The configuration file changed since the "Pending changes" page
     /// showed the proposal, or by hand during its apply, which kept the
     /// hand edit: nothing was applied, and the proposal is pending for a
@@ -705,33 +705,33 @@ pub enum ErrorCode {
     /// The proposer made as many proposals in the last hour as it may.
     /// The argument `seconds` is how long until it may propose again.
     ProposalRate => &[ArgSpec {
-                name: "seconds",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "seconds",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A person rejected one of the proposer's proposals a short while ago.
     /// The argument `seconds` is how long until it may propose again.
     ProposalAfterRejection => &[ArgSpec {
-                name: "seconds",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "seconds",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A rejection's reasons don't fit its proposal. The argument `problem`
     /// says how: `count`, another number of reasons than `change` changes;
     /// or `too-long`, the reason for change `change`, from 1, is longer
     /// than a reason may be.
     ProposalReasons => &[
-                ArgSpec {
-                    name: "problem",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "change",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "problem",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "change",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// The proposals couldn't be read or kept, or a proposal's ID couldn't
     /// be drawn; the daemon's log says why (decision 89).
     ProposalsUnavailable => &[],
@@ -744,10 +744,10 @@ pub enum ErrorCode {
     /// The proposer started as many plan dry runs in the last hour as it
     /// may. The argument `seconds` is how long until it may start another.
     DryRunRate => &[ArgSpec {
-                name: "seconds",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "seconds",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A path the plan reads isn't within the dry-run allowlist once its
     /// links and `..` are resolved, or can't be resolved: the same refusal
     /// either way, so it never tells whether the path exists. The argument
@@ -755,26 +755,26 @@ pub enum ErrorCode {
     /// `iglob-files` or `exclude-if-present` (whose entries must be file
     /// names alone), and `entry` its entry, from 1.
     DryRunNotAllowed => &[
-                ArgSpec {
-                    name: "setting",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "entry",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "setting",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "entry",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// For one of the plan's settings, rustic's walker would read files in
     /// the folders above the plan's sources, outside the dry-run
     /// allowlist, so the dry run reads nothing. The argument `setting`
     /// names it: `custom-ignorefiles`, `git-ignore` or `no-require-git`.
     DryRunReadsAbove => &[ArgSpec {
-                name: "setting",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "setting",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The engine can't apply the plan's source filter, as a backup
     /// couldn't.
     DryRunFilter => &[],
@@ -783,61 +783,61 @@ pub enum ErrorCode {
     /// A folder of the dry-run allowlist isn't an absolute path. The
     /// argument `entry` is its place in the list, from 1.
     DryRunFolderInvalid => &[ArgSpec {
-                name: "entry",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "entry",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// The dry-run allowlist holds more folders than it may. The argument
     /// `limit` is how many it may hold.
     DryRunAllowlistTooLong => &[ArgSpec {
-                name: "limit",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "limit",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// The configuration holds no repository by that name. The argument
     /// `alias` names it.
     RepositoryUnknown => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The repository holds no snapshot by that ID: it was forgotten, or
     /// never there. The argument `snapshot` names it.
     SnapshotUnknown => &[ArgSpec {
-                name: "snapshot",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "snapshot",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The snapshot holds no folder at that path. The argument `path` names
     /// it, its names joined by `/`.
     FolderUnknown => &[ArgSpec {
-                name: "path",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "path",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The request names an operation the log has none of. The argument
     /// `operation` names it.
     OperationUnknown => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The operation history could not be read; the daemon log has the reason.
     OperationLogUnavailable => &[],
     /// The request asked to cancel an operation that is not running, so
     /// there is nothing to stop. The argument `operation` names it.
     OperationNotRunning => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A history request's cursor is not an operation's ID. The argument
     /// `cursor` is what was sent.
     InvalidCursor => &[ArgSpec {
-                name: "cursor",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "cursor",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A call of an MCP tool gives an argument the tool doesn't take, leaves
     /// out one it needs, or gives one a value it doesn't take (§4.6), so the
     /// tool didn't run; or a query parameter of a route such a tool calls
@@ -846,98 +846,98 @@ pub enum ErrorCode {
     /// with it, an [`ArgumentProblem`]'s wire name. Neither holds the value
     /// given.
     InvalidArguments => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "problem",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "problem",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A request's body is not the JSON the route takes.
     InvalidBody => &[],
     /// A request's body is larger than the most its route class takes
     /// (§10.1), so the route never ran. The argument `limit` is that most.
     BodyTooLarge => &[ArgSpec {
-                name: "limit",
-                kind: ArgKind::Bytes,
-                optional: false,
-            }],
+        name: "limit",
+        kind: ArgKind::Bytes,
+        optional: false,
+    }],
     /// A maintenance operation is running on this agent, so nothing was done:
     /// one on the repository, for a maintenance run (I7), or possibly one on
     /// another repository, for turning maintenance off (I1). The argument
     /// `operation` names it.
     MaintenanceBusy => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This agent doesn't maintain the repository: its entry doesn't ask for
     /// `local` (I1, §7.3), so nothing in it was changed. The argument `alias`
     /// names it.
     MaintenanceNotOwner => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine is paired with a hub and holds no live lease on the
     /// repository from it (I1, §7.3): it hasn't heard a grant, the hub
     /// granted the repository to no one or to another machine, or its lease
     /// ran out on the hub's time. Nothing in the repository was changed. The
     /// argument `alias` names it.
     MaintenanceNoLease => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine runs a hub recovered onto an empty data folder, whose
     /// recovery hold still runs: the hub maintains nothing of its own until
     /// the hold has run (I1, §7.3; decision 185). Nothing in the repository
     /// was changed. The argument `alias` names it.
     MaintenanceRecoveryHold => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine runs a hub that can't read its recovery hold file: the
     /// hub maintains nothing of its own until a person mends the file and
     /// restarts the hub (I1, §7.3; decision 185). Nothing in the repository
     /// was changed. The argument `alias` names it.
     MaintenanceRecoveryHoldUnreadable => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine runs a hub, and a machine paired with it holds the
     /// lease on the repository: the hub's own maintenance of it waits until
     /// that lease is released or runs out (I1, §7.3; decision 207). Nothing
     /// in the repository was changed. The argument `alias` names it, and
     /// `machine` names the holder by its hostname.
     MaintenanceHeldByMachine => &[
-                ArgSpec {
-                    name: "alias",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "machine",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "alias",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "machine",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// This machine runs a hub, and a machine removed from it still holds
     /// the lease on the repository: the hub's own maintenance of it waits
     /// until that lease runs out, at most 7 days and an hour after its last
     /// renewal (I1, §7.3; decision 207). Nothing in the repository was
     /// changed. The argument `alias` names it.
     MaintenanceHeldByRemovedMachine => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine runs a hub that has just started, and machines whose
     /// reports named the repository haven't reported since: the hub's own
     /// maintenance of it waits for them (I1, §7.3; decisions 178 and 207).
@@ -945,65 +945,65 @@ pub enum ErrorCode {
     /// it, `count` says how many machines it waits for, and `machines`
     /// names the first five by hostname, separated by commas.
     MaintenanceHubStarting => &[
-                ArgSpec {
-                    name: "alias",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "count",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "machines",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "alias",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "count",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "machines",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// This machine runs a hub in recovery mode, which maintains nothing of
     /// its own (I1, §7.3; decisions 137 and 207). Nothing in the repository
     /// was changed. The argument `alias` names it.
     MaintenanceHubRecovering => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine left its hub, and the hold after leaving still runs: it
     /// maintains nothing until the old hub's leases would have run out, 7
     /// days and an hour after it left (I1, §7.3; decision 213). Nothing in
     /// the repository was changed. The argument `alias` names it, and
     /// `until` says when the hold ends.
     MaintenanceHeldAfterLeaving => &[
-                ArgSpec {
-                    name: "alias",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "until",
-                    kind: ArgKind::Timestamp,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "alias",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "until",
+            kind: ArgKind::Timestamp,
+            optional: false,
+        },
+    ],
     /// This machine can't read whether it left a hub, so it can't tell
     /// whether the hold after leaving runs, and maintains nothing until it
     /// can (I1, §7.3; decision 213). Nothing in the repository was changed.
     /// The argument `alias` names it.
     MaintenanceHoldAfterLeavingUnreadable => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine saw two hubs recovered from one Recovery Kit, a forked
     /// recovery, so it runs nothing but checks until a token pairs it again
     /// (I1, §7.2; decision 212). Nothing in the repository was changed. The
     /// argument `alias` names it.
     MaintenanceHubForked => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine runs a hub, and a machine that left its previous hub is
     /// held after leaving: it reported the repository, or hasn't reported
     /// since the hold was heard, and that hub's other machines may still
@@ -1014,41 +1014,41 @@ pub enum ErrorCode {
     /// when the hold ends, and `machine` names the held machine by its
     /// hostname, left out when the hub knows none.
     MaintenanceHeldForMachineThatLeft => &[
-                ArgSpec {
-                    name: "alias",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "until",
-                    kind: ArgKind::Timestamp,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "machine",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "alias",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "until",
+            kind: ArgKind::Timestamp,
+            optional: false,
+        },
+        ArgSpec {
+            name: "machine",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// The hub holds the prune: this machine is paired with it, and another
     /// machine may be backing up to the repository, or this machine hasn't
     /// heard from its hub in the last 90 seconds (§7.3, layer 2; §16,
     /// decision 166). Refused before anything was stored; nothing in the
     /// repository was changed. The argument `alias` names it.
     MaintenancePruneHeld => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// Restic still writes to the repository: a lock it refreshed in the last
     /// 30 minutes, or a snapshot of it newer than Ladderback's first and
     /// within 7 days (#2173). Refused before anything was stored; nothing in
     /// the repository was changed. The argument `alias` names it.
     MaintenanceResticActive => &[ArgSpec {
-                name: "alias",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "alias",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A prune came to its first delete and was told that this machine may
     /// no longer maintain the repository: it is paired with a hub and its
     /// lease on the repository lapsed while the prune ran (§7.3; §16,
@@ -1067,96 +1067,96 @@ pub enum ErrorCode {
     /// forget was refused before anything was removed. The argument `plan`
     /// names it.
     RetentionKeepsNothing => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The request asks for a maintenance kind this version doesn't run.
     /// The argument `kind` is what was sent.
     MaintenanceKindUnknown => &[ArgSpec {
-                name: "kind",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "kind",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The group an adoption named matches no plan of this agent: nothing
     /// was written.
     AdoptionNoMatch => &[],
     /// More than one plan matches the group an adoption named. The argument
     /// `plans` names them all.
     AdoptionAmbiguous => &[ArgSpec {
-                name: "plans",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plans",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A rustic profile couldn't be read: the file isn't there, or isn't
     /// readable. The argument `file` is the path as it was given, or the path
     /// of the profile it uses that is at fault.
     ProfileUnreadable => &[ArgSpec {
-                name: "file",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "file",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A rustic profile is larger than any profile needs, so it wasn't read.
     /// The argument `file` names it.
     ProfileTooLarge => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+    ],
     /// A file isn't a profile rustic accepts. The argument `file` names it;
     /// `key` is the setting at fault and `line` where it is written, each
     /// left out when none is known. The detail says what is wrong.
     ProfileInvalid => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "key",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                ArgSpec {
-                    name: "line",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "key",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+        ArgSpec {
+            name: "line",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A profile says something Ladderback can't honor, so nothing was
     /// imported. The argument `key` is the setting, `file` the profile and
     /// `line` where it is written, left out when none is known.
     ProfileUnsupported => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "key",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "line",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "key",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "line",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// The configuration, or the profile itself, already has a plan with this
     /// ID, so nothing was imported. The argument `plan` names it.
     PlanIdTaken => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The profile runs commands nobody agreed the import may make
     /// runnable, so nothing was imported: `import-profile` was not told
     /// `--yes`, and had nobody to ask, or the profile's commands changed
@@ -1171,27 +1171,27 @@ pub enum ErrorCode {
     /// variable to set instead. Nothing was written. The argument `key` is the
     /// setting.
     ProfileExportReference => &[ArgSpec {
-                name: "key",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "key",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A plan can't be exported as a profile because the repository's
     /// location holds a password in its URL, which a profile would have to
     /// repeat as text. Nothing was written. The argument `key` is the
     /// setting (`repository` or `repo-hot`), never its value.
     ProfileExportUrlPassword => &[ArgSpec {
-                name: "key",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "key",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A plan can't be exported as a profile because one of its tags holds a
     /// comma, which rustic reads as two tags. Nothing was written. The
     /// argument `tag` is the tag.
     ProfileExportTagComma => &[ArgSpec {
-                name: "tag",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "tag",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A command of the command line has no folder to keep the configuration
     /// in: the platform names no home folder and no configuration folder is
     /// set. Nothing was done.
@@ -1242,10 +1242,10 @@ pub enum ErrorCode {
     /// the password was not checked (§10.1). The argument `seconds` is how
     /// long is left to wait.
     SignInWait => &[ArgSpec {
-                name: "seconds",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "seconds",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A changed request of a session didn't carry that session's CSRF
     /// token (§10.1), so it never reached its route.
     CsrfTokenInvalid => &[],
@@ -1264,19 +1264,19 @@ pub enum ErrorCode {
     /// `snapshot-contents`, `daemon-log`, `repository-check`, or `session`
     /// for a route only a signed-in browser may use.
     ApiTokenPermission => &[ArgSpec {
-                name: "permission",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "permission",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// An AI agent without an API token asked for something the
     /// configuration's `[without-token]` table doesn't allow (§10.5), or for
     /// something only a signed-in browser may do. The argument `permission`
     /// names what it needs, as for `api-token-permission`.
     WithoutTokenPermission => &[ArgSpec {
-                name: "permission",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "permission",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// Sign-in is off, so there are no API tokens to create, list or revoke.
     SignInOff => &[],
     /// A restart was asked for, but no service manager runs the daemon to
@@ -1289,24 +1289,24 @@ pub enum ErrorCode {
     /// An API token's label is empty, blank, holds a control character, or is
     /// longer than `max` characters.
     ApiTokenLabel => &[ArgSpec {
-                name: "max",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "max",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// An API token was asked for with no permission.
     ApiTokenNoPermission => &[],
     /// `limit` API tokens are kept already, so no other was created.
     ApiTokenLimit => &[ArgSpec {
-                name: "limit",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "limit",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// No API token with the ID `token` is kept: it was revoked already.
     ApiTokenUnknown => &[ArgSpec {
-                name: "token",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "token",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The API tokens could not be read or kept: the store or the admin
     /// password file could not be read, or no random bytes drawn. The daemon's
     /// log says why.
@@ -1314,16 +1314,16 @@ pub enum ErrorCode {
     /// A new admin password is shorter than `min` characters, the rule
     /// `ladderback set-password` keeps too (§10.1), so it was not set.
     AdminPasswordTooShort => &[ArgSpec {
-                name: "min",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "min",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A new admin password is longer than `max` bytes, so it was not set.
     AdminPasswordTooLong => &[ArgSpec {
-                name: "max",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "max",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// The current password a change of the admin password needs is not the
     /// admin password. It counted as a failed sign-in (§10.1).
     CurrentPasswordWrong => &[],
@@ -1348,17 +1348,17 @@ pub enum ErrorCode {
     /// detail when it recorded many long warnings, which then names the
     /// `operation` (§4.6).
     DaemonAnswerTooLarge => &[
-                ArgSpec {
-                    name: "limit",
-                    kind: ArgKind::Bytes,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "operation",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "limit",
+            kind: ArgKind::Bytes,
+            optional: false,
+        },
+        ArgSpec {
+            name: "operation",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// The step-up confirmation a restore asks for (§10.4) was not right:
     /// the admin password with sign-in on, the snapshot's short ID with it
     /// off. A wrong password counted as a failed sign-in. Nothing ran.
@@ -1397,24 +1397,24 @@ pub enum ErrorCode {
     /// refuses nothing until a prune brings it back into the index, and that
     /// prune is refused. Nothing was marked, rewritten or deleted.
     PruneRefusedPackMissing => &[
-                ArgSpec {
-                    name: "what",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "pack",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "what",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "pack",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A restore runs on the agent already, and an agent runs one at a time
     /// (§10.4): nothing ran. The argument `operation` names the one running.
     RestoreRunning => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A restore in place was asked for from elsewhere than the agent's own
     /// web UI, the one place it is offered (§10.4): nothing ran.
     RestoreInPlaceNotHere => &[],
@@ -1445,10 +1445,10 @@ pub enum ErrorCode {
     /// The snapshot holds no file or folder at the argument `path`, the
     /// entry a download asked for (§10.4). Nothing was handed over.
     EntryUnknown => &[ArgSpec {
-                name: "path",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "path",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// No download waits under the ticket asked for: it was fetched
     /// already, its minute ran out, or it never was (§10.4).
     DownloadUnknown => &[],
@@ -1475,79 +1475,79 @@ pub enum ErrorCode {
     /// `hostname`, last heard from as the argument `last_seen` says. The
     /// token stays good.
     HostnameTaken => &[
-                ArgSpec {
-                    name: "hostname",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "last_seen",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "hostname",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "last_seen",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A person approved a machine waiting after the hub's recovery from
     /// its Recovery Kit whose hostname a machine the hub registered holds,
     /// named by the argument `holder`, last heard from at the instant
     /// `last_seen`: nothing was approved, and it stays waiting (decision
     /// 185).
     WaitingNameTaken => &[
-                ArgSpec {
-                    name: "holder",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "last_seen",
-                    kind: ArgKind::Timestamp,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "holder",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "last_seen",
+            kind: ArgKind::Timestamp,
+            optional: false,
+        },
+    ],
     /// A person approved, in one list, machines waiting after the hub's
     /// recovery from its Recovery Kit, and the one under the machine ID
     /// `machine_id` no longer waits: it was approved, rejected or removed,
     /// or it lapsed. Nothing was approved (decision 185, item 4).
     ApprovalNotWaiting => &[ArgSpec {
-                name: "machine_id",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "machine_id",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A person approved, in one list, two machines waiting after the
     /// hub's recovery under one name, of which only one can be approved:
     /// the later one is named by `hostname`. Nothing was approved
     /// (decision 185, item 4).
     ApprovalSelectionShared => &[ArgSpec {
-                name: "hostname",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "hostname",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A person approved, in one list, a machine waiting after the hub's
     /// recovery, under the machine ID `machine_id` and named `hostname`,
     /// whose name a machine the hub registered holds, named by `holder`,
     /// last heard from at the instant `last_seen`. Nothing was approved
     /// (decision 185, item 4).
     ApprovalNameTaken => &[
-                ArgSpec {
-                    name: "machine_id",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "hostname",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "holder",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "last_seen",
-                    kind: ArgKind::Timestamp,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "machine_id",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "hostname",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "holder",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "last_seen",
+            kind: ArgKind::Timestamp,
+            optional: false,
+        },
+    ],
     /// The hub has another key under this agent's ID.
     MachineKeyMismatch => &[],
     /// The hub's key isn't the one the agent trusts, or the one its token
@@ -1585,33 +1585,33 @@ pub enum ErrorCode {
     /// refused, the name didn't resolve, or nothing answered in time.
     /// Nothing was sent.
     HubUnreachable => &[ArgSpec {
-                name: "address",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "address",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The certificate at the pinned argument `address` isn't the one the
     /// token names. Nothing was sent.
     HubPinMismatch => &[ArgSpec {
-                name: "address",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "address",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// This machine is paired with another hub, whose key fingerprint is
     /// the argument `pinned`, than the token's, whose key fingerprint is
     /// the argument `token`: it pairs with no other hub until it leaves its
     /// own (decision 169). Nothing was sent.
     PinnedToAnotherHub => &[
-                ArgSpec {
-                    name: "pinned",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "token",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "pinned",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "token",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// Two hubs were recovered from one Recovery Kit, a forked recovery:
     /// the hub this machine follows, whose key fingerprint is the argument
     /// `hub` under the recovery number `number`, and another, whose key
@@ -1619,27 +1619,27 @@ pub enum ErrorCode {
     /// machine proved itself to neither here, and runs nothing but checks
     /// until a token pairs it again.
     HubForked => &[
-                ArgSpec {
-                    name: "hub",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "number",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "other",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "other_number",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "hub",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "number",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "other",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "other_number",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A machine paired with a hub can't serve as a hub, and a hub pairs
     /// with no other hub (I10): the daemon didn't start as a hub while this
     /// machine pins one, or `pair` sent nothing while it serves as one. It
@@ -1649,17 +1649,17 @@ pub enum ErrorCode {
     /// The certificate at the CA-checked argument `address` isn't one this
     /// machine's trust store accepts for its name. Nothing was sent.
     HubUntrusted => &[ArgSpec {
-                name: "address",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "address",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// TLS with the hub at the argument `address` failed on its version or
     /// its key exchange. Nothing was sent.
     HubTlsRefused => &[ArgSpec {
-                name: "address",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "address",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The token's address is plain `http://` off this computer, which would
     /// show the token to the network. Nothing was sent.
     PlainAddress => &[],
@@ -1679,22 +1679,22 @@ pub enum ErrorCode {
     /// whose build doesn't read. `machine` is this machine's build, and the
     /// optional `hub` the hub's release, given with the first three only.
     HubVersionMismatch => &[
-                ArgSpec {
-                    name: "older",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "hub",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-                ArgSpec {
-                    name: "machine",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "older",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "hub",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+        ArgSpec {
+            name: "machine",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The hub's `Welcome` carries a lower generation than the agent's pin
     /// holds: the agent ignored it (decision 120, "Generation and
     /// addresses").
@@ -1712,26 +1712,26 @@ pub enum ErrorCode {
     /// a hub: it is empty, too long, or holds a character that shows as
     /// nothing. Nothing was sent (§16, decision 193).
     HostnameUnusable => &[ArgSpec {
-                name: "name",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "name",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A key file in the data folder, the argument `file`, was refused
     /// because other users of this machine can read or change it: its
     /// permissions are the argument `mode`, in octal. It was not used and
     /// was left as it is (#1137).
     KeyFileExposed => &[
-                ArgSpec {
-                    name: "file",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "mode",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "file",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "mode",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The address asked for a pairing token isn't `http://` or
     /// `https://` with a host and a port, or is longer than a token holds.
     HubAddressInvalid => &[],
@@ -1762,17 +1762,17 @@ pub enum ErrorCode {
     /// As [`ErrorCode::MachineOffline`], for a run of plan `plan`, whose
     /// next scheduled run on the machine is `next-run`.
     MachineOfflineNextRun => &[
-                ArgSpec {
-                    name: "plan",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "next-run",
-                    kind: ArgKind::Timestamp,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "plan",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "next-run",
+            kind: ArgKind::Timestamp,
+            optional: false,
+        },
+    ],
     /// The machine runs a release that takes no commands from its hub.
     MachineCommandsUnsupported => &[],
     /// The machine turned its hub's commands off (`allow-hub-commands`).
@@ -1819,31 +1819,31 @@ pub enum ErrorCode {
     /// of a plan every 5 minutes, 12 runs an hour. `retry-at` is when it
     /// may ask again.
     CommandRateLimited => &[ArgSpec {
-                name: "retry-at",
-                kind: ArgKind::Timestamp,
-                optional: false,
-            }],
+        name: "retry-at",
+        kind: ArgKind::Timestamp,
+        optional: false,
+    }],
     /// The machine couldn't start the backup of plan `plan`; its own log
     /// and page say why.
     MachineRunRefused => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The hub may cancel only a machine's backups; `operation` is
     /// another kind.
     CommandBackupsOnly => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The machine couldn't cancel the backup `operation` for its hub, or
     /// answered the cancel with something no cancel is answered with.
     MachineCancelRefused => &[ArgSpec {
-                name: "operation",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "operation",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The machine isn't connected to the hub, so the hub can't read its
     /// run's log, which the machine keeps (§16, decision 204, point 7).
     RunLogOnMachine => &[],
@@ -1885,47 +1885,47 @@ pub enum WarningCode {
     /// `silent`, `refused`, `not-a-repository` or `password-not-accepted`.
     /// Never an address or a network's name.
     LocationSkipped => &[
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "outcome",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "outcome",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A secret was read from a file other users of the machine can read
     /// (#386). The arguments are `path`, the file's path, and `mode`, its
     /// permission bits in octal (`0644`). Never the secret (I4).
     SecretFileReadable => &[
-                ArgSpec {
-                    name: "path",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "mode",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "path",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "mode",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A secret was read from a file other users of the machine can change,
     /// so they can choose the secret (#1137). The arguments are `path` and
     /// `mode`, as for [`Self::SecretFileReadable`]. Never the secret (I4).
     SecretFileWritable => &[
-                ArgSpec {
-                    name: "path",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "mode",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "path",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "mode",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A location of a repository sends its credentials where whoever
     /// answers at its address can read them (decision 80, §10.6). The
     /// arguments are `position`, the location's, from 1; `cause`:
@@ -1936,104 +1936,104 @@ pub enum WarningCode {
     /// one location, whose text names no position, or `several`. Never the
     /// address or a credential.
     LocationPlainHttpCredentials => &[
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "cause",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "rule",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "locations",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "cause",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "rule",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "locations",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// Every location of a repository has a rule (decision 80): a scheduled
     /// run is skipped on a network where none holds, and any other run fails
     /// there. The argument `locations` is `one` for a repository of one
     /// location, which the page lists without its locations, or `several`.
     LocationEveryRuled => &[ArgSpec {
-                name: "locations",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "locations",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A repository's last location has a rule and the plan `plan`, which
     /// has a schedule, doesn't retry a failed run (decision 80): a run that
     /// finds no location usable fails until the next one. `locations` as
     /// for `location-every-ruled`.
     LocationLastRuledNoRetry => &[
-                ArgSpec {
-                    name: "plan",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "locations",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "plan",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "locations",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The rule of the location at `position`, from 1, lists Wi-Fi networks
     /// by name, and this machine couldn't read the name of the one it is on
     /// when it last tried (decision 80): that part of the rule doesn't hold
     /// here. `locations` as for `location-every-ruled`.
     LocationRuleNameUnreadable => &[
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "locations",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "locations",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The machine's IPv4 and IPv6 traffic leave by different interfaces,
     /// of the kinds `ipv4` and `ipv6` (`wired`, `wifi` or `other`), as it
     /// last read them, and a location of the repository has a rule (decision
     /// 80): a rule holds there only if it holds for both. `locations` as for
     /// `location-every-ruled`.
     LocationRuleMixedLink => &[
-                ArgSpec {
-                    name: "ipv4",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "ipv6",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "locations",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "ipv4",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "ipv6",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "locations",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// An export wrote the repository's first location only: rustic has no
     /// fallback. The argument `count` is how many locations it left out.
     ProfileLocationsNotExported => &[ArgSpec {
-                name: "count",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "count",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// An import left out a setting of the profile that Ladderback has no
     /// place for. The argument `key` is its path in the profile.
     ProfileKeyIgnored => &[ArgSpec {
-                name: "key",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "key",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// The profile prunes after its forget, and the repository now prunes
     /// from one place.
     ProfilePrune => &[],
@@ -2045,25 +2045,25 @@ pub enum WarningCode {
     /// A profile named by `use-profiles` wasn't found. The argument `name` is
     /// the name as the profile wrote it.
     ProfileUsedMissing => &[ArgSpec {
-                name: "name",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "name",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A profile previewed from its text names a profile in `use-profiles`,
     /// which a preview never reads: it reads no file. The argument `name` is
     /// the name as the profile wrote it.
     ProfileUsedNotRead => &[ArgSpec {
-                name: "name",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "name",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A secret written in the profile was kept as text in the configuration.
     /// The argument `field` names it.
     InlineSecret => &[ArgSpec {
-                name: "field",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "field",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A repository's configuration holds a secret as text: its password, or
     /// an option whose name says it is a credential. Said when the
     /// configuration loads and on the repository's row of the list. The
@@ -2071,17 +2071,17 @@ pub enum WarningCode {
     /// the optional `position`, from 2, is the further location that holds
     /// it, absent for the first. Never the secret itself (I4).
     ConfigInlineSecret => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A repository's location holds a credential as text: a password in the
     /// userinfo of its URL, or a credential of its rclone connection string.
     /// Said by the import, when the configuration loads and on the
@@ -2094,22 +2094,22 @@ pub enum WarningCode {
     /// in, absent for the first. Never the credential, nor the location it
     /// is in (I4).
     LocationSecret => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "kind",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "kind",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A repository's `rclone-command` gives one of rclone's flags a
     /// credential written as text, as in `--pass=…`: the configuration file
     /// keeps it, and rclone is started with it in its arguments, where other
@@ -2120,22 +2120,22 @@ pub enum WarningCode {
     /// optional `position`, from 2, is the further location that holds it,
     /// absent for the first. Never the credential itself (I4).
     RcloneCommandSecret => &[
-                ArgSpec {
-                    name: "field",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "flag",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "position",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "field",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "flag",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "position",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A glob of a plan can never match (#510): it has a slash in the middle,
     /// so rustic reads it from the root of the file system, and written from
     /// a source it reaches none. Said by the import, when the configuration
@@ -2146,44 +2146,44 @@ pub enum WarningCode {
     /// names, or of several the one that holds its folders. It is left out
     /// when no one source is, and the message then says where to write it.
     GlobNeverMatches => &[
-                ArgSpec {
-                    name: "plan",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "glob",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "absolute",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "plan",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "glob",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "absolute",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A tag of Ladderback's own, found on a snapshot entry, was dropped. The
     /// argument `tag` is the tag.
     ProfileTagDropped => &[ArgSpec {
-                name: "tag",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "tag",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// An export left an option out, because it is a reference. The argument
     /// `option` names it and `variable` is the environment variable that
     /// sets it.
     ProfileOptionLeftOut => &[
-                ArgSpec {
-                    name: "option",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "variable",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "option",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "variable",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// An export wrote a plan that keeps everything, which rustic's forget
     /// refuses to run on until a `keep-*` option is set.
     ProfileRetentionEmpty => &[],
@@ -2194,37 +2194,37 @@ pub enum WarningCode {
     /// it: `password`, `maintenance`, `group-by`, `options`, `options-hot`,
     /// `options-cold` or `hooks`.
     ProfileSettingKept => &[
-                ArgSpec {
-                    name: "repository",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "setting",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "repository",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "setting",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// An export wrote a profile that reads the repository's password from
     /// the keyring with a program that isn't on the `PATH` it was exported
     /// under, so rustic can't read the password on this machine. The
     /// argument `program` is the program: `secret-tool`, or `security` on
     /// macOS.
     ProfileKeyringCommandMissing => &[ArgSpec {
-                name: "program",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "program",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// An export left out a command the profile would run, as it was asked
     /// to: one for an AI agent or an API token has none (#856). The argument
     /// `key` is its path in the profile: `repository.password-command`, an
     /// option rustic runs as a command, as `repository.options.rclone-command`,
     /// or a hook's list, as `global.hooks.run-before`.
     ProfileCommandLeftOut => &[ArgSpec {
-                name: "key",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "key",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// An import made a command runnable (§6.2), one notice for each. The
     /// argument `key` is where the configuration keeps it: `hooks.run-before`,
     /// `repositories.<alias>.password-command`, an option rustic runs as a
@@ -2232,17 +2232,17 @@ pub enum WarningCode {
     /// hook's list, as `plans.<id>.hooks.run-after`; `program` is the program
     /// it starts.
     ProfileCommandImported => &[
-                ArgSpec {
-                    name: "key",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "program",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "key",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "program",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// An import left the profile's `[global.hooks]` out, because the
     /// configuration already had plans or repositories whose jobs they would
     /// have run around (§6.2).
@@ -2251,10 +2251,10 @@ pub enum WarningCode {
     /// none, so it runs only when it is started (#1610). The argument `plan`
     /// is the plan's ID.
     ProfilePlanUnscheduled => &[ArgSpec {
-                name: "plan",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "plan",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// A notification of an event wasn't delivered to its channel (§11). It
     /// is not tried again. The arguments: `event`, the event's name
     /// (`backup.failed`); `rule` and `channel`, their names in the
@@ -2262,27 +2262,27 @@ pub enum WarningCode {
     /// `invalid-address`, `unreachable`, `timed-out` or `rejected`. Never the
     /// channel's URL, its token or what it answered (I4).
     NotificationUndelivered => &[
-                ArgSpec {
-                    name: "event",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "rule",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "channel",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "reason",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "event",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "rule",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "channel",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "reason",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The daemon or a worker couldn't set its core-dump limit to 0 as it
     /// started (decision 98), so a crash may write the secrets it holds to
     /// disk. It goes on. Logged, never sent; the detail is the operating
@@ -2312,63 +2312,63 @@ pub enum WarningCode {
     /// which. Said once per backup. The argument `count` is how many files
     /// it read again.
     ParentDataReread => &[ArgSpec {
-                name: "count",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "count",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A worker or a hook ran on at the priority it started with for one
     /// part of the agent's priority, which the system didn't lower (§16,
     /// decision 209; #2064). The arguments are `part`, `cpu` or `disk`, and
     /// `reason`, `refused`, `timed-out` or `tool-missing`: never the
     /// system's own words, which go to the daemon's log.
     PriorityNotLowered => &[
-                ArgSpec {
-                    name: "part",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "reason",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "part",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "reason",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// On Linux, the keyring service, the Secret Service, runs now, but no
     /// activation file names it, so nothing can start it on demand: a run
     /// that asks for it before the desktop starts it finds no keyring
     /// (#923). Said on the Repositories page only. No arguments.
     KeyringNotActivatable => &[],
     HookWarning => &[
-                ArgSpec {
-                    name: "phase",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "exit_code",
-                    kind: ArgKind::Text,
-                    optional: true,
-                },
-            ],
+        ArgSpec {
+            name: "phase",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "exit_code",
+            kind: ArgKind::Text,
+            optional: true,
+        },
+    ],
     /// A forget or an adoption ended before its last engine job; the jobs
     /// that finished stay done.
     MaintenancePartial => &[
-                ArgSpec {
-                    name: "what",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "done",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "total",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "what",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "done",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "total",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A check found something to tidy, such as a pack no index lists; unless
     /// the check also found an error, no snapshot's data depends on it. The
     /// warning's detail is rustic's own words, which name it.
@@ -2384,10 +2384,10 @@ pub enum WarningCode {
     /// number (#2180; §16, decision 51). The argument `count` is how many;
     /// the warning's detail carries it ([`PackFinding`](crate::PackFinding)).
     CheckPacksUnindexed => &[ArgSpec {
-                name: "count",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "count",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A check found a pack that the repository's index and its storage
     /// disagree about: the storage holds it at another size, or doesn't hold
     /// it (#2180; §16, decision 51). A check-error, worded by Ladderback and
@@ -2398,42 +2398,42 @@ pub enum WarningCode {
     /// storage holds (0 for a pack it doesn't hold); the warning's detail
     /// carries them ([`PackFinding`](crate::PackFinding)).
     CheckIndexMismatch => &[
-                ArgSpec {
-                    name: "what",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "mark",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "pack",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "listed",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "found",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "what",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "mark",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "pack",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "listed",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "found",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+    ],
     /// A check found a pack the index marks without the time it was marked,
     /// which the next prune sets (#2180; §16, decision 51). A check-error,
     /// worded by Ladderback. The argument `pack` is the pack's ID in its
     /// short form; the warning's detail carries it
     /// ([`PackFinding`](crate::PackFinding)).
     CheckPackTimeUnset => &[ArgSpec {
-                name: "pack",
-                kind: ArgKind::Text,
-                optional: false,
-            }],
+        name: "pack",
+        kind: ArgKind::Text,
+        optional: false,
+    }],
     /// Data that snapshots use and that no index file lists, so those
     /// snapshots may not restore whole (#2165; §16, decisions 51 and 223).
     /// A check sends it as a check-error, one per check, however many, its
@@ -2443,10 +2443,10 @@ pub enum WarningCode {
     /// `<count>: <the first, in rustic's words>`
     /// ([`IndexFinding`](crate::IndexFinding)).
     RepositoryIndexIncomplete => &[ArgSpec {
-                name: "count",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "count",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A check found data that snapshots use and that the index lists only in
     /// packs a prune marked, for deletion or for recovery, that the storage
     /// still holds, because a backup overlapped that prune (#2165; §16,
@@ -2454,27 +2454,27 @@ pub enum WarningCode {
     /// until then it can't be restored. A check-error, one per check; its
     /// argument and detail are as for [`Self::RepositoryIndexIncomplete`].
     RepositoryDataAwaitingRecovery => &[ArgSpec {
-                name: "count",
-                kind: ArgKind::Count,
-                optional: false,
-            }],
+        name: "count",
+        kind: ArgKind::Count,
+        optional: false,
+    }],
     /// A repository maintained here holds snapshots from other hosts, any of
     /// which may maintain it too, which can't be detected without a hub (I1,
     /// §7.3). Said on its groups and the review of a forget, an adoption or
     /// a prune. The argument `count` is how many other hosts there are and
     /// `hosts` names the first five of them, separated by `, `.
     MaintenanceOtherHosts => &[
-                ArgSpec {
-                    name: "count",
-                    kind: ArgKind::Count,
-                    optional: false,
-                },
-                ArgSpec {
-                    name: "hosts",
-                    kind: ArgKind::Text,
-                    optional: false,
-                },
-            ],
+        ArgSpec {
+            name: "count",
+            kind: ArgKind::Count,
+            optional: false,
+        },
+        ArgSpec {
+            name: "hosts",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// A prune goes ahead without knowing whether restic writes to the
     /// repository: its backend can't be looked into, as a remote one, or its
     /// `locks/` couldn't be read (#2173). Said on the review of a prune, of
