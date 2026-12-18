@@ -141,9 +141,10 @@ pub struct PlanStanding {
     /// Whether it is overdue (§3.1): never for a plan without a schedule.
     pub overdue: bool,
     /// Whether it has a schedule, and when it becomes overdue: counted from
-    /// its last successful backup's start or, before one, from when it was
-    /// first scheduled (decision 198); with a schedule and neither, an
-    /// instant long past, so it counts with no grace.
+    /// its last successful backup, from when it was queued to when it ended,
+    /// or, before one or when the plan was first scheduled after it, from
+    /// when it was first scheduled (decision 243); with a schedule and
+    /// neither, an instant long past, so it counts with no grace.
     pub cadence: PlanCadence,
     /// Its next planned run; none while the scheduler plans none, or its
     /// planned runs can't be read.
