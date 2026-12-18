@@ -11,6 +11,17 @@
 # something are in use at once, as the two runner images GitHub rolls out side
 # by side, each restoring the package set of its own.
 #
+# `--companion SUFFIX` says that each entry of the family right after it may
+# have a companion, an entry saved after it under its key and SUFFIX, as mbx
+# saves a Rust build's source times as `<key>-source-times`. GitHub never
+# replaces an entry, so when such an entry is lost and saved again, the
+# companion of the earlier save stays beside it and no longer matches it; mbx
+# then restores the build twice in every job (#2477). The script deletes a
+# companion created before its entry, with a warning, so that the next save
+# makes it anew, and warns when the family, after pruning, holds no entry but
+# companions: the jobs that restore it start cold. The companions belong to a
+# family of their own, which the option doesn't name.
+#
 # Needs `gh` and `jq`, both on GitHub's hosted runners, and a token that holds
 # `actions: write` in GH_TOKEN. GITHUB_REPOSITORY names the repository.
 # PRUNE_REF (default refs/heads/main) is the ref whose entries are pruned.
@@ -18,10 +29,9 @@
 # Families must not overlap: an entry that two of them match makes the script
 # exit with status 2 before it deletes anything. Anchor each expression at the
 # key's start, and end its stem with the separator that follows it. Where a
-# cache saves a second entry under the first one's key and a suffix (mbx's
-# `<key>-source-times`), anchor the expression at the key's end too and give
-# the second entry a family of its own: one family over both keeps whichever
-# was saved last and can delete the other (#2477).
+# cache saves a companion, anchor the entry's expression at the key's end too
+# and give the companions a family of their own: one family over both keeps
+# whichever was saved last and can delete the entry (#2477).
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:?prune-cache: GITHUB_REPOSITORY is not set}"
@@ -36,8 +46,19 @@ fi
 # or deleted, so a bad argument deletes nothing.
 families=()
 keeps=()
+companions=()
 keep=1
+companion=
 while [ $# -gt 0 ]; do
+    if [ "$1" = "--companion" ]; then
+        if [ -z "${2:-}" ]; then
+            echo "prune-cache: --companion takes the suffix of a companion's key" >&2
+            exit 2
+        fi
+        companion=$2
+        shift 2
+        continue
+    fi
     if [ "$1" = "--keep" ]; then
         case "${2:-}" in
             '' | *[!0-9]* | 0)
@@ -51,10 +72,12 @@ while [ $# -gt 0 ]; do
     fi
     families+=("$1")
     keeps+=("$keep")
+    companions+=("$companion")
+    companion=
     shift
 done
-if [ ${#families[@]} -eq 0 ]; then
-    echo "prune-cache: --keep needs a family after it" >&2
+if [ ${#families[@]} -eq 0 ] || [ -n "$companion" ]; then
+    echo "prune-cache: --keep and --companion need a family after them" >&2
     exit 2
 fi
 
@@ -75,6 +98,29 @@ if [ -n "$overlapping" ]; then
 fi
 
 failed=0
+
+# A companion created before its entry is an earlier save's (the header says
+# why), whatever its family keeps. Ties go by ID, as below.
+for i in "${!families[@]}"; do
+    suffix=${companions[$i]}
+    [ -n "$suffix" ] || continue
+    while read -r id key owner; do
+        if gh api --method DELETE "repos/$repo/actions/caches/$id" > /dev/null; then
+            echo "::warning title=Cache prune::$key was saved before $owner, so it is left from an earlier save of that entry, which was lost and saved again, and no longer matches it. Deleted it; the next push to $ref that restores $owner saves it anew (#2477)."
+            caches=$(jq -c --argjson id "$id" 'map(select(.id != $id))' <<< "$caches")
+        else
+            echo "::warning title=Cache prune::could not delete the cache entry $key (ID $id), which was saved before $owner and no longer matches it"
+            failed=1
+        fi
+    done < <(jq -r --arg re "${families[$i]}" --arg suffix "$suffix" '
+        (map({key: .key, value: .}) | from_entries) as $by
+        | .[]
+        | select((.key | test($re)) and (.key | endswith($suffix) | not))
+        | $by[.key + $suffix] as $c
+        | select($c != null and [$c.created_at, $c.id] < [.created_at, .id])
+        | "\($c.id) \($c.key) \(.key)"' <<< "$caches")
+done
+
 unclaimed="$caches"
 for i in "${!families[@]}"; do
     family=${families[$i]}
@@ -82,6 +128,10 @@ for i in "${!families[@]}"; do
     matching=$(jq -c --arg re "$family" '[.[] | select(.key | test($re))] | sort_by(.created_at, .id) | reverse' <<< "$caches")
     unclaimed=$(jq -c --arg re "$family" '[.[] | select(.key | test($re) | not)]' <<< "$unclaimed")
     count=$(jq 'length' <<< "$matching")
+    suffix=${companions[$i]}
+    if [ -n "$suffix" ] && [ "$(jq --argjson keep "$keep" --arg suffix "$suffix" '.[:$keep] | map(select(.key | endswith($suffix) | not)) | length' <<< "$matching")" -eq 0 ]; then
+        echo "::warning title=Cache prune::$family holds no entry on $ref but companions ending in $suffix, so the jobs that restore it start cold until a push to $ref saves one (#2477)."
+    fi
     if [ "$count" -le "$keep" ]; then
         echo "prune-cache: $family: $count on $ref, keeping $keep, nothing to delete"
         continue

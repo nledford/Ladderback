@@ -533,7 +533,9 @@ jobs:
       # Nothing fails when the build cache saves nothing: every later run just
       # starts cold (#598 went unseen for that reason). mbx saves only a target
       # dir with a non-empty `target/<profile>/.fingerprint`, so a main push
-      # that built none warns here, where the maintainers read the run.
+      # that built none warns here, where the maintainers read the run. A
+      # build saved and then lost warns in `cache-prune`, whose family of it
+      # then holds no build (#2477).
       - name: Build cache
         if: github.event_name == 'push' && needs.changes.outputs.docs-only != 'true'
         run: |
@@ -1565,11 +1567,18 @@ jobs:
       # the build's key and `-source-times`. A cache hit saves the source
       # times alone when they were lost, so they can be newer than their
       # build, and one family over both deleted the build on every second
-      # push (#2477). A family of its own keeps the newest source times, which
-      # are the newest build's except when their save failed; then the next
-      # push's hit saves that build's again, and a stale copy costs 0.13 MB,
-      # since mbx checks it against the build's own before it uses it. The
-      # browsers' and package sets'
+      # push (#2477). A family of its own keeps the newest source times. The
+      # source times also hold mbx's plan of what to restore, recorded for one
+      # save of the build. When a build is lost (evicted, or deleted as #2477
+      # did) and a push saves it again under the same key, GitHub keeps the
+      # source times already there, and their plan no longer matches: every
+      # job that restores the build warns and downloads all of it a second
+      # time, 1.6 GB on Linux in each pull request's jobs, until the key
+      # changes. So `--companion` names the suffix: the script deletes source
+      # times saved before their build, and the next push that restores the
+      # build saves them anew. It warns of that, and of a build family that
+      # holds no build after pruning, the state #2477 left. The browsers' and
+      # package sets'
       # keys before the engine sets (`playwright-Linux-`, `playwright-debs-ubuntu`)
       # are the chromium set's. The package sets keep two entries: GitHub rolls
       # a runner image out beside the one before it, each run restores the set
@@ -1585,11 +1594,11 @@ jobs:
             exit 0
           fi
           scripts/prune-cache.sh \
-            '^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            --companion -source-times '^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
             '^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
-            '^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            --companion -source-times '^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
             '^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
-            '^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
+            --companion -source-times '^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$' \
             '^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$' \
             '^trunk-tools-Linux-' \
             '^web-build-Linux-' \
