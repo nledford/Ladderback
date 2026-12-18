@@ -4,7 +4,7 @@
 
 **Amended by [decision 231](231-repository-damage-is-its-own-answer-beside-coverage.md)** (2026-12-15, #2232): a machine needs attention, too, while one of its repositories does for what it holds, such as an incomplete index. That is its own answer beside coverage, never one of point 5's reasons, so neither hides the other.
 
-**Amended by [decision 243](243-a-plan-is-overdue-once-it-missed-a-run.md)** (2026-12-18, #1456): a plan is overdue once it missed a run and no backup made up for it within an hour, no longer a whole run of its schedule behind (point 2), counted from when its last success ended rather than started, or from when it was first scheduled if that is later; a scheduled plan never backed up gets its first run and that hour as its grace (point 3). A daily plan is flagged a day and an hour after its last good backup, not two days.
+**Amended by [decision 243](243-a-plan-is-overdue-once-it-missed-a-run.md)** (2026-12-18, #1456): a plan is overdue once it missed a run and no backup made up for it within an hour, no longer a whole run of its schedule behind (point 2), counted from when its last success ended rather than started (an interval plan's moments from when it was queued, as its scheduler counts them), or from when it was first scheduled if that is later; a scheduled plan never backed up gets its first run and that hour as its grace (point 3). A daily plan is flagged a day and an hour after its last good backup, not two days.
 
 ## Why
 

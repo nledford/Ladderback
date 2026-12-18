@@ -561,16 +561,17 @@ impl ReadStatus {
             ago: now.duration_since(record.finished_at.unwrap_or(record.queued_at)),
             operation: record,
         });
-        // Counted from when its last successful backup ended, since a run
-        // still going at the schedule's next moment stands in for that
-        // moment's run, or from when it was first scheduled, whichever is
-        // later: no run was due before the plan had a schedule (decision 243;
-        // decision 198, point 3). A scheduled plan with neither, one the
-        // scheduler keeps no planned run for yet or whose planned runs can't
-        // be read, still counts and fails closed: it has no grace left, so
-        // its instant is one long past that never moves, rather than one
-        // counted from now that would stay ahead of the clock. It isn't
-        // overdue (§3.1), which needs a time to count from.
+        // Counted from its last successful backup, from when it was queued
+        // to when it ended (an interval's moments run on from the first, a
+        // run still going at a moment stands in for that moment's run), or
+        // from when it was first scheduled, whichever is later: no run was
+        // due before the plan had a schedule (decision 243; decision 198,
+        // point 3). A scheduled plan with neither, one the scheduler keeps no
+        // planned run for yet or whose planned runs can't be read, still
+        // counts and fails closed: it has no grace left, so its instant is
+        // one long past that never moves, rather than one counted from now
+        // that would stay ahead of the clock. It isn't overdue (§3.1), which
+        // needs a time to count from.
         let ran = last_success.as_ref().map(LastSuccess::counted_from);
         let since = match (ran, planned.map(|run| run.since)) {
             (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),

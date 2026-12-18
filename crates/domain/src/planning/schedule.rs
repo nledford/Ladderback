@@ -234,6 +234,34 @@ impl Cadence {
             Self::Every(interval) => after.checked_add(interval.get()).map_err(|_| NoNextRun),
         }
     }
+
+    /// The moment of the run a plan may miss after the run `since`: the
+    /// schedule's first moment strictly after the run ended, since a run
+    /// still going at a moment stands in for that moment's run. A cron
+    /// expression's moments are fixed on the wall clock of `zone`; an
+    /// interval's are counted from when the run started, as the scheduler
+    /// counts them, `started + k × interval`, one interval on at the
+    /// earliest. The count is a division, never a loop.
+    fn moment_after_run(
+        &self,
+        since: CountedFrom,
+        zone: &TimeZone,
+    ) -> Result<Timestamp, NoNextRun> {
+        match self {
+            Self::Cron(cron) => cron.next_after(since.ended, zone),
+            Self::Every(interval) => {
+                let step = interval.get().as_nanos();
+                let ran = since.started.duration_until(since.ended).as_nanos().max(0);
+                let after = ran
+                    .checked_div(step)
+                    .and_then(|whole| whole.checked_add(1))
+                    .and_then(|count| count.checked_mul(step))
+                    .and_then(SignedDuration::try_from_nanos_i128)
+                    .ok_or(NoNextRun)?;
+                since.started.checked_add(after).map_err(|_| NoNextRun)
+            }
+        }
+    }
 }
 
 /// A schedule has no moment left that an instant can hold: its next one is
@@ -390,17 +418,18 @@ impl Schedule {
 
     /// When a plan on this schedule becomes overdue (§3.1, decision 243),
     /// counting from `since`: its last successful backup, or, before it had
-    /// one, when it was first scheduled. The schedule's first moment after
-    /// `since` ended is the run the plan may miss; jitter may start
-    /// that run as late as just before the moment after it; and a backup has
-    /// [`OVERDUE_GRACE`] from then to make up for it, as a laptop that wakes
-    /// and catches up does. None when the schedule has no moment left (with
-    /// jitter, none after the missed one either), or the instant is past the
-    /// last one there is. A cron expression is read on the wall clock of the
-    /// schedule's zone, or else of `machine`.
+    /// one, when it was first scheduled. The run the plan may miss is the
+    /// schedule's first moment after `since` ended, an interval's counted
+    /// from when `since` started, as the scheduler counts it; jitter may
+    /// start that run as late as just before the moment after it; and a
+    /// backup has [`OVERDUE_GRACE`] from then to make up for it, as a laptop
+    /// that wakes and catches up does. None when the schedule has no moment
+    /// left (with jitter, none after the missed one either), or the instant
+    /// is past the last one there is. A cron expression is read on the wall
+    /// clock of the schedule's zone, or else of `machine`.
     pub fn overdue_at(&self, machine: &TimeZone, since: CountedFrom) -> Option<Timestamp> {
         let zone = self.zone.as_ref().map_or(machine, ScheduleZone::zone);
-        let missed = self.cadence.moment_after(since.ended, zone).ok()?;
+        let missed = self.cadence.moment_after_run(since, zone).ok()?;
         // The delay the scheduler may draw for the missed moment's run: the
         // jitter, cut short of the moment after it (`next_run`'s stretch).
         let delay = match self.jitter {

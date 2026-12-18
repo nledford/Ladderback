@@ -6,9 +6,11 @@ Feature: A plan's state
   newer run, was dropped, or was cut off by a stop of the daemon.
   Beside it, whether a backup of the plan is running or waiting its turn. A
   plan with a schedule is overdue once it missed a run and no backup made up
-  for it within an hour, counted from when its last success ended, and not
-  while its own backup runs. Each scenario's plan runs every hour unless it
-  says otherwise, and the clock is stopped at 08:00 UTC.
+  for it within an hour, and not while its own backup waits or runs. The run
+  it missed is its schedule's first moment after its last success ended; a
+  plan that runs every few hours counts its moments from when that success
+  was queued, as its scheduler does. Each scenario's plan runs every hour
+  unless it says otherwise, and the clock is stopped at 08:00 UTC.
 
   Background:
     Given the plans "home" on "nas" and "work" on "office", each run every hour
