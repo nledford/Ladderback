@@ -81,6 +81,19 @@ test(`${engine}: a late handoff after the target leaves is rejected`, async () =
   }
 });
 
+test(`${engine}: removing the target's whole table records its departure`, async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html);
+    await watchRowRemovals(page, page.getByRole("row", { name: "Target" }));
+    await page.getByRole("heading").focus();
+    await page.getByRole("table").evaluate((table) => table.remove());
+    await assertFocusAsRowsLeft(page, page.getByRole("heading"), "heading");
+  } finally {
+    await page.close();
+  }
+});
+
 const named = `<h2 id="waiting" tabindex="-1">Waiting</h2>
 <table aria-labelledby="waiting"><tbody><tr><th scope="row">Target</th></tr><tr><th scope="row">Other</th></tr></tbody></table>
 <dialog aria-labelledby="review"><h2 id="review">Review Target</h2><button>Approve Target</button></dialog>`;
