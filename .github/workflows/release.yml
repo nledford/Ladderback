@@ -165,10 +165,12 @@ jobs:
       # the draft release-plz just made or one already there, a draft made
       # first for a tag without a release, the image jobs alone for a release
       # published whole without its image, and nothing once that is there.
-      # So rerunning any job, or the whole run, finishes a release, whatever
-      # release-plz reports (#2441, #2480; scripts/release-branch.ts
-      # released-tag). The step reads the release with the token, which can
-      # see a draft, and the registries signed out; it changes nothing.
+      # So rerunning the failed jobs finishes a release, whatever release-plz
+      # reports (#2441, #2480; scripts/release-branch.ts released-tag); a
+      # rerun that builds again after `publish` attached files stops there,
+      # as a rebuild's archives differ (below). The step reads the release
+      # with the token, which can see a draft, and the registries signed
+      # out; it changes nothing.
       - id: state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

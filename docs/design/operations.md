@@ -186,7 +186,9 @@ The first release, release candidates, `1.0.0` and a release whose fixes change 
 
 **Tags.** `vX.Y.Z` on `main`, or on a branch cut from a tag (below), created only by the release workflow. A tag is never moved or deleted; a bad release is fixed by the next patch, and its GitHub release is marked as such. The "Protect release tags" ruleset enforces this for every `v*` tag, with no bypass: creating one stays open to the release workflow's `GITHUB_TOKEN`, and undoing a mistake means switching the ruleset off on purpose.
 
-A Release run that stops after its tag exists is finished by rerunning it, one job or the whole run: each job acts on the state of the tag and its GitHub release, never on how the run started ([decision 246](decisions/246-a-release-is-published-last-and-then-cannot-change.md)). A tag with no release is drafted from its `CHANGELOG.md` entry, a draft is built and published, and a published release without its image gets it. Only a release published without its files can't be finished: the next patch releases the changes (#2441, #2480).
+A Release run that stops after its tag exists is finished by rerunning its failed jobs: each job acts on the state of the tag and its GitHub release, never on how the run started ([decision 246](decisions/246-a-release-is-published-last-and-then-cannot-change.md)). A tag with no release is drafted from its `CHANGELOG.md` entry, a draft is built and published, and a published release without its image gets it. Only a release published without its files can't be finished: the next patch releases the changes (#2441, #2480).
+
+A rerun of every job, or of a build, once `publish` has attached files builds archives that differ from the draft's, so `publish` stops, naming the file; deleting the draft, then rerunning every job, drafts it again and finishes it. A branch cut from `v0.9.0` runs that tag's workflow, which finishes a draft its tag left but not a tag without a release or a release without its image.
 
 **Process.** [release-plz](https://release-plz.dev) in git-only mode (`release-plz.toml`, `.github/workflows/release.yml`):
 
