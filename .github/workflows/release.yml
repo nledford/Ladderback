@@ -227,34 +227,57 @@ jobs:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
     outputs:
-      published: ${{ steps.publish.outputs.published }}
+      # Whether the image jobs run: this job published the release, or found
+      # it published whole without its image (below).
+      images: ${{ steps.publish.outputs.images || steps.state.outputs.images }}
     permissions:
       actions: read # to download this run's artifacts
-      contents: write # to upload the release's assets and publish it; no checkout
+      contents: write # to upload the release's assets and publish it
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.release.outputs.tag }}
     steps:
-      # A release published already, by another run for this tag, takes no
-      # more files: then this job only checks it, below.
+      # The tagged commit, for scripts/release-branch.ts and the install
+      # script, in a folder of its own beside the files this job writes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: repo/ui-tests/.nvmrc
+          package-manager-cache: false
+      # The release's state, read again as the `release` job read it, since
+      # a rerun of this job may find it changed: a draft gets its files and
+      # is published; a release published whole, by an earlier attempt of
+      # this job or another run for this tag, is only checked below, and when
+      # its version has no image tag the image jobs still run (decision 246,
+      # item 5). So "Re-run failed jobs" after this job failed once its
+      # publishing took effect builds the image, where reading only this
+      # attempt's own publishing would end green without one.
       - id: state
-        name: Check that the release is still a draft
+        name: Read the release's state
+        working-directory: repo
         run: |
-          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
-          [ "$draft" = true ] || echo "::notice::$TAG is published already: nothing to attach"
-          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          node scripts/release-branch.ts released-tag "[]" > "$RUNNER_TEMP/state"
+          tag=$(sed -n 's/^tag=//p' "$RUNNER_TEMP/state")
+          next=$(sed -n 's/^next=//p' "$RUNNER_TEMP/state")
+          case $next in
+            build) [ "$tag" = "$TAG" ] || { echo "::error::this commit's version is $tag, not $TAG"; exit 1; }; echo "draft=true" >> "$GITHUB_OUTPUT" ;;
+            image) echo "::notice::$TAG is published already, without its image: only the image jobs follow"; echo "images=true" >> "$GITHUB_OUTPUT" ;;
+            "") echo "::notice::$TAG is published already, with its image: nothing to attach" ;;
+            *) echo "::error::$TAG has no GitHub release: rerun every job, which drafts it"; exit 1 ;;
+          esac
       # Two names, so each artifact gets a folder of its own: both hold a
       # release-build-manifest.json, and gh won't overwrite a file. The
-      # install script is the tag's, read through the API, as nothing here
-      # checks out the repository.
+      # install script is the tag's own copy.
       - name: Download the archives, the packages and the install script
         if: steps.state.outputs.draft == 'true'
         run: |
           gh run download "$GITHUB_RUN_ID" --name ladderback-x86_64-unknown-linux-gnu --name ladderback-aarch64-unknown-linux-gnu --dir artifacts
           mkdir artifacts/script
-          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/scripts/install.sh?ref=$TAG" > artifacts/script/install.sh
-          [ -s artifacts/script/install.sh ] || { echo "::error::$TAG's scripts/install.sh is empty"; exit 1; }
+          cp repo/scripts/install.sh artifacts/script/install.sh
       # Each archive and package against the checksum its build wrote, then
       # one SHA256SUMS for those six and the install script, which
       # `sha256sum -c` checks after a download. A package's checksum file must be the build's `sha256sum` line
@@ -364,7 +387,7 @@ jobs:
           fi
           gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest"
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is still a draft"; exit 1; }
-          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "images=true" >> "$GITHUB_OUTPUT"
 
   # The Docker image of each Linux archive `publish` checked and attached:
   # built on that platform's runner from the release's archive, smoke-tested,
@@ -372,16 +395,16 @@ jobs:
   # `publish`, so a failed image never holds back the release, and the
   # release they read is published, which their read-only token can see,
   # where a draft is shown only to a token that can write (decision 246,
-  # item 4). Only for a release this run's `publish` published, or one
-  # published whole whose version has no image tag (`next=image`, the builds
-  # and `publish` skipped): rerunning `publish` or the builds of a published
-  # release builds no image. "Re-run failed jobs" keeps the first attempt's
-  # outputs, so a failed image leg still runs again. Two jobs, not a matrix,
-  # so each digest is an output of its own.
+  # item 4). Only for a release this run's `publish` published, or found
+  # published whole without its image tag, or for `next=image` (the builds
+  # and `publish` skipped): rerunning `publish` or the builds of a release
+  # published with its image builds none. "Re-run failed jobs" keeps the
+  # first attempt's outputs, so a failed image leg still runs again. Two
+  # jobs, not a matrix, so each digest is an output of its own.
   image-amd64:
     name: Docker image (linux/amd64)
     needs: [release, builds, publish]
-    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.published == 'true') }}
+    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.images == 'true') }}
     concurrency:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
@@ -397,7 +420,7 @@ jobs:
   image-arm64:
     name: Docker image (linux/arm64)
     needs: [release, builds, publish]
-    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.published == 'true') }}
+    if: ${{ !cancelled() && !failure() && needs.release.outputs.tag != '' && (needs.release.outputs.next == 'image' || needs.publish.outputs.images == 'true') }}
     concurrency:
       group: release-${{ needs.release.outputs.tag }}
       cancel-in-progress: false
