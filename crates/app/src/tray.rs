@@ -1,10 +1,11 @@
 //! The tray following the daemon (decision 242; #1352; decision 244): the
-//! tray's state, read on start and again on every event, and while the
-//! daemon doesn't answer, why. Its builds are compared before the status is
-//! read, so a daemon whose status this build can't read is a different
-//! build, not an error. A stream that drops is followed again after a capped
-//! backoff, and the status read again then, so a missed event can't leave
-//! the state wrong past one read.
+//! tray's state, read on start, again on every event and at least every
+//! [`STATUS_READ_EVERY`], since the daemon sends no event for some of what
+//! its status shows, and while the daemon doesn't answer, why. Its builds
+//! are compared before the status is read, so a daemon whose status this
+//! build can't read is a different build, not an error. A stream that drops
+//! is followed again after a capped backoff, and the status read again
+//! then, so a missed event can't leave the state wrong past one read.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,8 +14,8 @@ use domain::desktop::builds::{Build, skew};
 use domain::desktop::not_answering::{
     CantRead, LOCK_READ_EVERY, LockHolder, ProcessId, STREAM_HELD, reconnect_after,
 };
-use domain::desktop::tray_state::{DaemonStatus, Live, Progress, TrayState};
-use domain::{OperationId, SignedDuration};
+use domain::desktop::tray_state::{DaemonStatus, Live, Progress, STATUS_READ_EVERY, TrayState};
+use domain::{OperationId, SignedDuration, Timestamp};
 use futures::future::{self, Either, FutureExt};
 use futures::stream::{BoxStream, StreamExt};
 
@@ -67,6 +68,8 @@ struct Followed {
     status: DaemonStatus,
     /// When, in monotonic time, it began to be followed.
     since: SignedDuration,
+    /// When, in monotonic time, its status was last read.
+    read_at: SignedDuration,
     /// Whether its stream told of anything.
     heard: bool,
     /// Whether its status is to be read again before anything else: a
@@ -83,6 +86,20 @@ impl Followed {
             .any(|live| live.operation == operation && live.live == Live::Running)
     }
 
+    /// When its status is to be read again with no event: the time the
+    /// status said it changes on its own, or [`STATUS_READ_EVERY`] after it
+    /// was last read, whichever comes first. The second is counted from the
+    /// last read in monotonic time, so a wait dropped and begun again
+    /// doesn't put it back.
+    fn read_again_at(&self, clock: &dyn Clock) -> Option<Timestamp> {
+        let since_read = clock.monotonic().saturating_sub(self.read_at);
+        let timed = clock
+            .now()
+            .checked_add(STATUS_READ_EVERY.saturating_sub(since_read))
+            .ok();
+        self.status.review_at.into_iter().chain(timed).min()
+    }
+
     /// Whether its stream held, at monotonic `now`: it told of something,
     /// or lived [`STREAM_HELD`].
     fn held(&self, now: SignedDuration) -> bool {
@@ -94,8 +111,8 @@ impl Followed {
 enum Woke {
     /// An event, or `None` when the stream ended.
     Event(Option<DaemonEvent>),
-    /// The time the status said it changes on its own, or a read of it
-    /// begun and dropped.
+    /// The time the status said it changes on its own, [`STATUS_READ_EVERY`]
+    /// after it was last read, or a read of it begun and dropped.
     Reread,
 }
 
@@ -147,7 +164,7 @@ impl FollowDaemon {
             if followed.stale {
                 Woke::Reread
             } else {
-                let review = match followed.status.review_at {
+                let review = match followed.read_again_at(self.clock.as_ref()) {
                     Some(at) => self.clock.sleep_until(at).left_future(),
                     None => future::pending().right_future(),
                 };
@@ -230,10 +247,12 @@ impl FollowDaemon {
         match self.feed.status().await {
             Ok(status) => {
                 self.shown = None;
+                let now = self.clock.monotonic();
                 let followed = Followed {
                     events,
                     status: self.floored(status),
-                    since: self.clock.monotonic(),
+                    since: now,
+                    read_at: now,
                     heard: false,
                     stale: false,
                 };
@@ -283,6 +302,7 @@ impl FollowDaemon {
             return TrayState::of(&status, &self.progress);
         };
         followed.status = status;
+        followed.read_at = self.clock.monotonic();
         followed.stale = false;
         state_of(followed, &mut self.progress)
     }

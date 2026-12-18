@@ -1,7 +1,8 @@
 //! The daemon as the tray reads it (decision 242; #1352): only through
 //! `/api/v1` and its events stream, over the local socket. The status is
 //! the truth; the events only say when to read it again, and carry the
-//! progress the status doesn't.
+//! progress the status doesn't. They don't say so for everything the status
+//! shows, so the tray reads it again on a timer too (decision 244).
 
 use async_trait::async_trait;
 use domain::OperationId;
@@ -14,8 +15,13 @@ use futures::stream::BoxStream;
 /// Contract (checked by `contract::daemon_feed`):
 /// - a daemon that answers gives its build and its status, its plans'
 ///   states and its live operations as it shows them, and a stream of its
-///   events that says [`DaemonEvent::Changed`] after its state changed and
-///   carries a running operation's [`DaemonEvent::Progress`];
+///   events that says [`DaemonEvent::Changed`] after an operation started,
+///   ended or was removed, or a backup retried or was missed, and carries a
+///   running operation's [`DaemonEvent::Progress`]. It says nothing when an
+///   operation is queued, a plan is added, removed or edited, Full Disk
+///   Access is checked again or a scheduled maintenance run is skipped, so
+///   the tray reads the status again at least every
+///   [`STATUS_READ_EVERY`](domain::desktop::tray_state::STATUS_READ_EVERY);
 /// - the stream ends when the daemon stops, and every read after is
 ///   [`FeedError::NotAnswering`];
 /// - a daemon that doesn't run answers each read with
