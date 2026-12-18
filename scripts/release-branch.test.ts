@@ -11,7 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { gitEnv } from "./git-env.ts";
-import { contractChanges, nextPatch, notAFix, releasePlzMisreads, soakBranch, squashCommit } from "./release-branch.ts";
+import { contractChanges, nextPatch, notAFix, releasedTag, releasePlzMisreads, soakBranch, squashCommit } from "./release-branch.ts";
 
 test("a hotfix is the patch after the last release, cut from that release's tag", () => {
   const tags = ["v0.7.0", "v0.8.0", "v0.9.0-rc.1", "v0.9.0-rc.2"];
@@ -135,6 +135,26 @@ test("release-plz misreads main when a release outside its history is newer than
   assert.deepEqual(releasePlzMisreads({ version: "0.9.0", elsewhere: [], pulls }), [
     "release PR #8 into hotfix/0.8.1 is open, and release-plz would close or overwrite it as its own: merge or close it first",
   ]);
+});
+
+// The crates release-plz.toml never tags, which release-plz reports released
+// on every push of a release commit (#2441).
+const untagged = ["lifeline", "mcp", "releases-adapter", "signing-adapter", "tls-adapter"].map((name) => ({
+  package_name: name,
+  prs: [],
+  tag: `unreleased-${name}-v0.9.0-rc.3`,
+}));
+
+test("a push of a release commit whose ladderback tag exists, as a soak branch's first, releases nothing and passes", () => {
+  // Run 50160575216: release/0.9's first push, at v0.9.0-rc.3.
+  assert.equal(releasedTag({ releases: untagged, version: "0.9.0-rc.3", tags: ["v0.9.0-rc.2", "v0.9.0-rc.3"] }), "");
+  assert.throws(
+    () => releasedTag({ releases: untagged, version: "0.9.0-rc.3", tags: ["v0.9.0-rc.2"] }),
+    /release-plz released no ladderback tag, and v0\.9\.0-rc\.3 doesn't exist: .*unreleased-lifeline-v0\.9\.0-rc\.3/,
+  );
+  assert.throws(() => releasedTag({ releases: [], version: "0.9.0", tags: ["v0.9.0-rc.3"] }), /v0\.9\.0 doesn't exist/);
+  const released = [...untagged, { package_name: "ladderback", prs: [], tag: "v0.9.0" }];
+  assert.equal(releasedTag({ releases: released, version: "0.9.0", tags: ["v0.9.0"] }), "v0.9.0");
 });
 
 /** A `release-plz` that sets `[workspace.package] version`, and a `gh` that knows no pull request, for the credits. */
@@ -292,6 +312,26 @@ test("check-main tells release-plz's misreading, exit 3, from a failure to check
     assert.match(misread.stderr, /v0\.2\.1 was released from another branch and is newer than main's 0\.2\.0/);
     const broken = run("check-main", "no-such-rev");
     assert.equal(broken.status, 1, String(broken.stderr));
+  } finally {
+    rmSync(join(work, ".."), { recursive: true, force: true });
+  }
+});
+
+test("released-tag prints the ladderback tag released, nothing when its tag is on origin already, and fails when it isn't", () => {
+  const { origin, work, git, run } = repositories();
+  try {
+    // The clone's HEAD has version 0.2.0, whose tag origin holds.
+    const none = run("released-tag", JSON.stringify(untagged));
+    assert.equal(none.status, 0, String(none.stderr));
+    assert.equal(none.stdout, "");
+    const made = run("released-tag", JSON.stringify([...untagged, { package_name: "ladderback", prs: [], tag: "v0.2.0" }]));
+    assert.equal(made.status, 0, String(made.stderr));
+    assert.equal(made.stdout, "v0.2.0\n");
+    // Asked of origin, not of the clone's tags.
+    git(origin, "tag", "--delete", "v0.2.0");
+    const missing = run("released-tag", JSON.stringify(untagged));
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /v0\.2\.0 doesn't exist/);
   } finally {
     rmSync(join(work, ".."), { recursive: true, force: true });
   }
