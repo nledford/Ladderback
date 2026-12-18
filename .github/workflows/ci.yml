@@ -526,7 +526,9 @@ jobs:
       # Nothing fails when the build cache saves nothing: every later run just
       # starts cold (#598 went unseen for that reason). mbx saves only a target
       # dir with a non-empty `target/<profile>/.fingerprint`, so a main push
-      # that built none warns here, where the maintainers read the run.
+      # that built none warns here, where the maintainers read the run. A
+      # build that was saved and then lost, as #2477's prune deleted them,
+      # shows as setup-rust's warning of a push that starts cold.
       - name: Build cache
         if: github.event_name == 'push' && needs.changes.outputs.docs-only != 'true'
         run: |
