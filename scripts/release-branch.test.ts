@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -569,12 +569,76 @@ test("released-tag prints the tag and the next step for GITHUB_OUTPUT, nothing w
     renameSync(`${origin}.away`, origin);
     assert.equal(made.status, 0, String(made.stderr));
     assert.equal(made.stdout, "tag=v0.2.0\nnext=build\n");
+    // One that didn't must ask it: an origin that can't be read is never a tag that isn't there.
+    git(work, "checkout", "--quiet", "v0.2.0");
+    renameSync(origin, `${origin}.away`);
+    const unread = run("released-tag", "[]");
+    renameSync(`${origin}.away`, origin);
+    assert.equal(unread.status, 1);
+    assert.match(unread.stderr, /git ls-remote --tags origin refs\/tags\/v0\.2\.0/);
+    assert.equal(unread.stdout, "");
     // Asked of origin, not of the clone's tags: without the tag there, nothing to finish.
     git(work, "checkout", "--quiet", "v0.2.0");
     git(origin, "tag", "--delete", "v0.2.0");
     const untaggedVersion = run("released-tag", "[]");
     assert.equal(untaggedVersion.status, 0, String(untaggedVersion.stderr));
     assert.equal(untaggedVersion.stdout, "tag=\nnext=\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A `gh` whose `api` lists the tags of the releases in `releases` beside it,
+ * or fails as `api-fails` says, and whose `release create` writes its
+ * arguments and standard input to `created`.
+ */
+const fakeGhDraft = `#!/usr/bin/env node
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "api") {
+  if (args.slice(1).join(" ") !== "--paginate repos/{owner}/{repo}/releases --jq .[].tag_name") process.exit(2);
+  const failure = join(__dirname, "api-fails");
+  if (existsSync(failure)) {
+    process.stderr.write(readFileSync(failure, "utf8"));
+    process.exit(1);
+  }
+  process.stdout.write(readFileSync(join(__dirname, "releases"), "utf8"));
+} else if (args[0] === "release" && args[1] === "create") {
+  writeFileSync(join(__dirname, "created"), JSON.stringify({ args: args.slice(1), notes: readFileSync(0, "utf8") }));
+} else {
+  process.exit(2);
+}
+`;
+
+test("draft makes the GitHub release of a tag that has none, and never a second one for a tag gh couldn't read", () => {
+  const { work, git, run } = repositories();
+  const root = join(work, "..");
+  const bin = join(root, "bin");
+  writeFileSync(join(bin, "gh"), fakeGhDraft);
+  const created = join(bin, "created");
+  try {
+    git(work, "checkout", "--quiet", "v0.2.0");
+    // gh says "release not found" when its read of a published release fails and the tag has no draft.
+    writeFileSync(join(bin, "releases"), "v0.2.0\nv0.1.0\n");
+    const published = run("draft", "v0.2.0");
+    assert.equal(published.status, 1);
+    assert.match(published.stderr, /v0\.2\.0 has a GitHub release already, which gh couldn't read: rerun the failed jobs/);
+    assert.equal(existsSync(created), false);
+    writeFileSync(join(bin, "api-fails"), "HTTP 502: Bad Gateway (https://api.github.com/repos/nledford/Ladderback/releases)\n");
+    const down = run("draft", "v0.2.0");
+    rmSync(join(bin, "api-fails"));
+    assert.equal(down.status, 1);
+    assert.match(down.stderr, /HTTP 502: Bad Gateway/);
+    assert.equal(existsSync(created), false);
+    writeFileSync(join(bin, "releases"), "v0.2.0-rc.1\nv0.1.0\n");
+    const made = run("draft", "v0.2.0");
+    assert.equal(made.status, 0, String(made.stderr));
+    assert.deepEqual(JSON.parse(readFileSync(created, "utf8")), {
+      args: ["create", "v0.2.0", "--draft", "--verify-tag", "--title", "Ladderback v0.2.0", "--notes-file", "-"],
+      notes: "### Added\n\n- Same-day hotfixes\n",
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
