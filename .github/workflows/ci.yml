@@ -898,7 +898,10 @@ jobs:
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      # About twice the slowest recent run (development.md §13.8); the step
+      # fails with its log before the job's limit when setup leaves room.
       - run: just test-wasm
+        timeout-minutes: 5
 
   # actionlint and zizmor on the workflows (`just lint-workflows`). zizmor's
   # online audits (known-vulnerable actions, impostor commits) read public
@@ -976,12 +979,16 @@ jobs:
           done
           echo "no systemd user manager answers for $(id -un) after 30 s of lingering" >&2
           exit 1
+      # Limits are about twice the slowest recent runs (development.md
+      # §13.8), leaving room for both steps and setup.
       - run: scripts/service-contract.sh contract
+        timeout-minutes: 13
       # Runs after a failed contract too, so one run shows both results. The
       # runner is thrown away after the job, so the step may install the real
       # service, which it does only when told so.
       - if: ${{ !cancelled() }}
         run: scripts/service-contract.sh install
+        timeout-minutes: 3
         env:
           LADDERBACK_TEST_INSTALL_SERVICE: "1"
       # Leaves the build cache to `Check (ubuntu-latest)` (top of this file).
@@ -1020,6 +1027,9 @@ jobs:
           package-manager-cache: false
       # The ci profile (.config/nextest.toml) retries and reports flaky tests.
       - run: just test-release
+        # About twice the slowest recent run (development.md §13.8), below
+        # the job's limit so the log survives when setup leaves room.
+        timeout-minutes: 13
         env:
           NEXTEST_PROFILE: ci
       # Leaves the build cache to `Check (ubuntu-latest)` (top of this file).
