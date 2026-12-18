@@ -330,3 +330,89 @@ async fn the_lock_is_read_again_a_minute_after_it_was() {
     tray.follow.next().await;
     assert_eq!(tray.holder.reads(), 2, "60 seconds after it was read");
 }
+
+/// The service's process took the data folder `ago` seconds before now,
+/// so the tray reads a start until a minute after.
+fn service_took_the_lock(tray: &Tray, ago: i64) {
+    tray.holder.set(LockHolder::Held {
+        process: Some(SERVICE),
+        since: Some(tray.clock.now() - SignedDuration::from_secs(ago)),
+    });
+    tray.holder.set_service(Some(SERVICE));
+}
+
+/// Waits for what comes next `times` times, asserting that each state is
+/// `outcome` and came of a try to reach the daemon, never of a reading
+/// of the lock made before it.
+async fn each_try_reads(tray: &mut Tray, times: usize, outcome: &Outcome) {
+    for _ in 0..times {
+        let tries = tray.daemon.tries().len();
+        let state = tray.follow.next().await;
+        assert_eq!(&state.outcome, outcome);
+        assert_eq!(
+            tray.daemon.tries().len(),
+            tries + 1,
+            "only a try changes the state"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_different_build_after_a_start_stands_past_the_starts_review() {
+    let mut tray = tray();
+    tray.daemon.stop();
+    service_took_the_lock(&tray, 10);
+    let state = tray.follow.start().await;
+    assert!(matches!(
+        state.outcome,
+        Outcome::CantRead(CantRead::Starting { .. })
+    ));
+    let mut newer = build();
+    newer.version = Version::parse("0.7.0").unwrap();
+    tray.daemon.set_build(newer);
+    tray.daemon.start();
+    // Tries 1, 3, 7, 15, 31 and 61 s in; the start's review, 50 s in,
+    // comes between the last two.
+    each_try_reads(
+        &mut tray,
+        6,
+        &Outcome::CantRead(CantRead::DifferentBuild {
+            older: domain::desktop::builds::Older::Tray,
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn no_access_or_an_unreadable_answer_after_a_start_stands_past_the_starts_review() {
+    for (garbled, why) in [
+        (false, CantRead::NoAccess),
+        (true, CantRead::AnswerUnreadable),
+    ] {
+        let mut tray = tray();
+        tray.daemon.stop();
+        service_took_the_lock(&tray, 10);
+        tray.follow.start().await;
+        if garbled {
+            tray.daemon.start();
+            tray.daemon.garble_status();
+        } else {
+            tray.daemon.refuse_access();
+        }
+        each_try_reads(&mut tray, 6, &Outcome::CantRead(why)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_stream_dropped_after_a_start_doesnt_bring_the_start_back() {
+    let mut tray = tray();
+    tray.daemon.stop();
+    service_took_the_lock(&tray, 58);
+    tray.follow.start().await;
+    tray.daemon.start();
+    assert_eq!(tray.follow.next().await.outcome, Outcome::None);
+    tray.daemon.drop_streams();
+    // The next try is 2 s after the last, 3 s in; the start's review was
+    // due 2 s in.
+    each_try_reads(&mut tray, 1, &Outcome::None).await;
+}
