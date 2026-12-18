@@ -28,6 +28,13 @@ Feature: A prune waits while restic still writes to the repository
     Then the prune is refused because restic is still writing to the repository
     And the engine was never asked to plan a prune
 
+  Scenario: The review of a prune on a machine without the repository's lease is refused while restic writes
+    Given this agent is paired with a hub that grants it no lease
+    And restic holds a lock on the repository
+    When the owner previews pruning the repository
+    Then the prune is refused because restic is still writing to the repository
+    And the engine was never asked to plan a prune
+
   Scenario: A prune goes ahead once restic stopped more than 7 days ago
     Given the repository holds a snapshot restic made 8 days ago
     When the owner prunes the repository
