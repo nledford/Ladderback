@@ -109,14 +109,14 @@ if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})
 #            they all test does
 #   service  the service managers' checks run it: the `service` job and the
 #            launchd steps of `Check (macos-latest)` (decision 236)
-#   mutants  it sizes the mutation shards, so they run, over every gated
-#            crate's changed code, as for a change to CI
+#   mutants  it sizes the mutation shards or checks what they did, so they
+#            run, over every gated crate's changed code, as for a change to CI
 #
 # A new script needs a row: changed-paths.test.ts fails while one has none.
 script_lanes() {
   case "$1" in
     changed-paths.sh) feeds=all ;;
-    plan-mutant-shards.sh) feeds=mutants ;;
+    plan-mutant-shards.sh | check-mutant-builds.sh) feeds=mutants ;;
     service-contract.sh) feeds=service ;;
     # Trunk's pre-build hook, which crates/web/tests/trunk_hook.rs runs in
     # `just test`; the page's identity, which install-restart.ts and a UI step

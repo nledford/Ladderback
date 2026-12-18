@@ -178,7 +178,8 @@ env:
   # target dir already makes a build incremental crate by crate; rustc's own
   # incremental mode would only add its session files to every cache entry.
   # The mbx action doesn't set it. Debug info is Cargo.toml's dev profile, the
-  # same as a local build's.
+  # same as a local build's. The mutants recipes turn it back on for
+  # cargo-mutants' own uncached copies (the Justfile's `mutants_env`).
   CARGO_INCREMENTAL: 0
   # Keeps Cargo 1.100's build dir in the layout mbx's cache can use. Since 1.100
   # (rust-toolchain.toml, #411) Cargo puts intermediate files under
@@ -1187,7 +1188,8 @@ jobs:
       # Two mutants at a time: each builds in its own copy of the tree, and the
       # runner has four cores. `--caught --unviable` print every outcome as it
       # comes, so a shard that runs out of time shows how far it got.
-      - run: |
+      - id: mutants
+        run: |
           files=()
           for crate in $CRATES; do files+=(--file "$crate/**"); done
           just mutants "origin/$BASE_REF" --jobs 2 --shard "$SHARD/$SHARDS" --sharding round-robin --caught --unviable "${files[@]}"
@@ -1196,6 +1198,13 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.mutants-plan.outputs.mutant-shard-count }}
           CRATES: ${{ needs.changes.outputs.mutants-crates }}
+      # cargo-mutants counts a mutant whose build failed as unviable, which
+      # passes: this fails the shard when a build failed for the runner's sake
+      # (a full disk, a compiler killed or crashed), which tested nothing.
+      # The runner image has jq.
+      - name: Every unviable mutant failed on its own code
+        if: ${{ !cancelled() && steps.mutants.outcome != 'skipped' }}
+        run: scripts/check-mutant-builds.sh mutants.out
       # On a timeout too, which GitHub reports as a cancel, not a failure.
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1333,14 +1342,21 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           PACKAGES: ${{ inputs.packages }}
+      # As in `mutants-shard`: a build that failed for the runner's sake fails
+      # the shard, and then it didn't test every mutant.
+      - id: builds
+        name: Every unviable mutant failed on its own code
+        if: ${{ !cancelled() && steps.mutants.outcome != 'skipped' }}
+        run: scripts/check-mutant-builds.sh mutants.out
       # By its name, says the shard tested every mutant and failed only on
       # what it found: cargo-mutants' exit code 2 (a mutant missed) or 3 (a
-      # mutant hung the tests). A step that ran out of time or was canceled
-      # writes no exit code, so this is skipped then.
+      # mutant hung the tests), with every unviable mutant refused for its own
+      # code. A step that ran out of time or was canceled writes no exit code,
+      # so this is skipped then.
       # scripts/last-completed-mutation-run.sh reads the name to count the
       # run as completed (decision 208), so keep the two the same.
       - name: Tested every mutant, some not caught
-        if: failure() && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
+        if: failure() && steps.builds.outcome == 'success' && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
         run: echo "cargo-mutants tested every mutant of this shard; mutants.out lists those it didn't catch."
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1451,14 +1467,21 @@ jobs:
           BASE: ${{ needs.mutants-daily-plan.outputs.base }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.mutants-daily-plan.outputs.mutant-shard-count }}
+      # As in `mutants-shard`: a build that failed for the runner's sake fails
+      # the shard, and then it didn't test every mutant.
+      - id: builds
+        name: Every unviable mutant failed on its own code
+        if: ${{ !cancelled() && steps.mutants.outcome != 'skipped' }}
+        run: scripts/check-mutant-builds.sh mutants.out
       # As in `mutants-full`: by its name, says the shard tested every mutant and failed only on
       # what it found: cargo-mutants' exit code 2 (a mutant missed) or 3 (a
-      # mutant hung the tests). A step that ran out of time or was canceled
-      # writes no exit code, so this is skipped then.
+      # mutant hung the tests), with every unviable mutant refused for its own
+      # code. A step that ran out of time or was canceled writes no exit code,
+      # so this is skipped then.
       # scripts/last-completed-mutation-run.sh reads the name to count the
       # run as completed (decision 208), so keep the two the same.
       - name: Tested every mutant, some not caught
-        if: failure() && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
+        if: failure() && steps.builds.outcome == 'success' && (steps.mutants.outputs.exit == '2' || steps.mutants.outputs.exit == '3')
         run: echo "cargo-mutants tested every mutant of this shard; mutants.out lists those it didn't catch."
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1489,7 +1512,7 @@ jobs:
       - uses: $/.github/actions/report-nightly-failure
         with:
           title: Scheduled mutation run failed
-          body: "A mutation run on `main` failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.event_name }}). On Saturdays, and when started by hand, it is the full run (`just mutants-all`, in 48 shards); on the other days, the run of the code changed on `main` since the last completed one (`just mutants-since`). A plan that failed names the range too large for the daily run, which Saturday's full run tests; a shard that ran out of time leaves its code to the next run. Each failed shard's `mutants.out-full-shard-N` or `mutants.out-daily-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout."
+          body: "A mutation run on `main` failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.event_name }}). On Saturdays, and when started by hand, it is the full run (`just mutants-all`, in 48 shards); on the other days, the run of the code changed on `main` since the last completed one (`just mutants-since`). A plan that failed names the range too large for the daily run, which Saturday's full run tests; a shard that ran out of time leaves its code to the next run. Each failed shard's `mutants.out-full-shard-N` or `mutants.out-daily-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout, and one whose step `Every unviable mutant failed on its own code` failed names there each mutant the runner set aside."
 
   # Deletes the Actions cache entries a push to main superseded, once the jobs
   # that save them are done: mbx saves in its post step, after a job's last
