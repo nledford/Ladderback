@@ -197,7 +197,24 @@ export function releasedTag(input: {
   /** Whether the version's image tag is in both registries; asked only of a release published whole. */
   imageTagged: () => boolean;
 }): { tag: string; next: "build" | "create" | "image" } | undefined {
-  throw new Error("todo: releasedTag");
+  const released = input.releases.find((release) => release.package_name === "ladderback");
+  if (released) return { tag: released.tag, next: "build" };
+  // release-plz skips a version whose tag exists, so a rerun after the tag,
+  // or the first push of a branch cut from it, comes here, whatever other
+  // crates it reports (#2441, #2480).
+  const { version } = input;
+  const tag = `v${version}`;
+  if (input.tagCommit() !== input.head) return undefined;
+  const release = input.release();
+  if (release === undefined) return { tag, next: "create" };
+  if (release.draft) return { tag, next: "build" };
+  const missing = releaseFiles(version).filter((name) => !release.assets.includes(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `${tag} is at this commit, but its GitHub release was published without ${missing.join(", ")}: a published release is immutable, so no run can attach them, and the next patch releases its changes (operations.md §12.1)`,
+    );
+  }
+  return input.imageTagged() ? undefined : { tag, next: "image" };
 }
 
 /**
@@ -207,7 +224,13 @@ export function releasedTag(input: {
  * heading, as release-plz writes them.
  */
 export function draftRelease(tag: string, changelog: string): { args: string[]; notes: string } {
-  throw new Error("todo: draftRelease");
+  const version = tag.replace(/^v/, "");
+  const entry = changelogEntries(changelog).get(version);
+  if (entry === undefined) throw new Error(`CHANGELOG.md at ${tag} has no entry for ${version}`);
+  const notes = `${entry.split("\n").slice(1).join("\n").trim()}\n`;
+  const args = ["release", "create", tag, "--draft", "--verify-tag", "--title", `Ladderback ${tag}`, "--notes-file", "-"];
+  if (version.includes("-")) args.push("--prerelease");
+  return { args, notes };
 }
 
 /**
@@ -217,7 +240,22 @@ export function draftRelease(tag: string, changelog: string): { args: string[]; 
  * (decision 246).
  */
 export function draftsFirst(toml: string): boolean {
-  throw new Error("todo: draftsFirst");
+  let table = "";
+  let ladderback = false;
+  let draft = false;
+  for (const raw of toml.split("\n")) {
+    const line = raw.replace(/\s+#.*$/, "").trim();
+    if (line.startsWith("[")) {
+      if (ladderback && draft) return true;
+      table = line;
+      ladderback = false;
+      draft = false;
+    } else if (table === "[[package]]") {
+      if (/^name\s*=\s*"ladderback"$/.test(line)) ladderback = true;
+      if (/^git_release_draft\s*=\s*true$/.test(line)) draft = true;
+    }
+  }
+  return ladderback && draft;
 }
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
