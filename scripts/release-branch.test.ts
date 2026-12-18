@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -145,16 +145,67 @@ const untagged = ["lifeline", "mcp", "releases-adapter", "signing-adapter", "tls
   tag: `unreleased-${name}-v0.9.0-rc.3`,
 }));
 
-test("a push of a release commit whose ladderback tag exists, as a soak branch's first, releases nothing and passes", () => {
+/** The files release.yml's `release` and `publish` jobs attach to the release of `version`. */
+const published = (version: string) => [
+  "SHA256SUMS",
+  "install.sh",
+  "ladderback-aarch64-unknown-linux-gnu.tar.xz",
+  "ladderback-x86_64-unknown-linux-gnu.tar.xz",
+  `ladderback-${version}-1.aarch64.rpm`,
+  `ladderback-${version}-1.x86_64.rpm`,
+  `ladderback_${version}_amd64.deb`,
+  `ladderback_${version}_arm64.deb`,
+];
+
+test("a push of a release commit whose ladderback release is published, as a soak branch's first, releases nothing and passes", () => {
   // Run 50160575216: release/0.9's first push, at v0.9.0-rc.3.
-  assert.equal(releasedTag({ releases: untagged, version: "0.9.0-rc.3", tags: ["v0.9.0-rc.2", "v0.9.0-rc.3"] }), "");
+  const version = "0.9.0-rc.3";
+  const at = (commit: string | undefined, assets: string[] | undefined) => ({
+    releases: untagged,
+    version,
+    head: "abc123",
+    tagCommit: () => commit,
+    assets: () => assets,
+  });
+  assert.equal(releasedTag(at("abc123", [...published(version), "notes.txt"])), "");
   assert.throws(
-    () => releasedTag({ releases: untagged, version: "0.9.0-rc.3", tags: ["v0.9.0-rc.2"] }),
+    () => releasedTag(at(undefined, undefined)),
     /release-plz released no ladderback tag, and v0\.9\.0-rc\.3 doesn't exist: .*unreleased-lifeline-v0\.9\.0-rc\.3/,
   );
-  assert.throws(() => releasedTag({ releases: [], version: "0.9.0", tags: ["v0.9.0-rc.3"] }), /v0\.9\.0 doesn't exist/);
+  // A version whose tag is on another commit is no release of this one.
+  assert.throws(() => releasedTag(at("def456", published(version))), /v0\.9\.0-rc\.3 is at def456, not at this commit, abc123/);
+});
+
+test("a push of a release commit whose ladderback release run didn't finish fails, saying how to finish it", () => {
+  const version = "0.9.0";
+  const at = (assets: string[] | undefined) => ({
+    releases: untagged,
+    version,
+    head: "abc123",
+    tagCommit: () => "abc123",
+    assets: () => assets,
+  });
+  // release-plz tagged it, and the run stopped before the GitHub release, the install script or the archives.
+  assert.throws(
+    () => releasedTag(at(undefined)),
+    /v0\.9\.0 is at this commit, but its GitHub release doesn't exist: the release run that made it hasn't finished\. .*rerun its failed jobs.*§12\.1/,
+  );
+  assert.throws(
+    () => releasedTag(at([])),
+    /its GitHub release lacks SHA256SUMS, install\.sh, ladderback-aarch64-unknown-linux-gnu\.tar\.xz,/,
+  );
+  assert.throws(
+    () => releasedTag(at(published(version).filter((name) => name !== "SHA256SUMS" && name !== "ladderback-0.9.0-1.x86_64.rpm"))),
+    /its GitHub release lacks SHA256SUMS, ladderback-0\.9\.0-1\.x86_64\.rpm: the release run/,
+  );
+});
+
+test("a push that released ladderback gives its tag without asking origin or GitHub", () => {
+  const unasked = () => {
+    throw new Error("asked");
+  };
   const released = [...untagged, { package_name: "ladderback", prs: [], tag: "v0.9.0" }];
-  assert.equal(releasedTag({ releases: released, version: "0.9.0", tags: ["v0.9.0"] }), "v0.9.0");
+  assert.equal(releasedTag({ releases: released, version: "0.9.0", head: "abc123", tagCommit: unasked, assets: unasked }), "v0.9.0");
 });
 
 /** A `release-plz` that sets `[workspace.package] version`, and a `gh` that knows no pull request, for the credits. */
@@ -317,14 +368,53 @@ test("check-main tells release-plz's misreading, exit 3, from a failure to check
   }
 });
 
-test("released-tag prints the ladderback tag released, nothing when its tag is on origin already, and fails when it isn't", () => {
+/** A `gh` that knows the GitHub release of a tag when `release-<tag>` beside it lists its assets. */
+const fakeGhReleases = `#!/usr/bin/env node
+const { existsSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const [command, verb, tag] = process.argv.slice(2);
+if (command !== "release" || verb !== "view") process.exit(2);
+const file = join(__dirname, \`release-\${tag}\`);
+if (!existsSync(file)) {
+  process.stderr.write("release not found\\n");
+  process.exit(1);
+}
+process.stdout.write(readFileSync(file, "utf8"));
+`;
+
+test("released-tag prints the ladderback tag released, nothing when its release at this commit is published, and fails otherwise", () => {
   const { origin, work, git, run } = repositories();
+  const root = join(work, "..");
+  const bin = join(root, "bin");
+  writeFileSync(join(bin, "gh"), fakeGhReleases);
+  const release = join(bin, "release-v0.2.0");
   try {
-    // The clone's HEAD has version 0.2.0, whose tag origin holds.
+    // At v0.2.0's commit, as a branch cut from it first is.
+    git(work, "checkout", "--quiet", "v0.2.0");
+    const unpublished = run("released-tag", JSON.stringify(untagged));
+    assert.equal(unpublished.status, 1);
+    assert.match(
+      unpublished.stderr,
+      /v0\.2\.0 is at this commit, but its GitHub release doesn't exist: the release run that made it hasn't finished/,
+    );
+    writeFileSync(release, `${published("0.2.0").join("\n")}\n`);
     const none = run("released-tag", JSON.stringify(untagged));
     assert.equal(none.status, 0, String(none.stderr));
     assert.equal(none.stdout, "");
+    writeFileSync(release, `${published("0.2.0").slice(1).join("\n")}\n`);
+    const partial = run("released-tag", JSON.stringify(untagged));
+    assert.equal(partial.status, 1);
+    assert.match(partial.stderr, /its GitHub release lacks SHA256SUMS: the release run/);
+    // main's head has version 0.2.0 too, but v0.2.0 isn't its release.
+    writeFileSync(release, `${published("0.2.0").join("\n")}\n`);
+    git(work, "checkout", "--quiet", "main");
+    const elsewhere = run("released-tag", JSON.stringify(untagged));
+    assert.equal(elsewhere.status, 1);
+    assert.match(elsewhere.stderr, /v0\.2\.0 is at [0-9a-f]{40}, not at this commit, [0-9a-f]{40}/);
+    // A push that released ladderback doesn't ask origin, here unreachable.
+    renameSync(origin, `${origin}.away`);
     const made = run("released-tag", JSON.stringify([...untagged, { package_name: "ladderback", prs: [], tag: "v0.2.0" }]));
+    renameSync(`${origin}.away`, origin);
     assert.equal(made.status, 0, String(made.stderr));
     assert.equal(made.stdout, "v0.2.0\n");
     // Asked of origin, not of the clone's tags.
@@ -333,7 +423,7 @@ test("released-tag prints the ladderback tag released, nothing when its tag is o
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /v0\.2\.0 doesn't exist/);
   } finally {
-    rmSync(join(work, ".."), { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
