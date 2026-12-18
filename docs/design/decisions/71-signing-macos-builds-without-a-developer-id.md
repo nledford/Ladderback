@@ -35,3 +35,5 @@ Why:
 Setting it up, for the install guide in M3: a certificate of the Code Signing type, made with Keychain Access's Certificate Assistant, in a keychain on the search list (normally the login keychain), unlocked. The first signing asks whether `codesign` may use the key; "Always Allow" answers it for later installs. Until then, a run that can't show the prompt, over SSH or with the keychain locked, fails to sign.
 
 Cost: until M3, and afterwards for anyone who names no identity, each Ladderback upgrade on macOS means granting Full Disk Access again. A published macOS archive needs the paid account first.
+
+**Amended by [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md)** (2026-12-18, #1351): `just install` also builds `Ladderback.app`, holding the tray alone (`ladderback-tray`, `LSUIElement`, identifier `io.github.nledford.ladderback.tray`, macOS 13 or later), signed with the same identity as the daemon. The daemon stays outside the bundle and keeps its own identifier and Full Disk Access grant.

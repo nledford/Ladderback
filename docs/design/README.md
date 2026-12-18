@@ -106,6 +106,8 @@ The web UI meets **WCAG 2.2 AA** ([PRODUCT.md](../../PRODUCT.md)). These rules b
 | A5 | Destructive actions can be reviewed and canceled, and step-up confirmation is no cognitive test: paste and password managers work (3.3.4, 3.3.8). | Confirmation dialog component; `autocomplete` attributes; paste never blocked (§4.5, §10.4) (`web`) | Keyboard and screen-reader journeys for restore and step-up confirmation |
 | A6 | Form errors are identified in text, with a suggestion where one is known, and announced on submit (3.3.1, 3.3.3, 1.3.5). | Text field component and error summary (§4.5) (`web`) | Component contracts; journeys that submit invalid input |
 
+The tray (decision 242, not built yet) is held to A1, A2 and A4 too: its status item has an accessible name with the state in words, its Linux icons are symbolic theme icons that panels recolor, and its menu works by keyboard alone. #1362's manual test verifies them with VoiceOver and Orca, since no browser suite reaches a native menu.
+
 ---
 
 ## 1. Scope

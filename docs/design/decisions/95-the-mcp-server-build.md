@@ -73,3 +73,5 @@ It amends decision 20, which planned the protocol and the tool list before revis
 Left out: proposal tools (#518), the hub's `agent` argument (M5), and a per-operation log.
 
 **Amended by decision 127** (2026-11-20, #962): the refusals above named `api-token-scope` are `api-token-permission`, naming `session` or the permission a route needs; the scopes named for the routes are the permissions their tokens were migrated to (`read` Backups, `run` Backup runs, `preview` Previews, `propose` Configuration).
+
+**Amended by [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md)** (2026-12-18, #1351): `GET /api/v1/session` answers the build to the local client too, a connection on the daemon's local socket from the daemon's own user, when its `[local-client]` rows hold Backups, so the tray can compare versions with sign-in on. Its HTTP client moves from `adapters/mcp` into `crates/client`, which `ladderback mcp` keeps using over a URL with a token.
