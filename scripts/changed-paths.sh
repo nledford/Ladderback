@@ -116,7 +116,7 @@ if ((${#invariant_crates[@]} == 0 || ${#invariant_crates[@]} != ${#pr_names[@]})
 script_lanes() {
   case "$1" in
     changed-paths.sh) feeds=all ;;
-    estimate-mutant-shards.sh) feeds=mutants ;;
+    plan-mutant-shards.sh) feeds=mutants ;;
     service-contract.sh) feeds=service ;;
     # Trunk's pre-build hook, which crates/web/tests/trunk_hook.rs runs in
     # `just test`; the page's identity, which install-restart.ts and a UI step
@@ -146,6 +146,9 @@ script_lanes() {
     # hotfix and soak recipes; its tests run in the scripts' own tests, in `lint`.
     install-dist.sh | install-nfpm.sh | release-branch.ts | release-credits.ts | release-notes.ts | release-packages.ts) feeds='' ;;
     smoke-image.ts | smoke-release.ts | smoke-report.ts | prune-cache.sh | last-completed-mutation-run.sh) feeds='' ;;
+    # The daily mutation run's plan alone, since pull requests' shards are
+    # sized by their mutant count (decision 235).
+    estimate-mutant-shards.sh) feeds='' ;;
     # Run by hand alone.
     gen-go-print-table.py | pr-size.ts | ui-timings.ts) feeds='' ;;
     *) return 1 ;;

@@ -44,7 +44,8 @@ const NOT_ACQUIRED = "The job was not acquired by Runner";
 // The required checks in ci.yml that only report their shards' results
 // (`ui` and `mutants`), each with the start of its shards' names: one fails
 // whenever a shard was canceled, a dropped one too, so it is excused only when
-// one of its own shards was dropped. Their names are required by the ruleset,
+// one of its own shards was dropped (for `mutants`, the shards' plan,
+// `Mutation testing (plan)`, too). Their names are required by the ruleset,
 // so they don't change (development.md §13.8).
 const AGGREGATES: ReadonlyMap<string, string> = new Map([
   ["UI journeys (Chromium, axe-core, keyboard)", "UI journeys ("],

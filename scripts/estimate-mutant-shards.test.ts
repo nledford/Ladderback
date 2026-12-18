@@ -1,8 +1,8 @@
-// Tests for scripts/estimate-mutant-shards.sh, which ci.yml's `changes` job
-// runs to size the mutation shards. Each test builds a small repository (a
-// Justfile with the gate's list, two crates and a mutants.toml), commits a
-// change on a branch and reads the shard count the script answers. `just
-// lint` runs them with `node --test`.
+// Tests for scripts/estimate-mutant-shards.sh, which ci.yml's
+// `mutants-daily-plan` job runs to size the daily mutation run's shards. Each
+// test builds a small repository (a Justfile with the gate's list, two crates
+// and a mutants.toml), commits a change on a branch and reads the shard count
+// the script answers. `just lint` runs them with `node --test`.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
