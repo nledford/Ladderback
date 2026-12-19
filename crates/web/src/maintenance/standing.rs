@@ -106,9 +106,8 @@ impl Standing {
             .find(|maintained| maintained.repository == alias);
         self.conditions = attention
             .into_iter()
-            .find(|attention| attention.repository == alias)
+            .filter(|attention| attention.repository == alias)
             .map(|attention| attention.condition)
-            .into_iter()
             .collect();
     }
 }
@@ -117,10 +116,13 @@ impl Standing {
 /// says aloud, so a condition already said isn't said again when another
 /// comes or goes.
 pub(crate) fn newly_needed(
-    _before: &[RepositoryConditionDto],
-    _now: &[RepositoryConditionDto],
+    before: &[RepositoryConditionDto],
+    now: &[RepositoryConditionDto],
 ) -> Vec<RepositoryConditionDto> {
-    todo!()
+    now.iter()
+        .filter(|condition| !before.contains(condition))
+        .copied()
+        .collect()
 }
 
 /// What a repository's alert says of its condition (§16, decisions 223 and
