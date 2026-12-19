@@ -1116,8 +1116,8 @@ jobs:
   # Plans the pull request's mutation shards from the mutants they will test
   # (decision 235, development.md §13.1): `just mutants --list` over the same
   # base and `--file`s as `mutants-shard` below, which reads the source and
-  # builds nothing, then scripts/plan-mutant-shards.sh, one shard per 25
-  # mutants, one to eight. A change with more fails here, naming its count
+  # builds nothing, then scripts/plan-mutant-shards.sh, one shard per 50
+  # mutants, one to four. A change with more fails here, naming its count
   # and the mutants of each file, and runs no shard: it is to be split. The
   # toolchain is installed for `cargo metadata` alone, with no build cache;
   # the job's time on a runner isn't measured yet, and a change of no mutant
@@ -1164,16 +1164,16 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           CRATES: ${{ needs.changes.outputs.mutants-crates }}
 
-  # The pull request's mutants, split over one to eight runners by how many
+  # The pull request's mutants, split over one to four runners by how many
   # there are, as `mutants-plan` counts them. A runner's wait for a job to
   # start is far longer than a shard's run, so a small change gets one shard.
   # One runner, even two mutants at a time, outran the 60-minute limit on a
   # large change (#443: 371 mutants; #2444: 158 in one shard, 54 tested), so
   # a shard takes every nth mutant (round-robin, which spreads the slow `app`
-  # mutants evenly), up to 25: about 24 minutes of `app` mutants after the
-  # build, within that limit. At most four run at once, so eight shards run
-  # in two waves and leave GitHub Free's runners to other pull requests and
-  # main (decisions 208 and 235). A docs-only pull request, one labeled
+  # mutants evenly), up to 50: about 21 minutes of mutants after the
+  # baseline, within that limit. At most four, all at once (`max-parallel`),
+  # leaving GitHub Free's runners to other pull requests and main
+  # (decisions 208 and 235). A docs-only pull request, one labeled
   # `no-behavior-change`, and until 1.0 one that changes no invariant
   # crate's source, skip them ("false" in `mutants`); a failed
   # `changes` or `mutants-plan` runs none, and the check below fails. Until
