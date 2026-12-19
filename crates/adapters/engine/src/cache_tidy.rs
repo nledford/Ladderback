@@ -20,7 +20,7 @@ use std::time::SystemTime;
 use domain::RepositoryId;
 
 use crate::cache_lock::CacheLock;
-use crate::cache_owner::{CLAIMS, CacheOwner, KEPT_FOR};
+use crate::cache_owner::{CLAIMS, CacheOwner, KEPT_FOR, renewed_before};
 use crate::client::MAX_CACHE_SLOTS;
 use crate::worker::tmp_files::{STALE_AFTER, is_id_temporary};
 
@@ -121,14 +121,6 @@ pub fn tidy_cache(
     tidying
 }
 
-/// Renews `owner`'s claims on the caches in `root` of the repositories
-/// `recorded` names, which a daemon does while it runs (§16 decision 250):
-/// a cache that isn't there isn't made. Returns what couldn't be renewed.
-pub fn renew_claims(root: &Path, owner: &CacheOwner, recorded: &Recorded) -> Vec<NotRemoved> {
-    let _ = (root, owner, recorded);
-    todo!()
-}
-
 /// The file in a repository's folder of the cache that says since when no
 /// data folder claims it: it was last written then.
 const UNCLAIMED: &str = "unclaimed";
@@ -138,6 +130,9 @@ const UNCLAIMED: &str = "unclaimed";
 struct Removal {
     why: RemovedKind,
     claims: Vec<PathBuf>,
+    /// The claims of data folders that were gone for 30 days: each goes
+    /// only if it is still not renewed when the last slot has gone.
+    gone: Vec<PathBuf>,
 }
 
 /// Whether the cache of the repository `id`, in its folder `dir`, goes
@@ -188,17 +183,40 @@ fn removal(
         return None;
     }
     if !claims.mine.is_empty() || !claims.gone.is_empty() {
-        let mut files: Vec<PathBuf> = claims.mine.into_iter().chain(claims.gone).collect();
+        let mut files = claims.mine;
         files.push(unclaimed);
         return Some(Removal {
             why: RemovedKind::Unrecorded,
             claims: files,
+            gone: claims.gone,
         });
     }
     unclaimed_for_long(tidying, &unclaimed, now).then(|| Removal {
         why: RemovedKind::Unclaimed,
         claims: vec![unclaimed],
+        gone: Vec::new(),
     })
+}
+
+/// Renews `owner`'s claims on the caches in `root` of the repositories
+/// `recorded` names, which a daemon does while it runs (§16 decision 250):
+/// a cache that isn't there isn't made. Returns what couldn't be renewed.
+pub fn renew_claims(root: &Path, owner: &CacheOwner, recorded: &Recorded) -> Vec<NotRemoved> {
+    let (Recorded::Exactly(ids) | Recorded::NotAllKnown(ids)) = recorded;
+    let mut failed = Vec::new();
+    for id in ids {
+        let dir = root.join(id.as_str());
+        if !fs::symlink_metadata(&dir).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        if let Err(error) = owner.claim(&dir) {
+            failed.push(NotRemoved {
+                path: dir.join(CLAIMS),
+                error,
+            });
+        }
+    }
+    failed
 }
 
 /// Whether the cache whose file `unclaimed` says since when no data folder
@@ -289,7 +307,7 @@ fn tidy_repository(
             }
         }
     }
-    if let Some(Removal { why, claims }) = removal {
+    if let Some(Removal { why, claims, gone }) = removal {
         let to_remove = free.len();
         let (count, bytes) = remove_slots(free, tidying);
         // Who uses the cache is said until every slot is gone: a slot kept
@@ -297,6 +315,10 @@ fn tidy_repository(
         let every_slot_gone = !held && u64::try_from(to_remove).is_ok_and(|all| all == count);
         if every_slot_gone {
             for claim in &claims {
+                remove_file(tidying, claim);
+            }
+            // One renewed since it was found keeps its data folder's word.
+            for claim in gone.iter().filter(|claim| renewed_before(claim, now)) {
                 remove_file(tidying, claim);
             }
             match fs::remove_dir(dir.join(CLAIMS)) {

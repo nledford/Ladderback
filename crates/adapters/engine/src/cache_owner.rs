@@ -35,9 +35,14 @@ pub struct CacheOwner {
     folder: PathBuf,
     /// The agent ID the data folder holds.
     agent: String,
+    /// What tells the folder apart from a copy at the same path, as a
+    /// copied volume in another container: its device and inode
+    /// (`<dev>:<ino>`), which a rename keeps. Empty where they can't be
+    /// read.
+    identity: String,
     /// The name of its claim in a repository's claims: the 64-bit FNV-1a
-    /// hash of its agent ID and path, in 16 lowercase hex digits. Two data
-    /// folders whose hashes were the same would share a claim.
+    /// hash of its agent ID, identity and path, in 16 lowercase hex digits.
+    /// Two data folders whose hashes were the same would share a claim.
     name: String,
 }
 
@@ -59,16 +64,21 @@ pub(crate) struct Claims {
 impl CacheOwner {
     /// The owner the data folder `data_dir` is, which holds the agent ID
     /// `agent`: the same folder, reached through a link or not, is the same
-    /// owner, and another at the same path, as in another container, isn't.
+    /// owner, and another at the same path, as in another container, or a
+    /// copy put in its place, isn't.
     pub fn of_data_folder(data_dir: &Path, agent: &str) -> Self {
         let folder = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
+        let identity = identity_of(&folder);
         let mut named = agent.as_bytes().to_vec();
+        named.push(0);
+        named.extend_from_slice(identity.as_bytes());
         named.push(0);
         named.extend_from_slice(folder.as_os_str().as_encoded_bytes());
         let name = format!("{:016x}", fnv1a(&named));
         Self {
             folder,
             agent: agent.to_owned(),
+            identity,
             name,
         }
     }
@@ -120,6 +130,8 @@ impl CacheOwner {
         // reads half a claim and takes it for another data folder's.
         let mut held = self.agent.as_bytes().to_vec();
         held.push(b'\n');
+        held.extend_from_slice(self.identity.as_bytes());
+        held.push(b'\n');
         held.extend_from_slice(self.folder.as_os_str().as_encoded_bytes());
         let partial = claims.join(format!("{}.partial", self.name));
         fs::write(&partial, held)?;
@@ -155,19 +167,25 @@ impl CacheOwner {
                 continue;
             }
             let held = read_claim(&entry.path()).ok();
-            let Some((agent, path)) = held.as_deref().and_then(agent_and_path) else {
+            let Some(Held {
+                agent,
+                identity,
+                path,
+            }) = held.as_deref().and_then(Held::parse)
+            else {
                 // What no data folder's claim holds may still be some
                 // data folder's.
                 claims.others = true;
                 continue;
             };
             if agent == self.agent.as_bytes()
+                && identity == self.identity.as_bytes()
                 && fs::canonicalize(path).is_ok_and(|folder| folder == self.folder)
             {
-                // Made at a path that now leads to this data folder, as an
+                // Made by this folder at a path that now leads to it, as an
                 // old path linked to the folder moved from it.
                 claims.mine.push(entry.path());
-            } else if is_gone(path) && renewed_before(&entry, now) {
+            } else if is_gone(path) && renewed_before(&entry.path(), now) {
                 claims.gone.push(entry.path());
             } else {
                 // A data folder that is there, one that can't be looked at,
@@ -180,20 +198,52 @@ impl CacheOwner {
     }
 }
 
-/// The agent ID and the path a claim holds, on either side of its first
-/// line break.
-fn agent_and_path(held: &[u8]) -> Option<(&[u8], &Path)> {
-    let at = held.iter().position(|byte| *byte == b'\n')?;
-    let agent = held.get(..at)?;
-    let path = path_of(held.get(at.checked_add(1)?..)?)?;
-    Some((agent, path))
+/// What a claim holds: an agent ID, an identity and a path, a line each,
+/// the path's line the rest of the claim.
+struct Held<'a> {
+    agent: &'a [u8],
+    identity: &'a [u8],
+    path: &'a Path,
 }
 
-/// Whether the claim `entry` was last renewed more than [`KEPT_FOR`]
+impl<'a> Held<'a> {
+    fn parse(held: &'a [u8]) -> Option<Self> {
+        let (agent, rest) = line(held)?;
+        let (identity, path) = line(rest)?;
+        Some(Self {
+            agent,
+            identity,
+            path: path_of(path)?,
+        })
+    }
+}
+
+/// The bytes before the first line break in `held`, and those after it.
+fn line(held: &[u8]) -> Option<(&[u8], &[u8])> {
+    let at = held.iter().position(|byte| *byte == b'\n')?;
+    Some((held.get(..at)?, held.get(at.checked_add(1)?..)?))
+}
+
+/// The device and inode of the folder `folder`, `<dev>:<ino>`.
+#[cfg(unix)]
+fn identity_of(folder: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::metadata(folder)
+        .map(|found| format!("{}:{}", found.dev(), found.ino()))
+        .unwrap_or_default()
+}
+
+/// No identity: Ladderback targets macOS and Linux.
+#[cfg(not(unix))]
+fn identity_of(_folder: &Path) -> String {
+    String::new()
+}
+
+/// Whether the claim at `claim` was last renewed more than [`KEPT_FOR`]
 /// before `now`. A claim whose date can't be read wasn't.
-fn renewed_before(entry: &fs::DirEntry, now: SystemTime) -> bool {
-    entry
-        .metadata()
+pub(crate) fn renewed_before(claim: &Path, now: SystemTime) -> bool {
+    fs::symlink_metadata(claim)
         .and_then(|claim| claim.modified())
         .ok()
         .and_then(|renewed| now.duration_since(renewed).ok())
