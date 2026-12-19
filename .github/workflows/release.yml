@@ -104,6 +104,11 @@ jobs:
       pull-requests: write
     outputs:
       reason: ${{ steps.create.outputs.status != 'nothing' && steps.create.outputs.reason || steps.recheck.outputs.reason }}
+      # What the run left behind, set even when the step then fails, so the
+      # report names it: a draft whose last checks did not finish, or a
+      # pushed branch with no PR.
+      pr_url: ${{ steps.create.outputs.pr_url }}
+      branch: ${{ steps.create.outputs.branch }}
     steps:
       - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,7 +183,7 @@ jobs:
           # included, so the action is told to report.
           results: '["failure"]'
           report-canceled: "true"
-          body: "The scheduled release PR was skipped or failed: ${{ needs.release-gate.outputs.reason }} ${{ needs.release-pr.outputs.reason }} See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Run the Release workflow by hand after resolving the problem."
+          body: "The scheduled release PR was skipped or failed: ${{ needs.release-gate.outputs.reason }} ${{ needs.release-pr.outputs.reason }} See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. ${{ needs.release-pr.outputs.pr_url && format('This run opened the draft release PR {0} for main at {1}, but did not finish checking it. Close it if main has moved since {1} or another release PR is open; otherwise review it as usual.', needs.release-pr.outputs.pr_url, needs.release-gate.outputs.head) || needs.release-pr.outputs.branch && format('This run pushed the branch {0} but opened no PR from it; delete it (git push origin --delete {0}), then run the Release workflow by hand after resolving the problem.', needs.release-pr.outputs.branch) || 'Run the Release workflow by hand after resolving the problem.' }}"
 
   release:
     name: Tag the release and draft its GitHub release
