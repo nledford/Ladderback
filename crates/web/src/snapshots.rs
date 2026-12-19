@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use api::{
     MaintenancePreviewDto, MaintenanceRequestDto, MaintenanceStandingDto, MsgArg, OrphanedGroupDto,
-    PlanGroupDto, RepositoriesDto, RepositoryStatsDto, SnapshotDto, SnapshotGroupsDto,
-    StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
+    PlanGroupDto, RepositoriesDto, RepositoryConditionDto, RepositoryStatsDto, SnapshotDto,
+    SnapshotGroupsDto, StatsReadingDto, StatusDto, UnmanagedGroupDto, WarningDto,
 };
 use l10n::{Localizer, MessageId, msg};
 use lepticons_data::LucideGlyph;
@@ -28,7 +28,7 @@ use crate::announcer::Politeness;
 use crate::components::ACTIONS;
 use crate::components::alert::rules::AlertTone;
 use crate::components::button::Content;
-use crate::components::link::rules::LinkPlacement;
+use crate::components::link::rules::{Destination, LinkPlacement, LinkTone};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::tree::rules::snapshot_link;
 use crate::components::{AWAITED, first_load, paced};
@@ -72,6 +72,18 @@ const STATS_HEADING: &str = "stats-heading";
 const FORGET_BUTTON: &str = "maintenance-forget";
 const PRUNE_BUTTON: &str = "maintenance-prune";
 const CHECK_BUTTON: &str = "maintenance-check";
+/// The button of a repository's condition alert that asks for the review of
+/// a check, the step that ends an incomplete index.
+const CONDITION_CHECK_BUTTON: &str = "condition-check";
+
+/// Where the guide says what to do about damage a check finds, at the tag
+/// of the release this build is (I11).
+const DAMAGE_GUIDE_URL: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/v",
+    env!("CARGO_PKG_VERSION"),
+    "/docs/guide/check-finds-damage.md#what-to-do-about-damage"
+);
 
 /// The button that turns maintenance from this agent on or off, which focus
 /// returns to when its dialog is closed, and the element of that dialog that
@@ -318,6 +330,9 @@ impl Page {
                 self.standing.update(|standing| {
                     standing.looked(look, &alias, status.maintained, status.repository_attention);
                 });
+                // The control that held focus may have gone with the
+                // condition's alert it was in.
+                self.recover_focus();
             }
         });
     }
@@ -825,6 +840,73 @@ fn Repository(
             })
             .collect::<Vec<_>>()
     };
+    // What the repository needs attention for, maintained here or not, with
+    // its next step and the guide's section on damage (I11; decisions 223
+    // and 231). Nothing dismisses it: it goes once the status summary no
+    // longer says it. It is said assertively when it first shows, as a
+    // condition is everywhere it is told.
+    let condition = Memo::new(move |_| page.standing.with(|standing| standing.condition));
+    Effect::new(move |said: Option<Option<RepositoryConditionDto>>| {
+        let now = condition.get();
+        match now {
+            Some(shown) if said.flatten() != now => {
+                let alert = maintenance::condition_alert(shown, page.maintained.get_untracked());
+                say(Politeness::Assertive, &page.plain(alert.said));
+            }
+            _ => {}
+        }
+        now
+    });
+    let condition_alert = move || {
+        let alert = maintenance::condition_alert(condition.get()?, page.maintained.get());
+        let guide = alert
+            .guide
+            .then(|| Destination::outside(DAMAGE_GUIDE_URL))
+            .flatten();
+        let check = alert.check.then(|| {
+            let label = page.text(
+                msg::UI_INDEX_INCOMPLETE_CHECK_BUTTON,
+                &[("alias", MsgArg::Text(page.alias.get_value()))],
+            );
+            view! {
+                <p class=ACTIONS>
+                    <Button
+                        content=Content::Text(label.into())
+                        id=CONDITION_CHECK_BUTTON
+                        on_press=Callback::new(move |()| {
+                            page.preview(
+                                maintenance::request(Kind::Check),
+                                CONDITION_CHECK_BUTTON.to_owned(),
+                            );
+                        })
+                    />
+                </p>
+            }
+        });
+        Some(view! {
+            <Alert localizer=page.localizer.get_value() tone=AlertTone::Warning>
+                <p>{page.plain(alert.said)}</p>
+                <p>
+                    {alert.next.map(|next| page.plain(next))}
+                    {guide
+                        .map(|to| {
+                            view! {
+                                " "
+                                <Link
+                                    to=to
+                                    localizer=page.localizer.get_value()
+                                    tone=LinkTone::Inherit
+                                    placement=LinkPlacement::InText
+                                >
+                                    {page.plain(msg::UI_INDEX_INCOMPLETE_GUIDE)}
+                                </Link>
+                            }
+                        })}
+                </p>
+                {check}
+            </Alert>
+        })
+    };
     let restic_alert = move || {
         restic_said.get().map(|(id, tone)| {
             view! {
@@ -931,6 +1013,7 @@ fn Repository(
                 {heading}
             </h2>
             <p>{intro}</p>
+            {condition_alert}
             {last_check}
             {move || {
                 page.notes(&warned.get())

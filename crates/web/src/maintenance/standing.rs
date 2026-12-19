@@ -95,7 +95,7 @@ impl Standing {
         look: u64,
         alias: &str,
         maintains: Vec<MaintainedRepositoryDto>,
-        _attention: Vec<RepositoryAttentionDto>,
+        attention: Vec<RepositoryAttentionDto>,
     ) {
         if look != self.looks {
             return;
@@ -103,6 +103,10 @@ impl Standing {
         self.shown = maintains
             .into_iter()
             .find(|maintained| maintained.repository == alias);
+        self.condition = attention
+            .into_iter()
+            .find(|attention| attention.repository == alias)
+            .map(|attention| attention.condition);
     }
 }
 
@@ -121,8 +125,25 @@ pub(crate) struct ConditionAlert {
 /// or not: only a check here ends an incomplete index, so a repository
 /// maintained elsewhere says to maintain it here first.
 pub(crate) fn condition_alert(
-    _condition: RepositoryConditionDto,
-    _maintained: bool,
+    condition: RepositoryConditionDto,
+    maintained: bool,
 ) -> ConditionAlert {
-    todo!()
+    match condition {
+        RepositoryConditionDto::IndexIncomplete => ConditionAlert {
+            said: msg::UI_INDEX_INCOMPLETE,
+            next: Some(if maintained {
+                msg::UI_INDEX_INCOMPLETE_CHECK
+            } else {
+                msg::UI_INDEX_INCOMPLETE_MAINTAIN
+            }),
+            check: maintained,
+            guide: true,
+        },
+        RepositoryConditionDto::Unknown => ConditionAlert {
+            said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
+            next: None,
+            check: false,
+            guide: false,
+        },
+    }
 }
