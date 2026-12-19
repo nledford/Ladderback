@@ -43,7 +43,9 @@ fn timestamp_from_rustic(time: rustic_core::jiff::Timestamp) -> jiff::Timestamp 
 }
 
 pub use cache_owner::CacheOwner;
-pub use cache_tidy::{CacheTidying, NotRemoved, Recorded, Removed, RemovedKind, tidy_cache};
+pub use cache_tidy::{
+    CacheTidying, NotRemoved, Recorded, Removed, RemovedKind, renew_claims, tidy_cache,
+};
 pub use client::{STOP_GRACE, WorkerEngine, Workers};
 pub use log_masking::{Masked, Masking};
 pub use rclone::stop_retention_commands;

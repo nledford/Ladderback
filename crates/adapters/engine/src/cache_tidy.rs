@@ -121,6 +121,14 @@ pub fn tidy_cache(
     tidying
 }
 
+/// Renews `owner`'s claims on the caches in `root` of the repositories
+/// `recorded` names, which a daemon does while it runs (§16 decision 250):
+/// a cache that isn't there isn't made. Returns what couldn't be renewed.
+pub fn renew_claims(root: &Path, owner: &CacheOwner, recorded: &Recorded) -> Vec<NotRemoved> {
+    let _ = (root, owner, recorded);
+    todo!()
+}
+
 /// The file in a repository's folder of the cache that says since when no
 /// data folder claims it: it was last written then.
 const UNCLAIMED: &str = "unclaimed";
@@ -930,6 +938,86 @@ mod tests {
 
         assert!(!dir.exists(), "the folder is gone");
         assert_eq!(after.removed.len(), 1, "{:?}", after.removed);
+    }
+
+    /// A copy of a data folder holds the original's agent ID: at another
+    /// path, beside the original, it keeps the original's caches as
+    /// another's (#2535's own case, a rollback test on a copy).
+    #[test]
+    fn a_copy_of_a_data_folder_keeps_the_originals_caches() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let home = tempfile::tempdir().unwrap();
+        let (original, copy) = (home.path().join("original"), home.path().join("copy"));
+        fs::create_dir_all(&original).unwrap();
+        fs::create_dir_all(&copy).unwrap();
+        let theirs = id("8a");
+        cache(&slot(root, &theirs, 0), 1000);
+        CacheOwner::of_data_folder(&original, "same-agent")
+            .claim(&root.join(theirs.as_str()))
+            .unwrap();
+        let copied = CacheOwner::of_data_folder(&copy, "same-agent");
+
+        let tidying = tidy_cache(root, &copied, &recorded(&[]), SystemTime::now());
+
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// A copy of a data folder at the original's path, as a copied volume
+    /// in another container, has the original's agent ID and path but is
+    /// another folder: it keeps the original's caches.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_at_the_originals_path_keeps_its_caches() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let theirs = id("89");
+        cache(&slot(root, &theirs, 0), 1000);
+        CacheOwner::of_data_folder(&folder, "same-agent")
+            .claim(&root.join(theirs.as_str()))
+            .unwrap();
+        // Another folder in its place, made while the first still was.
+        let copy = home.path().join("copy");
+        fs::create_dir_all(&copy).unwrap();
+        fs::remove_dir(&folder).unwrap();
+        fs::rename(&copy, &folder).unwrap();
+        let copied = CacheOwner::of_data_folder(&folder, "same-agent");
+
+        let tidying = tidy_cache(root, &copied, &recorded(&[]), SystemTime::now());
+
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// While the daemon runs, its claims on the caches of the repositories
+    /// its entries record are renewed, slot or no slot, so another data
+    /// folder that can't see this one keeps them; a cache that isn't there
+    /// isn't made.
+    #[test]
+    fn renewing_claims_renews_those_on_recorded_repositories_caches() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let (kept, absent) = (id("88"), id("87"));
+        let dir = root.join(kept.as_str());
+        cache(&slot(root, &kept, 0), 1000);
+        this.claim(&dir).unwrap();
+        backdate_claim(&dir, THIRTY_DAYS + DAY);
+
+        let failed = renew_claims(root, &this, &recorded(&[&kept, &absent]));
+
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(!root.join(absent.as_str()).exists(), "a cache was made");
+        // The folder is gone from where another data folder looks.
+        fs::rename(home.path().join("data"), home.path().join("away")).unwrap();
+        let other = data_folder(home.path(), "other");
+        let tidying = tidy_cache(root, &other, &recorded(&[]), SystemTime::now());
+        assert!(slot(root, &kept, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
     }
 
     /// Two data folders at one path, as two containers with the same
