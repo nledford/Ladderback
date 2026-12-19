@@ -2,7 +2,7 @@
 
 **When GitHub cancels a CI job it never gave a runner, the `Rerun jobs GitHub never started` workflow reruns the run's failed jobs, at most three times per run (once, if GitHub doesn't start it again for its own rerun), and only when nothing else in the run failed and no newer run of its branch exists** (recorded 2026-12-09, §13.8; the maintainer's decision on [#2114](https://github.com/nledford/Ladderback/issues/2114), option 2, for every job).
 
-**Amended 2026-12-19 (#2489):** every push to `main` now has a concurrency group of its own, its commit, so a rerun of a superseded run on `main` cancels no other run, and the race the trade-off below describes cancels a newer run only on a pull request. A superseded run on `main` still isn't rerun (item 3): its jobs that save a cache would take their turn after the newer run's, and `cache-prune` keeps a family's newest save, so an older commit's build would replace the newer one's.
+**Amended 2026-12-19 (#2489):** every push to `main` now has a concurrency group of its own, its commit, so a rerun of a superseded run on `main` cancels no other run, and the race the trade-off below describes cancels a newer run only on a pull request. A superseded run on `main` still isn't rerun (item 3). Its jobs that save a cache would take their turn after the newer run's, and `cache-prune` keeps a family's newest save; mbx never saves on an exact hit, and the browsers and package sets save only on a miss, so that matters only when the two commits' dependency digests differ, and costs one cold build. Before, a superseded run on `main` was canceled before it started; now it runs, and a dropped job in a superseded `main` run stays unverified until a person reruns it.
 
 ## Why
 
