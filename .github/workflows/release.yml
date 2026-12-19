@@ -7,20 +7,24 @@
 #   by hand does the same at once: a same-day safety release, or the week's
 #   release once main is green again.
 # - Merging that PR to main makes the next push run tag `vX.Y.Z` and create
-#   the GitHub release, then build the Linux archives and packages of that
-#   commit (release-builds.yml) and attach them with a SHA256SUMS file (§16,
-#   decisions 54 and 123). Once they are attached, it builds the Docker
-#   image of each Linux archive, smoke-tests it (release-image.yml) and
-#   publishes the two as one image, `ghcr.io/nledford/ladderback` and
-#   `docker.io/nledford/ladderback`, tagged with the version and `latest`
-#   (§12, decision 126). Pushes without a release PR merge release nothing.
+#   its GitHub release as a draft, then build the Linux archives and packages
+#   of that commit (release-builds.yml), attach them with a SHA256SUMS file
+#   (§16, decisions 54 and 123) and publish the release once all its files
+#   are attached: the repository's releases are immutable, so a published
+#   one takes no more files (decision 246). Once it is published, the run
+#   builds the Docker image of each Linux archive, smoke-tests it
+#   (release-image.yml) and publishes the two as one image,
+#   `ghcr.io/nledford/ladderback` and `docker.io/nledford/ladderback`, tagged
+#   with the version and `latest` (§12, decision 126). Pushes without a
+#   release PR merge release nothing.
 # - A branch cut from a tag releases the same way: a hotfix's
 #   `hotfix/X.Y.Z` (decision 229, `just hotfix`) and a candidate's soak
 #   branch `release/X.Y` (decision 230, `just soak-branch`). Merging a
 #   release PR into one, from a `release-plz-` branch as on main, tags its
 #   head and publishes it with everything above. Such a branch runs the
 #   workflows of the tag it was cut from, so only a tag that has this file's
-#   `hotfix/*` and `release/*` can be cut (scripts/release-branch.ts).
+#   `hotfix/*` and `release/*`, and a release-plz.toml that drafts the
+#   release first, can be cut (scripts/release-branch.ts).
 name: Release
 
 on:
@@ -43,9 +47,11 @@ jobs:
       (github.event_name == 'schedule' && github.repository == 'nledford/Ladderback')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    # One release-plz run at a time. On these two jobs, not the workflow, so
-    # a release's hour of builds doesn't hold back the next push or the
-    # release PR: GitHub keeps one waiting run per group and drops older ones.
+    # One release PR run at a time: GitHub keeps one waiting run per group
+    # and drops older ones. Not the `release` job's group, a group per commit
+    # (#2490), so a release PR run never drops a tagging job; one that
+    # overlaps a tagging job may read the tags from before it, and the
+    # maintainer, who reviews each release PR, runs it again.
     concurrency:
       group: release
       cancel-in-progress: false
@@ -116,12 +122,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
 
   release:
-    name: Tag and publish the GitHub release
+    name: Tag the release and draft its GitHub release
     if: github.event_name == 'push' && github.repository == 'nledford/Ladderback'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    # A group per commit (#2490): with one for every push, a newer push
+    # dropped this job while it waited, and with it the tag of a release PR
+    # merged just before. Two runs of one commit take turns, and the second
+    # finds the tag made and finishes its draft, below. Runs of two commits can't tag one
+    # version: release-plz tags only a merged release PR's commit, and
+    # GitHub refuses a tag that exists, failing the second.
     concurrency:
-      group: release
+      group: release-tag-${{ github.sha }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -140,31 +152,49 @@ jobs:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # The tag of the release just made, for the archives; none when this
-      # push released nothing.
+      # The tag of the release to build and publish; none when this push
+      # released nothing. A rerun of this job after release-plz tagged this
+      # commit finds ladderback skipped, since release-plz skips a version
+      # whose tag exists, and finishes that tag's draft instead (decision 246
+      # item 5, the part this branch needs; main settles the rest with
+      # `released-tag`). Once the tag exists, use "Re-run failed jobs" only:
+      # after `publish` attached files, a rerun of every job rebuilds archives
+      # that differ and stops at the check of each file, and once the release
+      # is published a rerun of every job builds no image. The workspace
+      # version names the tag; `^{}` is the commit an annotated tag, as
+      # release-plz makes, points at.
       - id: tag
-        if: steps.release-plz.outputs.releases_created == 'true'
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
-        run: |
-          tag=$(jq -r '.[] | select(.package_name == "ladderback") | .tag' <<<"$RELEASES")
-          if [ -z "$tag" ]; then echo "::error::release-plz released no ladderback tag: $RELEASES"; exit 1; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      # The install script the docs fetch from releases/latest (#2272), the
-      # tag's own copy, so it always matches the release it installs. Here,
-      # not in `publish`: the release is GitHub's latest from now on, and
-      # `curl …/latest/download/install.sh` must work in the hour before the
-      # archives follow, when the script builds from source.
-      - name: Attach the install script to the release
-        if: steps.tag.outputs.tag != ''
-        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          git fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
-          mkdir -p "$RUNNER_TEMP/script"
-          git show "$TAG:scripts/install.sh" > "$RUNNER_TEMP/script/install.sh"
-          gh release upload "$TAG" --clobber "$RUNNER_TEMP/script/install.sh"
+          tag=$(jq -r '.[]? | select(.package_name == "ladderback") | .tag' <<<"${RELEASES:-[]}")
+          if [ -z "$tag" ]; then
+            version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+            [ -n "$version" ] || { echo "::error::no [workspace.package] version in Cargo.toml"; exit 1; }
+            refs=$(git ls-remote origin "refs/tags/v$version" "refs/tags/v$version^{}") ||
+              { echo "::error::couldn't list v$version on origin"; exit 1; }
+            at=$(awk '$2 ~ /\^\{\}$/ { peeled = $1; next } { plain = $1 } END { print (peeled != "" ? peeled : plain) }' <<<"$refs")
+            if [ "$at" != "$GITHUB_SHA" ]; then
+              echo "this push released nothing: v$version isn't at $GITHUB_SHA"
+              exit 0
+            fi
+            if ! draft=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1); then
+              if [[ "$draft" == *"release not found"* ]]; then
+                echo "::error::v$version is at this commit but has no release. Create its draft from the tag's CHANGELOG.md entry (gh release create v$version --verify-tag --draft --title 'Ladderback v$version' --notes-file <entry>), then re-run failed jobs"
+              else
+                echo "::error::couldn't read v$version's release: $draft"
+              fi
+              exit 1
+            fi
+            if [ "$draft" != "true" ]; then
+              echo "::warning::v$version is published already, so this run finishes nothing; a missing image isn't built by a rerun of every job (re-run only the failed image job)"
+              exit 0
+            fi
+            tag="v$version"
+            echo "::notice::$tag is tagged at this commit and still a draft: finishing it"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   # The release's Linux archives: the same builds and smoke test as the
   # nightly run, of the tag just made, whose version the binary must say. macOS is built too, but its
@@ -186,26 +216,43 @@ jobs:
   # A job of its own, so only it, which runs none of the build's code, can
   # write to the release. Any of the seven files missing fails it: the two
   # archives, the .deb and .rpm of each (§16 decision 123), and the install
-  # script `release` attached (#2272), which SHA256SUMS lists too.
+  # script the docs fetch from releases/latest (#2272), the tag's own copy,
+  # so it always matches the release it installs, which SHA256SUMS lists
+  # too. It attaches them to the draft, checks what the draft holds, and
+  # only then publishes it, once: a published release is immutable, its
+  # files and tag fixed for good (decision 246).
   publish:
-    name: Attach the Linux archives to the release
+    name: Attach the files and publish the release
     needs: [release, builds]
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read # to download this run's artifacts
-      contents: write # to upload the release's assets; no checkout
+      contents: write # to upload the release's assets and publish it; no checkout
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.release.outputs.tag }}
     steps:
+      # A release published already, by an earlier attempt of this job, takes
+      # no more files: then this job only checks it, below.
+      - id: state
+        name: Check that the release is still a draft
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || echo "::notice::$TAG is published already: nothing to attach"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
       # Two names, so each artifact gets a folder of its own: both hold a
-      # release-build-manifest.json, and gh won't overwrite a file.
+      # release-build-manifest.json, and gh won't overwrite a file. The
+      # install script is the tag's, read through the API, as nothing here
+      # checks out the repository.
       - name: Download the archives, the packages and the install script
+        if: steps.state.outputs.draft == 'true'
         run: |
           gh run download "$GITHUB_RUN_ID" --name ladderback-x86_64-unknown-linux-gnu --name ladderback-aarch64-unknown-linux-gnu --dir artifacts
-          gh release download "$TAG" --pattern install.sh --dir artifacts/script
+          mkdir artifacts/script
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/scripts/install.sh?ref=$TAG" > artifacts/script/install.sh
+          [ -s artifacts/script/install.sh ] || { echo "::error::$TAG's scripts/install.sh is empty"; exit 1; }
       # Each archive and package against the checksum its build wrote, then
       # one SHA256SUMS for those six and the install script, which
       # `sha256sum -c` checks after a download. A package's checksum file must be the build's `sha256sum` line
@@ -214,6 +261,7 @@ jobs:
       # names are the ones the tag's version gives (`just package`). The last
       # check is that the folder holds these seven and SHA256SUMS, nothing else.
       - name: Write SHA256SUMS
+        if: steps.state.outputs.draft == 'true'
         run: |
           version=${TAG#v}
           mkdir assets
@@ -246,17 +294,81 @@ jobs:
           [ "${#files[@]}" -eq 7 ] || { echo "::error::${#files[@]} files to attach, not 7"; exit 1; }
           [ "$(wc -l < SHA256SUMS)" -eq 7 ] || { echo "::error::SHA256SUMS doesn't list 7 files"; exit 1; }
           [ "$(printf '%s\n' "${files[@]}" SHA256SUMS | sort)" = "$(printf '%s\n' * | sort)" ] || { echo "::error::the folder holds files other than the seven and SHA256SUMS"; exit 1; }
-      # --clobber, so rerunning a failed run attaches them again. Everything in
-      # the folder, which the step above checked holds these files only.
-      - name: Attach them to the release
+      # Everything in the folder, which the step above checked holds these
+      # files only, that the draft lacks, never with --clobber (decision 246,
+      # item 2). So rerunning this job attaches what an earlier attempt
+      # didn't, from the same build. A file the draft has already must be
+      # the same, byte for byte, as a rebuild's archives aren't: one that
+      # differs fails the job, saying how to go on. A file whose upload
+      # never finished, listed in a state other than `uploaded`, holds
+      # nothing anyone could have downloaded: it is deleted from the draft
+      # and attached again.
+      - name: Attach what the draft lacks
+        if: steps.state.outputs.draft == 'true'
         working-directory: assets
-        run: gh release upload "$TAG" --clobber ./*
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.state != "uploaded") | "\(.apiUrl) \(.name)"' |
+            while read -r url name; do
+              echo "::notice::$name never finished uploading to the draft: deleting it to attach it again"
+              gh api --method DELETE "$url"
+            done
+          held=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          mkdir ../attached
+          for file in *; do
+            if grep -qxF -- "$file" <<<"$held"; then
+              gh release download "$TAG" --pattern "$file" --dir ../attached
+              cmp -s "$file" "../attached/$file" || { echo "::error::$TAG's draft holds a $file other than the one this run built, and a file on a draft is never replaced: delete that file from the draft and rerun this job"; exit 1; }
+              echo "$file: on the draft already, the same"
+            else
+              gh release upload "$TAG" "$file"
+            fi
+          done
+      # What the release holds, downloaded again: these seven files and
+      # SHA256SUMS, nothing else, each matching it, and for a draft the
+      # SHA256SUMS just written, so nothing is published that wasn't checked.
+      - name: Check the release's files
+        env:
+          DRAFT: ${{ steps.state.outputs.draft }}
+        run: |
+          version=${TAG#v}
+          expected=(
+            SHA256SUMS install.sh
+            ladderback-x86_64-unknown-linux-gnu.tar.xz "ladderback_${version}_amd64.deb" "ladderback-${version}-1.x86_64.rpm"
+            ladderback-aarch64-unknown-linux-gnu.tar.xz "ladderback_${version}_arm64.deb" "ladderback-${version}-1.aarch64.rpm"
+          )
+          mkdir held
+          gh release download "$TAG" --dir held
+          cd held
+          [ "$(printf '%s\n' * | sort)" = "$(printf '%s\n' "${expected[@]}" | sort)" ] || { echo "::error::$TAG holds $(printf '%s ' *), not the seven files and SHA256SUMS"; exit 1; }
+          sha256sum -c SHA256SUMS
+          if [ "$DRAFT" = true ]; then cmp SHA256SUMS ../assets/SHA256SUMS; fi
+      # The one step that publishes, after which nothing is attached. A
+      # candidate (`X.Y.Z-rc.N`) is a pre-release, which is never the latest.
+      # Any other version is the latest unless a newer one is published
+      # already, as when main's next minor release went out while a hotfix
+      # of the last one waited. Said explicitly, since publishing a draft
+      # would otherwise make it the latest whatever it is.
+      - name: Publish the release
+        if: steps.state.outputs.draft == 'true'
+        run: |
+          version=${TAG#v}
+          if [[ $version == *-* ]]; then
+            prerelease=true latest=false
+          else
+            prerelease=false
+            newest=$({ gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName | ltrimstr("v")'; echo "$version"; } | sort -V | tail -n 1)
+            if [ "$newest" = "$version" ]; then latest=true; else latest=false; echo "::notice::v$newest is published and newer, so $TAG isn't the latest release"; fi
+          fi
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest"
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is still a draft"; exit 1; }
 
   # The Docker image of each Linux archive `publish` checked and attached:
   # built on that platform's runner from the release's archive, smoke-tested,
   # and pushed to GHCR by its digest only (release-image.yml). After
-  # `publish`, so a failed image never holds back the archives. Two jobs, not
-  # a matrix, so each digest is an output of its own.
+  # `publish`, so a failed image never holds back the release, and the
+  # release they read is published, which their read-only token can see,
+  # where a draft is shown only to a token that can write (decision 246,
+  # item 4). Two jobs, not a matrix, so each digest is an output of its own.
   image-amd64:
     name: Docker image (linux/amd64)
     needs: [release, builds, publish]

@@ -5,10 +5,12 @@
 # `ubuntu-26.04-arm`.
 #
 # Called by release.yml once per platform with the tag it released and
-# `push: true`, once its `publish` job has attached the archives: once the
-# smoke test has passed the image goes to ghcr.io/nledford/ladderback by its
-# digest only, with no tag, and release.yml's `image` job then tags the two
-# digests together, in both registries. Called by image.yml on a pull request
+# `push: true`, once its `publish` job has attached the archives and
+# published the release, which this read-only token can't see as a draft
+# (decision 246): once the smoke test has passed the image goes to
+# ghcr.io/nledford/ladderback by its digest only, with no tag, and
+# release.yml's `image` job then tags the two digests together, in both
+# registries. Called by image.yml on a pull request
 # with no tag, for the latest release, and nothing is pushed. Both take the
 # archive from the release, the file `publish` checked and attached, so the
 # pull request runs the release's own path, and a release's failed jobs can
@@ -70,9 +72,8 @@ jobs:
           tool: just
       # The archive and the version its binary must say, from the release,
       # checked against the SHA256SUMS `publish` wrote there from the
-      # builds' own checksums. Right after a release is created, and for the
-      # hour until its archives are attached, the latest release has none, so
-      # a pull request's run fails here until they are.
+      # builds' own checksums. A release is published only once all its
+      # files are attached (decision 246), so the latest one always has them.
       - name: Get the release archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
