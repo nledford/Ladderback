@@ -58,6 +58,36 @@ async fn paired_without_a_lease(agent: &mut Agent) {
     )));
 }
 
+/// The machine is paired with a hub that granted it a live lease on the
+/// repository and holds none of its prunes (§7.3, decision 166).
+#[given("this agent is paired with a hub that grants it the lease")]
+async fn paired_with_the_lease(agent: &mut Agent) {
+    use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
+    paired_without_a_lease(agent).await;
+    let leases = agent.forget.leases.clone().expect("the machine is paired");
+    let now = agent.clock.now();
+    leases
+        .take(
+            &RepoGrants {
+                generation: 1,
+                signed_at: now,
+                grants: vec![Grant {
+                    repository: agent.forget.repository_id().clone(),
+                    epoch: LeaseEpoch::new(1).expect("an epoch"),
+                    expires_at: now + SignedDuration::from_hours(7 * 24),
+                    signature: domain::fleet::Signature::from_bytes([0; 64]).expect("a signature"),
+                }],
+                refused: Vec::new(),
+                deferred: Vec::new(),
+            },
+            0,
+            now,
+        )
+        .await
+        .expect("the grants are kept");
+    leases.heard_holds(Some(Vec::new()));
+}
+
 #[given(expr = "a plan {string} keeping the last {int} snapshot(s) that records the host {string}")]
 async fn plan_with_host(agent: &mut Agent, plan: String, keep: i64, host: String) {
     agent.forget.repository().await;

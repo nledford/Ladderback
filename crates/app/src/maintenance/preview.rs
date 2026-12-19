@@ -103,12 +103,12 @@ impl RunMaintenance {
 
         let (other_hosts, partition, job) = match kind {
             MaintenanceKind::Forget => {
-                let (partition, forget) = self.forget_of(op, &config, alias, &access).await?;
+                let (listed, forget) = self.forget_of(op, &config, alias, &access).await?;
                 held_to(held, || forget.selection())?;
                 (
                     // The forget's own listing tells the hosts.
-                    self.other_hosts_in(&config, alias, &partition).await,
-                    Some(partition),
+                    self.other_hosts_in(&config, alias, &listed).await,
+                    Some(listed.partition),
                     Job::Forget(ForgetJob {
                         repository: access,
                         ids: forget.removal(),
@@ -116,7 +116,7 @@ impl RunMaintenance {
                 )
             }
             MaintenanceKind::Adopt(adoption) => {
-                let (partition, snapshots) = self
+                let (listed, snapshots) = self
                     .adoption_of(op, &config, alias, &access, &adoption)
                     .await?;
                 let adopt = AdoptPreview {
@@ -131,8 +131,8 @@ impl RunMaintenance {
                     .collect();
                 let tags = PlanTags::new(adoption.into, self.agent);
                 (
-                    self.other_hosts_in(&config, alias, &partition).await,
-                    Some(partition),
+                    self.other_hosts_in(&config, alias, &listed).await,
+                    Some(listed.partition),
                     Job::Rewrite(RewriteJob {
                         repository: access,
                         ids,
@@ -213,17 +213,17 @@ impl RunMaintenance {
             MaintenanceKind::Forget => {
                 let config = self.maintained(alias).await?;
                 let access = self.open(&config, alias).await?;
-                let (partition, forget) = self.forget_of(op, &config, alias, &access).await?;
+                let (listed, forget) = self.forget_of(op, &config, alias, &access).await?;
                 Ok((
                     MaintenancePreview::Forget(forget),
-                    self.other_hosts_in(&config, alias, &partition).await,
+                    self.other_hosts_in(&config, alias, &listed).await,
                     Vec::new(),
                 ))
             }
             MaintenanceKind::Adopt(adoption) => {
                 let config = self.maintained(alias).await?;
                 let access = self.open(&config, alias).await?;
-                let (partition, snapshots) = self
+                let (listed, snapshots) = self
                     .adoption_of(op, &config, alias, &access, adoption)
                     .await?;
                 Ok((
@@ -231,7 +231,7 @@ impl RunMaintenance {
                         into: adoption.into.clone(),
                         snapshots,
                     }),
-                    self.other_hosts_in(&config, alias, &partition).await,
+                    self.other_hosts_in(&config, alias, &listed).await,
                     Vec::new(),
                 ))
             }
@@ -320,7 +320,7 @@ impl RunMaintenance {
         // daemon, not in a worker reading the whole index. Its snapshots
         // are partitioned for each side's plans, then dropped before the
         // retention reads.
-        let snapshots =
+        let (snapshots, _) =
             in_listing_turn(self.clock.as_ref(), turns, self.listed(op, access.clone())).await?;
         let partitioned = |plans: Vec<ManagedPlan>| {
             let partition = ForgetSelection::partition(&snapshots, &self.agent, &plans);
@@ -364,7 +364,9 @@ impl RunMaintenance {
         let config = self.load().await?;
         let access = self.open(&config, alias).await?;
         let managed = plans_of(&config, alias);
-        let partition = self.partitioned(op, access, &managed).await?;
+        let listed = self.partitioned(op, access, &managed).await?;
+        let other_hosts = self.other_hosts_in(&config, alias, &listed).await;
+        let partition = listed.partition;
         let plans = repository_plans(&config, alias);
         // Only an unmanaged group is matched by a plan's sources, so only
         // then does the engine's own spelling of them need asking. A plan
@@ -378,7 +380,6 @@ impl RunMaintenance {
                 .filter_map(|(_, result)| result.ok())
                 .collect()
         };
-        let other_hosts = self.other_hosts_in(&config, alias, &partition).await;
         // Which plan takes orphaned history is the person's choice, so every
         // plan of the repository is offered, to a group an adoption can name:
         // it names both tags, so a group missing one can't be adopted.
@@ -667,17 +668,15 @@ impl RunMaintenance {
         Deletion::Refused
     }
 
-    /// The repository's snapshots, from one listing.
+    /// The repository's snapshots, from one listing, with the ID of the
+    /// repository it opened.
     async fn listed(
         &self,
         op: OperationId,
         access: RepositoryAccess,
-    ) -> Result<Vec<Snapshot>, MaintenanceError> {
-        Ok(list(self.engine.as_ref(), self.clock.as_ref(), op, access)
-            .await?
-            .iter()
-            .map(selected)
-            .collect())
+    ) -> Result<(Vec<Snapshot>, Option<RepositoryId>), MaintenanceError> {
+        let (listed, opened) = list(self.engine.as_ref(), self.clock.as_ref(), op, access).await?;
+        Ok((listed.iter().map(selected).collect(), opened))
     }
 
     /// The repository's snapshots partitioned by who owns them, from one
@@ -689,9 +688,12 @@ impl RunMaintenance {
         op: OperationId,
         access: RepositoryAccess,
         plans: &[ManagedPlan],
-    ) -> Result<Partition, MaintenanceError> {
-        let snapshots = self.listed(op, access).await?;
-        Ok(ForgetSelection::partition(&snapshots, &self.agent, plans))
+    ) -> Result<Listed, MaintenanceError> {
+        let (snapshots, opened) = self.listed(op, access).await?;
+        Ok(Listed {
+            partition: ForgetSelection::partition(&snapshots, &self.agent, plans),
+            opened,
+        })
     }
 
     /// What a forget would do to the repository, from one listing of it. A
@@ -703,13 +705,13 @@ impl RunMaintenance {
         config: &AgentConfig,
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
-    ) -> Result<(Partition, ForgetPreview), MaintenanceError> {
+    ) -> Result<(Listed, ForgetPreview), MaintenanceError> {
         let plans = plans_of(config, alias);
-        let partition = self.partitioned(op, access.clone(), &plans).await?;
+        let listed = self.partitioned(op, access.clone(), &plans).await?;
         let forget = self
-            .forget_over(op, access, &mut None, &plans, &partition)
+            .forget_over(op, access, &mut None, &plans, &listed.partition)
             .await?;
-        Ok((partition, forget))
+        Ok((listed, forget))
     }
 
     /// What each of `plans`' policies would remove of its group in
@@ -774,7 +776,7 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
         adoption: &Adoption,
-    ) -> Result<(Partition, Vec<Snapshot>), MaintenanceError> {
+    ) -> Result<(Listed, Vec<Snapshot>), MaintenanceError> {
         // Only a plan of this repository can take history: a plan of another
         // repository, or none at all, would leave the rewritten snapshots
         // orphaned again.
@@ -785,10 +787,11 @@ impl RunMaintenance {
             });
         }
         let managed = plans_of(config, alias);
-        let partition = self.partitioned(op, access.clone(), &managed).await?;
+        let listed = self.partitioned(op, access.clone(), &managed).await?;
+        let partition = &listed.partition;
         let group = match &adoption.from {
             AdoptionSource::Orphaned { agent, plan } => {
-                AdoptSelection::orphaned(&partition, agent, plan)
+                AdoptSelection::orphaned(partition, agent, plan)
                     .ok_or(MaintenanceError::AdoptionNoMatch)?
                     .snapshots
                     .clone()
@@ -811,7 +814,7 @@ impl RunMaintenance {
                         plan: adoption.into.clone(),
                     })?;
                 AdoptSelection::unmanaged(
-                    &partition,
+                    partition,
                     config.agent(),
                     &self.hostname,
                     into,
@@ -827,7 +830,7 @@ impl RunMaintenance {
                 .clone()
             }
         };
-        Ok((partition, group))
+        Ok((listed, group))
     }
 
     /// Each of `plans` with its sources as the engine records them, so
@@ -850,29 +853,31 @@ impl RunMaintenance {
         .await
     }
 
-    /// Whether this machine, paired with a hub, holds no live lease on the
-    /// repository `alias`, so it forgets and prunes nothing there and warns
-    /// of no other host (#1671): never for a machine that isn't paired.
-    async fn unleased(&self, config: &AgentConfig, alias: &RepositoryAlias) -> bool {
-        let id = config.repository(alias).and_then(|entry| entry.id.as_ref());
+    /// Whether this machine, paired with a hub, holds no live lease on
+    /// `opened`, the ID of the repository the job opened, so it forgets and
+    /// prunes nothing there and warns of no other host (#1671): never for a
+    /// machine that isn't paired. Judged by the opened ID, as a run judges
+    /// its lease, so an entry that records no ID agrees with the run (#2453).
+    async fn unleased(&self, opened: Option<&RepositoryId>) -> bool {
         match &self.leases {
-            Some(leases) => leases.permits(id).await.is_err(),
+            Some(leases) => leases.permits(opened).await.is_err(),
             None => false,
         }
     }
 
-    /// The other hosts of the repository `alias` among the snapshots one
-    /// listing of it was partitioned from (§7.3); none on a paired machine
-    /// that holds no lease on it.
+    /// The other hosts of the repository `alias` among the snapshots of
+    /// `listed`, one listing of it (§7.3); none on a paired machine that
+    /// holds no lease on the repository the listing opened.
     async fn other_hosts_in(
         &self,
         config: &AgentConfig,
         alias: &RepositoryAlias,
-        partition: &Partition,
+        listed: &Listed,
     ) -> OtherHosts {
-        if self.unleased(config, alias).await {
+        if self.unleased(listed.opened.as_ref()).await {
             return OtherHosts::default();
         }
+        let partition = &listed.partition;
         let snapshots = partition
             .managed
             .iter()
@@ -918,7 +923,7 @@ impl RunMaintenance {
                     }
                     ResticRefusal::Unlisted(error) => error,
                 })?;
-        if self.unleased(config, alias).await {
+        if self.unleased(access.id.as_ref()).await {
             return Ok((OtherHosts::default(), warning));
         }
         let snapshots: Vec<Snapshot> = listed.iter().map(selected).collect();
@@ -975,6 +980,14 @@ impl RunMaintenance {
             ResticActivity::Quiet => Ok((listed, None)),
         }
     }
+}
+
+/// One listing of a repository: its snapshots partitioned by who owns
+/// them, and the ID of the repository it opened, which the lease is judged
+/// by (#2453): an entry may record none (decision 57).
+struct Listed {
+    partition: Partition,
+    opened: Option<RepositoryId>,
 }
 
 /// Why a prune's look at restic (#2173) didn't let it go ahead.

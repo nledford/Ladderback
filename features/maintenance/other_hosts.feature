@@ -80,6 +80,71 @@ Feature: A repository maintained here warns of snapshots from other hosts
       | forget | forgetting |
       | prune  | pruning    |
 
+  # #2453: the lease is judged by the repository the prune opened, as its
+  # run judges it, so an entry that records no ID (decision 57) doesn't
+  # hide the other hosts from a machine that holds the lease.
+  Scenario: The review of a prune on a paired machine that holds the lease names the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 2 snapshots plain rustic made on the host "demo-desktop"
+    When the owner previews pruning the repository
+    Then the preview warns of snapshots from the other hosts "demo-desktop"
+
+  Scenario: A prune on a paired machine that holds the lease ends warning of the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 1 snapshot plain rustic made on the host "demo-desktop"
+    When the owner prunes the repository
+    Then the operation ends as succeeded with warnings
+    And the operation warns that its prune ran beside snapshots from the other hosts "demo-desktop"
+
+  Scenario: The review of a forget on a paired machine that holds the lease names the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 3 snapshots of the plan "home"
+    And the repository holds 1 snapshot plain rustic made on the host "demo-desktop"
+    When the owner previews forgetting the repository
+    Then the preview warns of snapshots from the other hosts "demo-desktop"
+
+  Scenario: A forget on a paired machine that holds the lease ends warning of the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 3 snapshots of the plan "home"
+    And the repository holds 1 snapshot plain rustic made on the host "demo-desktop"
+    When the owner forgets the repository
+    Then the operation ends as succeeded with warnings
+    And the operation warns that its forget ran beside snapshots from the other hosts "demo-desktop"
+    And the repository keeps the 1 newest snapshots of the plan "home"
+
+  Scenario: The review of an adoption on a paired machine that holds the lease names the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 3 snapshots another agent's plan "home" holds
+    And the repository holds 1 snapshot plain rustic made on the host "demo-desktop"
+    When the owner previews adopting the other agent's "home" history into the plan "home"
+    Then the preview warns of snapshots from the other hosts "demo-desktop, demo-host"
+
+  Scenario: An adoption on a paired machine that holds the lease ends warning of the other hosts though its entry records no ID
+    Given a plan "home" keeping the last 1 snapshot
+    And the repository is maintained by this agent
+    And the repository's entry records no ID
+    And this agent is paired with a hub that grants it the lease
+    And the repository holds 3 snapshots another agent's plan "home" holds
+    And the repository holds 1 snapshot plain rustic made on the host "demo-desktop"
+    When the owner adopts the other agent's "home" history into the plan "home"
+    Then the operation ends as succeeded with warnings
+    And the operation warns that its adoption ran beside snapshots from the other hosts "demo-desktop, demo-host"
+
   Scenario: A recent snapshot another agent made under this host's name comes from another machine
     Given this agent's hostname is "demo-pi"
     And a plan "home" keeping the last 1 snapshot
