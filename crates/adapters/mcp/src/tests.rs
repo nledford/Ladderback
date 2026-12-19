@@ -201,6 +201,8 @@ fn status_summary() -> StatusDto {
                 "ago-seconds": 10_740,
             },
             "overdue": true,
+            "state": "failed",
+            "activity": "waiting",
         }],
         "running": [waiting],
         "unreadable-repositories": [{"repository": "nas", "operation": failed}],

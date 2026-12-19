@@ -134,6 +134,8 @@ impl Catalog for ConfigCatalog {
                         ago_seconds: u64::try_from(success.ago.as_secs()).unwrap_or(0),
                     }),
                     overdue: standing.overdue,
+                    state: Some(app::status::plan_state_dto(standing.state)),
+                    activity: Some(app::status::plan_activity_dto(standing.activity)),
                 })
             })
             .collect();

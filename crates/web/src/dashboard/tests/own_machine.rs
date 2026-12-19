@@ -22,6 +22,8 @@ fn the_hubs_own_machine_reads_as_a_paired_one_does() {
             last: Some(summary_of("op-2", "documents", "failed", -60)),
             last_success: None,
             overdue: false,
+            state: Some(api::PlanStateDto::Failed),
+            activity: Some(api::PlanActivityDto::Idle),
         }],
         running: Vec::new(),
         unreadable_repositories: Vec::new(),
@@ -146,6 +148,8 @@ fn the_hubs_own_plan_tells_its_last_run_and_its_last_success() {
             ago_seconds: 0,
         }),
         overdue: false,
+        state: Some(api::PlanStateDto::Ok),
+        activity: Some(api::PlanActivityDto::Idle),
     };
     let read = |plan: api::PlanStatusDto| {
         let status = StatusDto {

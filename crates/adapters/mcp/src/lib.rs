@@ -281,8 +281,9 @@ pub const STATUS_RESOURCE: &str = "ladderback://status";
 
 /// What `resources/list` says the status summary is.
 pub const STATUS_RESOURCE_DESCRIPTION: &str = "What the status tool answers: each plan's last \
-    operation, last successful backup and how long ago, whether it is overdue and its next run; \
-    the operations queued or running; the repositories that couldn't be read at their last \
+    operation, last successful backup and how long ago, whether it is overdue and its next run, \
+    its state and whether a backup of it is running or waiting; the operations queued or \
+    running; the repositories that couldn't be read at their last \
     attempt; the repositories this machine maintains, each with its last check and the kinds \
     of its scheduled runs skipped at least three times in a row; the repositories that need \
     attention for what they hold, such as an incomplete index, and whether this machine's own \
@@ -467,7 +468,8 @@ struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     daemon: Option<DaemonStatus>,
     /// The status summary: each plan with its last operation, last
-    /// successful backup and whether it is overdue; the operations queued
+    /// successful backup, whether it is overdue, its state and whether a
+    /// backup of it is running or waiting; the operations queued
     /// or running, newest first; the repositories that couldn't be read at
     /// their last attempt; and the Full Disk Access state.
     #[serde(flatten)]
@@ -1041,7 +1043,8 @@ fn tools() -> Vec<Tool> {
         Tool::new(
             STATUS,
             "Ladderback's state: each plan with its last operation, last successful backup \
-             and how long ago, whether it is overdue and its next run; the operations queued \
+             and how long ago, whether it is overdue and its next run, its state and whether \
+             a backup of it is running or waiting; the operations queued \
              or running; the repositories that couldn't be read at their last attempt; the \
              repositories this machine maintains, each with its last check and the kinds of its \
              scheduled runs skipped at least three times in a row; the repositories that need \
