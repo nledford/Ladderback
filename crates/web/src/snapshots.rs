@@ -845,7 +845,10 @@ fn Repository(
     // and 231). Nothing dismisses it: it goes once the status summary no
     // longer says it. It is said assertively when it first shows, as a
     // condition is everywhere it is told.
-    let condition = Memo::new(move |_| page.standing.with(|standing| standing.condition));
+    let condition = Memo::new(move |_| {
+        page.standing
+            .with(|standing| standing.conditions.first().copied())
+    });
     Effect::new(move |said: Option<Option<RepositoryConditionDto>>| {
         let now = condition.get();
         match now {

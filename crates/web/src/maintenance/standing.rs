@@ -72,8 +72,9 @@ pub(crate) struct Standing {
     /// `None` until read, and for a repository the summary doesn't show.
     pub(crate) shown: Option<MaintainedRepositoryDto>,
     /// What the repository needs attention for, maintained here or not
-    /// (§16, decision 231): `None` until read, and while it needs none.
-    pub(crate) condition: Option<RepositoryConditionDto>,
+    /// (§16, decision 231), one entry each: empty until read, and while it
+    /// needs none.
+    pub(crate) conditions: Vec<RepositoryConditionDto>,
     /// How many reads were sent.
     looks: u64,
 }
@@ -103,11 +104,23 @@ impl Standing {
         self.shown = maintains
             .into_iter()
             .find(|maintained| maintained.repository == alias);
-        self.condition = attention
+        self.conditions = attention
             .into_iter()
             .find(|attention| attention.repository == alias)
-            .map(|attention| attention.condition);
+            .map(|attention| attention.condition)
+            .into_iter()
+            .collect();
     }
+}
+
+/// The conditions of `now` that `before` didn't hold: the ones the page
+/// says aloud, so a condition already said isn't said again when another
+/// comes or goes.
+pub(crate) fn newly_needed(
+    _before: &[RepositoryConditionDto],
+    _now: &[RepositoryConditionDto],
+) -> Vec<RepositoryConditionDto> {
+    todo!()
 }
 
 /// What a repository's alert says of its condition (§16, decisions 223 and

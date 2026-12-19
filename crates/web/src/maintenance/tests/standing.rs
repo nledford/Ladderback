@@ -52,8 +52,52 @@ fn the_condition_of_the_repository_shown_is_read_maintained_here_or_not() {
         ],
     );
     assert_eq!(
-        standing.condition,
-        Some(RepositoryConditionDto::IndexIncomplete)
+        standing.conditions,
+        vec![RepositoryConditionDto::IndexIncomplete]
+    );
+}
+
+// A second condition, such as one of a later release, isn't dropped for
+// the first (#2183): each gets an alert of its own.
+#[test]
+fn every_condition_of_the_repository_shown_is_kept() {
+    let mut standing = Standing::default();
+    let look = standing.look();
+    standing.looked(
+        look,
+        "nas",
+        Vec::new(),
+        vec![
+            attention("nas", RepositoryConditionDto::IndexIncomplete),
+            attention("usb", RepositoryConditionDto::IndexIncomplete),
+            attention("nas", RepositoryConditionDto::Unknown),
+        ],
+    );
+    assert_eq!(
+        standing.conditions,
+        vec![
+            RepositoryConditionDto::IndexIncomplete,
+            RepositoryConditionDto::Unknown
+        ]
+    );
+}
+
+// Each condition is said aloud once, when it comes, not again when another
+// comes or goes beside it.
+#[test]
+fn only_the_conditions_that_come_are_said_aloud() {
+    use RepositoryConditionDto::{IndexIncomplete, Unknown};
+    assert_eq!(
+        newly_needed(&[], &[IndexIncomplete, Unknown]),
+        vec![IndexIncomplete, Unknown]
+    );
+    assert_eq!(
+        newly_needed(&[IndexIncomplete], &[IndexIncomplete, Unknown]),
+        vec![Unknown]
+    );
+    assert_eq!(
+        newly_needed(&[IndexIncomplete, Unknown], &[IndexIncomplete]),
+        Vec::new()
     );
 }
 
@@ -67,7 +111,7 @@ fn a_condition_the_summary_no_longer_says_is_shown_no_more() {
         Vec::new(),
         vec![attention("nas", RepositoryConditionDto::IndexIncomplete)],
     );
-    assert!(standing.condition.is_some());
+    assert!(!standing.conditions.is_empty());
     let second = standing.look();
     standing.looked(
         second,
@@ -75,7 +119,7 @@ fn a_condition_the_summary_no_longer_says_is_shown_no_more() {
         Vec::new(),
         vec![attention("usb", RepositoryConditionDto::IndexIncomplete)],
     );
-    assert_eq!(standing.condition, None);
+    assert_eq!(standing.conditions, Vec::new());
 }
 
 #[test]
@@ -91,8 +135,8 @@ fn an_older_answer_never_clears_a_condition_a_newer_one_said() {
     );
     standing.looked(older, "nas", Vec::new(), Vec::new());
     assert_eq!(
-        standing.condition,
-        Some(RepositoryConditionDto::IndexIncomplete)
+        standing.conditions,
+        vec![RepositoryConditionDto::IndexIncomplete]
     );
 }
 
