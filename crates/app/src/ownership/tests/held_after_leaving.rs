@@ -170,8 +170,7 @@ async fn a_refusal_for_a_held_machine_names_its_hostname_its_tombstones_or_none(
     )
     .await;
 
-    // A machine the registry stops knowing with no tombstone: one whose
-    // request for approval lapsed after its reports were stored.
+    // A machine the registry no longer knows and holds no tombstone for.
     let unknown = machine(&agents, 0x77, clock.now());
     let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
     let names_other = RepositoryReports::new([RepositoryReport {

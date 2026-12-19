@@ -27,9 +27,12 @@ pub enum ReportKept {
     MachineGone,
 }
 
-/// Proof that a report's step committed. Only an adapter builds one,
-/// right after its commit, so the hub's mirror of what is stored (the
-/// start window's wait) changes only once the store holds the report.
+/// Proof that a report's step committed. By convention only an adapter
+/// builds one, right after its commit, so the hub's mirror of what is
+/// stored (the start window's wait) changes only once the store holds the
+/// report; the compiler doesn't enforce it, the `OwnershipRegistry`
+/// contract and `a_machine_removed_during_its_own_report_is_still_waited_for`
+/// do.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReportReceipt(());
 
