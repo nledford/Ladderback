@@ -119,7 +119,7 @@ async fn adopt_unmanaged_into(agent: &mut Agent, into: String) {
 async fn run_adoption(agent: &mut Agent, from: AdoptionSource, into: String) {
     let use_case = super::forget_steps::use_case(agent);
     let kind = adopt_kind(from, &into);
-    let prepared = assess_and_start(&use_case, operation_id(0xce), kind).await;
+    let prepared = Box::pin(assess_and_start(&use_case, operation_id(0xce), kind)).await;
     match prepared {
         Ok(prepared) => {
             assert_eq!(
