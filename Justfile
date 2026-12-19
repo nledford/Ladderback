@@ -1128,7 +1128,8 @@ smoke-image image *args:
     node scripts/smoke-image.ts "$@"
 
 # Runs the Release workflow, which opens or updates the draft release PR, and
-# waits for it (§12.1). Then, on that PR's branch: with a `version` (a version
+# waits for it (§12.1). Then, on the branch of the PR that run reports, never
+# another release PR open beside it: with a `version` (a version
 # the commits can't imply: the first release, a release candidate, 1.0.0) it
 # runs `release-plz set-version <version>`; in a terminal it opens CHANGELOG.md
 # in $EDITOR for the notes; if either changed anything, it commits, pushes to
@@ -1235,20 +1236,23 @@ release-pr version='' branch='main':
             "completed "*) echo "error: the Release run failed: gh run view $run --log-failed" >&2; exit 1 ;;
             *) echo "error: the Release run hasn't finished after 45 minutes: gh run view $run" >&2; exit 1 ;;
         esac
-        # The release PR as release-plz finds it: open, into main, from a
-        # `release-plz-` branch. A plain listing, not search (`--label`), which can
-        # lag behind the PR the run just opened or closed.
-        for _ in $(seq 1 6); do
-            pr=$(gh pr list --state open --base main --json number,headRefName \
-                -q '[.[] | select(.headRefName | startswith("release-plz-"))] | max_by(.number) | .number // empty')
-            [ -n "$pr" ] && break
-            sleep 5
-        done
+        # The release PR this run opened or updated, from the `release-pr`
+        # artifact it uploads: not the newest release-named PR, which can be a
+        # draft a scheduled run opened meanwhile.
+        found=$(mktemp -d)
+        status=0
+        gh run download "$run" --name release-pr --dir "$found" &&
+            pr=$(node -e 'const { number } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")) ?? {}; if (number !== undefined && !Number.isSafeInteger(number)) process.exit(1); console.log(number ?? "")' "$found/pr.json") ||
+            status=$?
+        rm -rf "$found"
+        [ "$status" -eq 0 ] || { echo "error: couldn't read which release PR the Release run made: gh run view $run" >&2; exit 1; }
         if [ -z "$pr" ]; then
-            echo "No open release PR after the run: nothing since the last tag calls for a release (feat, fix, perf, revert or a breaking change)."
+            echo "No release PR from the run: nothing since the last tag calls for a release (feat, fix, perf, revert or a breaking change)."
             exit 0
         fi
-        pr_branch=$(gh pr view "$pr" --json headRefName -q .headRefName)
+        pr_branch=$(gh pr view "$pr" --json state,baseRefName,headRefName,isCrossRepository \
+            -q 'select(.state == "OPEN" and .baseRefName == "main" and (.isCrossRepository | not) and (.headRefName | startswith("release-plz-"))) | .headRefName')
+        [ -n "$pr_branch" ] || { echo "error: #$pr, the PR the Release run made, is no longer an open release PR into main" >&2; exit 1; }
         git -C "$root" fetch --quiet origin "$pr_branch"
         head=$(git -C "$root" rev-parse FETCH_HEAD)
     else
