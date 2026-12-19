@@ -52,41 +52,40 @@
 # 5. A closed pull request's caches are deleted (cache-cleanup.yml), with
 #    `pull_request`, not `pull_request_target`, and not for forks.
 #
-# Footprint on main, in GB. "Entry" is what one push saves, measured on
-# 2026-11-15 (the Rust builds are a build from nothing at this commit, 1.5 GB
-# for Linux, rounded up for what a few commits add; the macOS figure is an
-# estimate, to be replaced by the first entry saved); "kept" is how many entries
-# `cache-prune` leaves; "peak" is one entry more of each, the worst moment:
-# every family has saved its successor and `cache-prune` hasn't run. A usual
-# push saves no Rust build: mbx saves one only under a new dependency digest
-# (setup-rust's comment), so a change to a manifest, the lockfile or the
-# toolchain rotates the three Rust builds, and only a change to a lockfile the
-# rest. The source times mbx saves beside each Rust build, 0.13 MB, are left
-# out.
+# Footprint on main, in GiB, from the Actions cache API on 2026-12-18.
+# Entry is the latest entry's size, except package sets use the larger of
+# the two runner images; kept is the family limit. Steady and peak are
+# estimates at those sizes, with peak adding one successor per family.
+# Actual occupancy varies with image rollout, failed saves, eviction and
+# concurrent runs. A usual push saves no Rust build: mbx saves one only under
+# a new dependency digest (setup-rust's comment), so a change to a manifest,
+# the lockfile or the toolchain rotates the three Rust builds, and only a
+# change to a lockfile the rest. The source times mbx saves beside each Rust
+# build, 0.13 MB, are negligible at this precision and left out.
 #
 #   family                           saved by         entry  kept  steady  peak
-#   Rust build, Linux                Check (ubuntu)    1.60     1    1.60  3.20
-#   Rust build, Linux, wasm32        Wasm tests        0.42     1    0.42  0.84
-#   Rust build, macOS (estimated)    Check (macos)     1.30     1    1.30  2.60
-#   web UI build, wasm32 release     UI build          0.17     1    0.17  0.34
-#   browsers, chromium               UI journeys       0.31     1    0.31  0.62
-#   browsers, three engines          browser-cache     0.51     1    0.51  1.02
-#   system packages, chromium        UI journeys       0.02     2    0.04  0.06
-#   system packages, three engines   browser-cache     0.14     2    0.28  0.42
+#   Rust build, Linux                Check (ubuntu)    2.37     1    2.37  4.74
+#   Rust build, Linux, wasm32        Wasm tests        0.28     1    0.28  0.56
+#   Rust build, macOS                Check (macos)     1.84     1    1.84  3.68
+#   web UI build, wasm32 release     UI build          0.18     1    0.18  0.36
+#   browsers, chromium               UI journeys       0.29     1    0.29  0.58
+#   browsers, three engines          browser-cache     0.48     1    0.48  0.96
+#   browsers, firefox                UI engines        0.11     1    0.11  0.22
+#   browsers, webkit                 UI engines        0.09     1    0.09  0.18
+#   system packages, chromium        UI journeys       0.04     2    0.08  0.12
+#   system packages, three engines   browser-cache     0.18     2    0.36  0.54
+#   system packages, firefox         UI engines        0.06     2    0.12  0.18
+#   system packages, webkit          UI engines        0.18     2    0.36  0.54
 #   trunk's tools                    UI build          0.01     1    0.01  0.02
-#   npm's packages                   Check (ubuntu)    0.02     1    0.02  0.04
-#   total                                                           4.66  9.16
+#   npm's packages                   Check (ubuntu)    0.05     1    0.05  0.10
+#   total                                                            6.62 12.78
 #
-# The peak leaves 0.8 GB under the limit. At the peak each Rust build is two
-# entries, so that is room for each entry to grow by about 0.1 GB (seven of
-# them) between changes to the manifests. Before this change the
-# repository held 10.8 GB (2026-11-15): the Linux build twice (3.8 and 2.8 GB),
-# the macOS one twice (2.9 and 2.2), and a copy of the browsers per pull
-# request. A change that adds a cache, or makes one larger, keeps the peak
-# under the limit and adds its row; `cache-prune` warns of an entry on main
-# that no family claims. The web UI's build (#994) is the wasm32 release
-# build trunk makes and the release profile's host build beside it, measured
-# from nothing on 2026-11-28 (.github/actions/web-build-cache).
+# The estimated peak exceeds the 10 GiB default limit; even rotating the
+# three Rust builds adds about 4.49 GiB to steady occupancy. GitHub may evict
+# entries before pruning runs, causing cold builds. A cache addition or size
+# change updates this table; `cache-prune` fails on unclaimed entries. The web
+# UI's build (#994) is the wasm32 release build trunk makes and the release
+# profile's host build beside it (.github/actions/web-build-cache).
 #
 # The mode of the Rust builds' entries (#1076): mbx's `target` payload, the
 # warm Cargo target tree, which is the table's. #1078 switched them to the
@@ -103,10 +102,9 @@
 # host and on wasm32, `cargo doc`) took 3 to 4 minutes longer from #1078 on,
 # before any other change to that recipe: the restored outputs didn't serve
 # those builds. The rule of #1076 was to keep `target` when `objects` is
-# slower. On 2026-11-18 the three `target` entries were 2.00 (Linux), 0.44
-# (wasm) and 1.51 GB (macOS), which makes the peak about 10.1 GB, over the
-# limit: `target` has no room to grow. #1076 stays open for a measurement of
-# `objects` on a pull request that can compare the lint builds.
+# slower. The current footprint above exceeds the cache limit at peak.
+# #1076 stays open for a measurement of `objects` on a pull request that can
+# compare the lint builds.
 #
 # Which jobs build what, and who saves: on Linux only `Check (ubuntu-latest)`
 # saves the Rust build: it builds the most, and `Release-build tests`, the
@@ -1551,12 +1549,12 @@ jobs:
   # that holds `actions: write`; the code it runs is main's own, checked out
   # without credentials. It is not a required check. A family is the regular
   # expression over the cache keys; each cache a job saves needs one here,
-  # and the script warns of an entry on main that none claims. Where one
+  # and the script fails on an entry on main that none claims. Where one
   # family's key begins another's (`chromium-` and `chromium-firefox-webkit-`),
   # the expression ends with what tells them apart.
   cache-prune:
     name: Prune superseded caches
-    needs: [check, ui, wasm, browser-cache]
+    needs: [check, ui, wasm, browser-cache, ui-engines]
     if: ${{ !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -1619,8 +1617,12 @@ jobs:
             '^node-cache-Linux-x64-npm-' \
             '^playwright-(chromium-)?Linux-' \
             '^playwright-chromium-firefox-webkit-Linux-' \
+            '^playwright-firefox-Linux-' \
+            '^playwright-webkit-Linux-' \
             --keep 2 \
             '^playwright-debs-(chromium-)?ubuntu[0-9]+-' \
-            '^playwright-debs-chromium-firefox-webkit-ubuntu[0-9]+-'
+            '^playwright-debs-chromium-firefox-webkit-ubuntu[0-9]+-' \
+            '^playwright-debs-firefox-ubuntu[0-9]+-' \
+            '^playwright-debs-webkit-ubuntu[0-9]+-'
         env:
           GH_TOKEN: ${{ github.token }}

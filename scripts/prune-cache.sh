@@ -190,6 +190,7 @@ done
 # An entry no family claims is one nothing prunes: a cache a later change added
 # without a family here. Say so while it is one entry, not when the limit is hit.
 if [ "$(jq 'length' <<< "$unclaimed")" -gt 0 ]; then
-    echo "::warning title=Cache prune::these entries on $ref belong to no family, so nothing prunes them: $(jq -r 'map(.key) | join(", ")' <<< "$unclaimed")"
+    echo "::error title=Cache prune::these entries on $ref belong to no family, so nothing prunes them: $(jq -r 'map(.key) | join(", ")' <<< "$unclaimed")"
+    failed=1
 fi
 exit "$failed"
