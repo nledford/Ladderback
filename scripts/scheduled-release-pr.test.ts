@@ -49,7 +49,7 @@ function scenario(
   );
   exe(
     "gh",
-    `const fs=require('node:fs'); const a=process.argv.slice(2); fs.appendFileSync(process.env.LOG,JSON.stringify(a)+'\\n'); const count=(name)=>{const p=process.env.STATE+name; let n=fs.existsSync(p)?Number(fs.readFileSync(p)):0; fs.writeFileSync(p,String(++n)); return n;}; if(a[0]==='api' && a.at(-1).includes('/git/ref/')) { const n=count('main'); console.log(JSON.stringify({object:{sha:n===${options.moved ?? -1}?'f'.repeat(40):process.env.CHECKED_HEAD}})); } else if(a[0]==='api') { const n=count('pulls'); const mode=n>=${options.appear ?? 999}? 'same':${JSON.stringify(options.existing ?? "none")}; const pr=(repo,base,head)=>({base:{ref:base},head:{ref:head,repo:{full_name:repo}}}); const p=mode==='same'?[pr('owner/repo','main','release-plz-existing')]:mode==='other'?[pr('owner/fork','main','release-plz-existing'),pr('owner/repo','hotfix/1','release-plz-hotfix'),pr('owner/repo','main','feature')]:[]; console.log(JSON.stringify([p])); } else if(a[0]==='pr' && a[1]==='create') console.log('https://github.com/owner/repo/pull/123'); else process.exit(2);`,
+    `const fs=require('node:fs'); const a=process.argv.slice(2); fs.appendFileSync(process.env.LOG,JSON.stringify(a)+'\\n'); const count=(name)=>{const p=process.env.STATE+name; let n=fs.existsSync(p)?Number(fs.readFileSync(p)):0; fs.writeFileSync(p,String(++n)); return n;}; if(a[0]==='api' && a.at(-1).includes('/git/ref/')) { const n=count('main'); console.log(JSON.stringify({object:{sha:n===${options.moved ?? -1}?'f'.repeat(40):process.env.CHECKED_HEAD}})); } else if(a[0]==='api') { const n=count('pulls'); const mode=n>=${options.appear ?? 999}? 'same':${JSON.stringify(options.existing ?? "none")}; const pr=(repo,base,head)=>({base:{ref:base},head:{ref:head,repo:{full_name:repo}}}); const p=mode==='same'?[pr('owner/repo','main','release-plz-existing')]:mode==='other'?[pr('owner/fork','main','release-plz-existing'),pr('owner/repo','hotfix/1','release-plz-hotfix'),pr('owner/repo','main','feature')]:[]; const own=process.env.STATE+'head'; if(fs.existsSync(own)) p.push(pr('owner/repo','main',String(fs.readFileSync(own)))); console.log(JSON.stringify([p])); } else if(a[0]==='pr' && a[1]==='create') { fs.writeFileSync(process.env.STATE+'head', a[a.indexOf('--head')+1]); console.log('https://github.com/owner/repo/pull/123'); } else process.exit(2);`,
   );
   const log = join(dir, "log");
   const out = join(dir, "output");
@@ -114,6 +114,14 @@ test("preserves existing releases, including one appearing during update or afte
     assert.ok(!calls.some((call) => call[0] === "pr"));
     assert.ok(!calls.some((call) => call.includes("close") || call.includes("edit")));
   }
+});
+
+test("fails naming the draft when another release PR opened beside it", () => {
+  const { result, output } = scenario({ appear: 4 });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /https:\/\/github\.com\/owner\/repo\/pull\/123/);
+  assert.match(output, /pr_url=https:\/\/github\.com\/owner\/repo\/pull\/123/);
+  assert.doesNotMatch(output, /status=created/);
 });
 
 test("does not push or create when no version is releasable", () => {
