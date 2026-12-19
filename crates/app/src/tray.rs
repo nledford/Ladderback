@@ -1,0 +1,377 @@
+//! The tray following the daemon (decision 242; #1352; decision 244): the
+//! tray's state, read on start, again on every event and at least every
+//! [`STATUS_READ_EVERY`], since the daemon sends no event for some of what
+//! its status shows, and while the daemon doesn't answer, why. Its builds
+//! are compared before the status is read, so a daemon whose status this
+//! build can't read is a different build, not an error. A stream that drops
+//! is followed again after a capped backoff, and the status read again
+//! then, so a missed event can't leave the state wrong past one read.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use domain::desktop::builds::{Build, skew};
+use domain::desktop::not_answering::{
+    CantRead, LOCK_READ_EVERY, LockHolder, ProcessId, STREAM_HELD, reconnect_after,
+};
+use domain::desktop::tray_state::{DaemonStatus, Live, Progress, STATUS_READ_EVERY, TrayState};
+use domain::{OperationId, SignedDuration, Timestamp};
+use futures::future::{self, Either, FutureExt};
+use futures::stream::{BoxStream, StreamExt};
+
+use crate::ports::{Clock, DaemonEvent, DaemonFeed, DataFolderHolder, FeedError};
+
+/// Follows the daemon and works out the tray's state.
+///
+/// [`next`](Self::next) is cancel-safe: a shell may drop its future, as a
+/// `select!` against the menu's channel does, and call it again, losing no
+/// event and no part of a wait. To cut a wait for the next try short (after
+/// Start Ladderback), it drops that future, calls
+/// [`try_now`](Self::try_now) and then `next` again.
+pub struct FollowDaemon {
+    feed: Arc<dyn DaemonFeed>,
+    holder: Arc<dyn DataFolderHolder>,
+    clock: Arc<dyn Clock>,
+    /// The tray's own build.
+    build: Build,
+    /// The daemon, while it is followed.
+    followed: Option<Followed>,
+    /// The progress each running operation reported last.
+    progress: BTreeMap<OperationId, Progress>,
+    /// The wait before the last try to reach the daemon, none after a
+    /// stream that held.
+    wait: Option<SignedDuration>,
+    /// When, in monotonic time, the next try to reach the daemon is due,
+    /// once a wait for it began: kept until that try ends, so a wait
+    /// dropped and begun again neither starts over nor doubles.
+    try_at: Option<SignedDuration>,
+    /// The data folder's lock as last read, whether the daemon answered
+    /// since or not: it is read at most once in [`LOCK_READ_EVERY`].
+    lock: Option<LockReading>,
+    /// The reading the state shows while the daemon doesn't answer; none
+    /// while it is followed or can't be read for another reason.
+    shown: Option<LockReading>,
+}
+
+/// The data folder's lock as read, with the service's process, and when,
+/// in monotonic time, it was read.
+#[derive(Clone, Copy)]
+struct LockReading {
+    read_at: SignedDuration,
+    holder: LockHolder,
+    service: Option<ProcessId>,
+}
+
+/// A daemon followed: its events, and the status last read.
+struct Followed {
+    events: BoxStream<'static, DaemonEvent>,
+    status: DaemonStatus,
+    /// When, in monotonic time, it began to be followed.
+    since: SignedDuration,
+    /// When, in monotonic time, its status was last read.
+    read_at: SignedDuration,
+    /// Whether its stream told of anything.
+    heard: bool,
+    /// Whether its status is to be read again before anything else: a
+    /// read begun and dropped.
+    stale: bool,
+}
+
+impl Followed {
+    /// Whether the status last read shows `operation` running.
+    fn runs(&self, operation: OperationId) -> bool {
+        self.status
+            .operations
+            .iter()
+            .any(|live| live.operation == operation && live.live == Live::Running)
+    }
+
+    /// When its status is to be read again with no event: the time the
+    /// status said it changes on its own, or [`STATUS_READ_EVERY`] after it
+    /// was last read, whichever comes first. The second is counted from the
+    /// last read in monotonic time, so a wait dropped and begun again
+    /// doesn't put it back.
+    fn read_again_at(&self, clock: &dyn Clock) -> Option<Timestamp> {
+        let since_read = clock.monotonic().saturating_sub(self.read_at);
+        let timed = clock
+            .now()
+            .checked_add(STATUS_READ_EVERY.saturating_sub(since_read))
+            .ok();
+        self.status.review_at.into_iter().chain(timed).min()
+    }
+
+    /// Whether its stream held, at monotonic `now`: it told of something,
+    /// or lived [`STREAM_HELD`].
+    fn held(&self, now: SignedDuration) -> bool {
+        self.heard || now.saturating_sub(self.since) >= STREAM_HELD
+    }
+}
+
+/// What woke the tray while it followed the daemon.
+enum Woke {
+    /// An event, or `None` when the stream ended.
+    Event(Option<DaemonEvent>),
+    /// The time the status said it changes on its own, [`STATUS_READ_EVERY`]
+    /// after it was last read, or a read of it begun and dropped.
+    Reread,
+}
+
+impl FollowDaemon {
+    /// Follows the daemon through `feed`, telling why it doesn't answer by
+    /// `holder`, for a tray of `build`.
+    pub fn new(
+        feed: Arc<dyn DaemonFeed>,
+        holder: Arc<dyn DataFolderHolder>,
+        clock: Arc<dyn Clock>,
+        build: Build,
+    ) -> Self {
+        Self {
+            feed,
+            holder,
+            clock,
+            build,
+            followed: None,
+            progress: BTreeMap::new(),
+            wait: None,
+            try_at: None,
+            lock: None,
+            shown: None,
+        }
+    }
+
+    /// Reaches the daemon and reads it: the tray's state now.
+    pub async fn start(&mut self) -> TrayState {
+        self.connect().await
+    }
+
+    /// Cuts the wait for the next try to reach the daemon short: the next
+    /// [`next`](Self::next) tries at once. While the daemon is followed,
+    /// there is no wait to cut.
+    pub fn try_now(&mut self) {
+        if self.followed.is_none() {
+            self.try_at = Some(self.clock.monotonic());
+        }
+    }
+
+    /// Waits for what comes next (an event, the time the state changes on
+    /// its own, or the next try to reach the daemon) and returns the state
+    /// after it. Cancel-safe: see [`FollowDaemon`].
+    pub async fn next(&mut self) -> TrayState {
+        let woke = {
+            let Some(followed) = self.followed.as_mut() else {
+                return self.reconnect().await;
+            };
+            if followed.stale {
+                Woke::Reread
+            } else {
+                let review = match followed.read_again_at(self.clock.as_ref()) {
+                    Some(at) => self.clock.sleep_until(at).left_future(),
+                    None => future::pending().right_future(),
+                };
+                match future::select(followed.events.next(), review).await {
+                    Either::Left((event, _)) => Woke::Event(event),
+                    Either::Right(((), _)) => Woke::Reread,
+                }
+            }
+        };
+        match woke {
+            Woke::Event(None) => self.dropped().await,
+            Woke::Event(Some(event)) => {
+                if let Some(followed) = self.followed.as_mut() {
+                    followed.heard = true;
+                }
+                if let DaemonEvent::Progress {
+                    operation,
+                    progress,
+                } = event
+                {
+                    self.progress.insert(operation, progress);
+                    if let Some(followed) = self.followed.as_ref()
+                        && followed.runs(operation)
+                    {
+                        return TrayState::of(&followed.status, &self.progress);
+                    }
+                }
+                self.reread().await
+            }
+            Woke::Reread => self.reread().await,
+        }
+    }
+
+    /// Tries to reach the daemon again once its wait is over, and while it
+    /// waits, works out a state that changes on its own when it does.
+    async fn reconnect(&mut self) -> TrayState {
+        let now = self.clock.monotonic();
+        let try_at = match self.try_at {
+            Some(at) => at,
+            None => {
+                let wait = reconnect_after(self.wait);
+                self.wait = Some(wait);
+                let at = now.saturating_add(wait);
+                self.try_at = Some(at);
+                at
+            }
+        };
+        let until_try = try_at.saturating_sub(now);
+        if let Some(reading) = self.shown {
+            let review = self.why(reading).review_at();
+            if let Some(review) = review
+                && self.clock.now().duration_until(review) < until_try
+            {
+                self.clock.sleep_until(review).await;
+                return TrayState::cant_read(self.why(reading));
+            }
+        }
+        self.clock.sleep(until_try).await;
+        let state = self.connect().await;
+        self.try_at = None;
+        state
+    }
+
+    /// Reads the daemon's build, and when this tray reads it, follows its
+    /// events and reads its status: following first, so no change between
+    /// the two goes unheard.
+    async fn connect(&mut self) -> TrayState {
+        let build = match self.feed.build().await {
+            Ok(build) => build,
+            Err(error) => return self.unanswered(error).await,
+        };
+        if let Some(older) = skew(&self.build, &build) {
+            self.shown = None;
+            return TrayState::cant_read(CantRead::DifferentBuild { older });
+        }
+        let events = match self.feed.follow().await {
+            Ok(events) => events,
+            Err(error) => return self.unanswered(error).await,
+        };
+        match self.feed.status().await {
+            Ok(status) => {
+                self.shown = None;
+                let now = self.clock.monotonic();
+                let followed = Followed {
+                    events,
+                    status: self.floored(status),
+                    since: now,
+                    read_at: now,
+                    heard: false,
+                    stale: false,
+                };
+                let state = state_of(&followed, &mut self.progress);
+                self.followed = Some(followed);
+                state
+            }
+            Err(error) => self.unanswered(error).await,
+        }
+    }
+
+    /// Reads the status again, still following the daemon.
+    async fn reread(&mut self) -> TrayState {
+        if let Some(followed) = self.followed.as_mut() {
+            followed.stale = true;
+        }
+        match self.feed.status().await {
+            Ok(status) => self.show(status),
+            Err(error) => {
+                self.stop_following();
+                self.unanswered(error).await
+            }
+        }
+    }
+
+    /// The daemon's stream ended: it is tried again after its wait.
+    async fn dropped(&mut self) -> TrayState {
+        self.stop_following();
+        self.reconnect().await
+    }
+
+    /// Stops following the daemon; the backoff starts over after a stream
+    /// that held.
+    fn stop_following(&mut self) {
+        if let Some(followed) = self.followed.take()
+            && followed.held(self.clock.monotonic())
+        {
+            self.wait = None;
+        }
+    }
+
+    /// Keeps `status` as the one last read of the daemon followed, and
+    /// works out the state from it.
+    fn show(&mut self, status: DaemonStatus) -> TrayState {
+        let status = self.floored(status);
+        let Some(followed) = self.followed.as_mut() else {
+            return TrayState::of(&status, &self.progress);
+        };
+        followed.status = status;
+        followed.read_at = self.clock.monotonic();
+        followed.stale = false;
+        state_of(followed, &mut self.progress)
+    }
+
+    /// `status`, a time to read it again at or before now taken as none:
+    /// the daemon never sends one, and reading again at once would only
+    /// find it again.
+    fn floored(&self, mut status: DaemonStatus) -> DaemonStatus {
+        if status.review_at.is_some_and(|at| at <= self.clock.now()) {
+            status.review_at = None;
+        }
+        status
+    }
+
+    /// The state of a daemon that refused, didn't answer, or answered what
+    /// can't be read.
+    async fn unanswered(&mut self, error: FeedError) -> TrayState {
+        self.shown = None;
+        let why = match error {
+            FeedError::NoAccess => CantRead::NoAccess,
+            FeedError::Unreadable => CantRead::AnswerUnreadable,
+            FeedError::NotAnswering => {
+                let reading = self.read_lock().await;
+                self.shown = Some(reading);
+                self.why(reading)
+            }
+        };
+        TrayState::cant_read(why)
+    }
+
+    /// Why the daemon doesn't answer now, by `reading`.
+    fn why(&self, reading: LockReading) -> CantRead {
+        CantRead::of(reading.holder, reading.service, self.clock.now())
+    }
+
+    /// The data folder's lock, read at most once in [`LOCK_READ_EVERY`],
+    /// whether the daemon answered since or not: a read takes the lock for
+    /// a moment, which refuses a daemon starting then. The service's
+    /// process is asked for only when a process holds the lock.
+    async fn read_lock(&mut self) -> LockReading {
+        let now = self.clock.monotonic();
+        if let Some(reading) = self.lock
+            && now.saturating_sub(reading.read_at) < LOCK_READ_EVERY
+        {
+            return reading;
+        }
+        let holder = self.holder.holder().await;
+        let service = match holder {
+            LockHolder::Held { .. } => self.holder.service_process().await,
+            LockHolder::Free | LockHolder::Unreadable => None,
+        };
+        let reading = LockReading {
+            read_at: now,
+            holder,
+            service,
+        };
+        self.lock = Some(reading);
+        reading
+    }
+}
+
+/// The state of the daemon `followed`, keeping the `progress` of only the
+/// operations its status shows running. Dropping the rest only bounds the
+/// map: an operation's ID is never used again, so the progress of one that
+/// ended is never shown whether it is kept or not.
+fn state_of(followed: &Followed, progress: &mut BTreeMap<OperationId, Progress>) -> TrayState {
+    progress.retain(|operation, _| followed.runs(*operation));
+    TrayState::of(&followed.status, progress)
+}
+
+#[cfg(test)]
+mod tests;
