@@ -1,4 +1,4 @@
-@e2e
+@e2e @needs-node
 Feature: The scheduled release waits for a safe main
   A scheduled release proceeds only after main's push CI passes and leaves
   an existing release pull request untouched.
