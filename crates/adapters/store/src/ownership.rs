@@ -10,7 +10,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use app::ports::{ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
+use app::ports::{
+    ClaimDecision, KeptRefusal, OwnershipRegistry, ReportKept, ReportReceipt, StoreError,
+};
 use async_trait::async_trait;
 use domain::maintenance::{
     ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
@@ -101,7 +103,7 @@ impl OwnershipRegistry for SqliteStore {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<ReportKept, StoreError> {
         let now = Timestamp::from_millisecond(now.as_millisecond()).unwrap_or(now);
         let agent_text = agent_id_text(agent);
         let _call = self.call().await;
@@ -152,7 +154,9 @@ impl OwnershipRegistry for SqliteStore {
             match taken {
                 // Removed since the hub read it: the transaction rolls back
                 // and nothing is decided.
-                Err(error) if machine_gone(&error) => return Ok(Vec::new()),
+                Err(error) if machine_gone(&error) => {
+                    return Ok(ReportKept::Stored(ReportReceipt::committed(), Vec::new()));
+                }
                 taken => taken.map_err(unavailable)?,
             };
             sqlx::query(KEEP_REPORTER)
@@ -210,7 +214,7 @@ impl OwnershipRegistry for SqliteStore {
             });
         }
         tx.commit().await.map_err(unavailable)?;
-        Ok(decided)
+        Ok(ReportKept::Stored(ReportReceipt::committed(), decided))
     }
 
     async fn claim_own(

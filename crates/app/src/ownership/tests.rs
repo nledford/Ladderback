@@ -48,7 +48,7 @@ impl OwnershipRegistry for FailingReport {
         now: domain::Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<ReportKept, StoreError> {
         if self.fail.swap(false, Ordering::SeqCst) {
             return Err(locked());
         }
@@ -229,6 +229,59 @@ async fn a_report_that_wasnt_stored_doesnt_end_the_start_window() {
             repository: photos(),
             outcome: ClaimOutcome::Refused(ClaimRefused::Starting),
         }])
+    );
+}
+
+/// A person removes a machine while the hub decides its report: the
+/// report isn't stored, so the start window still waits for the machine,
+/// which may hold a lease the hub lost, and the machine is answered with
+/// nothing (I1, decision 178, #1710).
+#[tokio::test]
+async fn a_machine_removed_during_its_own_report_is_still_waited_for() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let laptop = machine(&agents, 1, clock.now());
+    let nas = machine(&agents, 2, clock.now());
+    let registry = InMemoryOwnershipRegistry::new().with_agents(agents.clone());
+    registry
+        .report(
+            laptop,
+            &reports(Maintenance::None),
+            &[],
+            clock.now(),
+            &StartWindow::default(),
+            false,
+        )
+        .await
+        .unwrap();
+    // Past the report's life, so only the start window keeps "photos".
+    clock.advance(SignedDuration::from_hours(8 * 24));
+    registry.removes_at_next_report();
+    let hub = RepositoryOwners::new(
+        agents.clone(),
+        Arc::new(registry),
+        clock,
+        Arc::new(InMemoryDriveFlush::default()),
+    );
+    hub.open().await.unwrap();
+
+    let removed = hub
+        .grant(laptop, &reports(Maintenance::Local), &[])
+        .await
+        .unwrap();
+    assert_eq!(removed, Granting::NotApproved, "nothing is signed for it");
+    let refused = hub
+        .report(nas, &reports(Maintenance::Local), &[])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        refused,
+        Reported::Decided(vec![ClaimDecision {
+            repository: photos(),
+            outcome: ClaimOutcome::Refused(ClaimRefused::Starting),
+        }]),
+        "the window still waits for the removed laptop"
     );
 }
 

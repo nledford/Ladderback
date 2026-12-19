@@ -333,6 +333,21 @@ Feature: The hub gives each repository at most one maintenance owner
     And the hub starts a check of "photos"
     Then the hub's check of "photos" started
 
+  # A removal while the hub decides the machine's own report stores
+  # nothing, its floor included, so the start window still waits for the
+  # machine, which may hold a lease the hub lost (decision 178, #1710).
+  Scenario: A restored hub still waits for a machine removed while it decides that machine's claim
+    Given "laptop" reported the repository "photos" without claiming it
+    And 8 days passed on the hub
+    And the hub's database is backed up
+    And "laptop" claims the repository "photos" and hears the hub's grants
+    When the hub is restored from that backup and starts
+    And "laptop" is removed from the hub while the hub decides its claim of "photos"
+    And "nas" claims the repository "photos"
+    Then the hub decided nothing of the report of "laptop"
+    And the claim of "nas" was refused because the hub has just started
+    And nobody holds the lease on "photos"
+
   Scenario: A machine refuses a grant below the highest it has seen
     Given "laptop" heard a grant of "photos" at epoch 3
     When the hub grants "laptop" the repository "photos" at epoch 2

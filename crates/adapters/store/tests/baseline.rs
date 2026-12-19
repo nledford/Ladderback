@@ -309,8 +309,9 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
         .await
         .expect("the report is decided");
     assert_matches!(
-        decided.first().map(|decision| &decision.outcome),
-        Some(ClaimOutcome::Granted(_))
+        decided,
+        app::ports::ReportKept::Stored(_, decided)
+            if matches!(decided.first().map(|decision| &decision.outcome), Some(ClaimOutcome::Granted(_)))
     );
     // The other machine uses the repository too, and waits for the lease.
     store
@@ -361,9 +362,10 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
         )
         .await
         .expect("a report of a removed machine is no store failure");
-    assert!(
-        late.is_empty(),
-        "nothing is decided for a removed machine: {late:?}"
+    assert_eq!(
+        late,
+        app::ports::ReportKept::MachineGone,
+        "nothing is decided for a removed machine"
     );
 
     for (table, held) in [

@@ -23,7 +23,8 @@ use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
 use crate::ports::{
-    AgentRegistry, ClaimDecision, Clock, DriveFlush, KeptRefusal, OwnershipRegistry, StoreError,
+    AgentRegistry, ClaimDecision, Clock, DriveFlush, KeptRefusal, OwnershipRegistry, ReportKept,
+    StoreError,
 };
 use crate::recovery_hold::{CountedHold, HoldStanding};
 
@@ -353,12 +354,15 @@ impl RepositoryOwners {
                     return Ok(Some(refused_while_held(reports)));
                 }
                 let window = self.window(agent).await?;
-                let decided = self
+                let kept = self
                     .owners
                     .report(agent, reports, proven, now, &window, self.elsewhere)
                     .await?;
                 self.heard(agent);
-                Ok(Some(decided))
+                Ok(Some(match kept {
+                    ReportKept::Stored(_, decided) => decided,
+                    ReportKept::MachineGone => Vec::new(),
+                }))
             }
             _ => Ok(None),
         }

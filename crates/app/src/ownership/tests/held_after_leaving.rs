@@ -326,7 +326,7 @@ impl OwnershipRegistry for PowerCut {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.live()
             .report(agent, reports, proven, now, window, elsewhere)
             .await
@@ -611,7 +611,7 @@ impl OwnershipRegistry for SyncBeforeLastRead {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
             .await
