@@ -177,7 +177,7 @@ mod tests {
         let data_folder = |name: &str| {
             let dir = scratch.path().join(name);
             std::fs::create_dir_all(&dir).unwrap();
-            CacheOwner::of_data_folder(&dir)
+            CacheOwner::of_data_folder(&dir, name)
         };
         let slots = Arc::new(CacheSlots::claiming_for(data_folder("data")));
         let id = repository("ab");

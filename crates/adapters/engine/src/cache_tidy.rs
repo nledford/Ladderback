@@ -513,11 +513,24 @@ mod tests {
         root.join(id.as_str()).join(number.to_string())
     }
 
-    /// The data folder `name` under `parent`, made, and the owner it is.
+    /// The data folder `name` under `parent`, made, and the owner it is,
+    /// with an agent ID of its own.
     fn data_folder(parent: &Path, name: &str) -> CacheOwner {
         let dir = parent.join(name);
         fs::create_dir_all(&dir).unwrap();
-        CacheOwner::of_data_folder(&dir)
+        CacheOwner::of_data_folder(&dir, &format!("agent-{name}"))
+    }
+
+    /// Dates every claim on the cache in `dir` `ago` before now.
+    fn backdate_claim(dir: &Path, ago: Duration) {
+        for entry in fs::read_dir(dir.join(CLAIMS)).unwrap() {
+            fs::File::options()
+                .write(true)
+                .open(entry.unwrap().path())
+                .unwrap()
+                .set_modified(SystemTime::now() - ago)
+                .unwrap();
+        }
     }
 
     /// The data folder of the daemon that tidies, apart from its cache
@@ -833,7 +846,12 @@ mod tests {
         this.claim(&root.join(shared.as_str())).unwrap();
         fs::remove_dir(home.path().join("moved")).unwrap();
 
-        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+        let tidying = tidy_cache(
+            root,
+            &this,
+            &recorded(&[]),
+            SystemTime::now() + THIRTY_DAYS + DAY,
+        );
 
         assert!(!root.join(shared.as_str()).exists(), "the folder is gone");
         assert_eq!(
@@ -845,6 +863,260 @@ mod tests {
                 bytes,
             }]
         );
+    }
+
+    /// A data folder this one can't see, as a container's is to its host
+    /// sharing the cache folder, still claims what it claimed in the last
+    /// 30 days: each start and each slot its workers take renew its claim.
+    #[test]
+    fn a_claim_renewed_in_the_last_30_days_keeps_the_cache_though_its_folder_is_not_seen() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let unseen = data_folder(home.path(), "unseen");
+        let theirs = id("8c");
+        let dir = root.join(theirs.as_str());
+        cache(&slot(root, &theirs, 0), 1000);
+        unseen.claim(&dir).unwrap();
+        backdate_claim(&dir, THIRTY_DAYS + DAY);
+        unseen.claim(&dir).unwrap();
+        fs::remove_dir(home.path().join("unseen")).unwrap();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// Two data folders at one path, as two containers with the same
+    /// layout sharing one cache volume, are two Ladderbacks: each has its
+    /// own agent ID, and keeps the caches the other claims (#2535).
+    #[test]
+    fn two_data_folders_at_one_path_keep_each_others_caches() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let first = CacheOwner::of_data_folder(&folder, "first-agent");
+        let second = CacheOwner::of_data_folder(&folder, "second-agent");
+        let theirs = id("8d");
+        cache(&slot(root, &theirs, 0), 1000);
+        first.claim(&root.join(theirs.as_str())).unwrap();
+
+        let tidying = tidy_cache(root, &second, &recorded(&[]), SystemTime::now());
+
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// A data folder moved and linked back from its old path made its
+    /// claims at the old path: they are its own, and go with its cache.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_made_at_the_data_folders_old_path_is_its_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (home.path().join("old"), home.path().join("new"));
+        fs::create_dir_all(&old).unwrap();
+        let gone = id("8e");
+        let bytes = cache(&slot(root, &gone, 0), 1000);
+        CacheOwner::of_data_folder(&old, "moved-agent")
+            .claim(&root.join(gone.as_str()))
+            .unwrap();
+        fs::rename(&old, &new).unwrap();
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        let this = CacheOwner::of_data_folder(&new, "moved-agent");
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(!root.join(gone.as_str()).exists(), "the folder is gone");
+        assert_eq!(
+            tidying.removed,
+            [Removed {
+                repository: gone,
+                what: RemovedKind::Unrecorded,
+                count: 1,
+                bytes,
+            }]
+        );
+    }
+
+    /// A claim that holds nothing, or what no data folder's claim holds,
+    /// may still be some data folder's: the cache is kept.
+    #[test]
+    fn a_claim_that_names_no_data_folder_keeps_the_cache() {
+        for held in [&b""[..], b"no line between an agent and a path"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path();
+            let (_home, this) = own_data_folder();
+            let theirs = id("8f");
+            let claims = root.join(theirs.as_str()).join(CLAIMS);
+            cache(&slot(root, &theirs, 0), 1000);
+            fs::create_dir_all(&claims).unwrap();
+            fs::write(claims.join("0123456789abcdef"), held).unwrap();
+            backdate_claim(&root.join(theirs.as_str()), THIRTY_DAYS + DAY);
+
+            let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+            assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+            assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+        }
+    }
+
+    /// The claims' folder of a repository an entry records that is a link
+    /// out of the cache folder: nothing is written through it, and the
+    /// reason is said.
+    #[cfg(unix)]
+    #[test]
+    fn a_recorded_repositorys_claims_folder_that_is_a_link_is_a_failure() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("cache");
+        let outside = scratch.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let (_home, this) = own_data_folder();
+        let repository = id("9b");
+        let dir = root.join(repository.as_str());
+        cache(&slot(&root, &repository, 0), 10);
+        std::os::unix::fs::symlink(&outside, dir.join(CLAIMS)).unwrap();
+
+        let tidying = tidy_cache(&root, &this, &recorded(&[&repository]), SystemTime::now());
+
+        assert_eq!(
+            fs::read_dir(&outside).unwrap().count(),
+            0,
+            "written outside"
+        );
+        assert_eq!(
+            tidying
+                .failed
+                .iter()
+                .map(|failed| &failed.path)
+                .collect::<Vec<_>>(),
+            [&dir.join(CLAIMS)]
+        );
+    }
+
+    /// What is named as the date a cache was found unclaimed but isn't a
+    /// file, a link or a folder, dates nothing: the cache is kept, and
+    /// that is said.
+    #[cfg(unix)]
+    #[test]
+    fn an_unclaimed_date_that_is_not_a_file_is_a_failure() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let (folder, linked) = (id("9c"), id("9d"));
+        cache(&slot(root, &folder, 0), 10);
+        fs::create_dir(root.join(folder.as_str()).join(UNCLAIMED)).unwrap();
+        cache(&slot(root, &linked, 0), 10);
+        let old = scratch.path().join("old");
+        file(&old, 0);
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(SystemTime::now() - 2 * THIRTY_DAYS)
+            .unwrap();
+        std::os::unix::fs::symlink(&old, root.join(linked.as_str()).join(UNCLAIMED)).unwrap();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(slot(root, &folder, 0).join("CACHEDIR.TAG").exists());
+        assert!(slot(root, &linked, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+        assert_eq!(
+            tidying
+                .failed
+                .iter()
+                .map(|failed| &failed.path)
+                .collect::<Vec<_>>(),
+            [
+                &root.join(folder.as_str()).join(UNCLAIMED),
+                &root.join(linked.as_str()).join(UNCLAIMED),
+            ]
+        );
+    }
+
+    /// A cache first found unclaimed and claimed since by this data
+    /// folder's workers goes whole once no entry records it: the date it
+    /// was found goes with it.
+    #[test]
+    fn a_cache_found_unclaimed_and_claimed_since_goes_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("9e");
+        let bytes = cache(&slot(root, &gone, 0), 1000);
+        tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+        assert!(root.join(gone.as_str()).join(UNCLAIMED).exists());
+        this.claim(&root.join(gone.as_str())).unwrap();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(!root.join(gone.as_str()).exists(), "the folder is gone");
+        assert_eq!(
+            tidying.removed,
+            [Removed {
+                repository: gone,
+                what: RemovedKind::Unrecorded,
+                count: 1,
+                bytes,
+            }]
+        );
+        assert!(tidying.failed.is_empty(), "{:?}", tidying.failed);
+    }
+
+    /// Something not a claim in the claims' folder keeps the folder, and
+    /// that is no failure: the user's own file, or one a later build
+    /// writes.
+    #[test]
+    fn what_else_the_claims_folder_holds_keeps_it_and_is_no_failure() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("9f");
+        let dir = root.join(gone.as_str());
+        cache(&slot(root, &gone, 0), 1000);
+        this.claim(&dir).unwrap();
+        file(&dir.join(CLAIMS).join("readme"), 10);
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(!slot(root, &gone, 0).exists(), "the slot is gone");
+        assert!(dir.join(CLAIMS).join("readme").exists());
+        assert_eq!(fs::read_dir(dir.join(CLAIMS)).unwrap().count(), 1);
+        assert!(tidying.failed.is_empty(), "{:?}", tidying.failed);
+    }
+
+    /// A slot that can't be removed keeps the claim on its cache, so the
+    /// next start still knows whose it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_stays_while_a_slot_of_its_cache_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("a1");
+        let dir = root.join(gone.as_str());
+        cache(&slot(root, &gone, 0), 1000);
+        let stuck = slot(root, &gone, 0).join("index");
+        file(&stuck.join("pack"), 10);
+        this.claim(&dir).unwrap();
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+        let removable_anyway = fs::write(stuck.join("probe"), b"").is_ok();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
+        if removable_anyway {
+            testkit::skip!("running as root: permissions don't stop writing to a folder");
+        }
+        assert_eq!(fs::read_dir(dir.join(CLAIMS)).unwrap().count(), 1);
+        assert!(!tidying.failed.is_empty());
     }
 
     /// A cache no data folder claims was made by a build from before
@@ -1052,7 +1324,7 @@ mod tests {
         std::os::unix::fs::symlink(home.path().join("data"), &linked).unwrap();
         let gone = id("5f");
         let bytes = cache(&slot(root, &gone, 0), 1000);
-        CacheOwner::of_data_folder(&linked)
+        CacheOwner::of_data_folder(&linked, "agent-data")
             .claim(&root.join(gone.as_str()))
             .unwrap();
 

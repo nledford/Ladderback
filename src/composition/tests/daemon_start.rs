@@ -133,6 +133,39 @@ async fn the_daemon_still_removes_its_own_cache_of_a_repository_no_entry_records
     );
 }
 
+/// While one entry records no ID, the caches of the repositories the other
+/// entries record are still claimed at start, so another Ladderback's
+/// start leaves them alone.
+#[tokio::test]
+async fn the_recorded_repositories_caches_are_claimed_while_an_entry_records_no_id() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let cache = scratch.path().join("cache");
+    let recorded = "07".repeat(32);
+    std::fs::create_dir_all(cache.join(&recorded).join("0")).expect("the slot");
+    let (config, data) = own_folders(scratch.path());
+    std::fs::write(
+        config.join("config.toml"),
+        format!(
+            "schema = 1\n\n\
+             [repositories.demo]\nrepository = \"/srv/demo-repo\"\n\
+             repository-id = {recorded:?}\npassword = \"demo-password\"\n\n\
+             [repositories.new]\nrepository = \"/srv/new-repo\"\n\
+             password = \"demo-password\"\n"
+        ),
+    )
+    .expect("the config file");
+    let daemon = daemon_at(Some(config), Some(data), Some(cache.clone()))
+        .await
+        .map_err(|refused| refused.message)
+        .expect("the daemon starts");
+    drop(daemon);
+
+    let claims = std::fs::read_dir(cache.join(&recorded).join("owners"))
+        .map(Iterator::count)
+        .unwrap_or(0);
+    assert_eq!(claims, 1, "the recorded repository's cache isn't claimed");
+}
+
 #[cfg(unix)]
 #[test]
 fn the_workers_cache_folder_is_made_for_the_daemons_user_alone() {

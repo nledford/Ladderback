@@ -885,7 +885,10 @@ async fn state_over(
         // The caches this data folder's workers use are claimed for it, so
         // that another Ladderback's start leaves them alone (§16 decision
         // 250, #2535).
-        let owner = engine::CacheOwner::of_data_folder(data_dir);
+        let owner = engine::CacheOwner::of_data_folder(
+            data_dir,
+            &agent_id.as_uuid().hyphenated().to_string(),
+        );
         tidy_workers_cache(&dir, owner.clone(), recorded).await;
         workers = workers.with_cache_root(dir, owner);
     }

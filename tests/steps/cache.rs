@@ -335,7 +335,9 @@ fn unrecorded_cache(agent: &mut Agent) {
 fn own_unrecorded_cache(agent: &mut Agent) {
     unrecorded_cache(agent);
     // As a worker's slot claims it for the agent's data folder.
-    engine::CacheOwner::of_data_folder(&Events::data_dir(agent))
+    let data = Events::data_dir(agent);
+    let id = platform::agent_id::load_or_create(&data).expect("the agent's ID");
+    engine::CacheOwner::of_data_folder(&data, &id.as_uuid().hyphenated().to_string())
         .claim(&Events::cache_dir(agent).join(UNRECORDED))
         .expect("the cache is claimed");
 }
@@ -347,7 +349,7 @@ fn others_unrecorded_cache(agent: &mut Agent) {
     unrecorded_cache(agent);
     let other = agent.scratch().join("other-data");
     fs::create_dir_all(&other).expect("the other Ladderback's data folder is made");
-    engine::CacheOwner::of_data_folder(&other)
+    engine::CacheOwner::of_data_folder(&other, "another-ladderbacks-agent-id")
         .claim(&Events::cache_dir(agent).join(UNRECORDED))
         .expect("the cache is claimed");
 }

@@ -48,7 +48,8 @@ pub(crate) struct Claims {
 impl CacheOwner {
     /// The owner the data folder `data_dir` is: the same folder, reached
     /// through a link or not, is the same owner.
-    pub fn of_data_folder(data_dir: &Path) -> Self {
+    pub fn of_data_folder(data_dir: &Path, agent: &str) -> Self {
+        let _ = agent;
         let folder = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
         let name = format!("{:016x}", fnv1a(folder.as_os_str().as_encoded_bytes()));
         Self { folder, name }
@@ -82,6 +83,13 @@ impl CacheOwner {
         let partial = claims.join(format!("{}.partial", self.name));
         fs::write(&partial, self.folder.as_os_str().as_encoded_bytes())?;
         fs::rename(&partial, &claim)
+    }
+
+    /// [`Self::claim`], with `between` run after the claims' folder is
+    /// made and before the claim is written.
+    fn claim_after(&self, repository_dir: &Path, between: impl FnOnce()) -> io::Result<()> {
+        let _ = (repository_dir, between);
+        todo!()
     }
 
     /// The claims on the cache of the repository whose folder is
@@ -185,6 +193,30 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another data folder's start removes the claims' folder of a cache
+    /// it removes, between this one making that folder and writing its
+    /// claim in it: the claim is written all the same.
+    #[test]
+    fn a_claims_folder_removed_while_a_claim_is_made_is_made_again() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let owner = CacheOwner::of_data_folder(&folder, "agent");
+        let repository = scratch.path().join("cache").join("ab".repeat(32));
+
+        owner
+            .claim_after(&repository, || {
+                fs::remove_dir_all(&repository).unwrap();
+            })
+            .unwrap();
+
+        let claims: Vec<_> = fs::read_dir(repository.join(CLAIMS))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(claims, [OsStr::new(&owner.name)]);
+    }
 
     /// A claim's name lasts across builds: the one a data folder's path
     /// gets is FNV-1a's, checked against the algorithm's published
