@@ -10,10 +10,10 @@
 // A fine-grained token, not GITHUB_TOKEN, is needed to trigger PR CI.
 // Outputs: status=created|existing|nothing, reason for a skip, and pr_url
 // and branch on creation.
-// An error is a failing step. If main moves after PR creation, the draft remains
-// open and its URL is already in the output. The main check and PR creation
-// cannot be atomic: a concurrent release PR can appear after the last check,
-// or main can advance immediately after the final check. Never auto-merge it.
+// An error is a failing step. If main moves, or another release PR opens,
+// around PR creation, the draft remains open and its URL is already in the
+// output and the error. The main check and PR creation cannot be atomic: main
+// can advance immediately after the final check. Never auto-merge it.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -35,7 +35,8 @@ function workspaceVersion(): string {
   return version;
 }
 
-function existingRelease(repo: string): boolean {
+/** An open same-repository release PR into main, other than `except`'s. */
+function existingRelease(repo: string, except?: string): boolean {
   const pages: { base: { ref: string }; head: { ref: string; repo: { full_name: string } | null } }[][] = JSON.parse(
     gh("api", "--paginate", "--slurp", `repos/${repo}/pulls?state=open&base=main&per_page=100`),
   );
@@ -44,6 +45,7 @@ function existingRelease(repo: string): boolean {
       (pr) =>
         pr.base.ref === "main" &&
         pr.head.ref.startsWith("release-plz-") &&
+        pr.head.ref !== except &&
         pr.head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
     ),
   );
@@ -135,6 +137,9 @@ function main(): void {
   );
   output("pr_url", url);
   currentMain();
+  // A release PR opened after the last check now sits beside the draft.
+  if (existingRelease(repo, branch))
+    throw new Error(`another release PR into main is open beside the draft ${url}; close one of them`);
   output("status", "created");
 }
 
