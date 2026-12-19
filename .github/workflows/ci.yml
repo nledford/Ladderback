@@ -1095,9 +1095,8 @@ jobs:
   deny-report:
     name: Report a failed nightly dependency check
     needs: deny
-    # Only on the nightly run, and only when `deny` failed, not when it was
-    # canceled. The title is fixed, so a second failure finds the open issue.
-    if: failure() && github.event_name == 'schedule'
+    # A canceled job can have timed out or failed to acquire a runner.
+    if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # One report at a time, so two failed runs don't both open an issue.
@@ -1111,7 +1110,9 @@ jobs:
       - uses: $/.github/actions/report-nightly-failure
         with:
           title: Nightly dependency check failed
-          body: "The nightly dependency check (`just deny`, then `just npm-audit`) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. A new RustSec or npm advisory is the usual cause; the job's log names it."
+          body: "The nightly dependency check (`just deny`, then `just npm-audit`) failed or was canceled: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. A new RustSec or npm advisory is one possible cause; the job's log names it."
+          results: ${{ toJSON(needs.*.result) }}
+          report-canceled: "true"
 
   # Plans the pull request's mutation shards from the mutants they will test
   # (decision 235, development.md §13.1): `just mutants --list` over the same
@@ -1520,13 +1521,13 @@ jobs:
   # matches this job's name and counts a run with a missed mutant only once
   # this job succeeded); not a run given `packages`, whose joining crate's
   # pull request reads it (decision 235). One job for every shard, so their
-  # failures make one report, not 64 racing to open the issue. A cancel
-  # isn't reported; a shard that ran out of time failed its step (above).
+  # failures make one report, not 64 racing to open the issue. A scheduled
+  # cancellation is reported; a manual cancellation is not.
   # Its name matches no required check.
   mutants-report:
     name: Report a failed scheduled mutation run
     needs: [mutants-full, mutants-daily-plan, mutants-daily]
-    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.packages == '')) && contains(needs.*.result, 'failure')
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.packages == ''))
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -1535,7 +1536,9 @@ jobs:
       - uses: $/.github/actions/report-nightly-failure
         with:
           title: Scheduled mutation run failed
-          body: "A mutation run on `main` failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.event_name }}). On Saturdays, and when started by hand, it is the full run (`just mutants-all`, in 48 shards); on the other days, the run of the code changed on `main` since the last completed one (`just mutants-since`). A plan that failed names the range too large for the daily run, which Saturday's full run tests; a shard that ran out of time leaves its code to the next run. Each failed shard's `mutants.out-full-shard-N` or `mutants.out-daily-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout, and one whose step `Every unviable mutant failed on its own code` failed names there each mutant the runner set aside."
+          results: ${{ toJSON(needs.*.result) }}
+          report-canceled: ${{ github.event_name == 'schedule' }}
+          body: "A mutation run on `main` failed or was canceled: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (${{ github.event_name }}). On Saturdays, and when started by hand, it is the full run (`just mutants-all`, in 64 shards); on the other days, the run of the code changed on `main` since the last completed one (`just mutants-since`). A plan that failed names the range too large for the daily run, which Saturday's full run tests; a shard that ran out of time leaves its code to the next run. Each failed shard's `mutants.out-full-shard-N` or `mutants.out-daily-shard-N` artifact lists its missed mutants and timeouts; a shard that ran out of time ends with its step's timeout, and one whose step `Every unviable mutant failed on its own code` failed names there each mutant the runner set aside."
 
   # Deletes the Actions cache entries a push to main superseded, once the jobs
   # that save them are done: mbx saves in its post step, after a job's last

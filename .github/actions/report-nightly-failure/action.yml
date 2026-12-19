@@ -18,12 +18,27 @@ inputs:
   body:
     description: The new issue's body, or the comment on the open one. Markdown.
     required: true
+  results:
+    description: JSON array of the jobs' results.
+    required: true
+  report-canceled:
+    description: Whether canceled jobs need a report.
+    required: true
 runs:
   using: composite
   steps:
+    - id: decide
+      shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+        REPORT_CANCELED: ${{ inputs.report-canceled }}
+      run: |
+        report=$(bash "$GITHUB_ACTION_PATH/should-report.sh" "$RESULTS" "$REPORT_CANCELED")
+        echo "report=$report" >> "$GITHUB_OUTPUT"
     # The inputs reach the shell as environment variables, never inside the
     # shell text, and jq reads the title from the environment too.
-    - shell: bash
+    - if: steps.decide.outputs.report == 'true'
+      shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         TITLE: ${{ inputs.title }}

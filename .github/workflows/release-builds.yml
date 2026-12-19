@@ -190,7 +190,7 @@ jobs:
   report:
     name: Report a failed nightly release build
     needs: build
-    if: failure() && github.event_name == 'schedule'
+    if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # One report at a time, so two failed runs don't both open an issue.
@@ -204,4 +204,6 @@ jobs:
       - uses: $/.github/actions/report-nightly-failure
         with:
           title: Nightly release build failed
-          body: "The nightly release build (`just release-build`, `just smoke-release`) failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Each failed job's summary has the smoke test's table, and its archive is a run artifact."
+          body: "The nightly release build (`just release-build`, `just smoke-release`) failed or was canceled: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Each failed job's summary has the smoke test's table, and its archive is a run artifact."
+          results: ${{ toJSON(needs.*.result) }}
+          report-canceled: "true"
