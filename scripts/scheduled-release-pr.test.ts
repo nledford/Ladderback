@@ -20,6 +20,7 @@ function scenario(
     badNotes?: boolean;
     failUpdate?: boolean;
     initialVersion?: string;
+    untagged?: boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "scheduled-release-"));
@@ -33,6 +34,7 @@ function scenario(
   git("init", "-q");
   git("add", ".");
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial");
+  if (!options.untagged) git("-c", "tag.gpgSign=false", "tag", `v${options.initialVersion ?? "1.0.0"}`);
   const sha = git("rev-parse", "HEAD");
   const exe = (name: string, body: string) => {
     const path = join(bin, name);
@@ -130,6 +132,14 @@ test("does not push or create when no version is releasable", () => {
   assert.match(output, /status=nothing/);
   assert.match(output, /reason=/);
   assert.ok(!calls.some((call) => call[0] === "push" || call[0] === "pr"));
+});
+
+test("skips a head whose own release is not tagged yet", () => {
+  const { result, calls, output } = scenario({ untagged: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(output, /status=unpublished/);
+  assert.match(output, /reason=.*v1\.0\.0/);
+  assert.ok(!calls.some((call) => call[0] === "update" || call[0] === "push" || call[0] === "pr"));
 });
 
 test("fails safely when update fails or release notes are missing", () => {
