@@ -60,6 +60,8 @@ Each running worker of a repository whose ID is known gets its own `cache_dir`, 
 
   While an entry records no ID, no repository counts as one no entry records, since the tidy can't tell which folder is that entry's: every repository keeps its folder until the entry's next job records the ID.
 
+  **Claims.** Another Ladderback of the same user, on a data folder of its own, can share the cache folder. Each data folder claims the repository caches its workers use, with a file `<repo-id>/owners/<FNV-1a hash of its path>` that holds the data folder's path: at start for the repositories its entries record, and when a worker takes a slot. The tidy removes the cache of a repository no entry records only once no data folder that still exists claims it but its own; it lets go of its own claim on one another data folder claims. A cache no data folder claims is dated by a file `unclaimed` when the tidy first finds it, and removed 30 days later (§16, decision 250).
+
   It touches a slot only while it holds the slot's lock, only folders named as a repository ID and slots named by their number, and never follows a link; the log says what went and its size (§16, decision 61).
 
 **Event protocol** (module `engine::job`, §8.3):

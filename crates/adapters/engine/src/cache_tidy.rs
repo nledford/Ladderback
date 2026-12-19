@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use domain::RepositoryId;
 
 use crate::cache_lock::CacheLock;
-use crate::cache_owner::CacheOwner;
+use crate::cache_owner::{CLAIMS, CacheOwner};
 use crate::client::MAX_CACHE_SLOTS;
 use crate::worker::tmp_files::{STALE_AFTER, is_id_temporary};
 
@@ -85,12 +85,17 @@ pub enum Recorded {
     NotAllKnown(BTreeSet<RepositoryId>),
 }
 
-/// Tidies the cache folder `root`, where `recorded` are the repositories
-/// the configuration's entries record and `now` is the time it is:
+/// Tidies the cache folder `root` for the data folder `owner`, where
+/// `recorded` are the repositories its configuration's entries record and
+/// `now` is the time it is:
 ///
+/// - the cache of a repository an entry records is claimed for `owner`;
 /// - a repository no entry records loses every cache slot no worker holds,
-///   and then its folder if that is empty; while an entry records no ID,
-///   no repository counts as one no entry records;
+///   and then its folder if that is empty, once no data folder that still
+///   exists claims its cache but `owner`; while an entry records no ID, no
+///   repository counts as one no entry records;
+/// - a repository no data folder claims at all loses them the same way 30
+///   days after a tidying first found it so;
 /// - every other repository loses the slots above the highest one in use:
 ///   a slot another process's worker holds, or one whose lock can't be
 ///   looked at, and slot 0, which a lone job always uses;
@@ -102,7 +107,6 @@ pub fn tidy_cache(
     recorded: &Recorded,
     now: SystemTime,
 ) -> CacheTidying {
-    let _ = owner;
     let mut tidying = CacheTidying::default();
     let mut repositories: Vec<(RepositoryId, PathBuf)> = entries(root, &mut tidying)
         .into_iter()
@@ -117,14 +121,128 @@ pub fn tidy_cache(
         .collect();
     repositories.sort();
     for (id, dir) in repositories {
-        // An entry with no ID may be any repository's: keep its folder.
-        let is_recorded = match recorded {
-            Recorded::Exactly(ids) => ids.contains(&id),
-            Recorded::NotAllKnown(_) => true,
-        };
-        tidy_repository(&mut tidying, id, &dir, is_recorded, now);
+        let removal = removal(&mut tidying, owner, recorded, &id, &dir, now);
+        tidy_repository(&mut tidying, id, &dir, removal, now);
     }
     tidying
+}
+
+/// The file in a repository's folder of the cache that says since when no
+/// data folder claims it: it was last written then.
+const UNCLAIMED: &str = "unclaimed";
+
+/// Why a repository's cache goes, and the files that say whose it is,
+/// which go with its last slot.
+struct Removal {
+    why: RemovedKind,
+    claims: Vec<PathBuf>,
+}
+
+/// Whether the cache of the repository `id`, in its folder `dir`, goes
+/// (§16 decisions 61 and 250). Claims the caches of the repositories an
+/// entry records, and lets go of `owner`'s claim on one another data folder
+/// still claims.
+fn removal(
+    tidying: &mut CacheTidying,
+    owner: &CacheOwner,
+    recorded: &Recorded,
+    id: &RepositoryId,
+    dir: &Path,
+    now: SystemTime,
+) -> Option<Removal> {
+    let unclaimed = dir.join(UNCLAIMED);
+    let (ids, all_known) = match recorded {
+        Recorded::Exactly(ids) => (ids, true),
+        Recorded::NotAllKnown(ids) => (ids, false),
+    };
+    if ids.contains(id) {
+        match owner.claim(dir) {
+            Ok(()) => remove_file(tidying, &unclaimed),
+            Err(error) => tidying.failed.push(NotRemoved {
+                path: dir.join(CLAIMS),
+                error,
+            }),
+        }
+        return None;
+    }
+    // An entry with no ID may be any repository's: keep its folder.
+    if !all_known {
+        return None;
+    }
+    let claims = match owner.claims(dir) {
+        Ok(claims) => claims,
+        Err(error) => {
+            tidying.failed.push(NotRemoved {
+                path: dir.join(CLAIMS),
+                error,
+            });
+            return None;
+        }
+    };
+    if claims.others {
+        if let Some(mine) = claims.mine {
+            remove_file(tidying, &mine);
+        }
+        return None;
+    }
+    if claims.mine.is_some() || !claims.gone.is_empty() {
+        let mut files: Vec<PathBuf> = claims.mine.into_iter().chain(claims.gone).collect();
+        files.push(unclaimed);
+        return Some(Removal {
+            why: RemovedKind::Unrecorded,
+            claims: files,
+        });
+    }
+    unclaimed_for_long(tidying, &unclaimed, now).then(|| Removal {
+        why: RemovedKind::Unclaimed,
+        claims: vec![unclaimed],
+    })
+}
+
+/// Whether the cache whose file `unclaimed` says since when no data folder
+/// claims it has been so for longer than [`UNCLAIMED_FOR`] at `now`. A
+/// cache found so for the first time gets that file, dated `now`.
+fn unclaimed_for_long(tidying: &mut CacheTidying, unclaimed: &Path, now: SystemTime) -> bool {
+    match fs::symlink_metadata(unclaimed) {
+        Ok(found) => {
+            // Something else of that name, a link included, is never dated.
+            found.is_file()
+                && found
+                    .modified()
+                    .ok()
+                    .and_then(|since| now.duration_since(since).ok())
+                    .is_some_and(|unclaimed_for| unclaimed_for > UNCLAIMED_FOR)
+        }
+        // Not there yet, or it can't be looked at, which making it then says.
+        Err(_) => {
+            // `create_new` follows no link.
+            let dated = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(unclaimed)
+                .and_then(|file| file.set_modified(now));
+            if let Err(error) = dated {
+                tidying.failed.push(NotRemoved {
+                    path: unclaimed.to_owned(),
+                    error,
+                });
+            }
+            false
+        }
+    }
+}
+
+/// Removes the file `path`, which may not be there; a link is removed
+/// itself.
+fn remove_file(tidying: &mut CacheTidying, path: &Path) {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => tidying.failed.push(NotRemoved {
+            path: path.to_owned(),
+            error,
+        }),
+    }
 }
 
 /// A slot whose lock this process holds while it decides about the slot.
@@ -134,15 +252,17 @@ struct FreeSlot {
     _lock: CacheLock,
 }
 
-/// Tidies the folder `dir` of the repository `id`.
+/// Tidies the folder `dir` of the repository `id`, whose cache goes with
+/// `removal`.
 fn tidy_repository(
     tidying: &mut CacheTidying,
     id: RepositoryId,
     dir: &Path,
-    is_recorded: bool,
+    removal: Option<Removal>,
     now: SystemTime,
 ) {
     let mut free = Vec::new();
+    let mut held = false;
     // Slot 0 is the one a lone job always takes.
     let mut highest_in_use = 0;
     for (number, slot) in slots(dir, tidying) {
@@ -157,12 +277,37 @@ fn tidy_repository(
                 if error.kind() != io::ErrorKind::WouldBlock {
                     tidying.failed.push(NotRemoved { path: slot, error });
                 }
+                held = true;
                 highest_in_use = highest_in_use.max(number);
             }
         }
     }
-    if !is_recorded {
+    if let Some(Removal { why, claims }) = removal {
+        let to_remove = free.len();
         let (count, bytes) = remove_slots(free, tidying);
+        // Who uses the cache is said until every slot is gone: a slot kept
+        // goes at the next start.
+        let every_slot_gone = !held && u64::try_from(to_remove).is_ok_and(|all| all == count);
+        if every_slot_gone {
+            for claim in &claims {
+                remove_file(tidying, claim);
+            }
+            match fs::remove_dir(dir.join(CLAIMS)) {
+                // Another data folder's claim, made meanwhile, keeps it.
+                Err(error)
+                    if !matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                    ) =>
+                {
+                    tidying.failed.push(NotRemoved {
+                        path: dir.join(CLAIMS),
+                        error,
+                    });
+                }
+                _ => {}
+            }
+        }
         let folder_removed = match fs::remove_dir(dir) {
             Ok(()) => true,
             // A slot that is kept, or something that isn't Ladderback's.
@@ -178,7 +323,7 @@ fn tidy_repository(
         if count > 0 || folder_removed {
             tidying.removed.push(Removed {
                 repository: id,
-                what: RemovedKind::Unrecorded,
+                what: why,
                 count,
                 bytes,
             });
@@ -352,6 +497,9 @@ mod tests {
     use super::*;
 
     const DAY: Duration = STALE_AFTER;
+
+    /// How long a cache no data folder claims is kept (§16 decision 250).
+    const THIRTY_DAYS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
     fn id(byte: &str) -> RepositoryId {
         RepositoryId::parse(&byte.repeat(32)).unwrap()
@@ -707,17 +855,19 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let (_home, this) = own_data_folder();
-        let now = SystemTime::now();
+        // A whole second, which every file system dates exactly.
+        let now = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs(),
+            );
         let legacy = id("9a");
         let bytes = cache(&slot(root, &legacy, 0), 1000);
 
         let found = tidy_cache(root, &this, &recorded(&[]), now);
-        let within = tidy_cache(
-            root,
-            &this,
-            &recorded(&[]),
-            now + UNCLAIMED_FOR - Duration::from_secs(60),
-        );
+        let within = tidy_cache(root, &this, &recorded(&[]), now + THIRTY_DAYS);
 
         assert!(found.removed.is_empty(), "{:?}", found.removed);
         assert!(within.removed.is_empty(), "{:?}", within.removed);
@@ -727,7 +877,7 @@ mod tests {
             root,
             &this,
             &recorded(&[]),
-            now + UNCLAIMED_FOR + Duration::from_secs(60),
+            now + THIRTY_DAYS + Duration::from_secs(1),
         );
 
         assert!(!root.join(legacy.as_str()).exists(), "the folder is gone");
@@ -741,6 +891,153 @@ mod tests {
             }]
         );
         assert!(after.failed.is_empty(), "{:?}", after.failed);
+    }
+
+    /// Only a regular file named as a claim (16 lowercase hex digits) is
+    /// one: what else the claims' folder holds, a claim being written
+    /// included, keeps no cache, though it names a data folder that exists.
+    #[test]
+    fn what_in_the_claims_folder_is_not_named_as_a_claim_is_none() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let now = SystemTime::now();
+        let stray = id("9e");
+        let bytes = cache(&slot(root, &stray, 0), 1000);
+        let claims = root.join(stray.as_str()).join(CLAIMS);
+        let existing = home.path().join("data");
+        fs::create_dir_all(claims.join("fedcba9876543210")).unwrap();
+        for name in ["readme", "0123456789ABCDEF", "0123456789abcdef.partial"] {
+            fs::write(claims.join(name), existing.as_os_str().as_encoded_bytes()).unwrap();
+        }
+
+        let found = tidy_cache(root, &this, &recorded(&[]), now);
+        let after = tidy_cache(
+            root,
+            &this,
+            &recorded(&[]),
+            now + THIRTY_DAYS + Duration::from_secs(60),
+        );
+
+        assert!(found.removed.is_empty(), "{:?}", found.removed);
+        assert!(!slot(root, &stray, 0).exists(), "the cache is gone");
+        assert_eq!(
+            after.removed,
+            [Removed {
+                repository: stray,
+                what: RemovedKind::Unclaimed,
+                count: 1,
+                bytes,
+            }]
+        );
+    }
+
+    /// A claim that can't be let go of is said, and the cache it claims is
+    /// kept all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_that_cannot_be_let_go_of_is_a_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let other = data_folder(home.path(), "other");
+        let shared = id("8d");
+        cache(&slot(root, &shared, 0), 1000);
+        this.claim(&root.join(shared.as_str())).unwrap();
+        other.claim(&root.join(shared.as_str())).unwrap();
+        let claims = root.join(shared.as_str()).join(CLAIMS);
+        fs::set_permissions(&claims, fs::Permissions::from_mode(0o500)).unwrap();
+        let writable_anyway = fs::write(claims.join("probe"), b"").is_ok();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        fs::set_permissions(&claims, fs::Permissions::from_mode(0o700)).unwrap();
+        if writable_anyway {
+            testkit::skip!("running as root: permissions don't stop writing to a folder");
+        }
+        assert!(slot(root, &shared, 0).join("CACHEDIR.TAG").exists());
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+        assert_eq!(
+            tidying
+                .failed
+                .iter()
+                .map(|failed| failed.error.kind())
+                .collect::<Vec<_>>(),
+            [io::ErrorKind::PermissionDenied]
+        );
+    }
+
+    /// The claims' folder of a cache that went and can't be removed is
+    /// said: the folder it is in can't be written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_claims_folder_that_cannot_be_removed_is_a_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("8e");
+        let dir = root.join(gone.as_str());
+        this.claim(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let writable_anyway = fs::write(dir.join("probe"), b"").is_ok();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if writable_anyway {
+            testkit::skip!("running as root: permissions don't stop writing to a folder");
+        }
+        assert_eq!(
+            tidying
+                .failed
+                .iter()
+                .map(|failed| (&failed.path, failed.error.kind()))
+                .collect::<Vec<_>>(),
+            [(&dir.join(CLAIMS), io::ErrorKind::PermissionDenied)]
+        );
+    }
+
+    /// Claims that can't be looked at may be another data folder's: the
+    /// cache is kept, never dated as one no data folder claims, and the
+    /// reason is said.
+    #[cfg(unix)]
+    #[test]
+    fn claims_that_cannot_be_looked_at_keep_the_cache() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let theirs = id("8f");
+        let dir = root.join(theirs.as_str());
+        cache(&slot(root, &theirs, 0), 1000);
+        data_folder(home.path(), "other").claim(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let opens_anyway = fs::read_dir(&dir).is_ok();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if opens_anyway {
+            testkit::skip!("running as root: permissions don't stop opening a folder");
+        }
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(!dir.join(UNCLAIMED).exists(), "the cache was dated");
+        assert_eq!(
+            tidying
+                .failed
+                .iter()
+                .map(|failed| (&failed.path, failed.error.kind()))
+                .collect::<Vec<_>>(),
+            [
+                (&dir.join(CLAIMS), io::ErrorKind::PermissionDenied),
+                (&dir, io::ErrorKind::PermissionDenied),
+            ]
+        );
     }
 
     /// A daemon given its data folder through a link is the same data
@@ -801,7 +1098,7 @@ mod tests {
                 root,
                 &other,
                 &recorded(&[]),
-                now + UNCLAIMED_FOR + Duration::from_secs(60),
+                now + THIRTY_DAYS + Duration::from_secs(60),
             );
 
             assert!(slot(root, &recorded_here, 0).join("CACHEDIR.TAG").exists());

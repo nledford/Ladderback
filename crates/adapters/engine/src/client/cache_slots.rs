@@ -36,11 +36,23 @@ impl CacheSlots {
     }
 
     /// `None` when every slot is taken: that worker runs without a cache.
+    /// The repository's cache is claimed first, so that no other data
+    /// folder's tidying finds it unclaimed while the worker uses it: a
+    /// claim that fails is said in the log, and the worker still runs with
+    /// the slot.
     pub(super) fn acquire(
         self: &Arc<Self>,
         root: &Path,
         repository: &RepositoryId,
     ) -> Option<CacheSlot> {
+        if let Some(owner) = &self.owner
+            && let Err(error) = owner.claim(&root.join(repository.as_str()))
+        {
+            log::warn!(
+                "the cache of repository {} is not claimed for this data folder, so another Ladderback's start may remove it: {error}",
+                repository.as_str()
+            );
+        }
         let directory = |number: u32| root.join(repository.as_str()).join(number.to_string());
         let mut in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
         let taken = in_use.entry(repository.as_str().to_owned()).or_default();
