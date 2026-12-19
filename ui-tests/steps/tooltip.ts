@@ -18,17 +18,32 @@ import type { BrowserWorld } from "../support/world.ts";
 // and goes 150 ms after the pointer leaves: the steps wait for either until
 // the step's limit (#1104).
 
-// A tooltip shows only once the pointer has rested this long: a little less
-// than its 300 ms, for the time a step takes to start.
-const REST_MS = 250;
+// A tooltip shows only once the pointer has rested this long, as the page's
+// own clock measures it, from the pointer's coming onto the control to the
+// tooltip's showing: its 300 ms, less a few for the grain of that clock,
+// which a browser coarsens to as much as a millisecond a reading (#2410).
+const REST_MS = 295;
 
 // Past the grace a tooltip keeps after the pointer leaves it.
 const PAST_GRACE_MS = 400;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** When the pointer came to rest on a control, per page. */
-const restedAt = new WeakMap<Page, number>();
+/** What the page saw of the pointer coming to rest on a control, by its own
+ *  clock (an event's `timeStamp` and `performance.now()` share it), so the
+ *  time the steps and the protocol take between the page and Node is no
+ *  part of it: whether a tooltip already showed, when the pointer first came
+ *  onto the control's anchor, whose `pointerenter` starts the tooltip's
+ *  wait, and when a tooltip first showed after that. */
+interface Rest {
+  shownBefore: boolean;
+  came?: number;
+  shown?: number;
+}
+
+interface Resting {
+  ladderbackRest?: Rest;
+}
 
 /** The one button with this name. */
 async function button(page: Page, name: string): Promise<Locator> {
@@ -179,8 +194,35 @@ Then("no tooltip shows", async function (this: BrowserWorld) {
 When("I rest the pointer on the button {string}", async function (this: BrowserWorld, name: string) {
   const found = await button(this.page, name);
   await found.scrollIntoViewIfNeeded();
+  await found.evaluate((el) => {
+    const rest: Rest = {
+      shownBefore: [...document.querySelectorAll(".tooltip")].some((tip) => tip.matches(":popover-open")),
+    };
+    (window as unknown as Resting).ladderbackRest = rest;
+    // A control with no tooltip (a menu's button) has no anchor: its rest
+    // has nothing to time.
+    const anchor = el.closest(".tooltip-anchor");
+    if (!anchor) return;
+    anchor.addEventListener(
+      "pointerenter",
+      (event) => {
+        rest.came ??= event.timeStamp;
+      },
+      { once: true },
+    );
+    // `beforetoggle` comes as the page shows the tooltip, before it draws
+    // it; it doesn't bubble, so it is heard on its way down.
+    document.addEventListener(
+      "beforetoggle",
+      (event) => {
+        if ((event as ToggleEvent).newState === "open" && event.target instanceof Element && event.target.matches(".tooltip")) {
+          rest.shown ??= performance.now();
+        }
+      },
+      { capture: true },
+    );
+  });
   await pointer(this.page).restOn(found);
-  restedAt.set(this.page, Date.now());
 });
 
 // "No room below" is the window's edge, not the page's: the footer stands
@@ -201,20 +243,14 @@ When("the button {string} stands at the foot of the window", async function (thi
 // A pointer passing over the page doesn't flash every tooltip on its way:
 // nothing shows until the pointer has rested a moment.
 Then("the tooltip {string} shows only once the pointer has rested a moment", async function (this: BrowserWorld, text: string) {
-  const since = restedAt.get(this.page);
-  assert.ok(since !== undefined, "the pointer never rested");
-  // The page reads its clock as it looks, so a look the busy machine
-  // delays past the 300 ms isn't taken for one made before them.
-  for (;;) {
-    const look = await this.page.evaluate(() => ({
-      at: Date.now(),
-      shown: [...document.querySelectorAll(".tooltip")].some((tip) => tip.matches(":popover-open")),
-    }));
-    if (look.at - since >= REST_MS) break;
-    assert.equal(look.shown, false, `a tooltip showed ${look.at - since} ms after the pointer came`);
-    await sleep(25);
-  }
   await expect(this.page.getByRole("tooltip", { name: text, exact: true })).toBeVisible();
+  const rest = await this.page.evaluate(() => (window as unknown as Resting).ladderbackRest);
+  assert.ok(rest, "the pointer never rested");
+  assert.equal(rest.shownBefore, false, "a tooltip showed before the pointer came");
+  assert.ok(rest.came !== undefined, "the page never saw the pointer come onto the button");
+  assert.ok(rest.shown !== undefined, "the page never showed a tooltip");
+  const after = rest.shown - rest.came;
+  assert.ok(after >= REST_MS, `a tooltip showed ${after.toFixed(1)} ms after the pointer came`);
 });
 
 // 1.4.13, Hoverable: the pointer can move onto the tooltip, across the gap
