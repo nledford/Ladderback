@@ -109,6 +109,8 @@ mod priority_steps;
 mod proposals_steps;
 #[path = "steps/rclone_stand_in.rs"]
 mod rclone_stand_in_steps;
+#[path = "steps/release_schedule.rs"]
+mod release_schedule_steps;
 #[path = "steps/repositories.rs"]
 mod repositories_steps;
 #[path = "steps/rest_server.rs"]

@@ -127,9 +127,11 @@ script_lanes() {
     install-browser.sh | ui-build.sh | ui-shards.ts | ui-artifact.ts | precompress.ts) feeds=ui ;;
     # `just test` and what it runs: the wrappers, and the scripts the
     # acceptance and @e2e scenarios run (install.sh, install-restart.ts with
-    # its imports, translations.ts with its own); and rustic's install.
+    # its imports, translations.ts with its own, release-schedule.ts); and
+    # rustic's install.
     with-skip-log.sh | with-test-home.sh | test-home-runner.sh | install-rustic.sh) feeds=macos ;;
     install.sh | install-restart.ts | install-signing.ts | translations.ts | git-env.ts) feeds=macos ;;
+    release-schedule.ts) feeds=macos ;;
     # `just lint`, `just architecture`, `just fmt-check`, `just test-contrast`,
     # `just test-release` and `just test-wasm` on Linux, and the docs checks.
     check-american-spelling.ts | check-architecture.sh | check-contrast.ts | check-crate-graph.ts) feeds='' ;;
@@ -144,6 +146,7 @@ script_lanes() {
     # Workflows of their own (the title check, red-first, the re-run of jobs
     # that never started), the releases, pushes to main and scheduled runs.
     check-pr-title.ts | red-first.ts | red-first-ui.ts | failure-reason.ts | rerun-never-started.ts) feeds='' ;;
+    scheduled-release-pr.ts) feeds='' ;;
     # release-branch.ts by the Release workflow too, and by the release,
     # hotfix and soak recipes; its tests run in the scripts' own tests, in `lint`.
     install-dist.sh | install-nfpm.sh | release-branch.ts | release-credits.ts | release-notes.ts | release-packages.ts) feeds='' ;;
