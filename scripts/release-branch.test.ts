@@ -302,8 +302,56 @@ if (command !== "set-version") process.exit(2);
 writeFileSync("Cargo.toml", readFileSync("Cargo.toml", "utf8").replace(/^version = ".*"$/m, \`version = "\${version}"\`));
 `;
 const fakeGh = `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({ data: { repository: {} } }));
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "api" && args[1] !== "graphql") {
+  const settings = JSON.parse(readFileSync(join(__dirname, "settings.json"), "utf8"));
+  const endpoint = args.find(a => a.startsWith("repos/")) || "";
+  if (endpoint.includes("/environments/release/deployment-branch-policies")) {
+    process.stdout.write(JSON.stringify([{ branch_policies: settings.policies }]));
+  } else if (endpoint.includes("/environments/release")) {
+    process.stdout.write(JSON.stringify({ deployment_branch_policy: { custom_branch_policies: true } }));
+  } else if (endpoint.endsWith("/rulesets/1")) {
+    process.stdout.write(JSON.stringify(settings.main));
+  } else if (endpoint.endsWith("/rulesets/2")) {
+    process.stdout.write(JSON.stringify(settings.branches));
+  } else if (endpoint.includes("/rulesets")) {
+    process.stdout.write(JSON.stringify([[settings.main, settings.branches]]));
+  } else {
+    process.exit(2);
+  }
+} else {
+  process.stdout.write(JSON.stringify({ data: { repository: {} } }));
+}
 `;
+
+const settings = {
+  main: {
+    id: 1,
+    name: "Protect main",
+    target: "branch",
+    enforcement: "active",
+    rules: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "Check", integration_id: 15368 }] } }],
+  },
+  branches: {
+    id: 2,
+    name: "Protect release branches",
+    target: "branch",
+    enforcement: "active",
+    conditions: { ref_name: { include: ["refs/heads/release/*", "refs/heads/hotfix/*"], exclude: [] } },
+    rules: [
+      { type: "non_fast_forward" },
+      { type: "required_linear_history" },
+      { type: "pull_request" },
+      { type: "required_status_checks", parameters: { required_status_checks: [{ context: "Check", integration_id: 15368 }] } },
+    ],
+  },
+  policies: [
+    { name: "release/*", type: "branch" },
+    { name: "hotfix/*", type: "branch" },
+  ],
+};
 
 const changelog = `# Changelog
 
@@ -376,6 +424,7 @@ function repositories(): {
   git(work, "config", "commit.gpgsign", "false");
   const bin = join(root, "bin");
   mkdirSync(bin);
+  writeFileSync(join(bin, "settings.json"), JSON.stringify(settings));
   for (const [name, text] of [
     ["release-plz", fakeReleasePlz],
     ["gh", fakeGh],
@@ -400,6 +449,39 @@ function merge(origin: string, git: (dir: string, ...args: string[]) => string, 
   git(origin, "commit", "--quiet", "-m", message);
   return git(origin, "rev-parse", "HEAD").trim();
 }
+
+test("branch creation refuses missing protection or release environment policies before making branches", () => {
+  for (const [args, missing] of [
+    [["soak-branch", "v0.3.0-rc.1"], "release/*"],
+    [["hotfix", "v0.2.0", "6"], "hotfix/*"],
+  ] as const) {
+    const { origin, work, git, run } = repositories();
+    const root = join(work, "..");
+    const config = join(root, "bin", "settings.json");
+    try {
+      if (missing === "release/*") git(origin, "tag", "v0.3.0-rc.1", "v0.2.0");
+      merge(origin, git, "notes.txt", "a note\n", "fix: keep a note (#6)");
+      writeFileSync(config, JSON.stringify({ ...settings, policies: settings.policies.filter((p) => p.name !== missing) }));
+      const noPolicy = run(...args);
+      assert.equal(noPolicy.status, 1);
+      assert.match(noPolicy.stderr, /release environment.*deployment branch/i);
+      writeFileSync(config, JSON.stringify({ ...settings, branches: { ...settings.branches, enforcement: "disabled" } }));
+      const noRules = run(...args);
+      assert.equal(noRules.status, 1);
+      assert.match(noRules.stderr, /ruleset/i);
+      writeFileSync(
+        config,
+        JSON.stringify({ ...settings, branches: { ...settings.branches, rules: settings.branches.rules.slice(0, 3) } }),
+      );
+      const noChecks = run(...args);
+      assert.equal(noChecks.status, 1);
+      assert.match(noChecks.stderr, /ruleset.*required checks/i);
+      assert.equal(git(work, "branch", "--list").trim(), "* main");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
 
 test("just hotfix cuts the hotfix branch at the tag and puts the fix, picked from main, and the release on the release PR's branch", () => {
   const { origin, work, git, run } = repositories();

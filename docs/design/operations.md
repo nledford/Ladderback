@@ -213,6 +213,8 @@ The maintainer keeps these in the repository's settings, which no file holds:
 - immutable releases, on since 2026-12-18: a published release's tag and files can't change ([decision 246](decisions/246-a-release-is-published-last-and-then-cannot-change.md));
 - squash merges that take the pull request's title and body (`squash_merge_commit_title=PR_TITLE`, `squash_merge_commit_message=PR_BODY`), so a one-commit pull request lands under the title the title check checked (#2484).
 
+`just hotfix` and `just soak-branch` check the active branch-protection ruleset, its required checks against `main`, and the release environment's deployment branch policy before making a branch. A failed GitHub API read stops the recipe; restore access or fix the named setting before retrying.
+
 **A hotfix.** Once the fix has merged to `main`:
 
 1. `just hotfix <tag> <pr>` makes `hotfix/X.Y.Z` at the last release's tag and, on `release-plz-hotfix-vX.Y.Z`, the fix picked onto it, the version and the `CHANGELOG.md` entry. It refuses a breaking fix (a `!` or a `BREAKING CHANGE:` footer) and a fix touching a contract path: a path of a surface in the table above, test code aside (`crates/api`, the CLI's `src/main.rs`, `src/output.rs`, `src/mcp_call.rs`, `src/hub.rs` and `src/dumps.rs`, the MCP and HTTP adapters, `plan_tags.rs`, the config files that load `config.toml`, the interop and notify adapters, and the migrations). It is a path check: a change elsewhere can still reach the contract, so the maintainer confirms the table, a box the release PR's body leaves unticked.
