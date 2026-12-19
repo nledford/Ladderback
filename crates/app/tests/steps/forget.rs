@@ -678,9 +678,10 @@ impl Engine for Scripted {
                 control: Box::new(Nothing),
             });
         }
+        // A listing reports the repository it opened, as the worker's does.
         let started = EngineEvent::Started {
             index_read_at: at(0),
-            repository: None,
+            repository: matches!(job, Job::Ls(_)).then(|| self.repository_id.clone()),
         };
         let events: Vec<EngineEvent> = match &job {
             Job::Forget(_) | Job::Rewrite(_) if change.is_some() && change == self.fail_at => {
