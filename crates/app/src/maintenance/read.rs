@@ -17,14 +17,17 @@ pub(super) async fn identify(
     }
 }
 
-/// Lists the repository's snapshots, as a read.
+/// Lists the repository's snapshots, as a read, with the ID of the
+/// repository the listing opened, as its start told it: what a lease is
+/// judged by when the entry records no ID (#2453).
 pub(super) async fn list(
     engine: &dyn Engine,
     clock: &dyn Clock,
     op: OperationId,
     access: RepositoryAccess,
-) -> Result<Vec<SnapshotSummary>, MaintenanceError> {
-    list_with_activity(engine, clock, op, access).await.0
+) -> Result<(Vec<SnapshotSummary>, Option<RepositoryId>), MaintenanceError> {
+    let (listed, _, opened) = list_seeing(engine, clock, op, access).await;
+    listed.map(|snapshots| (snapshots, opened))
 }
 
 /// Lists the repository's snapshots, as a read, with what its looks at
@@ -40,11 +43,30 @@ pub(super) async fn list_with_activity(
     Result<Vec<SnapshotSummary>, MaintenanceError>,
     Option<LockCheck>,
 ) {
+    let (listed, locks, _) = list_seeing(engine, clock, op, access).await;
+    (listed, locks)
+}
+
+/// [`list_with_activity`], with the ID of the repository the listing
+/// opened, as its start told it.
+async fn list_seeing(
+    engine: &dyn Engine,
+    clock: &dyn Clock,
+    op: OperationId,
+    access: RepositoryAccess,
+) -> (
+    Result<Vec<SnapshotSummary>, MaintenanceError>,
+    Option<LockCheck>,
+    Option<RepositoryId>,
+) {
     let mut locks: Option<LockCheck> = None;
-    let listed = run_read_seeing(engine, clock, op, Job::Ls(access), |event| {
-        if let EngineEvent::Locks(found) = event {
+    let mut opened: Option<RepositoryId> = None;
+    let listed = run_read_seeing(engine, clock, op, Job::Ls(access), |event| match event {
+        EngineEvent::Locks(found) => {
             locks = Some(locks.map_or(*found, |seen| seen.together(*found)));
         }
+        EngineEvent::Started { repository, .. } => opened.clone_from(repository),
+        _ => {}
     })
     .await
     .and_then(|result| match result {
@@ -53,7 +75,7 @@ pub(super) async fn list_with_activity(
             exit_code: None,
         })),
     });
-    (listed, locks)
+    (listed, locks, opened)
 }
 
 /// Runs `listing` in one of `turns`, the daemon's turns to list a
