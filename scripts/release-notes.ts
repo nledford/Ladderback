@@ -229,7 +229,7 @@ function sections(entry: string): Section[] {
 }
 
 /** Each release entry's text by version, as `## [version]` starts it, up to the next entry. */
-function entries(changelog: string): Map<string, string> {
+export function entries(changelog: string): Map<string, string> {
   const out = new Map<string, string>();
   const starts = [...changelog.matchAll(/^## \[([^\]]+)\]/gm)];
   starts.forEach((m, i) => {

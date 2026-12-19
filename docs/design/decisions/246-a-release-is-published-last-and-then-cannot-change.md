@@ -32,7 +32,7 @@ It changes operations.md §12.1: the "Tags" paragraph's rule for a run that fail
 
 - **A mistake can't be fixed in place.** A wrong file in a published release stays; the fix is the next patch release, as for a wrong tag today.
 - **The tag is public before its release.** Between the tag and the publish, the tag exists and, with [decision 247](247-the-release-workflow-acts-as-a-github-app.md), is mirrored to Tangled. A draft abandoned for good leaves its tag; the next patch releases instead.
-- **The image tags stay mutable.** Registries can't lock a tag. The release names the image's digest, which can't change.
+- **The image tags stay mutable.** Registries can't lock a tag, so the workflow keeps the rule itself: it sets a version's tag once and never moves it, and only `latest` moves, to the newest release. Nothing in the release records the image's digest, since a published release takes no file.
 
 ## Considered and rejected
 
