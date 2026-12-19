@@ -32,9 +32,14 @@
 //! [`net::connect`] is how a test opens a TCP connection to a daemon: one
 //! that is open when it is returned, which `TcpStream::connect` on macOS is
 //! not when a signal interrupts it.
+//!
+//! [`files::kept_files`] is how a test reads every file a running daemon
+//! keeps, to look for what must not be there: a file the daemon removes
+//! between the listing and the read is left out.
 
 pub mod children;
 pub mod daemon;
+pub mod files;
 pub mod guard;
 #[cfg(unix)]
 pub mod inheritable;
