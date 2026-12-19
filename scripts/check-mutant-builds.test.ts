@@ -1,4 +1,4 @@
-// Tests for scripts/check-mutant-builds.sh, which ci.yml's mutation shards run
+// Tests for scripts/check-mutant-builds.sh, which mutants.yml's mutation shards run
 // on cargo-mutants' `mutants.out` so that a mutant set aside for the runner's
 // sake (a full disk, a killed or crashed compiler or linker) fails the shard
 // rather than pass as unviable. `just lint` runs them with `node --test`.

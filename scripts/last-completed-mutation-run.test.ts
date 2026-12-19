@@ -1,4 +1,4 @@
-// Tests for scripts/last-completed-mutation-run.sh, which ci.yml's
+// Tests for scripts/last-completed-mutation-run.sh, which mutants.yml's
 // `mutants-daily-plan` job runs. A stand-in `gh` serves the runs of each event
 // and each run's jobs with their steps, applying the script's `--jq` with the
 // real `jq`, over a scratch git repository whose commits the runs name. `just
@@ -15,7 +15,7 @@ import { git as gitIn, gitEnv } from "./git-env.ts";
 const script = join(import.meta.dirname, "last-completed-mutation-run.sh");
 
 // The step a mutation shard runs when cargo-mutants tested every mutant and
-// failed only on what it found (ci.yml's `mutants-full` and `mutants-daily`).
+// failed only on what it found (mutants.yml's `mutants-full` and `mutants-daily`).
 const tested = "Tested every mutant, some not caught";
 
 type Run = {
@@ -182,6 +182,31 @@ fi
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("called workflow shards count only when every mutant was tested and misses were reported", () => {
+  const prefixed = (jobs: [string, string][]): [string, string][] =>
+    jobs.map(([name, outcome]) => [`Mutation jobs / ${name}`, outcome]);
+  const result = lookup([
+    { id: 1, event: "schedule", commit: "c1", createdAt: "2026-12-04T03:17:00Z", jobs: full("success") },
+    {
+      id: 2,
+      event: "schedule",
+      commit: "c2",
+      createdAt: "2026-12-05T03:17:00Z",
+      jobs: prefixed(reported(daily("missed"), "success")),
+    },
+    { id: 3, event: "schedule", commit: "c3", createdAt: "2026-12-06T03:17:00Z", jobs: prefixed(reported(full("missed"), "failure")) },
+    {
+      id: 4,
+      event: "workflow_dispatch",
+      commit: "c4",
+      createdAt: "2026-12-07T03:17:00Z",
+      jobs: prefixed([["Mutation testing (joining, shard 0 of 64)", "success"]]),
+    },
+  ]);
+  assert.equal(result.status, 0);
+  assert.equal(result.label, "c2");
+});
 
 test("the newest completed run gives the commit, whichever event ran it", () => {
   const result = lookup([

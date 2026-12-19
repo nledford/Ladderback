@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a mutant cargo-mutants didn't test was set aside for the runner's
-# sake rather than its own code (technical design §13.1). ci.yml's mutation
+# sake rather than its own code (technical design §13.1). mutants.yml's mutation
 # shards run it on `mutants.out` after `just mutants`:
 #
 #   scripts/check-mutant-builds.sh [mutants.out]

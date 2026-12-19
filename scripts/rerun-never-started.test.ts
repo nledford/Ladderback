@@ -211,6 +211,8 @@ test("a required aggregate that failed only because a shard was dropped doesn't 
     ["UI journeys (Chromium 2/3, axe-core, keyboard)", "UI journeys (Chromium, axe-core, keyboard)"],
     ["Mutation testing (shard 1 of 2)", "Mutation testing (changed code)"],
     ["Mutation testing (plan)", "Mutation testing (changed code)"],
+    ["Mutation jobs / Mutation testing (shard 1 of 2)", "Mutation testing (changed code)"],
+    ["Mutation jobs / Mutation testing (plan)", "Mutation testing (changed code)"],
   ] as const) {
     const jobs = [ran(1, "Check (ubuntu-latest)", "success", 32), dropped(2, shard), ran(3, aggregate, "failure", 1)];
     const decision = decide(facts({ jobs, annotations: new Map([[2, notAcquired]]) }));

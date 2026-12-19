@@ -1,4 +1,4 @@
-// Tests for scripts/estimate-mutant-shards.sh, which ci.yml's
+// Tests for scripts/estimate-mutant-shards.sh, which mutants.yml's
 // `mutants-daily-plan` job runs to size the daily mutation run's shards. Each
 // test builds a small repository (a Justfile with the gate's list, two crates
 // and a mutants.toml), commits a change on a branch and reads the shard count
