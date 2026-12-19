@@ -20,8 +20,9 @@ Feature: A repository's cache
 
   Another Ladderback of the same user, on a data folder of its own, can share
   the cache folder. Each data folder claims the caches its workers use, so the
-  agent removes the cache of a repository no entry records only once no data
-  folder that still exists claims it. A cache no data folder claims, which a
+  agent removes the cache of a repository no entry records only once no other
+  data folder claims it: none that exists, and none that used it in the last
+  30 days. A cache no data folder claims, which a
   build from before claims made, is kept for 30 days after the agent first
   finds it, so the Ladderback that uses it can claim it first.
 

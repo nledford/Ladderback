@@ -5,14 +5,16 @@
 //! folder comes from `XDG_CACHE_HOME` or `LADDERBACK_CACHE_DIR`, apart from
 //! the data folder. Each data folder therefore claims the repository caches
 //! its workers use, with a file in the repository's folder of the cache
-//! (`<repository ID>/owners/<claim>`) that holds the data folder's path, and
-//! tidying the cache at start removes a repository's cache only once no data
-//! folder that still exists claims it.
+//! (`<repository ID>/owners/<claim>`) that holds the data folder's agent ID
+//! and path, and tidying the cache at start removes a repository's cache
+//! only once no other data folder claims it: none that still exists, and
+//! none that renewed its claim in the last 30 days.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::cache_lock::create_private_dir;
 
@@ -20,15 +22,22 @@ use crate::cache_lock::create_private_dir;
 /// on its cache, one file for each data folder.
 pub(crate) const CLAIMS: &str = "owners";
 
+/// How long a claim whose data folder this one can't see keeps its cache
+/// after its last renewal, and a cache no data folder claims after a start
+/// first finds it so (§16 decision 250).
+pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The data folder a daemon runs on, as the claims on the repository
 /// caches it uses name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheOwner {
     /// The data folder's path, its links resolved.
     folder: PathBuf,
+    /// The agent ID the data folder holds.
+    agent: String,
     /// The name of its claim in a repository's claims: the 64-bit FNV-1a
-    /// hash of its path, in 16 lowercase hex digits. Two data folders whose
-    /// paths had the same hash would share a claim.
+    /// hash of its agent ID and path, in 16 lowercase hex digits. Two data
+    /// folders whose hashes were the same would share a claim.
     name: String,
 }
 
@@ -36,38 +45,65 @@ pub struct CacheOwner {
 /// sees them.
 #[derive(Debug, Default)]
 pub(crate) struct Claims {
-    /// This data folder's own claim.
-    pub(crate) mine: Option<PathBuf>,
-    /// The claims of data folders that are gone: moved, or removed.
+    /// This data folder's own claims: the one it makes, and those it made
+    /// at a path that now leads to it.
+    pub(crate) mine: Vec<PathBuf>,
+    /// The claims of data folders that are gone: moved or removed, and not
+    /// renewed for 30 days.
     pub(crate) gone: Vec<PathBuf>,
-    /// Whether another data folder that still exists claims it, or one
-    /// whose claim can't be read may.
+    /// Whether another data folder claims it, or a claim that can't be read
+    /// may be one's.
     pub(crate) others: bool,
 }
 
 impl CacheOwner {
-    /// The owner the data folder `data_dir` is: the same folder, reached
-    /// through a link or not, is the same owner.
+    /// The owner the data folder `data_dir` is, which holds the agent ID
+    /// `agent`: the same folder, reached through a link or not, is the same
+    /// owner, and another at the same path, as in another container, isn't.
     pub fn of_data_folder(data_dir: &Path, agent: &str) -> Self {
-        let _ = agent;
         let folder = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
-        let name = format!("{:016x}", fnv1a(folder.as_os_str().as_encoded_bytes()));
-        Self { folder, name }
+        let mut named = agent.as_bytes().to_vec();
+        named.push(0);
+        named.extend_from_slice(folder.as_os_str().as_encoded_bytes());
+        let name = format!("{:016x}", fnv1a(&named));
+        Self {
+            folder,
+            agent: agent.to_owned(),
+            name,
+        }
     }
 
     /// Claims the cache of the repository whose folder in the cache folder
-    /// is `repository_dir`, making the folders it needs, 0700. A claim
-    /// already there is left as it is.
+    /// is `repository_dir`, making the folders it needs, 0700, or renews
+    /// the claim already there.
     ///
     /// # Errors
     ///
     /// The OS's reason when the claim can't be written, or the claims'
     /// folder is a link or a file.
     pub fn claim(&self, repository_dir: &Path) -> io::Result<()> {
+        self.claim_after(repository_dir, || {})
+    }
+
+    /// [`Self::claim`], with `between` run after the claims' folder is
+    /// made and before the claim is written.
+    fn claim_after(&self, repository_dir: &Path, between: impl FnOnce()) -> io::Result<()> {
         let claims = repository_dir.join(CLAIMS);
         create_private_dir(&claims)?;
+        between();
+        // Another data folder's start may have removed the cache meanwhile:
+        // once more, the claims' folder made again.
+        self.write_claim(&claims).or_else(|_| {
+            create_private_dir(&claims)?;
+            self.write_claim(&claims)
+        })
+    }
+
+    /// Writes or renews this data folder's claim in the claims' folder
+    /// `claims`.
+    fn write_claim(&self, claims: &Path) -> io::Result<()> {
         // Nothing is written through a link named as the claims' folder.
-        if !fs::symlink_metadata(&claims)?.is_dir() {
+        if !fs::symlink_metadata(claims)?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("{} is not a folder", claims.display()),
@@ -75,32 +111,30 @@ impl CacheOwner {
         }
         let claim = claims.join(&self.name);
         if fs::symlink_metadata(&claim).is_ok_and(|claimed| claimed.is_file()) {
-            return Ok(());
+            return fs::File::options()
+                .write(true)
+                .open(&claim)?
+                .set_modified(SystemTime::now());
         }
         // Written whole before it is named as a claim, so that no tidying
-        // reads half a path, takes it for a data folder that is gone and
-        // removes a cache in use.
+        // reads half a claim and takes it for another data folder's.
+        let mut held = self.agent.as_bytes().to_vec();
+        held.push(b'\n');
+        held.extend_from_slice(self.folder.as_os_str().as_encoded_bytes());
         let partial = claims.join(format!("{}.partial", self.name));
-        fs::write(&partial, self.folder.as_os_str().as_encoded_bytes())?;
+        fs::write(&partial, held)?;
         fs::rename(&partial, &claim)
     }
 
-    /// [`Self::claim`], with `between` run after the claims' folder is
-    /// made and before the claim is written.
-    fn claim_after(&self, repository_dir: &Path, between: impl FnOnce()) -> io::Result<()> {
-        let _ = (repository_dir, between);
-        todo!()
-    }
-
     /// The claims on the cache of the repository whose folder is
-    /// `repository_dir`. A claims' folder that isn't there, or is a link,
-    /// holds none; a file in it not named as a claim, or not a regular
-    /// file, is none.
+    /// `repository_dir`, at `now`. A claims' folder that isn't there, or is
+    /// a link, holds none; a file in it not named as a claim, or not a
+    /// regular file, is none.
     ///
     /// # Errors
     ///
     /// The OS's reason when the claims' folder can't be read.
-    pub(crate) fn claims(&self, repository_dir: &Path) -> io::Result<Claims> {
+    pub(crate) fn claims(&self, repository_dir: &Path, now: SystemTime) -> io::Result<Claims> {
         let folder = repository_dir.join(CLAIMS);
         let mut claims = Claims::default();
         match fs::symlink_metadata(&folder) {
@@ -117,32 +151,68 @@ impl CacheOwner {
                 continue;
             }
             if entry.file_name() == OsStr::new(&self.name) {
-                claims.mine = Some(entry.path());
+                claims.mine.push(entry.path());
                 continue;
             }
-            match read_claim(&entry.path()) {
-                Ok(path) if is_gone(&path) => claims.gone.push(entry.path()),
-                // A data folder that is there, or one that can't be looked
-                // at: it may run a daemon that uses this cache.
-                _ => claims.others = true,
+            let held = read_claim(&entry.path()).ok();
+            let Some((agent, path)) = held.as_deref().and_then(agent_and_path) else {
+                // What no data folder's claim holds may still be some
+                // data folder's.
+                claims.others = true;
+                continue;
+            };
+            if agent == self.agent.as_bytes()
+                && fs::canonicalize(path).is_ok_and(|folder| folder == self.folder)
+            {
+                // Made at a path that now leads to this data folder, as an
+                // old path linked to the folder moved from it.
+                claims.mine.push(entry.path());
+            } else if is_gone(path) && renewed_before(&entry, now) {
+                claims.gone.push(entry.path());
+            } else {
+                // A data folder that is there, one that can't be looked at,
+                // or one this one can't see that renewed its claim lately:
+                // it may run a daemon that uses this cache.
+                claims.others = true;
             }
         }
         Ok(claims)
     }
 }
 
-/// The most of a claim that is read: Linux's `PATH_MAX`, past macOS's. A
-/// path that long is one the OS refuses to look at, so a claim cut there
-/// never counts as a data folder that is gone.
-const LONGEST_PATH: u64 = 4096;
+/// The agent ID and the path a claim holds, on either side of its first
+/// line break.
+fn agent_and_path(held: &[u8]) -> Option<(&[u8], &Path)> {
+    let at = held.iter().position(|byte| *byte == b'\n')?;
+    let agent = held.get(..at)?;
+    let path = path_of(held.get(at.checked_add(1)?..)?)?;
+    Some((agent, path))
+}
 
-/// What the claim at `path` holds, up to [`LONGEST_PATH`] bytes.
+/// Whether the claim `entry` was last renewed more than [`KEPT_FOR`]
+/// before `now`. A claim whose date can't be read wasn't.
+fn renewed_before(entry: &fs::DirEntry, now: SystemTime) -> bool {
+    entry
+        .metadata()
+        .and_then(|claim| claim.modified())
+        .ok()
+        .and_then(|renewed| now.duration_since(renewed).ok())
+        .is_some_and(|since| since > KEPT_FOR)
+}
+
+/// The most of a claim that is read: 256 bytes for an agent ID's line and
+/// Linux's `PATH_MAX`, 4096, past macOS's. A path that long is one the OS
+/// refuses to look at, so a claim cut there never counts as a data folder
+/// that is gone.
+const LONGEST_CLAIM: u64 = 4352;
+
+/// What the claim at `path` holds, up to [`LONGEST_CLAIM`] bytes.
 fn read_claim(path: &Path) -> io::Result<Vec<u8>> {
     use std::io::Read;
 
     let mut held = Vec::new();
     fs::File::open(path)?
-        .take(LONGEST_PATH)
+        .take(LONGEST_CLAIM)
         .read_to_end(&mut held)?;
     Ok(held)
 }
@@ -156,10 +226,8 @@ fn is_claim_name(name: &str) -> bool {
 }
 
 /// Whether the data folder a claim names by its path, `path`, is gone.
-fn is_gone(path: &[u8]) -> bool {
-    path_of(path).is_some_and(|path| {
-        matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
-    })
+fn is_gone(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
 /// The path a claim holds, as its data folder wrote it.

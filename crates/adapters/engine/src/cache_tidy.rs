@@ -15,12 +15,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use domain::RepositoryId;
 
 use crate::cache_lock::CacheLock;
-use crate::cache_owner::{CLAIMS, CacheOwner};
+use crate::cache_owner::{CLAIMS, CacheOwner, KEPT_FOR};
 use crate::client::MAX_CACHE_SLOTS;
 use crate::worker::tmp_files::{STALE_AFTER, is_id_temporary};
 
@@ -59,12 +59,6 @@ pub enum RemovedKind {
     /// nothing else is left in it.
     Unclaimed,
 }
-
-/// How long a repository's cache no data folder claims is kept after a
-/// tidying first finds it unclaimed: the time a build from before claims,
-/// running beside this one, or a data folder not yet started on this
-/// build, has to claim it (§16 decision 250).
-const UNCLAIMED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// A file or folder tidying couldn't remove, or a folder it couldn't read.
 #[derive(Debug)]
@@ -169,7 +163,7 @@ fn removal(
     if !all_known {
         return None;
     }
-    let claims = match owner.claims(dir) {
+    let claims = match owner.claims(dir, now) {
         Ok(claims) => claims,
         Err(error) => {
             tidying.failed.push(NotRemoved {
@@ -180,12 +174,12 @@ fn removal(
         }
     };
     if claims.others {
-        if let Some(mine) = claims.mine {
-            remove_file(tidying, &mine);
+        for mine in &claims.mine {
+            remove_file(tidying, mine);
         }
         return None;
     }
-    if claims.mine.is_some() || !claims.gone.is_empty() {
+    if !claims.mine.is_empty() || !claims.gone.is_empty() {
         let mut files: Vec<PathBuf> = claims.mine.into_iter().chain(claims.gone).collect();
         files.push(unclaimed);
         return Some(Removal {
@@ -200,18 +194,23 @@ fn removal(
 }
 
 /// Whether the cache whose file `unclaimed` says since when no data folder
-/// claims it has been so for longer than [`UNCLAIMED_FOR`] at `now`. A
-/// cache found so for the first time gets that file, dated `now`.
+/// claims it has been so for longer than [`KEPT_FOR`] at `now`. A cache
+/// found so for the first time gets that file, dated `now`.
 fn unclaimed_for_long(tidying: &mut CacheTidying, unclaimed: &Path, now: SystemTime) -> bool {
     match fs::symlink_metadata(unclaimed) {
-        Ok(found) => {
-            // Something else of that name, a link included, is never dated.
-            found.is_file()
-                && found
-                    .modified()
-                    .ok()
-                    .and_then(|since| now.duration_since(since).ok())
-                    .is_some_and(|unclaimed_for| unclaimed_for > UNCLAIMED_FOR)
+        Ok(found) if found.is_file() => found
+            .modified()
+            .ok()
+            .and_then(|since| now.duration_since(since).ok())
+            .is_some_and(|unclaimed_for| unclaimed_for > KEPT_FOR),
+        Ok(_) => {
+            // Something else of that name, a link included, dates nothing:
+            // the cache is kept, and that is said.
+            tidying.failed.push(NotRemoved {
+                path: unclaimed.to_owned(),
+                error: io::Error::other("not a regular file"),
+            });
+            false
         }
         // Not there yet, or it can't be looked at, which making it then says.
         Err(_) => {
@@ -886,6 +885,51 @@ mod tests {
 
         assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
         assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// A claim renewed exactly 30 days before still keeps its cache; one
+    /// second later it doesn't.
+    #[test]
+    fn a_claim_whose_folder_is_not_seen_keeps_the_cache_30_days_to_the_second() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let unseen = data_folder(home.path(), "unseen");
+        let theirs = id("8b");
+        let dir = root.join(theirs.as_str());
+        cache(&slot(root, &theirs, 0), 1000);
+        unseen.claim(&dir).unwrap();
+        fs::remove_dir(home.path().join("unseen")).unwrap();
+        // A whole second, which every file system dates exactly.
+        let renewed = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs(),
+            );
+        for entry in fs::read_dir(dir.join(CLAIMS)).unwrap() {
+            fs::File::options()
+                .write(true)
+                .open(entry.unwrap().path())
+                .unwrap()
+                .set_modified(renewed)
+                .unwrap();
+        }
+
+        let within = tidy_cache(root, &this, &recorded(&[]), renewed + THIRTY_DAYS);
+
+        assert!(within.removed.is_empty(), "{:?}", within.removed);
+
+        let after = tidy_cache(
+            root,
+            &this,
+            &recorded(&[]),
+            renewed + THIRTY_DAYS + Duration::from_secs(1),
+        );
+
+        assert!(!dir.exists(), "the folder is gone");
+        assert_eq!(after.removed.len(), 1, "{:?}", after.removed);
     }
 
     /// Two data folders at one path, as two containers with the same
