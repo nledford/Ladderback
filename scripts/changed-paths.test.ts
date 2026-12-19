@@ -270,12 +270,7 @@ test("what macOS builds differently turns on its Check", () => {
   ]) {
     assert.equal(lanes({ [path]: "x\n" }).lanes.macos, "true", path);
   }
-  for (const path of [
-    "crates/domain/src/lib.rs",
-    "crates/web/style.css",
-    "features/ui/x.feature",
-    ".cargo/mutants.toml",
-  ]) {
+  for (const path of ["crates/domain/src/lib.rs", "crates/web/style.css", "features/ui/x.feature", ".cargo/mutants.toml"]) {
     assert.equal(lanes({ [path]: "fn f() {}\n" }).lanes.macos, "false", path);
   }
 });
