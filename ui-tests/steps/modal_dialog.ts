@@ -78,6 +78,21 @@ When("I press {word} while the browser holds back the dialog's close event", asy
   await journey(this.page).press(key);
 });
 
+// As above, but watching only the row the confirm takes away, named by its
+// row header and its table: a removal of any other row is no departure.
+When(
+  "I press {word} while the browser holds back the dialog's close event, watching row {string} of table {string}",
+  async function (this: BrowserWorld, key: string, row: string, table: string) {
+    await holdDialogCloses(this.page);
+    const target = this.page
+      .getByRole("table", { name: namePattern(table) })
+      .getByRole("row")
+      .filter({ has: this.page.getByRole("rowheader", { name: namePattern(row) }) });
+    await watchRowRemovals(this.page, target);
+    await journey(this.page).press(key);
+  },
+);
+
 // Focus is there as the key press that closed the dialog ends, before any
 // other key: no wait, so a return of focus that waits for a later event fails.
 Then("focus is already on the button {string}", async function (this: BrowserWorld, name: string) {

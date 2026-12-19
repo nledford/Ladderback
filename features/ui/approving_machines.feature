@@ -49,7 +49,7 @@ Feature: Approving a waiting machine on the hub's page
     And I press Tab until focus is on the textbox "Hub key fingerprint" in the dialog
     And I type the hub key's fingerprint
     And I press Tab until focus is on the button "Approve demo-laptop" in the dialog
-    And I press Enter while the browser holds back the dialog's close event
+    And I press Enter while the browser holds back the dialog's close event, watching row "demo-laptop" of table "Waiting for approval"
     Then the table "Approved machines" lists "demo-laptop" with the key fingerprint the machine showed
     And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
 

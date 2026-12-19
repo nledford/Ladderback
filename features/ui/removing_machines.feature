@@ -57,7 +57,7 @@ Feature: Rejecting a waiting machine, or removing an approved one, on the hub's 
     And I press Tab until focus is on the button "Reject demo-laptop"
     And I press Enter
     And I press Tab until focus is on the button "Reject demo-laptop" in the dialog
-    And I press Enter while the browser holds back the dialog's close event
+    And I press Enter while the browser holds back the dialog's close event, watching row "demo-laptop" of table "Waiting for approval"
     Then the table "Waiting for approval" no longer lists "demo-laptop"
     And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
 
@@ -70,7 +70,7 @@ Feature: Rejecting a waiting machine, or removing an approved one, on the hub's 
     And I press Tab until focus is on the button "Remove demo-macbook"
     And I press Enter
     And I press Tab until focus is on the button "Remove demo-macbook" in the dialog
-    And I press Enter while the browser holds back the dialog's close event
+    And I press Enter while the browser holds back the dialog's close event, watching row "demo-macbook" of table "Approved machines"
     Then the table "Approved machines" no longer lists "demo-macbook"
     And focus is on the heading "Approved machines" before the dialog's held close event comes, and stays there
 
