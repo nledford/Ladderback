@@ -51,6 +51,88 @@ async fn the_daemon_starts_with_no_configuration() {
     );
 }
 
+/// A configuration whose one entry records the repository `id`.
+fn recording(config: &std::path::Path, id: &str) {
+    std::fs::write(
+        config.join("config.toml"),
+        format!(
+            "schema = 1\n\n\
+             [repositories.demo]\nrepository = \"/srv/demo-repo\"\n\
+             repository-id = {id:?}\npassword = \"demo-password\"\n"
+        ),
+    )
+    .expect("the config file");
+}
+
+/// Two Ladderbacks of one user, each on its own data folder, share the
+/// cache folder `XDG_CACHE_HOME` gives both (#2535): the second's start
+/// leaves the first's idle repository caches in place, as it leaves the
+/// first's data alone.
+#[tokio::test]
+async fn a_second_ladderback_on_its_own_data_folder_leaves_the_firsts_caches_in_place() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let cache = scratch.path().join("cache");
+    let theirs = "07".repeat(32);
+    let slot = cache.join(&theirs).join("0");
+    std::fs::create_dir_all(&slot).expect("the slot");
+    std::fs::write(slot.join("CACHEDIR.TAG"), b"rustic's tag").expect("the slot's cache");
+    let (first_config, first_data) = own_folders(&scratch.path().join("first"));
+    recording(&first_config, &theirs);
+    let first = daemon_at(Some(first_config), Some(first_data), Some(cache.clone()))
+        .await
+        .map_err(|refused| refused.message)
+        .expect("the first daemon starts");
+    drop(first);
+
+    let (second_config, second_data) = own_folders(&scratch.path().join("second"));
+    recording(&second_config, &"0e".repeat(32));
+    let second = daemon_at(Some(second_config), Some(second_data), Some(cache))
+        .await
+        .map_err(|refused| refused.message)
+        .expect("the second daemon starts");
+    drop(second);
+
+    assert!(
+        slot.join("CACHEDIR.TAG").exists(),
+        "the second daemon removed the first's cache"
+    );
+}
+
+/// What a data folder's own workers used, and no entry records any more,
+/// still goes at its next start (§16 decision 61).
+#[tokio::test]
+async fn the_daemon_still_removes_its_own_cache_of_a_repository_no_entry_records() {
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let cache = scratch.path().join("cache");
+    let removed = "07".repeat(32);
+    let slot = cache.join(&removed).join("0");
+    std::fs::create_dir_all(&slot).expect("the slot");
+    std::fs::write(slot.join("CACHEDIR.TAG"), b"rustic's tag").expect("the slot's cache");
+    let (config, data) = own_folders(scratch.path());
+    recording(&config, &removed);
+    let recorded = daemon_at(
+        Some(config.clone()),
+        Some(data.clone()),
+        Some(cache.clone()),
+    )
+    .await
+    .map_err(|refused| refused.message)
+    .expect("the daemon starts");
+    drop(recorded);
+
+    recording(&config, &"0e".repeat(32));
+    let again = daemon_at(Some(config), Some(data), Some(cache.clone()))
+        .await
+        .map_err(|refused| refused.message)
+        .expect("the daemon starts again");
+    drop(again);
+
+    assert!(
+        !cache.join(&removed).exists(),
+        "the cache of the repository no entry records is still there"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_workers_cache_folder_is_made_for_the_daemons_user_alone() {

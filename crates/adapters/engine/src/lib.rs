@@ -17,6 +17,7 @@
 )]
 
 mod cache_lock;
+mod cache_owner;
 mod cache_tidy;
 mod client;
 mod environment;
@@ -41,6 +42,7 @@ fn timestamp_from_rustic(time: rustic_core::jiff::Timestamp) -> jiff::Timestamp 
         .expect("a rustic timestamp is in the workspace Jiff's range")
 }
 
+pub use cache_owner::CacheOwner;
 pub use cache_tidy::{CacheTidying, NotRemoved, Recorded, Removed, RemovedKind, tidy_cache};
 pub use client::{STOP_GRACE, WorkerEngine, Workers};
 pub use log_masking::{Masked, Masking};

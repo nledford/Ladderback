@@ -882,8 +882,12 @@ async fn state_over(
         platform::priority::SystemPriority.probe();
     }));
     if let Some(dir) = workers_cache(cache_dir) {
-        tidy_workers_cache(&dir, recorded).await;
-        workers = workers.with_cache_root(dir);
+        // The caches this data folder's workers use are claimed for it, so
+        // that another Ladderback's start leaves them alone (§16 decision
+        // 250, #2535).
+        let owner = engine::CacheOwner::of_data_folder(data_dir);
+        tidy_workers_cache(&dir, owner.clone(), recorded).await;
+        workers = workers.with_cache_root(dir, owner);
     }
     let stopping = workers.workers();
     // One lock for every write of the configuration the daemon makes: a
@@ -1502,22 +1506,27 @@ pub(super) fn log_recording(recording: Recording) {
 /// no ID, its repository's cache may be any in the cache folder (§16
 /// decision 61).
 fn recorded_repositories(config: &domain::planning::AgentConfig) -> Recorded {
-    config
-        .repositories()
-        .values()
-        .map(|repository| repository.id.clone())
-        .collect::<Option<BTreeSet<RepositoryId>>>()
-        .map_or(Recorded::NotAllKnown, Recorded::Exactly)
+    let mut entries = config.repositories().values();
+    let ids: BTreeSet<RepositoryId> = entries
+        .clone()
+        .filter_map(|repository| repository.id.clone())
+        .collect();
+    if entries.all(|repository| repository.id.is_some()) {
+        Recorded::Exactly(ids)
+    } else {
+        Recorded::NotAllKnown(ids)
+    }
 }
 
 /// Tidies the workers' cache folder `dir` before any worker runs (§4.1,
-/// §16 decision 61), keeping the caches of the repositories `recorded`
-/// names, and says in the log what went and its size. Nothing here stops
-/// the daemon from starting.
-async fn tidy_workers_cache(dir: &std::path::Path, recorded: Recorded) {
+/// §16 decisions 61 and 250), keeping the caches of the repositories
+/// `recorded` names, which `owner`, the daemon's data folder, claims, and
+/// those another data folder claims, and says in the log what went and its
+/// size. Nothing here stops the daemon from starting.
+async fn tidy_workers_cache(dir: &std::path::Path, owner: engine::CacheOwner, recorded: Recorded) {
     let root = dir.to_owned();
     let tidied = tokio::task::spawn_blocking(move || {
-        engine::tidy_cache(&root, &recorded, std::time::SystemTime::now())
+        engine::tidy_cache(&root, &owner, &recorded, std::time::SystemTime::now())
     })
     .await;
     match tidied {
@@ -1553,6 +1562,9 @@ fn log_tidying(tidying: &engine::CacheTidying) {
             }
             RemovedKind::UnfinishedFiles => log::info!(
                 "removed {count} unfinished cache file(s) of repository {id}: {bytes} bytes"
+            ),
+            RemovedKind::Unclaimed => log::info!(
+                "removed the cache of repository {id}, which no Ladderback's data folder has claimed in the 30 days since it was found: {count} cache slot(s), {bytes} bytes"
             ),
         }
     }
