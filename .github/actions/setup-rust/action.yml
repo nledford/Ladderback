@@ -23,9 +23,9 @@
 #
 # Why the key has a manifest hash. Cargo names an artifact by a hash of
 # everything that goes into it, the manifests, the lockfile and the toolchain
-# among them, and never deletes an artifact it no longer uses. mbx saves the
-# target dir each main commit leaves, and the next commit restores that one, so
-# a change to any manifest left the old copies of every artifact it touched in
+# among them, and never deletes an artifact it no longer uses. Before 1.9 mbx
+# saved the target dir each main commit left, and the next commit restored
+# that one, so a change to any manifest left the old copies of every artifact it touched in
 # the entry for good: adding one dependency to `domain` rehashed `domain` and
 # everything built on it, tests included, and the Linux entry grew from 2.8 to
 # 3.8 GB in one save (#727). The generation below holds the hash of those
@@ -34,8 +34,19 @@
 # between two such changes an entry doesn't grow.
 #
 # What restores what:
-# - a push to main restores only an entry of its own manifest hash, or none,
-#   and then saves its build as a new entry of that hash;
+# - a push to main restores only an entry of its own manifest hash, or none.
+#   mbx (1.9 on) keys the build on a digest of the manifests, the lockfile,
+#   `rust-toolchain` and `rust-toolchain.toml`, `.cargo/config` and
+#   `.cargo/config.toml`, and `.mbx.toml`, and of the job's RUST* and CARGO_*
+#   variables (not CARGO_TERM_*) and the C compiler's (CC, CFLAGS, AR and the
+#   rest, with their HOST_, TARGET_ and per-target forms), leaving out names
+#   that end in _TOKEN, _SECRET or _PASSWORD (mbx's `dependency-key.ts`). It
+#   never saves an exact hit again, so only a push that
+#   restored no build of its key saves one. An entry holds the build of the
+#   first push of its digest, and later pushes rebuild the workspace crates
+#   changed since. Beside the build mbx saves its source times
+#   (`<key>-source-times`, 0.13 MB, so Cargo sees unchanged sources as
+#   fresh), and again on a hit that found them missing;
 # - everything else (pull requests, the scheduled runs) restores an entry of its
 #   own hash when there is one, and else the newest entry of any hash of its
 #   own generation, a build that is stale in places and still saves most of
@@ -44,10 +55,12 @@
 #   default generation never restores the wasm one (`v1-wasm-m…`).
 #
 # The restore prefixes need the key's layout, which mbx documents as
-# `<platform>-<architecture>-mbx-<generation>-<mode>-<toolchain>-<commit>`; the
-# cache's last step warns when mbx's primary key doesn't start as this action
-# expects, so a change of layout shows on the run and not as a cold build on
-# every pull request. ci.yml's `cache-prune` job prunes by the same layout.
+# `<platform>-<architecture>-mbx-<generation>-<mode>-<toolchain>-deps-<digest>`;
+# the cache's last step warns when mbx's primary key doesn't start as this
+# action expects, so a change of layout shows on the run and not as a cold
+# build on every pull request. ci.yml's `cache-prune` job prunes by the same
+# layout, matched to the key's end, so the source times are a family apart
+# from their build (#2477).
 #
 # The tools. `tools` is taiki-e/install-action's `tool` list (`just,trunk`);
 # a tool pinned from a value only `just` can read (leptosfmt, wasm-bindgen)

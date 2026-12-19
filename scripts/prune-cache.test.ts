@@ -190,40 +190,35 @@ test("--keep with no family after it fails", () => {
 
 // The families ci.yml's `cache-prune` job passes, read from the workflow, each
 // with the keys the repository has saved or will save under it, oldest first:
-// the layouts of today and of before (the engine sets, the manifest hash in
-// mbx's generation, and the `objects` payload that #1078 saved before the
-// `target` one came back). Run through the script, every family must keep its
+// the layouts of today, and the browsers' of before the engine sets (the Rust
+// builds' layouts before mbx 1.9 keyed them on a dependency digest are gone
+// from main). Run through the script, every family must keep its
 // newest `keep` entries and delete the others, no key may match two families, and no
 // key may be left unclaimed. A family added to ci.yml without its keys here
 // fails, and so does a key that stops matching.
 const sha = "ec58f954cd12bc72680a8052d009fc144a0201d3";
 const lock = "ba36d31e3f5625414f85eb0bf8ce7c62f0b130a58ab02a6820f8513701ede9fb";
+const linuxRust = [
+  "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+  "linux-x64-mbx-v1-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+];
+const wasmRust = linuxRust.map((key) => key.replace("-v1-", "-v1-wasm-"));
+const darwinRust = linuxRust.map((key) => key.replace("linux-x64", "darwin-arm64").replace("897e5912e8f5", "4a6d2236aaf2"));
 const real: Record<string, { keep: number; keys: string[] }> = {
-  "^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: linuxRust },
+  "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `linux-x64-mbx-v1-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-m3459b49abe91-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-m3459b49abe91-target-rust-897e5912e8f5-${sha.replace("e", "f")}`,
-      `linux-x64-mbx-v1-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-dir-rust-897e5912e8f5-${sha}`,
-    ],
+    keys: linuxRust.map((key) => `${key}-source-times`),
   },
-  "^linux-x64-mbx-v1-wasm-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: wasmRust },
+  "^linux-x64-mbx-v1-wasm-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `linux-x64-mbx-v1-wasm-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-wasm-m3459b49abe91-target-rust-897e5912e8f5-${sha}`,
-      `linux-x64-mbx-v1-wasm-dir-rust-897e5912e8f5-${sha}`,
-    ],
+    keys: wasmRust.map((key) => `${key}-source-times`),
   },
-  "^darwin-arm64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-": {
+  "^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$": { keep: 1, keys: darwinRust },
+  "^darwin-arm64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$": {
     keep: 1,
-    keys: [
-      `darwin-arm64-mbx-v1-target-rust-4a6d2236aaf2-${sha}`,
-      `darwin-arm64-mbx-v1-m3459b49abe91-target-rust-4a6d2236aaf2-${sha}`,
-      `darwin-arm64-mbx-v1-dir-rust-4a6d2236aaf2-${sha}`,
-    ],
+    keys: darwinRust.map((key) => `${key}-source-times`),
   },
   "^trunk-tools-Linux-": { keep: 1, keys: [`trunk-tools-Linux-${lock}`, `trunk-tools-Linux-${lock.replace("a", "b")}`] },
   "^web-build-Linux-": {
@@ -260,12 +255,19 @@ const real: Record<string, { keep: number; keys: string[] }> = {
   },
 };
 
-test("the families ci.yml prunes by keep the newest entries of every key layout and claim every key", () => {
+// The arguments ci.yml's `cache-prune` job passes the script, in order.
+function ciArgs(): string[] {
   const workflow = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
   const call = workflow.slice(workflow.indexOf("scripts/prune-cache.sh \\\n"));
   const block = call.slice(0, call.indexOf("env:"));
-  const args = [...block.matchAll(/--keep \d+|'([^']+)'/g)].map((m) => m[1] ?? m[0]);
-  const families = args.filter((a) => !a.startsWith("--keep"));
+  return [...block.matchAll(/--keep \d+|--companion \S+|'([^']+)'/g)].flatMap((m) => (m[1] === undefined ? m[0].split(" ") : [m[1]]));
+}
+
+const options = ["--keep", "--companion"];
+
+test("the families ci.yml prunes by keep the newest entries of every key layout and claim every key", () => {
+  const args = ciArgs();
+  const families = args.filter((a, i) => !options.includes(a) && !options.includes(args[i - 1] ?? ""));
   assert.deepEqual([...families].sort(), Object.keys(real).sort(), "ci.yml's families and this test's keys differ");
 
   const entries: Entry[] = [];
@@ -275,22 +277,174 @@ test("the families ci.yml prunes by keep the newest entries of every key layout 
     const layout = real[family];
     assert.ok(layout, `ci.yml prunes the family ${family}, which this test has no keys for`);
     const { keep, keys } = layout;
+    // A companion (`-source-times`) is saved after its build, as mbx saves it.
     keys.forEach((key, i) => {
-      entries.push(entry(id, key, `2026-11-1${i + 1}T10:00:00Z`));
+      entries.push(entry(id, key, `2026-11-1${i + 1}T10:00:0${key.endsWith("-source-times") ? 1 : 0}Z`));
       if (i < keys.length - keep) doomed.push(id);
       id++;
     });
   }
-  const result = prune(
-    [entries],
-    args.flatMap((a) => (a.startsWith("--keep") ? a.split(" ") : [a])),
-  );
+  const result = prune([entries], args);
   assert.equal(result.status, 0, result.stdout);
   assert.doesNotMatch(result.stdout, /no family/);
   assert.deepEqual(
     result.deleted.sort((a, b) => a - b),
     doomed,
   );
+});
+
+// mbx (1.10) saves a Rust build with its source times beside it, under the
+// build's key and `-source-times`, after the build. A later push restores the
+// build exactly and saves nothing, or only the source times when they were
+// lost, which are then newer than the build again. Keys from main, 2026-12-18
+// (#2477): the build of one manifest hash and its source times supersede
+// those of the hash before, and the build must survive its newer companion.
+test("the families ci.yml prunes by keep each Rust build beside its newer source times", () => {
+  const builds: [older: string, newer: string][] = [
+    [
+      "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+      "linux-x64-mbx-v1-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+    ],
+    [
+      "linux-x64-mbx-v1-wasm-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f",
+      "linux-x64-mbx-v1-wasm-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+    ],
+    [
+      "darwin-arm64-mbx-v1-m3634e6c8544b-target-rust-4a6d2236aaf2-deps-ffe972c960bfcd5f",
+      "darwin-arm64-mbx-v1-m535898daa589-target-rust-4a6d2236aaf2-deps-27f441b99b8645cd",
+    ],
+  ];
+  const entries: Entry[] = [];
+  const superseded: number[] = [];
+  let id = 1;
+  for (const [older, newer] of builds) {
+    superseded.push(id, id + 1);
+    entries.push(entry(id++, older, "2026-12-17T10:00:00Z"), entry(id++, `${older}-source-times`, "2026-12-17T10:00:01Z"));
+    entries.push(entry(id++, newer, "2026-12-18T10:00:00Z"), entry(id++, `${newer}-source-times`, "2026-12-18T12:00:00Z"));
+  }
+  const result = prune([entries], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.doesNotMatch(result.stdout, /::warning/);
+  assert.deepEqual(
+    result.deleted.sort((a, b) => a - b),
+    superseded,
+  );
+});
+
+// What main held on 2026-12-18 at 19:27Z, after #2477's prune: the Linux and
+// macOS source times of manifest hash m3634e6c8544b without their builds, and
+// the wasm build of m535898daa589 with its source times, saved 0.2 s after it.
+const linuxTimes = entry(
+  12377961643,
+  "linux-x64-mbx-v1-m3634e6c8544b-target-rust-897e5912e8f5-deps-ffe972c960bfcd5f-source-times",
+  "2026-12-18T18:55:44.946630Z",
+);
+const darwinTimes = entry(
+  12378285378,
+  "darwin-arm64-mbx-v1-m3634e6c8544b-target-rust-4a6d2236aaf2-deps-ffe972c960bfcd5f-source-times",
+  "2026-12-18T19:03:16.835126Z",
+);
+const wasmBuild = entry(
+  12378606962,
+  "linux-x64-mbx-v1-wasm-m535898daa589-target-rust-897e5912e8f5-deps-27f441b99b8645cd",
+  "2026-12-18T19:10:49.700082Z",
+);
+const wasmTimes = entry(12378608206, `${wasmBuild.key}-source-times`, "2026-12-18T19:10:49.935206Z");
+const warnings = (stdout: string) => stdout.split("\n").filter((l) => l.startsWith("::warning"));
+
+// The next push of that digest restores no build, builds from nothing and
+// saves the build, but not its source times: GitHub keeps the entry already
+// under that key, so the source times are an earlier save's, and their
+// restore plan no longer matches the build. Every job that restores the build
+// would warn and download it twice, until the source times go and the next
+// push saves them anew.
+test("source times saved before their build are deleted, with a warning", () => {
+  const linuxBuild = entry(12379112345, linuxTimes.key.replace(/-source-times$/, ""), "2026-12-18T19:58:02.113408Z");
+  const darwinBuild = entry(12379118888, darwinTimes.key.replace(/-source-times$/, ""), "2026-12-18T20:07:41.502210Z");
+  const darwinFresh = entry(12379119999, darwinTimes.key, "2026-12-18T20:07:41.502210Z");
+  const result = prune([[linuxTimes, linuxBuild, wasmBuild, wasmTimes, darwinBuild, darwinFresh]], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(result.deleted, [linuxTimes.id]);
+  const lines = warnings(result.stdout);
+  assert.equal(lines.length, 1, result.stdout);
+  assert.ok(lines[0]?.includes(`${linuxTimes.key} was saved before ${linuxBuild.key}`), result.stdout);
+});
+
+test("a family of builds that holds only source times, or nothing, warns that its build is gone and deletes the source times", () => {
+  const result = prune([[linuxTimes, darwinTimes, wasmBuild, wasmTimes]], ciArgs());
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [linuxTimes.id, darwinTimes.id],
+  );
+  const lines = warnings(result.stdout);
+  assert.equal(lines.length, 2, result.stdout);
+  assert.match(lines[0] ?? "", /\^linux-x64-mbx-v1-m.* holds no entry on refs\/heads\/main, so .* start cold/);
+  assert.match(lines[1] ?? "", /\^darwin-arm64-mbx-v1-m.* holds no entry on refs\/heads\/main, so .* start cold/);
+});
+
+// Retention follows the builds: source times stay only while their build does,
+// whatever the family of source times would keep by its own count. Left
+// behind, the source times of a deleted build would block a fresh save of them
+// when a later push builds that key again.
+const linuxBuilds = "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+$";
+const linuxSourceTimes = "^linux-x64-mbx-v1-m[0-9a-f]+-target-rust-[0-9a-f]+-deps-[0-9a-f]+-source-times$";
+const [olderBuild, newerBuild] = linuxRust as [string, string];
+
+test("source times are deleted with their build, though no newer source times exist", () => {
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const aTimes = entry(2, `${olderBuild}-source-times`, "2026-12-17T10:00:01Z");
+  const b = entry(3, newerBuild, "2026-12-18T10:00:00Z");
+  const result = prune([[a, aTimes, b]], ["--companion", "-source-times", linuxBuilds, linuxSourceTimes]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
+});
+
+test("a build that is kept keeps its source times, though newer ones belong to a build that is not", () => {
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const b = entry(2, newerBuild, "2026-12-18T10:00:00Z");
+  const bTimes = entry(3, `${newerBuild}-source-times`, "2026-12-18T10:00:01Z");
+  // Lost and saved again by a push that restored the older build.
+  const aTimes = entry(4, `${olderBuild}-source-times`, "2026-12-18T12:00:00Z");
+  const result = prune([[a, b, bTimes, aTimes]], ["--companion", "-source-times", linuxBuilds, linuxSourceTimes]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
+});
+
+// The families before #2477 matched a build and its source times both, and
+// kept the newer, deleting the build. With `--companion`, such a family counts
+// only its builds, and its source times follow them.
+test("a family over builds and their source times counts only the builds", () => {
+  const family = "^linux-x64-mbx-v1-((m[0-9a-f]+-)?target-|dir-)?rust-";
+  const a = entry(1, olderBuild, "2026-12-17T10:00:00Z");
+  const aTimes = entry(2, `${olderBuild}-source-times`, "2026-12-17T10:00:01Z");
+  const b = entry(3, newerBuild, "2026-12-18T10:00:00Z");
+  const bTimes = entry(4, `${newerBuild}-source-times`, "2026-12-18T12:00:00Z");
+  const result = prune([[a, aTimes, b, bTimes]], ["--companion", "-source-times", family]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(warnings(result.stdout), []);
+  assert.deepEqual(
+    result.deleted.sort((x, y) => x - y),
+    [a.id, aTimes.id],
+  );
+});
+
+test("--companion marks only the family after it, and needs a suffix and that family", () => {
+  const result = prune([[entry(1, "b-1-s", "2026-12-18T10:00:00Z")]], ["--companion", "-s", "^a-", "^b-"]);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(warnings(result.stdout).length, 1, result.stdout);
+  assert.match(result.stdout, /\^a- holds no entry/);
+  for (const bad of [["--companion"], ["--companion", ""], ["--companion", "-s"], ["^a-", "--companion", "-s"]]) {
+    assert.equal(prune([[]], bad).status, 2, bad.join(" "));
+  }
 });
 
 test("it needs a family", () => {
