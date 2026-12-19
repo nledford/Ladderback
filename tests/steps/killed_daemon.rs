@@ -6,6 +6,8 @@
 //! no mechanism, and a process ID the system gives another process since
 //! is never taken for one of them.
 
+use std::ffi::OsStr;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cucumber::{given, then, when};
@@ -16,6 +18,10 @@ use super::{Agent, blocking};
 /// How long what the daemon started has to be gone once it has ended: the
 /// guard's 250 ms check, a hook's 5 s grace, and slack.
 const GONE_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long a probe started under `nohup` may take to run `sleep`: far
+/// longer than an exec takes.
+const EXEC_WITHIN: Duration = Duration::from_secs(10);
 
 /// The daemon's processes, recorded before it was sent its signal. Dropped
 /// with the world, it kills those still running, so a scenario that fails
@@ -304,14 +310,26 @@ fn nohup_ignores_hangup() -> bool {
 }
 
 /// Whether `command`, run with `30` after its arguments, outlives a hangup
-/// sent a moment after it starts. Neither system shows another process's
+/// sent once it runs `sleep`. Neither system shows another process's
 /// ignored signals the same way (Linux in `/proc`, macOS's `ps` not at
 /// all), so the signal is sent and watched.
 fn survives_hangup(mut command: std::process::Command) -> bool {
     let _ = command.arg("30").stdin(std::process::Stdio::null());
     let mut probe = spawn_gate::hold(|| command.spawn()).expect("the probe starts");
-    // Time for `nohup` to set the signal aside and exec `sleep`.
-    std::thread::sleep(Duration::from_millis(200));
+    // `nohup` sets the signal aside, then execs `sleep`: a hangup sent
+    // before that ends `nohup` itself (#2414).
+    let since = Instant::now();
+    while !runs_sleep(probe.id()) {
+        assert!(
+            probe.try_wait().expect("the probe's end is read").is_none(),
+            "the probe ended before it ran sleep"
+        );
+        assert!(
+            since.elapsed() < EXEC_WITHIN,
+            "the probe didn't run sleep within {EXEC_WITHIN:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     send(probe.id(), "HUP");
     let since = Instant::now();
     let ended = loop {
@@ -326,6 +344,13 @@ fn survives_hangup(mut command: std::process::Command) -> bool {
     let _ = probe.kill();
     let _ = probe.wait();
     !ended
+}
+
+/// Whether process `pid` runs `sleep` now. `ps` names its program by its
+/// path on macOS, by its file name on Linux.
+fn runs_sleep(pid: u32) -> bool {
+    let program = ps(&["-o", "comm=", "-p", &pid.to_string()]);
+    Path::new(program.trim()).file_name() == Some(OsStr::new("sleep"))
 }
 
 /// Every process running now: its ID, its parent's and its command line.

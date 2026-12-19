@@ -13,6 +13,7 @@ use domain::fleet::{Fingerprint, MachineIdentifier, SeedFile, SeedText, SigningS
 use platform::identity::FileIdentity;
 use platform::this_machine::{MACHINE_IDENTIFIER_FILE, SystemMachine};
 use signing_adapter::AwsLcSigning;
+use testkit::files::kept_files;
 
 use super::hub_page::page_asks;
 use super::recovery_kit::{Ran, ran_of, the_seed};
@@ -455,32 +456,6 @@ async fn keys_unchanged(agent: &mut Agent) {
     assert!(now.recoveries.is_empty(), "{}", now.recoveries);
 }
 
-/// Every file under `dir`, `skip` left out, as its path and its bytes.
-fn files_under(dir: &Path, skip: &[PathBuf], found: &mut Vec<(PathBuf, Vec<u8>)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            files_under(&path, skip, found);
-        } else if kind.is_file() && !skip.contains(&path) {
-            // The hub serves on while this looks, and removes its own
-            // short-lived files (a database journal, a write staged for a
-            // rename) between the listing and the read: one gone is no
-            // longer anything a seed could be found in.
-            match std::fs::read(&path) {
-                Ok(bytes) => found.push((path, bytes)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => panic!("{} reads: {error}", path.display()),
-            }
-        }
-    }
-}
-
 /// Fails naming the place when `text` holds `seed` (its kit text, its
 /// hex, or three of its groups in a row), with or without hyphens, in any
 /// case.
@@ -503,10 +478,11 @@ fn holds_none(place: &str, text: &str, (seed, hex): &(String, String)) {
 /// Fails unless no file of the scenario's folders but those in `skip`, nor
 /// any webhook request or run of a command, holds any of `seeds`.
 fn reaches_nothing(agent: &Agent, seeds: &[&(String, String)], skip: &[PathBuf]) {
-    let mut files = Vec::new();
     // The hub's folders, its daemons' logs and the kit's file are all under
-    // the scenario's scratch folder.
-    files_under(agent.scratch(), skip, &mut files);
+    // the scenario's scratch folder. The hub serves on while this looks.
+    let files: Vec<(PathBuf, Vec<u8>)> = kept_files(agent.scratch())
+        .filter(|(path, _)| !skip.contains(path))
+        .collect();
     let mut places: Vec<(String, String)> = files
         .iter()
         .map(|(path, bytes)| {

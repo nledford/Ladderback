@@ -12,6 +12,7 @@ use app::ports::{ConfigError, ConfigStore, Problem};
 use config_adapter::FileConfigStore;
 use cucumber::{given, then, when};
 use platform::SystemClock;
+use testkit::files::kept_files;
 
 use super::events_steps::{self, Events};
 use super::operations_steps::{exchange, start_backup, wait_ended};
@@ -466,11 +467,10 @@ async fn canary_nowhere(agent: &mut Agent) {
     for (what, text) in &seen {
         assert!(!text.contains(&canary), "{what} shows the canary");
     }
-    // The operation log and every log file the daemon keeps.
+    // The operation log and every log file the daemon keeps, as it runs.
     let data = Events::data_dir(agent);
-    let files = blocking(move || every_file(&data)).await;
-    for file in files {
-        let bytes = fs::read(&file).expect("a file of the data folder");
+    let files = blocking(move || kept_files(&data).collect::<Vec<_>>()).await;
+    for (file, bytes) in files {
         assert!(
             !bytes
                 .windows(canary.len())
@@ -479,22 +479,6 @@ async fn canary_nowhere(agent: &mut Agent) {
             file.display()
         );
     }
-}
-
-fn every_file(folder: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let Ok(entries) = fs::read_dir(folder) else {
-        return files;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            files.extend(every_file(&path));
-        } else {
-            files.push(path);
-        }
-    }
-    files
 }
 
 #[then(expr = "the Repositories page shows the reference {string} and never its value")]

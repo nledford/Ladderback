@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use cucumber::{given, then, when};
+use testkit::files::kept_files;
 
 use super::request_checks_steps::{self as web, Request};
 use super::{Agent, LADDERBACK, blocking};
@@ -445,37 +446,17 @@ fn holds_none(agent: &mut Agent) {
     assert!(!path.exists(), "{} exists", path.display());
 }
 
-/// Every file under `folder`, at any depth.
-fn files_under(folder: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut folders = vec![folder.to_owned()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                files.push(path);
-            }
-        }
-    }
-    files
-}
-
 #[then(expr = "no file Ladderback keeps contains {string}")]
 fn no_file_contains(agent: &mut Agent, text: String) {
     no_file_under_holds(&home(agent), &text);
 }
 
 /// Fails unless `folder` holds a file and none of its files holds `text`.
+/// The daemon may still run, and remove a file of its own as this looks.
 pub(crate) fn no_file_under_holds(folder: &Path, text: &str) {
-    let files = files_under(folder);
-    assert!(!files.is_empty(), "Ladderback kept no file");
-    for path in files {
-        let bytes = std::fs::read(&path).expect("a file Ladderback keeps");
+    let mut read = 0;
+    for (path, bytes) in kept_files(folder) {
+        read += 1;
         assert!(
             !bytes
                 .windows(text.len())
@@ -484,6 +465,7 @@ pub(crate) fn no_file_under_holds(folder: &Path, text: &str) {
             path.display()
         );
     }
+    assert!(read > 0, "Ladderback kept no file");
 }
 
 /// The session cookie's token is kept neither as its text nor as its bytes:
@@ -504,8 +486,7 @@ fn no_file_holds_the_session_token(agent: &mut Agent) {
                 .expect("a hex digit pair")
         })
         .collect();
-    for path in files_under(&home) {
-        let kept = std::fs::read(&path).expect("a file Ladderback keeps");
+    for (path, kept) in kept_files(&home) {
         assert!(
             !kept.windows(bytes.len()).any(|window| window == bytes),
             "{} holds the session token's bytes",

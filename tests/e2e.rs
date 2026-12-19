@@ -8,7 +8,8 @@ use std::time::Duration;
 use app::execution::{Finished, RunOperation};
 use app::fakes::FakeClock;
 use app::ports::{
-    Clock, Engine, EngineError, EngineEvent, FakeEnd, FakeJob, Job, OperationStore, RunningJob,
+    Clock, Engine, EngineError, EngineEvent, FakeEnd, FakeJob, Job, OperationStep, OperationStore,
+    ProgressEvent, RunningJob,
 };
 use async_trait::async_trait;
 use cucumber::World;
@@ -273,19 +274,38 @@ impl Agent {
         self.run(job, futures::future::pending()).await;
     }
 
-    /// Runs the backup and cancels it `after` its worker reported `Started`.
-    async fn run_backup_canceled_after(&mut self, after: Duration) {
-        self.run_backup_canceled_once(tokio::time::sleep(after))
-            .await;
+    /// Runs the backup and cancels it once its worker has read some of the
+    /// source: the first bytes its bar of backing up advances by. A cancel
+    /// after a fixed delay could land before the reading, or after the end
+    /// of a backup that ran faster than the delay (#2414).
+    async fn run_backup_canceled_once_reading(&mut self) {
+        let (read, on_read) = oneshot::channel();
+        let ready = async move {
+            if on_read.await.is_err() {
+                futures::future::pending::<()>().await;
+            }
+        };
+        self.run_backup_canceled_watched(Some(read), ready).await;
     }
 
     /// Runs the backup and cancels it once `ready` has resolved, polled
     /// from the moment its worker reported `Started`.
     async fn run_backup_canceled_once(&mut self, ready: impl Future<Output = ()> + Send) {
+        self.run_backup_canceled_watched(None, ready).await;
+    }
+
+    /// `run_backup_canceled_once`, telling `read` once the worker has read
+    /// some of the source.
+    async fn run_backup_canceled_watched(
+        &mut self,
+        read: Option<oneshot::Sender<()>>,
+        ready: impl Future<Output = ()> + Send,
+    ) {
         let (started, on_start) = oneshot::channel();
         let engine = Arc::new(Watched {
             inner: self.engine.clone(),
             started: Mutex::new(Some(started)),
+            read: Mutex::new(read),
         });
         let cancel = async move {
             if on_start.await.is_ok() {
@@ -308,6 +328,7 @@ impl Agent {
         let engine = Arc::new(Watched {
             inner: self.engine.clone(),
             started: Mutex::new(Some(started)),
+            read: Mutex::new(None),
         });
         let job = self.backup_job();
         let budget = job.deadline_budget().expect("a backup has a deadline");
@@ -370,10 +391,12 @@ impl Agent {
     }
 }
 
-/// Passes jobs to `inner`, signalling once the first job reports `Started`.
+/// Passes jobs to `inner`, signalling once the first job reports `Started`,
+/// and once its bar of backing up first advances.
 struct Watched {
     inner: Arc<dyn Engine>,
     started: Mutex<Option<oneshot::Sender<()>>>,
+    read: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 #[async_trait]
@@ -381,14 +404,34 @@ impl Engine for Watched {
     async fn run(&self, op: OperationId, job: Job) -> Result<RunningJob, EngineError> {
         let running = self.inner.run(op, job).await?;
         let mut started = self.started.lock().unwrap().take();
+        let mut read = self.read.lock().unwrap().take();
+        // The bar that measures backing up now, by its key.
+        let mut backing_up = None;
         let events = running
             .events
-            .inspect(move |event| {
-                if matches!(event, EngineEvent::Started { .. })
-                    && let Some(started) = started.take()
-                {
-                    let _ = started.send(());
+            .inspect(move |event| match event {
+                EngineEvent::Started { .. } => {
+                    if let Some(started) = started.take() {
+                        let _ = started.send(());
+                    }
                 }
+                EngineEvent::Progress(
+                    ProgressEvent::Begin { key, step, .. } | ProgressEvent::Title { key, step },
+                ) => {
+                    if *step == Some(OperationStep::BackingUp) {
+                        backing_up = Some(*key);
+                    } else if backing_up == Some(*key) {
+                        backing_up = None;
+                    }
+                }
+                EngineEvent::Progress(ProgressEvent::Advance { key, by })
+                    if *by > 0 && backing_up == Some(*key) =>
+                {
+                    if let Some(read) = read.take() {
+                        let _ = read.send(());
+                    }
+                }
+                _ => {}
             })
             .boxed();
         Ok(RunningJob {

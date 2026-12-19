@@ -11,7 +11,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::ports::Job;
 use app::secrets::ResolveRepository;
@@ -31,6 +31,19 @@ const PASSWORD: &str = "demo-password";
 /// arguments in the directory it is given, then ends without a result.
 const STAND_IN_WORKER: &str = "cat > \"$1/spec.json\"; env > \"$1/environment.txt\"; \
      printf '%s\\n' \"$0\" \"$@\" > \"$1/arguments.txt\"";
+
+/// How the real worker is run: through `sh`, which writes the line it is
+/// given to the worker's stderr once the worker has exited. The daemon reads
+/// that stderr beside the worker's events, and logs it a line at a time, in
+/// order: once that last line is logged, so is everything the worker wrote
+/// there (#2414).
+const WORKER_THEN_LAST_LINE: &str =
+    "\"$0\" worker; status=$?; printf '%s\\n' \"$1\" >&2; exit \"$status\"";
+
+/// How long the last line of the worker's stderr may take to reach the log
+/// once the run has ended: far past the second the daemon reads a worker's
+/// stderr for after it exits.
+const LAST_LINE_WITHIN: Duration = Duration::from_secs(10);
 
 /// What a scenario sets up before the repository is identified.
 #[derive(Debug, Default)]
@@ -187,7 +200,9 @@ async fn run(agent: &mut Agent, job: fn(app::ports::RepositoryAccess) -> Job) {
         .iter()
         .map(|(name, value)| (name.into(), value.into()))
         .collect();
-    if let Some(folder) = agent.secrets.stand_in.clone() {
+    // A stand-in's steps read the files it wrote, which it has done when
+    // the run ends; the real worker's read the log, stderr's lines with it.
+    let last_line = if let Some(folder) = agent.secrets.stand_in.clone() {
         environment.push(("PATH".into(), std::env::var_os("PATH").unwrap_or_default()));
         environment.push(("HOME".into(), "/home/demo".into()));
         let arguments: Vec<OsString> = vec![
@@ -197,7 +212,18 @@ async fn run(agent: &mut Agent, job: fn(app::ports::RepositoryAccess) -> Job) {
             folder.into_os_string(),
         ];
         agent.engine = Arc::new(WorkerEngine::new("sh", arguments).with_environment(environment));
-    }
+        None
+    } else {
+        let line = format!(
+            "the worker's stderr ends here, for {}",
+            agent.scratch().display()
+        );
+        agent.engine = Arc::new(WorkerEngine::new(
+            "/bin/sh",
+            ["-c", WORKER_THEN_LAST_LINE, super::LADDERBACK, &line],
+        ));
+        Some(line)
+    };
     let resolver = SystemSecrets::new(lifeline::Guard::new(super::LADDERBACK, ["guard"]))
         .with_environment(agent.secrets.environment.iter().cloned());
     let settings = RepositorySettings {
@@ -213,11 +239,29 @@ async fn run(agent: &mut Agent, job: fn(app::ports::RepositoryAccess) -> Job) {
         .await
         .expect("the settings resolve");
     agent.secrets.resolved = format!("{resolved:?}");
+    let mark = captured_log::mark();
     agent
         .run(job(resolved.access), futures::future::pending())
         .await;
-    // The daemon reads the worker's stderr beside its events.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    if let Some(line) = last_line {
+        stderr_logged(mark, &line).await;
+    }
+}
+
+/// Waits until the daemon has logged `line`, the last of the worker's
+/// stderr, from `mark` on.
+async fn stderr_logged(mark: usize, line: &str) {
+    let since = Instant::now();
+    while !captured_log::since(mark)
+        .iter()
+        .any(|logged| logged.target == "ladderback::worker" && logged.message == line)
+    {
+        assert!(
+            since.elapsed() < LAST_LINE_WITHIN,
+            "the worker's stderr never reached its last line in the log"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[then(expr = "the operation ends as failed because the connection to {string} was refused")]
