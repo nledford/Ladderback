@@ -52,6 +52,21 @@
 #    does (the mbx steps may fail without failing the job).
 # 5. A closed pull request's caches are deleted (cache-cleanup.yml), with
 #    `pull_request`, not `pull_request_target`, and not for forks.
+# 6. One save at a time on main (#2489). Every push to main has a run of its
+#    own (the concurrency group below), so the runs of two commits overlap,
+#    and the prune keeps a family's newest entry by when it was saved: an
+#    older commit's save that landed after a newer commit's would be kept,
+#    and the newer one deleted. So each job that saves on a push (both legs
+#    of `Check`, `Wasm tests`, `UI build`, shard 1 of each engine's journeys
+#    and `browser-cache`), and `cache-prune`, takes its turn on main in a
+#    job-level group of its own that queues (`queue: max`, up to 100
+#    waiting) and never cancels a waiting or running job: with the default
+#    queue of one, a third push would cancel the second's waiting `Check`.
+#    GitHub serves a group in the order its jobs began to wait, which on
+#    main is the commits' order unless a newer run's job reaches the group
+#    first; GitHub doesn't promise more. On any other run the group is the
+#    run's own, and nothing waits. A job that saves a new family joins the
+#    same way.
 #
 # Footprint on main, in GiB, from the Actions cache API on 2026-12-18.
 # Entry is the latest entry's size, except package sets use the larger of
@@ -162,18 +177,24 @@ permissions:
 # pull request run (opened, reopened) gets a group of its own, so a required
 # check is never left canceled on the commit being merged (see red-first.yml).
 # Manual runs get a group of their own too: GitHub keeps one pending run per
-# group and cancels the older one when another queues, so sharing main's
-# queue, nightly run 43208497343 (2026-11-12) was canceled before any job
-# started, when a push to main queued behind it; and a running nightly (the
-# full mutation run takes up to 180 minutes) held main's push CI behind it.
-# Only pushes to main share one group, and queue. The scheduled runs share
-# a group of their own, never canceled in progress, so a late run waits for
-# the one before it rather than overlapping it on the runners (decision
-# 208): it then mutates since that run's commit, if it completed. A third
-# run queued behind a running one would cancel the pending second, which
-# needs a run of over a day.
+# group and cancels the older one when another queues, so sharing the push
+# runs' group, nightly run 43208497343 (2026-11-12) was canceled before any
+# job started, when a push to main queued behind it; and a running nightly
+# (the full mutation run takes up to 180 minutes) held main's push CI behind
+# it. Each push to main gets a group of its own, its commit (#2489): in one
+# group for every push, a newer push replaced the waiting run, and 7 of the
+# 60 push runs on main before 2026-12-18 were canceled before they started.
+# Main's run is the only one of the lanes a pull request skips (decision
+# 180), so a commit left without one showed its break under a later commit.
+# The runs of two commits now overlap; what they mustn't do at once, save a
+# cache family and prune them, takes turns in job-level groups (header item
+# 6). The scheduled runs share a group of their own, never canceled in
+# progress, so a late run waits for the one before it rather than
+# overlapping it on the runners (decision 208): it then mutates since that
+# run's commit, if it completed. A third run queued behind a running one
+# would cancel the pending second, which needs a run of over a day.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'scheduled' || ((github.event_name == 'pull_request' && github.event.action != 'synchronize') || github.event_name == 'workflow_dispatch') && github.run_id || 'serial' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'scheduled' || github.event_name == 'push' && github.sha || ((github.event_name == 'pull_request' && github.event.action != 'synchronize') || github.event_name == 'workflow_dispatch') && github.run_id || 'serial' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -308,6 +329,12 @@ jobs:
     # of those jobs without one in two weeks of December 2026 (the systemd
     # half is the `service` job below).
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    # Each leg saves its OS's Rust build on main, one push at a time (header
+    # item 6).
+    concurrency:
+      group: ci-save-check-${{ matrix.name }}-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     strategy:
       fail-fast: false
       # `name` is the leg's name in the check the ruleset requires, so it
@@ -578,6 +605,11 @@ jobs:
     name: UI build (web UI with the gallery, debug binary)
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' }}
+    # One save at a time on main (header item 6).
+    concurrency:
+      group: ci-save-ui-build-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -641,6 +673,12 @@ jobs:
     name: UI journeys (Chromium ${{ matrix.shard }}/3, axe-core, keyboard)
     needs: [changes, ui-build]
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' && needs.ui-build.result == 'success' }}
+    # Shard 1 saves on main, one push at a time (header item 6); the others
+    # save nothing and never wait.
+    concurrency:
+      group: ci-save-chromium-${{ matrix.shard }}-${{ github.event_name == 'push' && matrix.shard == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
@@ -770,6 +808,12 @@ jobs:
     name: UI journeys (${{ matrix.name }} ${{ matrix.shard }}/3, axe-core, keyboard)
     needs: [changes, ui-build]
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' && needs.changes.outputs.ui != 'false' && needs.ui-build.result == 'success' }}
+    # Each engine's shard 1 saves on main, one push at a time (header item 6);
+    # the others save nothing and never wait.
+    concurrency:
+      group: ci-save-${{ matrix.engine }}-${{ matrix.shard }}-${{ github.event_name == 'push' && matrix.shard == 1 && 'main' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -864,6 +908,11 @@ jobs:
   browser-cache:
     name: Browser cache for the red-first check
     if: github.event_name == 'push'
+    # One save at a time on main (header item 6).
+    concurrency:
+      group: ci-save-browser-cache
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -892,6 +941,11 @@ jobs:
     name: Wasm tests (Node)
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.docs-only != 'true' }}
+    # One save at a time on main (header item 6).
+    concurrency:
+      group: ci-save-wasm-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -1178,6 +1232,12 @@ jobs:
     name: Prune superseded caches
     needs: [check, ui, wasm, browser-cache, ui-engines]
     if: ${{ !cancelled() && github.event_name == 'push' }}
+    # One prune at a time, queued, never canceled (header item 6): two runs
+    # of main overlap, and two prunes would delete the same entries.
+    concurrency:
+      group: ci-cache-prune
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -1218,9 +1278,10 @@ jobs:
       # a runner image out beside the one before it, each run restores the set
       # of its own image, and the older of two is the one a run on the other
       # image is about to need.
-      # Only for main's newest commit: a re-run of an older push run saves a
-      # build of its own after the newer one, and its prune would delete the
-      # newer entry. The next push prunes what this one leaves.
+      # Only for main's newest commit: the run of an older commit can end
+      # after a newer push, and a re-run of one saves a build of its own after
+      # the newer one, so its prune would delete the newer entry. The next
+      # push prunes what this one leaves.
       - run: |
           tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           if [ "$tip" != "$GITHUB_SHA" ]; then

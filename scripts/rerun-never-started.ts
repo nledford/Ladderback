@@ -18,8 +18,10 @@
 //   `cancelled`, and its queued jobs then look like dropped ones;
 // - the run is the newest of its branch and event: a rerun joins ci.yml's
 //   concurrency group, so rerunning a superseded pull request run would
-//   cancel the newer one, and a superseded run on `main` the pending one
-//   (checked again just before the rerun);
+//   cancel the newer one; on `main`, where each commit has a group of its
+//   own, a superseded run's jobs would save their caches after the newer
+//   run's, and `cache-prune` keeps the newest save (checked again just
+//   before the rerun);
 // - at least one job never started and carries GitHub's not-acquired
 //   annotation;
 // - no other job failed for real: any other job that didn't succeed or skip

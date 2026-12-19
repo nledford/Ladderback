@@ -2,6 +2,8 @@
 
 **When GitHub cancels a CI job it never gave a runner, the `Rerun jobs GitHub never started` workflow reruns the run's failed jobs, at most three times per run (once, if GitHub doesn't start it again for its own rerun), and only when nothing else in the run failed and no newer run of its branch exists** (recorded 2026-12-09, §13.8; the maintainer's decision on [#2114](https://github.com/nledford/Ladderback/issues/2114), option 2, for every job).
 
+**Amended 2026-12-19 (#2489):** every push to `main` now has a concurrency group of its own, its commit, so a rerun of a superseded run on `main` cancels no other run, and the race the trade-off below describes cancels a newer run only on a pull request. A superseded run on `main` still isn't rerun (item 3): its jobs that save a cache would take their turn after the newer run's, and `cache-prune` keeps a family's newest save, so an older commit's build would replace the newer one's.
+
 ## Why
 
 - **A dropped job turns a check red for nothing.** GitHub queues the job, finds no runner for its label, and cancels it 15 to 25 minutes later: no runner name, no steps, and the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". It happened four times on 2026-12-09, all on macOS: `Check (macos-latest)` and `Service managers (launchd)` on `main` twice in run 48334151668, `Service managers (launchd)` in 48363116386, and `Check (macos-latest)` on #2136 in 48374611728. A red `main` holds every merge, and a red required check holds its pull request, until a person reruns it.

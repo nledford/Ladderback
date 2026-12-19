@@ -164,7 +164,7 @@ test("a run a newer push canceled is never rerun, though its queued jobs have no
 
 test("a failed run that a newer run of its branch superseded is not rerun", () => {
   // Rerunning it would join its concurrency group and cancel the newer run on
-  // a pull request, or the pending one on main.
+  // a pull request, or on main save its caches after the newer run's.
   const decision = decide(facts({ newestRunId: 48334151700 }));
   assert.equal(decision.rerun, false);
   assert.match(decision.reason, /48334151700/);
