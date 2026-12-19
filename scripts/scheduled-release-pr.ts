@@ -8,8 +8,8 @@
 // GH_TOKEN (contents and pull requests write), and GITHUB_OUTPUT. GH_TOKEN
 // authenticates gh, the push credential helper, and release-credits.ts.
 // A fine-grained token, not GITHUB_TOKEN, is needed to trigger PR CI.
-// Outputs: status=created|existing|nothing, reason for a skip, and pr_url
-// and branch on creation.
+// Outputs: status=created|existing|nothing|unpublished, reason for a skip,
+// and pr_url and branch on creation.
 // An error is a failing step. If main moves, or another release PR opens,
 // around PR creation, the draft remains open and its URL is already in the
 // output and the error. The main check and PR creation cannot be atomic: main
@@ -70,6 +70,14 @@ function main(): void {
     return;
   }
   const previousVersion = workspaceVersion();
+  // No concurrency group holds this job back while main's release is tagged
+  // (release.yml), so the release of main's head may not be tagged yet;
+  // release-plz would misread the last release without its tag.
+  if (!git("tag", "--list", `v${previousVersion}`)) {
+    output("reason", `main's version ${previousVersion} has no tag v${previousVersion} yet: its release isn't published`);
+    output("status", "unpublished");
+    return;
+  }
   // update only changes local files; unlike release-pr it never touches PRs.
   run("release-plz", ["update"]);
   const version = workspaceVersion();

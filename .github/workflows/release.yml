@@ -82,9 +82,14 @@ jobs:
     # and drops older ones. Not the `release` job's group, a group per commit
     # (#2490), so a release PR run never drops a tagging job; one that
     # overlaps a tagging job may read the tags from before it, and the
-    # maintainer, who reviews each release PR, runs it again.
+    # maintainer, who reviews each release PR, runs it again. The scheduled
+    # draft enters hours after its run starts, so it has a group of its own:
+    # it never drops a run started by hand and waiting here, the one
+    # `just release-pr` waits for, nor is dropped by one. As it runs
+    # unattended, scheduled-release-pr.ts skips while main's own release is
+    # untagged, rather than draft from the tags before it.
     concurrency:
-      group: release
+      group: ${{ github.event_name == 'schedule' && 'release-scheduled' || 'release' }}
       cancel-in-progress: false
     # RELEASE_PLZ_TOKEN is a secret of the `release` environment, whose
     # deployment branches are main and, once the maintainer adds them
@@ -98,7 +103,7 @@ jobs:
       contents: write
       pull-requests: write
     outputs:
-      reason: ${{ steps.create.outputs.status == 'existing' && steps.create.outputs.reason || steps.recheck.outputs.reason }}
+      reason: ${{ steps.create.outputs.status != 'nothing' && steps.create.outputs.reason || steps.recheck.outputs.reason }}
     steps:
       - if: github.event_name != 'schedule' || needs.release-gate.outputs.head != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
