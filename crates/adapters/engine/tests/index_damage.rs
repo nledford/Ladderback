@@ -24,8 +24,8 @@ use domain::execution::{FailureReason, PackFault, Warning, WarningKind};
 use domain::planning::DataRead;
 use domain::restore::download::ArchiveFormat;
 use domain::{SignedDuration, SnapshotId};
-use rustic_core::RepairIndexOptions;
 use rustic_core::repofile::{BlobType, IndexFile};
+use rustic_core::{ConfigOptions, RepairIndexOptions};
 use support::*;
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
@@ -795,6 +795,18 @@ async fn a_restore_that_met_data_awaiting_recovery_fails_as_incomplete_once_it_i
     assert_eq!(second.code(), "repository-index-incomplete", "{second:?}");
 }
 
+/// A repository that cuts every file into chunks of 1 MiB. rustic's own
+/// chunker cuts where the repository's random polynomial finds a cut point,
+/// so a file of a few MiB is now and then a single chunk, which a download
+/// reads by the path of a small file's, in other words (#2409).
+fn chunks_of_one_mib() -> ConfigOptions {
+    serde_json::from_value(serde_json::json!({
+        "set-chunker": "fixed_size",
+        "set-chunk-size": "1 MiB",
+    }))
+    .unwrap()
+}
+
 /// A download of a file of several chunks looks each chunk up first, and
 /// rustic names the first one the index doesn't list in words of their own
 /// (`Data Blob …  not found in index`): it fails
@@ -803,8 +815,8 @@ async fn a_restore_that_met_data_awaiting_recovery_fails_as_incomplete_once_it_i
 async fn a_download_of_a_file_of_several_chunks_no_index_file_lists_fails_index_incomplete() {
     let scratch = Scratch::new();
     let location = scratch.local();
-    location.init();
-    write_file(scratch.source().join("big.bin"), &Rng(10).bytes(6 << 20));
+    location.init_with(&chunks_of_one_mib());
+    write_file(scratch.source().join("big.bin"), &Rng(10).bytes(3 << 20));
     back_up(&location, &scratch).await;
     let first = index_files(&scratch.repo_dir());
     write_file(scratch.source().join("b.bin"), &Rng(11).bytes(4096));
