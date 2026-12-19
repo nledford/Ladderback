@@ -370,7 +370,7 @@ ui-index-incomplete-check-button = Check { $alias } now
 ui-index-incomplete-guide = What to do about damage, in the guide on GitHub
 
 # A warning in a repository's maintenance section, also said assertively when the page first shows it: the repository needs attention for a reason this page, older than the daemon that serves it, can't name. Reloading the page reads the reason.
-ui-repository-unknown-condition = Needs attention, for a reason this page, older than { -brand-name }, can't name. Reload the page to read it.
+ui-repository-unknown-condition = Needs attention, for a reason this page, older than the { -brand-name } that serves it, can't name. Reload the page to read it.
 
 ## A repository's stats at the end of the snapshots page (§4.4, §16 decision
 ## 104): four figures as last read, and a button that reads them now.

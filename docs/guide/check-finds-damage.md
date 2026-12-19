@@ -11,7 +11,7 @@ A check reads the repository and says what it found on the **Snapshots** page, u
 
 ## When a repository needs attention
 
-From the first backup, check, restore, download or prune that meets data no index lists, the repository needs attention on the machine whose operation met it: on that machine's **Snapshots** page, in a warning under **Maintenance of** the repository that says what to do next, in that machine's status, as its AI agent reads it, and, when that machine is a hub, on its own card in the dashboard. Nothing dismisses it: only a check that starts after that, runs to its end and finds the index whole ends it, and the warning's **Check** *repository* **now** button starts one. On a machine whose maintenance of the repository isn't `local`, the attention says so: for now, only setting it to `local` there and running a check ends it.
+From the first backup, check, restore, download or prune that meets data no index lists, the repository needs attention on the machine whose operation met it: on that machine's **Snapshots** page, in a warning under **Maintenance of** the repository that says what to do next, in that machine's status, as its AI agent reads it, and, when that machine is a hub, on its own card in the dashboard. Nothing dismisses it: only a check that starts after that, runs to its end and finds the index whole ends it, and the warning's **Check** *repository* **now** button opens the review of one. On a machine whose maintenance of the repository isn't `local`, the attention says so: for now, only setting it to `local` there and running a check ends it.
 
 ## What to do about damage
 
