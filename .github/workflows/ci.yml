@@ -183,7 +183,7 @@ permissions:
 # (the full mutation run takes up to 180 minutes) held main's push CI behind
 # it. Each push to main gets a group of its own, its commit (#2489): in one
 # group for every push, a newer push replaced the waiting run, and 7 of the
-# 60 push runs on main before 2026-12-18 were canceled before they started.
+# 60 push runs on main up to 2026-12-18 were canceled before they started.
 # Main's run is the only one of the lanes a pull request skips (decision
 # 180), so a commit left without one showed its break under a later commit.
 # The runs of two commits now overlap; what they mustn't do at once, save a

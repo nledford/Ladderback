@@ -18,5 +18,5 @@ paths:
       # actionlint 1.7.12 doesn't know a concurrency group's `queue` key (May
       # 2026), which ci.yml's job-level groups set to `max` so that main's
       # cache saves wait their turn rather than cancel each other (#2489).
-      # Remove once actionlint supports it: rhysd/actionlint#654.
+      # Remove once actionlint supports it: rhysd/actionlint#657.
       - 'unexpected key "queue" for "concurrency" section'
