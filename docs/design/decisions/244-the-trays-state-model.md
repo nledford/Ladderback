@@ -27,14 +27,14 @@ Decision 242 gives the tray's shape: a second binary that reads the daemon's sta
 - **An unreadable answer as not answering,** the only error the adapter had: the tray would drop a working stream, read the lock with a socket served, and say Ladderback runs without one.
 - **Starting the wait over on any status read:** a daemon that drops each stream at once would be tried, with three requests, every second.
 - **A start for any lock time ahead of the clock:** a lock file an hour ahead would read as starting for an hour.
-- **Trusting the events alone until the daemon sends one for each change** (filed as an issue for the missing events): until then, a person who adds their first plan would see **Nothing set up yet** until that plan's first backup starts.
+- **Trusting the events alone until the daemon sends one for each change** (filed as #2516): until then, a person who adds their first plan would see **Nothing set up yet** until that plan's first backup starts.
 - **Reading the status more often than every 5 minutes:** each read is a request the daemon answers in full, and the events already cover what changes most, operations starting and ending.
 - **Reusing `fleet::Older` for a different build:** its sides are a machine and its hub, and its `BeforeTheCheck`, a machine that named no build, can't happen between a tray and the daemon it read. The tray's `Older` takes its name for the same idea instead: two builds of one version are `AnotherBuild`.
 
 ## Risk that remains
 
 - Between reads, the reading can be up to a minute old: a daemon that stopped within the minute after the tray last read its lock reads as it did then until the next read.
-- A status change the daemon sends no event for shows up to 5 minutes late: an operation queued (Waiting), a plan added, removed or edited (Nothing set up yet, Failed or Overdue for a plan that went away), Full Disk Access checked again, and a third skipped maintenance run. The issue for the missing events tracks it.
+- A status change the daemon sends no event for shows up to 5 minutes late: an operation queued (Waiting), a plan added, removed or edited (Nothing set up yet, Failed or Overdue for a plan that went away), Full Disk Access checked again, and a third skipped maintenance run. #2516 tracks it.
 - When the service manager can't say which process runs the service (`launchctl` or `systemctl` fails or times out), `service_process` answers none, and the service's own lock reads as another program holding the data folder, which points nowhere near Settings. The `ServiceManager` query (#2456) can tell that apart once it can answer "unknown".
 - A lock reading's age counts in monotonic time, which stands still while the machine sleeps. A reading taken just before a sleep is still fresh after it, so a start it showed reads, at the time of each try, as running but not answering on this machine with that start's process, until a minute of waking time passes or a try reaches Ladderback.
 - The tray's attention reasons and coverage still differ where the plan state and coverage do ([decision 243](243-a-plan-is-overdue-once-it-missed-a-run.md)): a plan with no schedule never backed up is a reason in coverage, not here.
