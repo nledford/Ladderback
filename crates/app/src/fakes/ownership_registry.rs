@@ -180,6 +180,13 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         elsewhere: bool,
     ) -> Result<ReportKept, StoreError> {
         self.remove_if_told(agent, now).await?;
+        // A machine the agent registry no longer knows was removed since the
+        // hub read it: nothing is kept, as the store's foreign key refuses it.
+        if let Some(agents) = &self.agents.0
+            && agents.agent(agent).await?.is_none()
+        {
+            return Ok(ReportKept::MachineGone);
+        }
         // The approved machines are read first, as `claim_own` reads them;
         // the holds after leaving and the reporters under the one lock.
         let approved = self.agents.approved().await?;

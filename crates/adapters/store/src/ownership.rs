@@ -24,7 +24,9 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::row::agent_id_text;
-use crate::{SqliteStore, machine_gone, unavailable};
+use crate::{SqliteStore, unavailable};
+
+const MACHINE_KNOWN: &str = "SELECT 1 FROM machines WHERE id = ?1";
 
 const FORGET_REPORT: &str = "DELETE FROM ownership_reports WHERE machine_id = ?1";
 
@@ -112,6 +114,17 @@ impl OwnershipRegistry for SqliteStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unavailable)?;
+        // Removed since the hub read it: nothing is kept, its floors
+        // included, whatever the report names (#1710). The write lock
+        // `BEGIN IMMEDIATE` took keeps a removal out until the commit.
+        let known = sqlx::query(MACHINE_KNOWN)
+            .bind(&agent_text)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        if known.is_none() {
+            return Ok(ReportKept::MachineGone);
+        }
         // The agent's report ends the hub's wait for it, its hold after
         // leaving's, whatever it names (#2078, D11).
         sqlx::query(HOLD_REPORTED)
@@ -145,20 +158,13 @@ impl OwnershipRegistry for SqliteStore {
         let mut decided = Vec::with_capacity(reports.entries().len());
         for entry in reports.entries() {
             let repo = entry.repository.as_str();
-            let taken = sqlx::query(TAKE_REPORT)
+            sqlx::query(TAKE_REPORT)
                 .bind(&agent_text)
                 .bind(repo)
                 .bind(now.as_millisecond())
                 .execute(&mut *tx)
-                .await;
-            match taken {
-                // Removed since the hub read it: the transaction rolls back
-                // and nothing is decided.
-                Err(error) if machine_gone(&error) => {
-                    return Ok(ReportKept::Stored(ReportReceipt::committed(), Vec::new()));
-                }
-                taken => taken.map_err(unavailable)?,
-            };
+                .await
+                .map_err(unavailable)?;
             sqlx::query(KEEP_REPORTER)
                 .bind(repo)
                 .bind(&agent_text)

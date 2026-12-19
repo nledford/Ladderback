@@ -170,7 +170,9 @@ async fn a_refusal_for_a_held_machine_names_its_hostname_its_tombstones_or_none(
     )
     .await;
 
-    let unknown = AgentId::from_uuid(Uuid::from_u128(0x77));
+    // A machine the registry stops knowing with no tombstone: one whose
+    // request for approval lapsed after its reports were stored.
+    let unknown = machine(&agents, 0x77, clock.now());
     let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
     let names_other = RepositoryReports::new([RepositoryReport {
         repository: other.clone(),
@@ -191,6 +193,9 @@ async fn a_refusal_for_a_held_machine_names_its_hostname_its_tombstones_or_none(
         .report(unknown, &names_other, &[], clock.now(), &window, false)
         .await
         .unwrap();
+    agents.hold_pending(unknown, Timestamp::UNIX_EPOCH);
+    let lapsed = agents.drop_lapsed(clock.now()).await.unwrap();
+    assert_eq!(lapsed.len(), 1, "the machine's request lapsed");
     all_refused(
         &hub,
         &registry,
