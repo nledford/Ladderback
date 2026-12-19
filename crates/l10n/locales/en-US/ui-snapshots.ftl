@@ -349,6 +349,29 @@ ui-skipped-in-a-row-reason =
        *[on-battery] This { -machine } ran on battery, and the schedule asks for AC power.
     }
 
+## The Snapshots page: what a repository needs attention for, maintained
+## here or not, and what to do about it (§16, decisions 223 and 231; I11).
+## Nothing dismisses it: it goes only once the daemon no longer says it.
+
+# A warning in a repository's maintenance section, also said assertively when the page first shows it: the repository's index lists nowhere data a snapshot uses, noticed by a backup, a check, a restore, a download or a refused prune, and no check since found it whole. ui-index-incomplete-check or ui-index-incomplete-maintain follows it in the same alert.
+ui-index-incomplete = Needs attention: the { -index } of this { -repository } doesn't list data a { -snapshot } uses, so that { -snapshot } may not restore whole. Nothing dismisses this.
+
+# What to do, after ui-index-incomplete, when this machine maintains the repository; the button ui-index-incomplete-check-button and the link ui-index-incomplete-guide follow it.
+ui-index-incomplete-check = Check the { -repository } now: only a check that finds the { -index } whole ends this. If the check still finds data no { -index } lists, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
+
+# What to do, after ui-index-incomplete, when this machine doesn't maintain the repository: only a check this machine runs once it maintains the repository ends this (decision 231). The link ui-index-incomplete-guide follows it.
+ui-index-incomplete-maintain = For now, only a check on this { -machine } ends this: maintain the { -repository } from this { -machine }, then check it. Until then, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
+
+# The button in that alert that reviews a check of the repository, as ui-maintenance-check does.
+# $alias (string): the repository's alias.
+ui-index-incomplete-check-button = Check { $alias } now
+
+# The link in that alert to the guide's section on what to do about damage, on GitHub.
+ui-index-incomplete-guide = What to do about damage, in the guide on GitHub
+
+# A warning in a repository's maintenance section, also said assertively when the page first shows it: the repository needs attention for a reason this page, older than the daemon that serves it, can't name. Reloading the page reads the reason.
+ui-repository-unknown-condition = Needs attention, for a reason this page, older than { -brand-name }, can't name. Reload the page to read it.
+
 ## A repository's stats at the end of the snapshots page (§4.4, §16 decision
 ## 104): four figures as last read, and a button that reads them now.
 

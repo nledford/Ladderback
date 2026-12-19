@@ -315,8 +315,9 @@ impl Page {
             self.answered(answer.is_some());
             if let Some(Got::Read(status)) = answer {
                 let alias = self.alias.get_value();
-                self.standing
-                    .update(|standing| standing.looked(look, &alias, status.maintained));
+                self.standing.update(|standing| {
+                    standing.looked(look, &alias, status.maintained, status.repository_attention);
+                });
             }
         });
     }

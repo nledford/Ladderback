@@ -923,13 +923,19 @@ Given(
 // (features/maintenance/incomplete_index_attention.feature) and the use
 // case's scenarios try the rule over (features/execution/incomplete_index.feature);
 // here the status summary says it in the daemon's stead, as the daemon
-// writes it: the repository's condition beside the machine's coverage.
+// writes it: the repository's condition beside the machine's coverage,
+// until a later step has it stop, as a check that finds the index whole
+// would.
+const indexSaidIncomplete = new WeakMap<BrowserWorld, { said: boolean }>();
+
 function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): void {
+  const saying = { said: true };
+  indexSaidIncomplete.set(world, saying);
   world.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/status",
       async (route) => {
-        if (route.request().method() !== "GET") return route.continue();
+        if (route.request().method() !== "GET" || !saying.said) return route.continue();
         const response = await route.fetch();
         const body = (await response.json()) as {
           "repository-attention"?: unknown[];
@@ -947,6 +953,12 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
 
 Given("the daemon says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
   sayIndexIncomplete(this, alias);
+});
+
+When("the daemon no longer says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
+  const saying = indexSaidIncomplete.get(this);
+  assert.ok(saying, `the daemon never said the index of ${alias} is incomplete`);
+  saying.said = false;
 });
 
 Given(

@@ -1,7 +1,7 @@
 //! Tests of the repository as the status summary tells it (technical design
 //! §4.4; decision 184).
 
-use api::MaintainedRepositoryDto;
+use api::{MaintainedRepositoryDto, RepositoryAttentionDto, RepositoryConditionDto};
 use l10n::msg;
 
 use super::*;
@@ -19,17 +19,135 @@ fn maintained(alias: &str) -> MaintainedRepositoryDto {
 fn the_newest_reads_answer_shows_the_repository_it_tells_of() {
     let mut standing = Standing::default();
     let look = standing.look();
-    standing.looked(look, "nas", vec![maintained("usb"), maintained("nas")]);
+    standing.looked(
+        look,
+        "nas",
+        vec![maintained("usb"), maintained("nas")],
+        Vec::new(),
+    );
     assert_eq!(standing.shown, Some(maintained("nas")));
+}
+
+fn attention(alias: &str, condition: RepositoryConditionDto) -> RepositoryAttentionDto {
+    RepositoryAttentionDto {
+        repository: alias.to_owned(),
+        repository_id: None,
+        condition,
+        clears_here: false,
+    }
+}
+
+// I11: a repository maintained elsewhere still tells its condition.
+#[test]
+fn the_condition_of_the_repository_shown_is_read_maintained_here_or_not() {
+    let mut standing = Standing::default();
+    let look = standing.look();
+    standing.looked(
+        look,
+        "nas",
+        Vec::new(),
+        vec![
+            attention("usb", RepositoryConditionDto::Unknown),
+            attention("nas", RepositoryConditionDto::IndexIncomplete),
+        ],
+    );
+    assert_eq!(
+        standing.condition,
+        Some(RepositoryConditionDto::IndexIncomplete)
+    );
+}
+
+#[test]
+fn a_condition_the_summary_no_longer_says_is_shown_no_more() {
+    let mut standing = Standing::default();
+    let first = standing.look();
+    standing.looked(
+        first,
+        "nas",
+        Vec::new(),
+        vec![attention("nas", RepositoryConditionDto::IndexIncomplete)],
+    );
+    assert!(standing.condition.is_some());
+    let second = standing.look();
+    standing.looked(
+        second,
+        "nas",
+        Vec::new(),
+        vec![attention("usb", RepositoryConditionDto::IndexIncomplete)],
+    );
+    assert_eq!(standing.condition, None);
+}
+
+#[test]
+fn an_older_answer_never_clears_a_condition_a_newer_one_said() {
+    let mut standing = Standing::default();
+    let older = standing.look();
+    let newer = standing.look();
+    standing.looked(
+        newer,
+        "nas",
+        Vec::new(),
+        vec![attention("nas", RepositoryConditionDto::IndexIncomplete)],
+    );
+    standing.looked(older, "nas", Vec::new(), Vec::new());
+    assert_eq!(
+        standing.condition,
+        Some(RepositoryConditionDto::IndexIncomplete)
+    );
+}
+
+// Decision 231: only a check on a machine that maintains the repository
+// ends an incomplete index, so the alert offers one only there, and says to
+// maintain it here first otherwise.
+#[test]
+fn an_incomplete_index_maintained_here_offers_the_check_and_the_guide() {
+    assert_eq!(
+        condition_alert(RepositoryConditionDto::IndexIncomplete, true),
+        ConditionAlert {
+            said: msg::UI_INDEX_INCOMPLETE,
+            next: Some(msg::UI_INDEX_INCOMPLETE_CHECK),
+            check: true,
+            guide: true,
+        }
+    );
+}
+
+#[test]
+fn an_incomplete_index_maintained_elsewhere_says_to_maintain_it_here_first() {
+    assert_eq!(
+        condition_alert(RepositoryConditionDto::IndexIncomplete, false),
+        ConditionAlert {
+            said: msg::UI_INDEX_INCOMPLETE,
+            next: Some(msg::UI_INDEX_INCOMPLETE_MAINTAIN),
+            check: false,
+            guide: true,
+        }
+    );
+}
+
+// I11: a condition a later daemon names is still never shown as healthy.
+#[test]
+fn a_condition_this_page_cannot_name_says_to_reload_and_offers_nothing_else() {
+    for maintained in [true, false] {
+        assert_eq!(
+            condition_alert(RepositoryConditionDto::Unknown, maintained),
+            ConditionAlert {
+                said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
+                next: None,
+                check: false,
+                guide: false,
+            }
+        );
+    }
 }
 
 #[test]
 fn a_repository_the_summary_no_longer_shows_is_shown_no_more() {
     let mut standing = Standing::default();
     let first = standing.look();
-    standing.looked(first, "nas", vec![maintained("nas")]);
+    standing.looked(first, "nas", vec![maintained("nas")], Vec::new());
     let second = standing.look();
-    standing.looked(second, "nas", vec![maintained("usb")]);
+    standing.looked(second, "nas", vec![maintained("usb")], Vec::new());
     assert_eq!(standing.shown, None);
 }
 
@@ -38,8 +156,8 @@ fn an_older_answer_arriving_last_is_dropped() {
     let mut standing = Standing::default();
     let older = standing.look();
     let newer = standing.look();
-    standing.looked(newer, "nas", vec![maintained("nas")]);
-    standing.looked(older, "nas", Vec::new());
+    standing.looked(newer, "nas", vec![maintained("nas")], Vec::new());
+    standing.looked(older, "nas", Vec::new(), Vec::new());
     assert_eq!(standing.shown, Some(maintained("nas")));
 }
 
@@ -48,9 +166,9 @@ fn an_older_answer_arriving_first_is_dropped_too() {
     let mut standing = Standing::default();
     let older = standing.look();
     let newer = standing.look();
-    standing.looked(older, "nas", vec![maintained("nas")]);
+    standing.looked(older, "nas", vec![maintained("nas")], Vec::new());
     assert_eq!(standing.shown, None);
-    standing.looked(newer, "nas", vec![maintained("nas")]);
+    standing.looked(newer, "nas", vec![maintained("nas")], Vec::new());
     assert_eq!(standing.shown, Some(maintained("nas")));
 }
 

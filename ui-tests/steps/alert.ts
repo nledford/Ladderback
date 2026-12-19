@@ -456,3 +456,9 @@ Then("the page shows no warning alert containing {string}", async function (this
 Then("the page shows no information alert containing {string}", async function (this: BrowserWorld, needle: string) {
   await pageShowsNoAlert(this, "primary", needle);
 });
+
+// An alert the page shows until an answer it waits for takes it away.
+Then("the page comes to show no warning alert containing {string}", async function (this: BrowserWorld, needle: string) {
+  const alerts = this.page.locator(".alert.tone-warning").filter({ hasText: new RegExp(alertHolding(needle)) });
+  await expect(alerts, `the page still shows a warning alert containing "${needle}"`).toHaveCount(0, { timeout: patienceMs() });
+});
