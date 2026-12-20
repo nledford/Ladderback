@@ -21,6 +21,8 @@ pub trait DaemonFeedHarness: Send + Sync {
     async fn answering(&self) -> (Arc<dyn DaemonFeed>, Build, OperationId);
     /// Changes what the answering daemon's status shows.
     async fn change(&self);
+    /// Adds a plan to the answering daemon's configuration.
+    async fn add_plan(&self);
     /// The answering daemon's running backup reports how far it has come.
     async fn report_progress(&self);
     /// Stops the answering daemon.
@@ -37,6 +39,7 @@ pub trait DaemonFeedHarness: Send + Sync {
 pub async fn run(harness: &dyn DaemonFeedHarness) {
     a_daemon_that_answers_gives_its_build_and_status(harness).await;
     its_events_say_when_its_status_changed(harness).await;
+    a_plan_added_is_followed_by_changed(harness).await;
     its_events_carry_a_running_operation_s_progress(harness).await;
     a_status_that_cant_be_read_is_unreadable(harness).await;
     a_daemon_that_stops_ends_its_events_and_answers_nothing(harness).await;
@@ -80,6 +83,23 @@ async fn its_events_say_when_its_status_changed(harness: &dyn DaemonFeedHarness)
         changed,
         Some(DaemonEvent::Changed),
         "the stream says the status changed before it ends"
+    );
+}
+
+async fn a_plan_added_is_followed_by_changed(harness: &dyn DaemonFeedHarness) {
+    let (feed, _, _) = harness.answering().await;
+    let events = feed.follow().await;
+    assert!(events.is_ok(), "the daemon answers");
+    let Ok(events) = events else { return };
+    harness.add_plan().await;
+    let changed = events
+        .filter(|event| futures::future::ready(*event == DaemonEvent::Changed))
+        .next()
+        .await;
+    assert_eq!(
+        changed,
+        Some(DaemonEvent::Changed),
+        "the stream says the status changed when a plan is added"
     );
 }
 

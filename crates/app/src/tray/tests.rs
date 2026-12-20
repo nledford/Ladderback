@@ -349,6 +349,24 @@ async fn the_status_is_read_again_five_minutes_after_the_last_read() {
 }
 
 #[tokio::test]
+async fn a_timed_read_that_finds_a_change_no_event_announced_names_the_fact() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock.advance(STATUS_READ_EVERY);
+    let state = tray.follow.next().now_or_never().expect("the timed read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged
+            .iter()
+            .any(|(level, line)| *level == log::Level::Warn && line.contains("plans")),
+        "the warning names the changed fact: {logged:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_read_after_an_event_puts_the_next_timed_read_back() {
     let mut tray = tray_on_a_manual_clock();
     tray.follow.start().await;

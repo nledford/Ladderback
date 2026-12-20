@@ -202,6 +202,13 @@ Feature: The tray's state
       Then the tray read Ladderback's status again 5 minutes after it started
       And the tray's outcome is none
 
+    Scenario: Adding the first plan stops Nothing set up yet at once
+      Given Ladderback has no plans
+      And the tray has started
+      When the plan "home" is added, and Ladderback says so
+      Then the tray's outcome is none
+      And the tray read Ladderback's status 2 times
+
     Scenario: The tray reads the status five minutes after its last read, not after it started
       Given Ladderback has a plan "home" whose state is OK
       And Ladderback's status changes on its own in 4 minutes

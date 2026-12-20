@@ -82,6 +82,16 @@ impl FakeDaemonFeed {
         state.tell(DaemonEvent::Changed);
     }
 
+    /// Adds the plan `plan` to the daemon's status, with `state`, and each
+    /// stream says the status changed.
+    pub fn add_plan(
+        &self,
+        _plan: domain::PlanId,
+        _state: Option<domain::execution::plan_state::PlanState>,
+    ) {
+        todo!("add the plan and tell each stream of the changed status")
+    }
+
     /// Each stream tells of `operation`'s `progress`.
     pub fn progress(&self, operation: OperationId, progress: Progress) {
         self.state().tell(DaemonEvent::Progress {

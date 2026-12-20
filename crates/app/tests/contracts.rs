@@ -2074,6 +2074,13 @@ impl contract::daemon_feed::DaemonFeedHarness for FakeDaemons {
         self.last().change(status);
     }
 
+    async fn add_plan(&self) {
+        self.last().add_plan(
+            domain::PlanId::parse("docs").unwrap(),
+            Some(domain::execution::plan_state::PlanState::Ok),
+        );
+    }
+
     async fn stop(&self) {
         self.last().stop();
     }
