@@ -923,19 +923,28 @@ Given(
 // (features/maintenance/incomplete_index_attention.feature) and the use
 // case's scenarios try the rule over (features/execution/incomplete_index.feature);
 // here the status summary says it in the daemon's stead, as the daemon
-// writes it: the repository's condition beside the machine's coverage.
+// writes it: the repository's condition beside the machine's coverage,
+// until a later step has it stop, as a check that finds the index whole
+// would. Whether a check here ends it follows the repository's entry when
+// the status is read, as `RepositoryAttention::of` writes it: only one this
+// machine maintains (`maintenance = "local"`).
+const indexSaidIncomplete = new WeakMap<BrowserWorld, { said: boolean }>();
+
 function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): void {
+  const saying = { said: true };
+  indexSaidIncomplete.set(world, saying);
   world.contextRoutes.push(async (context) => {
     await context.route(
       (url) => url.pathname === "/api/v1/status",
       async (route) => {
-        if (route.request().method() !== "GET") return route.continue();
+        if (route.request().method() !== "GET" || !saying.said) return route.continue();
         const response = await route.fetch();
         const body = (await response.json()) as {
           "repository-attention"?: unknown[];
           coverage?: { attention?: unknown };
         };
-        body["repository-attention"] = [{ repository: alias, condition: "index-incomplete", "clears-here": true }];
+        const clearsHere = /^maintenance = "local"$/m.test(await readFile(configPath(world), "utf8"));
+        body["repository-attention"] = [{ repository: alias, condition: "index-incomplete", "clears-here": clearsHere }];
         if (plan !== undefined && body.coverage) {
           body.coverage.attention = { reason: "failed", plan };
         }
@@ -947,6 +956,55 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
 
 Given("the daemon says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
   sayIndexIncomplete(this, alias);
+});
+
+When("the daemon no longer says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
+  const saying = indexSaidIncomplete.get(this);
+  assert.ok(saying, `the daemon never said the index of ${alias} is incomplete`);
+  saying.said = false;
+});
+
+// The Snapshots page reads the status summary and the repository's history
+// together, and either answer may come first. This step has every read of
+// the status wait for the read of the history sent with it to be answered
+// and drawn, so a change the status brings (an alert that goes, with the
+// control that held focus) comes last. On `/snapshots` only the page of a
+// repository reads the status, and each of its reads goes with one of the
+// history. Given after the steps that change the status, it runs before
+// them, and passes each read on to them.
+Given("the daemon answers each read of its status only after the history read with it", function (this: BrowserWorld) {
+  const world = this;
+  let historyAnswered = 0;
+  let statusAsked = 0;
+  const waiting: Array<() => void> = [];
+  this.contextRoutes.push(async (context) => {
+    await context.route(
+      (url) => /^\/api\/v1\/repositories\/[^/]+\/groups$/.test(url.pathname),
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        await route.fulfill({ response });
+        historyAnswered += 1;
+        for (const wake of waiting.splice(0)) wake();
+      },
+    );
+    await context.route(
+      (url) => url.pathname === "/api/v1/status",
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        statusAsked += 1;
+        const mine = statusAsked;
+        while (historyAnswered < mine) {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          waiting.push(resolve);
+          await promise;
+        }
+        // Two frames, so the page has drawn the history it got.
+        await world.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return route.fallback();
+      },
+    );
+  });
 });
 
 Given(

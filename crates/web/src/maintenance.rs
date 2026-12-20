@@ -26,7 +26,8 @@ pub(crate) use request::{
 };
 pub(crate) use review::{Confirm, Fact, Review, Rows, Wait};
 pub(crate) use standing::{
-    ListRefusal, Pickable, Standing, intro, list_refusal, remember, visible,
+    ListRefusal, Pickable, Standing, condition_alert, intro, list_refusal, newly_needed, remember,
+    visible,
 };
 
 #[cfg(test)]

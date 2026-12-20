@@ -411,6 +411,87 @@ Feature: Maintenance of a repository on the Snapshots page
     And the page shows a warning alert containing "Backups to it were still running when the next one came due."
     And the page has no accessibility violations
 
+  # I11 (decisions 223 and 231, #2233): a repository whose index is
+  # incomplete needs attention until a check finds it whole. The page says
+  # so assertively, with its next step and the guide's section on damage,
+  # and nothing dismisses it.
+  Scenario: A repository whose index is incomplete says what to do about it, by keyboard alone
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses, so that snapshot may not restore whole."
+    And the page shows a warning alert containing "Check the repository now: only a check that finds the index whole ends this."
+    And the assertive region comes to contain "the index of this repository doesn't list data a snapshot uses"
+    And the link "What to do about damage, in the guide on GitHub (goes to another site)" leads to the section "What to do about damage" of "docs/guide/check-finds-damage.md" in this release
+    And the page has no accessibility violations
+    When I press Tab until focus is on the link "What to do about damage, in the guide on GitHub (goes to another site)"
+    And I press Tab until focus is on the button "Check demo now"
+    And I press Enter
+    Then the dialog "Check demo" opens with focus inside it
+
+  # I11, decision 231: only a check on a machine that maintains the
+  # repository ends the condition, so one that doesn't says to maintain it
+  # here first, and offers no check it can't run.
+  Scenario: A repository whose index is incomplete and that this machine doesn't maintain says to maintain it here first
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the repository "demo" has no maintenance setting
+    And the daemon says the index of "demo" is incomplete
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
+    And the page shows a warning alert containing "For now, only a check on this machine ends this: maintain the repository from this machine, then check it."
+    And the link "What to do about damage, in the guide on GitHub (goes to another site)" leads to the section "What to do about damage" of "docs/guide/check-finds-damage.md" in this release
+    And the page offers no button "Check demo now"
+
+  # I11: the alert stands for the condition, so it goes once the daemon no
+  # longer says it, as after a check that finds the index whole.
+  Scenario: The alert about an incomplete index goes once the daemon no longer says the index is incomplete
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
+    When the daemon no longer says the index of "demo" is incomplete
+    And I press Shift+Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page comes to show no warning alert containing "index of this repository"
+    And the page offers no link "What to do about damage, in the guide on GitHub (goes to another site)"
+    And the page offers no button "Check demo now"
+
+  # A check run from the alert that finds the index whole takes the alert
+  # away with the button that held focus; focus goes to the maintenance
+  # heading, never to the page, even when the status read that took the alert
+  # away is answered after the history (A1).
+  Scenario: A check from the alert that ends the incomplete index leaves focus on the maintenance heading
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete
+    And the daemon answers each read of its status only after the history read with it
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    And I press Tab until focus is on the button "Check demo now"
+    And I press Enter
+    Then the dialog "Check demo" opens with focus inside it
+    When the daemon no longer says the index of "demo" is incomplete
+    And I press Tab until focus is on the button "Start check"
+    And I press Enter
+    Then the dialog "Check demo" is closed
+    And the polite region comes to contain "Check finished. It found nothing wrong."
+    And the page comes to show no warning alert containing "index of this repository"
+    And focus is on the heading "Maintenance of demo"
+
   Scenario: A forget whose plan would keep nothing is refused when it is reviewed, in an error alert said assertively
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 1 times

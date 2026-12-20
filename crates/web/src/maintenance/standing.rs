@@ -1,7 +1,10 @@
 //! The repository as the status summary tells it, while this agent
 //! maintains it (technical design §4.4; decision 184).
 
-use api::{MaintainedRepositoryDto, MaintenanceStandingDto, RepositoryMaintenanceDto};
+use api::{
+    MaintainedRepositoryDto, MaintenanceStandingDto, RepositoryAttentionDto,
+    RepositoryConditionDto, RepositoryMaintenanceDto,
+};
 use l10n::{MessageId, msg};
 
 /// A repository to pick: its alias, whether this agent maintains it, where
@@ -68,6 +71,10 @@ pub(crate) fn visible<T>(maintained: bool, value: Option<T>) -> Option<T> {
 pub(crate) struct Standing {
     /// `None` until read, and for a repository the summary doesn't show.
     pub(crate) shown: Option<MaintainedRepositoryDto>,
+    /// What the repository needs attention for, maintained here or not
+    /// (§16, decision 231), one entry each: empty until read, and while it
+    /// needs none.
+    pub(crate) conditions: Vec<RepositoryConditionDto>,
     /// How many reads were sent.
     looks: u64,
 }
@@ -81,13 +88,15 @@ impl Standing {
     }
 
     /// The read numbered `look` was answered with the repositories this
-    /// agent `maintains`: `alias`'s is shown, unless a newer read was sent
-    /// since, whose own answer then tells.
+    /// agent `maintains` and those that need `attention`: `alias`'s are
+    /// shown, unless a newer read was sent since, whose own answer then
+    /// tells.
     pub(crate) fn looked(
         &mut self,
         look: u64,
         alias: &str,
         maintains: Vec<MaintainedRepositoryDto>,
+        attention: Vec<RepositoryAttentionDto>,
     ) {
         if look != self.looks {
             return;
@@ -95,5 +104,61 @@ impl Standing {
         self.shown = maintains
             .into_iter()
             .find(|maintained| maintained.repository == alias);
+        self.conditions = attention
+            .into_iter()
+            .filter(|attention| attention.repository == alias)
+            .map(|attention| attention.condition)
+            .collect();
+    }
+}
+
+/// The conditions of `now` that `before` didn't hold: the ones the page
+/// says aloud, so a condition already said isn't said again when another
+/// comes or goes.
+pub(crate) fn newly_needed(
+    before: &[RepositoryConditionDto],
+    now: &[RepositoryConditionDto],
+) -> Vec<RepositoryConditionDto> {
+    now.iter()
+        .filter(|condition| !before.contains(condition))
+        .copied()
+        .collect()
+}
+
+/// What a repository's alert says of its condition (§16, decisions 223 and
+/// 231; I11): what is wrong, then what to do, whether it offers the check
+/// that ends it, and whether it links the guide's section on damage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConditionAlert {
+    pub(crate) said: MessageId,
+    pub(crate) next: Option<MessageId>,
+    pub(crate) check: bool,
+    pub(crate) guide: bool,
+}
+
+/// The alert of a repository in `condition`, which this agent `maintained`
+/// or not: only a check here ends an incomplete index, so a repository
+/// maintained elsewhere says to maintain it here first.
+pub(crate) fn condition_alert(
+    condition: RepositoryConditionDto,
+    maintained: bool,
+) -> ConditionAlert {
+    match condition {
+        RepositoryConditionDto::IndexIncomplete => ConditionAlert {
+            said: msg::UI_INDEX_INCOMPLETE,
+            next: Some(if maintained {
+                msg::UI_INDEX_INCOMPLETE_CHECK
+            } else {
+                msg::UI_INDEX_INCOMPLETE_MAINTAIN
+            }),
+            check: maintained,
+            guide: true,
+        },
+        RepositoryConditionDto::Unknown => ConditionAlert {
+            said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
+            next: None,
+            check: false,
+            guide: false,
+        },
     }
 }
