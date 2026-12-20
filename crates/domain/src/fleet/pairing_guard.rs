@@ -30,7 +30,13 @@ pub enum PairBlocked {
 /// deleting: only while none is. With several, the one deleting longest
 /// is named, the first to end in the common case.
 pub fn decide_pairing_start(deleting: &[DeletionMarker]) -> Result<(), PairBlocked> {
-    todo!("{deleting:?}")
+    match deleting.iter().min_by_key(|marker| marker.since) {
+        None => Ok(()),
+        Some(marker) => Err(PairBlocked::Deleting {
+            operation: marker.operation,
+            repository: marker.repository.clone(),
+        }),
+    }
 }
 
 #[cfg(test)]

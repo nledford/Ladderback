@@ -4,8 +4,9 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Recovery, Refused,
-    SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
+    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingToken, PinPresence, PublicKey,
+    Recovery, Refused, SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
+    decide_pairing_start,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
@@ -373,7 +374,19 @@ impl AgentPairing {
         let Some(guard) = &self.deletions else {
             return Ok(());
         };
-        todo!("{:?}", Arc::strong_count(guard))
+        let deleting = guard
+            .deleting()
+            .await
+            .map_err(AgentPairingError::Deletions)?;
+        decide_pairing_start(&deleting).map_err(|blocked| match blocked {
+            PairBlocked::Deleting {
+                operation,
+                repository,
+            } => AgentPairingError::MaintenanceDeleting {
+                operation,
+                repository,
+            },
+        })
     }
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or

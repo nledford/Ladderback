@@ -1,5 +1,6 @@
 use super::read::{in_listing_turn, list_with_activity};
 use super::*;
+use domain::fleet::DeletionMarker;
 use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
 impl RunMaintenance {
@@ -590,6 +591,39 @@ impl RunMaintenance {
         Ok(())
     }
 
+    /// Marks `operation`, a prune at its first delete, as deleting on the
+    /// guard, when one is set, so no pairing starts until its run ends
+    /// (I1, #2214). Whether it may go on: one that can't be marked deletes
+    /// nothing, and the refusal is logged with why.
+    async fn marked_deleting(&self, operation: &Operation) -> bool {
+        let Some(guard) = &self.deletions else {
+            return true;
+        };
+        let Some(repository) = operation.repository_alias() else {
+            log::warn!(
+                "a prune deletes nothing: it names no repository, so it can't be marked as \
+                 deleting"
+            );
+            return false;
+        };
+        let marker = DeletionMarker {
+            operation: operation.id(),
+            repository: repository.clone(),
+            since: self.clock.now(),
+        };
+        match guard.begin_deletion(&marker).await {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!(
+                    "prune of {} deletes nothing: it couldn't be marked as deleting ({})",
+                    repository.as_str(),
+                    error.code()
+                );
+                false
+            }
+        }
+    }
+
     /// Whether a prune that has come to its first delete may delete: while
     /// this machine may still maintain `repository` under `started`, the
     /// lease the run started under, judged again now, never renewed (§7.3;
@@ -606,6 +640,11 @@ impl RunMaintenance {
         repository: Option<&RepositoryId>,
         started: Option<LeaseEpoch>,
     ) -> Deletion {
+        // Marked first, a standalone machine too: a pairing that starts
+        // from now to the run's end is refused (I1, #2214).
+        if !self.marked_deleting(operation).await {
+            return Deletion::Refused;
+        }
         if self.leases.is_none() && self.owners.is_none() {
             return Deletion::Permitted;
         }

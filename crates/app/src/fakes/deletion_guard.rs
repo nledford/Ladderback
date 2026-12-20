@@ -25,22 +25,36 @@ impl InMemoryDeletionGuard {
 #[async_trait]
 impl DeletionGuard for InMemoryDeletionGuard {
     async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError> {
-        todo!("{marker:?} {:?}", self.markers())
+        let mut markers = self.markers();
+        if !markers
+            .iter()
+            .any(|kept| kept.operation == marker.operation)
+        {
+            markers.push(marker.clone());
+        }
+        Ok(())
     }
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
-        todo!("{operation:?}")
+        self.markers().retain(|kept| kept.operation != operation);
+        Ok(())
     }
 
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError> {
-        todo!()
+        let mut markers = self.markers().clone();
+        markers.sort_by_key(|marker| (marker.since, marker.operation));
+        Ok(markers)
     }
 
     async fn sweep(&self, running: &[OperationId]) -> Result<u64, StoreError> {
-        todo!("{running:?}")
+        let mut markers = self.markers();
+        let before = markers.len();
+        markers.retain(|kept| running.contains(&kept.operation));
+        Ok(u64::try_from(before.saturating_sub(markers.len())).unwrap_or(u64::MAX))
     }
 
     async fn drop_markers(&self) -> Result<(), StoreError> {
-        todo!()
+        self.markers().clear();
+        Ok(())
     }
 }
