@@ -113,10 +113,10 @@ impl WatchingConfig {
     /// change.
     fn observe(&self, config: &AgentConfig) -> Vec<Topic> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let topics = match last.as_ref() {
-            Some(previous) if previous != config => status_topics(previous, config),
-            _ => Vec::new(),
-        };
+        // An equal configuration touches no topic: `status_topics` finds none.
+        let topics = last
+            .as_ref()
+            .map_or_else(Vec::new, |previous| status_topics(previous, config));
         *last = Some(config.clone());
         topics
     }
@@ -143,13 +143,7 @@ impl WatchingConfig {
     /// `before`, returning the topics the change touched.
     fn replaced(&self, before: Option<&AgentConfig>, config: &AgentConfig) -> Vec<Topic> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let topics = before.map_or_else(Vec::new, |previous| {
-            if previous == config {
-                Vec::new()
-            } else {
-                status_topics(previous, config)
-            }
-        });
+        let topics = before.map_or_else(Vec::new, |previous| status_topics(previous, config));
         *last = Some(config.clone());
         topics
     }
