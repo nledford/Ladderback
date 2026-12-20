@@ -169,6 +169,7 @@ Feature: Pairing a machine from a terminal
     When the person asks the hub's terminal for a pairing token for "https://127.0.0.1:9"
     Then the terminal refuses because no machine pairs until the hub starts with its TLS key restored from a backup
     And the terminal shows no token
+
   # A daemon that stopped while a prune deleted leaves the prune's marker
   # behind. `pair` with the data folder's lock knows no prune runs, and
   # drops it; without the lock, the markers decide (#2214).
