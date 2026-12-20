@@ -2,6 +2,8 @@
 
 **The tray's state model (#1352) settles what [decision 242](242-the-tray-is-a-second-binary-on-a-local-socket.md) leaves to it: two more reasons the tray can't read Ladderback, when it reads the data folder's lock, how it waits between tries and when that wait starts over, which operations it hides, how it reads a plan state it doesn't know and a prerelease, and why it needs attention. `FollowDaemon::next` is cancel-safe, `try_now` cuts a wait short, and the status is read again at least every five minutes** (recorded 2026-12-18, §3.1, §3.2; #1352). It adds to decision 242 and changes none of it.
 
+**Amended by [decision 251](251-a-status-change-is-a-hint-by-topic.md)** (2026-12-19, #2516), which adds one rule to it: the daemon announces an operation queued as `operation-queued` and every other change to what the status shows as a `changed { topics }` hint, so once built, the late states item 12 and the risks below name end. The 5-minute read stays as a safety net, and a timed read that finds a change no event announced logs a warning naming it.
+
 ## Why
 
 Decision 242 gives the tray's shape: a second binary that reads the daemon's status and events over the local socket, and tells why it can't by the data folder's lock. The state model, in `domain::desktop` and `app::tray`, met questions it doesn't answer, and an adversarial review of #1352 found rules the code had made with no decision behind them. This records them, so the adapters (#2456, #2459) and the shell read one rule.
