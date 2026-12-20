@@ -13,8 +13,9 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::cache_lock::create_private_dir;
@@ -115,17 +116,15 @@ impl CacheOwner {
         })
     }
 
-    /// [`Self::write_claim`], with `between` run once the claim is staged
-    /// and before it is named as a claim.
-    #[cfg(test)]
-    fn write_claim_between(&self, claims: &Path, between: impl FnOnce()) -> io::Result<()> {
-        let _ = (claims, between);
-        todo!()
-    }
-
     /// Writes or renews this data folder's claim in the claims' folder
     /// `claims`.
     fn write_claim(&self, claims: &Path) -> io::Result<()> {
+        self.write_claim_between(claims, || {})
+    }
+
+    /// [`Self::write_claim`], with `between` run once the claim is staged
+    /// and before it is named as a claim.
+    fn write_claim_between(&self, claims: &Path, between: impl FnOnce()) -> io::Result<()> {
         // Nothing is written through a link named as the claims' folder.
         if !fs::symlink_metadata(claims)?.is_dir() {
             return Err(io::Error::new(
@@ -133,23 +132,42 @@ impl CacheOwner {
                 format!("{} is not a folder", claims.display()),
             ));
         }
-        let claim = claims.join(&self.name);
-        if fs::symlink_metadata(&claim).is_ok_and(|claimed| claimed.is_file()) {
-            return fs::File::options()
-                .write(true)
-                .open(&claim)?
-                .set_modified(SystemTime::now());
-        }
-        // Written whole before it is named as a claim, so that no tidying
-        // reads half a claim and takes it for another data folder's.
         let mut held = self.agent.as_bytes().to_vec();
         held.push(b'\n');
         held.extend_from_slice(self.identity.as_bytes());
         held.push(b'\n');
         held.extend_from_slice(self.folder.as_os_str().as_encoded_bytes());
-        let partial = claims.join(format!("{}.partial", self.name));
-        fs::write(&partial, held)?;
-        fs::rename(&partial, &claim)
+        let claim = claims.join(&self.name);
+        // One that holds what this data folder would write is renewed;
+        // one that doesn't, as one cut short, is written again.
+        if fs::symlink_metadata(&claim).is_ok_and(|claimed| claimed.is_file())
+            && read_claim(&claim).is_ok_and(|found| found == held)
+        {
+            return unfollowed()
+                .write(true)
+                .open(&claim)?
+                .set_modified(SystemTime::now());
+        }
+        // Written whole before it is named as a claim, so that no tidying
+        // reads half a claim and takes it for another data folder's; each
+        // write stages its own file, made new, never through a link.
+        let staged = claims.join(format!(
+            "{}.{}.{}.partial",
+            self.name,
+            std::process::id(),
+            STAGED.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = unfollowed().write(true).create_new(true).open(&staged)?;
+        let written = file.write_all(&held).and_then(|()| {
+            drop(file);
+            between();
+            fs::rename(&staged, &claim)
+        });
+        if written.is_err() {
+            // Nothing staged is left behind; it was this write's own.
+            fs::remove_file(&staged).ok();
+        }
+        written
     }
 
     /// The claims on the cache of the repository whose folder is
@@ -278,6 +296,24 @@ pub(crate) fn renewed_before(claim: &Path, now: SystemTime) -> bool {
 /// refuses to look at, so a claim cut there never counts as a data folder
 /// that is gone.
 const LONGEST_CLAIM: u64 = 4352;
+
+/// How many claims this process has staged: each its own file.
+static STAGED: AtomicU64 = AtomicU64::new(0);
+
+/// Options that open a file only as itself, never through a link, private
+/// to its user when they make it.
+fn unfollowed() -> fs::OpenOptions {
+    let mut options = fs::File::options();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        options
+            .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
+            .mode(0o600);
+    }
+    options
+}
 
 /// What the claim at `path` holds, up to [`LONGEST_CLAIM`] bytes.
 fn read_claim(path: &Path) -> io::Result<Vec<u8>> {

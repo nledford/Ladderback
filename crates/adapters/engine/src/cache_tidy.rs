@@ -300,10 +300,13 @@ fn tidy_repository(
     locked: &mut dyn FnMut(&Path),
 ) {
     let mut free = Vec::new();
-    let mut held = false;
     // Slot 0 is the one a lone job always takes.
     let mut highest_in_use = 0;
-    for (number, slot) in slots(dir, tidying) {
+    let (slots, listed) = slots(dir, tidying);
+    // A slot that wasn't listed may be in use, or slot 0: the cache stays
+    // claimed.
+    let mut held = listed == Listed::InPart;
+    for (number, slot) in slots {
         match CacheLock::hold(&slot) {
             Ok(lock) => free.push(FreeSlot {
                 number,
@@ -403,8 +406,9 @@ fn tidy_repository(
 
 /// The cache slots in a repository's folder `dir`: real folders, not links,
 /// named by their number as slots are made (`0` to `63`, no leading zero).
-fn slots(dir: &Path, tidying: &mut CacheTidying) -> Vec<(u32, PathBuf)> {
-    let mut slots: Vec<(u32, PathBuf)> = entries(dir, tidying)
+fn slots(dir: &Path, tidying: &mut CacheTidying) -> (Vec<(u32, PathBuf)>, Listed) {
+    let (entries, listed) = entries_listed(dir, tidying);
+    let mut slots: Vec<(u32, PathBuf)> = entries
         .into_iter()
         .filter(is_folder)
         .filter_map(|entry| {
@@ -415,7 +419,7 @@ fn slots(dir: &Path, tidying: &mut CacheTidying) -> Vec<(u32, PathBuf)> {
         })
         .collect();
     slots.sort();
-    slots
+    (slots, listed)
 }
 
 /// Removes `slots`, each while its lock is held, and returns how many were
@@ -509,6 +513,20 @@ fn is_folder(entry: &fs::DirEntry) -> bool {
 /// The entries of `dir`. A folder that can't be read, or an entry that
 /// can't, is noted in `tidying`.
 fn entries(dir: &Path, tidying: &mut CacheTidying) -> Vec<fs::DirEntry> {
+    entries_listed(dir, tidying).0
+}
+
+/// Whether a folder's entries were all listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listed {
+    Whole,
+    /// The folder, or one of its entries, couldn't be read: what wasn't
+    /// listed may be anything.
+    InPart,
+}
+
+/// [`entries`], and whether they are all of them.
+fn entries_listed(dir: &Path, tidying: &mut CacheTidying) -> (Vec<fs::DirEntry>, Listed) {
     let reader = match fs::read_dir(dir) {
         Ok(reader) => reader,
         Err(error) => {
@@ -516,20 +534,23 @@ fn entries(dir: &Path, tidying: &mut CacheTidying) -> Vec<fs::DirEntry> {
                 path: dir.to_owned(),
                 error,
             });
-            return Vec::new();
+            return (Vec::new(), Listed::InPart);
         }
     };
-    let mut entries = Vec::new();
+    let (mut entries, mut listed) = (Vec::new(), Listed::Whole);
     for entry in reader {
         match entry {
             Ok(entry) => entries.push(entry),
-            Err(error) => tidying.failed.push(NotRemoved {
-                path: dir.to_owned(),
-                error,
-            }),
+            Err(error) => {
+                listed = Listed::InPart;
+                tidying.failed.push(NotRemoved {
+                    path: dir.to_owned(),
+                    error,
+                });
+            }
         }
     }
-    entries
+    (entries, listed)
 }
 
 #[cfg(test)]
