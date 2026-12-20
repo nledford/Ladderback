@@ -261,8 +261,8 @@ impl RunMaintenance {
 impl RunMaintenance {
     /// Drops a prune's mark that it deletes as its run ends, however it
     /// ends, so a pairing may start again (#2214). One that can't be
-    /// dropped keeps pairing refused until the daemon's next start drops
-    /// it, and is logged.
+    /// dropped is logged; it stops counting once the run's worker has
+    /// exited, and the next start drops it.
     async fn end_deletion(&self, operation: &Operation) {
         let Some(guard) = &self.deletions else {
             return;
@@ -272,8 +272,8 @@ impl RunMaintenance {
         }
         if let Err(error) = guard.end_deletion(operation.id()).await {
             log::warn!(
-                "couldn't drop the mark that a prune is deleting ({}): pairing stays refused \
-                 until the daemon starts again",
+                "couldn't drop the mark that a prune is deleting ({}): pairing waits until the \
+                 prune's worker has exited, and the daemon's next start drops it",
                 error.code()
             );
         }

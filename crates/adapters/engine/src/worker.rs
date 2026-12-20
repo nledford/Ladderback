@@ -590,6 +590,13 @@ fn take_hold(path: &Path) -> io::Result<File> {
         .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
         .open(path)?;
     file.try_lock().map_err(io::Error::from)?;
+    // Kept across a power cut, the file and its folder's entry for it, so
+    // that a worker that outlives its daemon is still told by its hold
+    // (Rereview2214).
+    file.sync_all()?;
+    if let Some(folder) = path.parent() {
+        File::open(folder)?.sync_all()?;
+    }
     Ok(file)
 }
 

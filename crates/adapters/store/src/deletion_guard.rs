@@ -6,10 +6,13 @@
 //! A marker counts while its prune's worker may still delete: while the
 //! worker holds its deletion hold, the file in the data folder's
 //! [`DELETION_HOLDS`] it locks from before it asks until it exits, which
-//! the kernel lets go of however it exits. A hold that can't be opened
-//! can't be told free, so its marker counts too. Only a marker whose hold
-//! this process could lock is passed over, and dropped (CodeRabbit's
-//! review of #2555).
+//! the kernel lets go of however it exits. A hold that is there but can't
+//! be opened or locked can't be told free, so its marker counts too. A
+//! marker whose hold this process could lock is passed over, and dropped,
+//! and so is one whose hold isn't there: the worker makes it before it
+//! asks, so no worker deletes under a hold that is gone, as after a power
+//! cut took the folder's entry for it (CodeRabbit's review of #2555;
+//! Rereview2214).
 
 use app::ports::{DeletionGuard, StoreError};
 use async_trait::async_trait;
@@ -39,20 +42,69 @@ enum Hold {
     /// The worker has exited: this process holds the hold now, at its
     /// path, until it is dropped.
     LetGo(File, PathBuf),
+    /// There is no hold: no worker took it, so none can be deleting.
+    Gone,
+}
+
+impl Hold {
+    /// Whether the hold's worker may still be deleting.
+    fn kept(&self) -> bool {
+        matches!(self, Self::Kept)
+    }
+}
+
+/// The hold at `path`. It is opened for writing, never made: `flock` on a
+/// network file system may be emulated by a lock that needs it.
+fn hold_at(path: PathBuf) -> Hold {
+    match std::fs::OpenOptions::new().write(true).open(&path) {
+        Ok(file) if file.try_lock().is_ok() => Hold::LetGo(file, path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Hold::Gone,
+        Ok(_) | Err(_) => Hold::Kept,
+    }
 }
 
 impl SqliteStore {
     /// The hold of the prune `operation`, in the database's folder.
     fn hold(&self, operation: OperationId) -> Hold {
-        let Some(folder) = self.path.parent() else {
-            return Hold::Kept;
+        match self.holds() {
+            Some(folder) => hold_at(folder.join(deletion_hold_file(operation))),
+            None => Hold::Kept,
+        }
+    }
+
+    /// The folder of the prunes' deletion holds, beside the database.
+    fn holds(&self) -> Option<PathBuf> {
+        self.path.parent().map(|folder| folder.join(DELETION_HOLDS))
+    }
+
+    /// Removes the holds no marker names whose worker has exited, as the
+    /// holds of runs that ended before their worker did. Only a file named
+    /// as a hold is touched.
+    fn tidy_holds(&self, marked: &[DeletionMarker]) {
+        let Some(folder) = self.holds() else {
+            return;
         };
-        let path = folder
-            .join(DELETION_HOLDS)
-            .join(deletion_hold_file(operation));
-        match File::open(&path) {
-            Ok(file) if file.try_lock().is_ok() => Hold::LetGo(file, path),
-            Ok(_) | Err(_) => Hold::Kept,
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(operation) = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".lock"))
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .map(OperationId::from_uuid)
+            else {
+                continue;
+            };
+            if deletion_hold_file(operation) != name.to_string_lossy()
+                || marked.iter().any(|marker| marker.operation == operation)
+            {
+                continue;
+            }
+            if let Hold::LetGo(_file, path) = hold_at(entry.path()) {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 
@@ -115,19 +167,22 @@ impl DeletionGuard for SqliteStore {
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError> {
         let _call = self.call().await;
         let mut markers = self.markers().await?;
-        markers.retain(|marker| matches!(self.hold(marker.operation), Hold::Kept));
+        markers.retain(|marker| self.hold(marker.operation).kept());
         Ok(markers)
     }
 
     async fn drop_markers(&self) -> Result<u64, StoreError> {
         let _call = self.call().await;
         let mut dropped = 0_u64;
+        let mut kept = Vec::new();
         for marker in self.markers().await? {
             // Held while its marker goes, so no worker of it can be
             // deleting meanwhile; removed under the lock.
-            let Hold::LetGo(_file, path) = self.hold(marker.operation) else {
+            let hold = self.hold(marker.operation);
+            if hold.kept() {
+                kept.push(marker);
                 continue;
-            };
+            }
             dropped = dropped.saturating_add(
                 sqlx::query(END)
                     .bind(marker.operation.as_uuid().to_string())
@@ -136,8 +191,11 @@ impl DeletionGuard for SqliteStore {
                     .map_err(unavailable)?
                     .rows_affected(),
             );
-            let _ = std::fs::remove_file(path);
+            if let Hold::LetGo(_file, path) = hold {
+                let _ = std::fs::remove_file(path);
+            }
         }
+        self.tidy_holds(&kept);
         Ok(dropped)
     }
 }

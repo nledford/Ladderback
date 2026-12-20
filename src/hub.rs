@@ -1017,7 +1017,11 @@ async fn on_the_agent(
     // date. Without it, another Ladderback, perhaps an older daemon, has
     // the database: it is opened as it is, and markers it can't read
     // refuse the pairing (I1, #2214).
-    let held = DataDirLock::acquire(data_dir).ok();
+    let held = match DataDirLock::acquire(data_dir) {
+        Ok(lock) => Some(lock),
+        Err(LockError::InUse { .. }) => None,
+        Err(error) => return said_refusal(localizer, &startup::lock_refused(data_dir, error)),
+    };
     // The leases and epoch floors a new hub replaces are in the database.
     let database = data_dir.join(DATABASE_FILE);
     let opened = match &held {

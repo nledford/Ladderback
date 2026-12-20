@@ -541,7 +541,25 @@ pub(crate) fn stopped_at_first_delete(
     ctx: &Context,
     heard: Option<Option<DeleteAnswer>>,
 ) -> Option<JobError> {
-    todo!("{:?} {heard:?}", ctx.unheld())
+    match heard? {
+        Some(DeleteAnswer::DeleteNothing) => Some(JobError::Failed {
+            code: api::ErrorCode::MaintenanceLeaseLapsed,
+            detail: "the daemon answered that this machine may no longer maintain the \
+                     repository"
+                .to_owned(),
+        }),
+        None => Some(match ctx.unheld() {
+            Some(why) => JobError::Failed {
+                code: api::ErrorCode::MaintenanceDeletionUnheld,
+                detail: why.to_owned(),
+            },
+            None => JobError::Failed {
+                code: api::ErrorCode::MaintenanceDeletionUnanswered,
+                detail: "the daemon didn't answer in time, or its answer wasn't one".to_owned(),
+            },
+        }),
+        Some(DeleteAnswer::Delete) => None,
+    }
 }
 
 /// What [`prune`] would do, worked out and not done: the plan's figures, and
