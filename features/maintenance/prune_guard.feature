@@ -50,6 +50,15 @@ Feature: A prune waits for other machines' backups and deletes only while its ma
     When this machine prunes the repository
     Then the prune deleted what it planned
 
+  # Before its first delete, a prune marks that it deletes, so no pairing
+  # starts until it ends (I1, #2214). A mark that can't be written stops it.
+  Scenario: A prune that can't mark that it deletes deletes nothing, and says so
+    Given this machine isn't paired with a hub
+    And the mark that a prune deletes can't be written
+    When this machine prunes the repository
+    Then the prune deleted nothing
+    And the prune failed because it couldn't mark that it deletes
+
   Scenario: A prune canceled just as it asks deletes nothing
     Given this machine isn't paired with a hub
     And the prune is canceled just as it asks whether it may delete

@@ -448,6 +448,25 @@ fn failed_lease_lapsed(agent: &mut Agent) {
     );
 }
 
+#[given("the mark that a prune deletes can't be written")]
+fn marks_unwritable(agent: &mut Agent) {
+    let guard = Arc::new(app::fakes::InMemoryDeletionGuard::default());
+    guard.fail(StoreError::Unavailable {
+        detail: "the database is busy".to_owned(),
+    });
+    agent.prune_guard.guard = Some(guard);
+}
+
+#[then("the prune failed because it couldn't mark that it deletes")]
+fn failed_unmarked(agent: &mut Agent) {
+    assert_eq!(
+        agent.prune_guard.finished().operation.status(),
+        &OperationStatus::Failed {
+            reason: FailureReason::DeletionUnmarked
+        }
+    );
+}
+
 #[then("the prune was canceled")]
 fn was_canceled(agent: &mut Agent) {
     assert_eq!(

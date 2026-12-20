@@ -1015,3 +1015,16 @@ fn a_follow_refused_for_its_build_doesnt_pair_again() {
     let failure = ConnectFailure::VersionMismatch(mismatch(named("0.7.0"), "0.6.0"));
     assert_eq!(followed(Err(failure.clone())), Followed::NotKept(failure));
 }
+
+/// A pairing refused because the prunes' marks can't be read says so, not
+/// that the failure is unknown (#2214).
+#[test]
+fn a_pairing_refused_as_the_prunes_marks_cant_be_read_says_so() {
+    let refusal = PairFailure::Pairing(AgentPairingError::Deletions(
+        crate::ports::StoreError::Unavailable {
+            detail: "the database is busy".to_owned(),
+        },
+    ))
+    .refusal(ADDRESS);
+    assert_eq!(refusal.code, ErrorCode::PairMaintenanceUnreadable);
+}

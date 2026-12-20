@@ -126,6 +126,7 @@ impl OperationStatus {
                 | Why::PruneRefusedDamaged { .. }
                 | Why::PruneRefusedPackMissing { .. }
                 | Why::LeaseLapsed
+                | Why::DeletionUnmarked
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
                 | Why::TurnRefused(_) => None,
@@ -306,6 +307,10 @@ pub enum FailureReason {
     /// machine no longer held a live lease on the repository from its hub
     /// (§7.3; §16, decision 161). Nothing was deleted.
     LeaseLapsed,
+    /// A prune came to its first delete and couldn't mark that it deletes,
+    /// the mark that keeps a pairing from starting meanwhile (I1, #2214).
+    /// Nothing was deleted.
+    DeletionUnmarked,
     /// A prune the hub ran for itself came to its first delete and wasn't
     /// let go on: the hub's own lease on the repository, the one the run
     /// started under, no longer bound, or a machine was granted the
@@ -460,6 +465,7 @@ impl FailureReason {
             Self::PasswordNotAccepted => "password-not-accepted",
             Self::SecretRefused { refusal, .. } => refusal.code(),
             Self::LeaseLapsed => "maintenance-lease-lapsed",
+            Self::DeletionUnmarked => "maintenance-deletion-unmarked",
             Self::HubLeaseLapsed => "maintenance-hub-lease-lapsed",
             Self::DeletionUnanswered => "maintenance-deletion-unanswered",
             Self::TurnRefused(refusal) => refusal.code(),

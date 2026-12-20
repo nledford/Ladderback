@@ -1058,6 +1058,10 @@ pub enum ErrorCode {
     /// lease on the repository lapsed while the prune ran (§7.3; §16,
     /// decision 161). Nothing was deleted.
     MaintenanceLeaseLapsed => &[],
+    /// A prune came to its first delete and couldn't mark, in this
+    /// machine's database, that it deletes, which keeps a pairing from
+    /// starting meanwhile (I1, #2214). Nothing was deleted.
+    MaintenanceDeletionUnmarked => &[],
     /// A prune the hub ran for itself came to its first delete and was
     /// told that the hub may no longer maintain the repository: its own
     /// lease on it lapsed while the prune ran, or a machine was granted the
@@ -1655,6 +1659,10 @@ pub enum ErrorCode {
     /// this machine: a pairing waits for it to end, since the new hub may
     /// grant the repository to another machine meanwhile (I1, #2214).
     /// Nothing was sent.
+    /// Whether a prune of this machine is deleting couldn't be read from
+    /// its database, so the machine can't tell whether a pairing is safe
+    /// (I1, #2214). Nothing was sent.
+    PairMaintenanceUnreadable => &[],
     PairMaintenanceDeleting => &[
         ArgSpec {
             name: "repository",

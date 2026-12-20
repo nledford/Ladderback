@@ -342,3 +342,38 @@ async fn pairing_names_the_machines_build() {
     };
     assert_eq!(machine_version.as_deref(), Some("0.8.0"));
 }
+
+/// A machine that can't read whether a prune of it is deleting can't tell
+/// whether a pairing is safe: it pairs with nothing and connects nowhere,
+/// and the person isn't told the failure is unknown (I1, #2214).
+#[tokio::test]
+async fn a_machine_that_cant_read_its_prunes_marks_never_connects() {
+    let hub = Arc::new(Hub::new(1));
+    let tap = Arc::new(Wiretap::default());
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    guard.fail(crate::ports::StoreError::Unavailable {
+        detail: "the database is busy".to_owned(),
+    });
+    let client = PairWithHub::new(
+        agent(Arc::new(InMemoryIdentity::default())).with_deletion_guard(guard),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: tap.clone(),
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    let Err(failure) = failure else {
+        panic!("the machine paired");
+    };
+    assert!(
+        matches!(
+            failure,
+            PairFailure::Pairing(AgentPairingError::Deletions(_))
+        ),
+        "{failure:?}"
+    );
+    assert!(tap.routes.lock().unwrap().is_empty());
+}

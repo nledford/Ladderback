@@ -476,6 +476,8 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::HubForked
                 | ErrorCode::HubPairedWithAHub
                 | ErrorCode::PairMaintenanceDeleting
+                | ErrorCode::PairMaintenanceUnreadable
+                | ErrorCode::MaintenanceDeletionUnmarked
                 | ErrorCode::HubUntrusted
                 | ErrorCode::HubTlsRefused
                 | ErrorCode::PlainAddress
