@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -371,3 +372,32 @@ Then("the page's warning says {string} and {string}", async function (this: Brow
     assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
   }
 });
+
+/** The operation of the prune a scenario marks as deleting. */
+const DELETING_PRUNE = "01900000-0000-7000-8000-0000000000cc";
+
+// A prune on the machine is past its first delete: its mark is in the
+// machine's database, written once the daemon started, as a running prune
+// writes it (#2214).
+Given("a prune of {string} is deleting on the daemon's machine", function (this: BrowserWorld, alias: string) {
+  assert.ok(this.ownServer, "no Given started a daemon of the scenario's own");
+  const database = new DatabaseSync(path.join(this.ownServer.scratch, "data", "ladderback.db"));
+  try {
+    database.exec("PRAGMA busy_timeout = 5000");
+    database
+      .prepare("INSERT INTO maintenance_deleting (op_id, repo_alias, since) VALUES (?, ?, ?)")
+      .run(DELETING_PRUNE, alias, Date.now());
+  } finally {
+    database.close();
+  }
+});
+
+Then(
+  "the page's alert says a prune of {string} is deleting, names its operation, and says to pair once it ends",
+  async function (this: BrowserWorld, alias: string) {
+    const alert = this.page.getByRole("alert").filter({ hasText: "Pair it once the prune ends" });
+    await expect(alert).toBeVisible();
+    const said = ((await alert.textContent()) ?? "").replace(ISOLATION_MARKS, "");
+    assert.ok(said.includes(`A prune of ${alias} (operation ${DELETING_PRUNE}) is deleting`), said);
+  },
+);

@@ -245,3 +245,20 @@ Feature: Pairing a machine from its own page
     And I press Enter
     Then the button "Pause live updates" is not pressed
     And the polite region reads "Live updates are on again. Nothing changed while they were paused."
+
+  Scenario: While a prune deletes, the page doesn't pair and names the prune, by keyboard
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And a prune of "demo" is deleting on the daemon's machine
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    When I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the page's alert says a prune of "demo" is deleting, names its operation, and says to pair once it ends
+    And the hub lists no machine
+    And the page has no accessibility violations
