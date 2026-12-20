@@ -12,12 +12,21 @@ fn id(n: usize) -> RepositoryId {
 
 /// The most entries one page of a report takes, each a claim at its
 /// largest when `claims`, or with no floor and asking no lease: no more
-/// than a frame's bytes over 8, as every entry takes more.
+/// than a frame's bytes over 8, as every entry takes more. A page that
+/// holds that many measures no frame (a broken encoding, #2534), and the
+/// tests that fill pages with it would pack thousands of entries, each
+/// measured again with every one before it, for minutes: it fails here.
 fn most_on_a_page(claims: bool) -> usize {
-    (0..=api::sync::MAX_FRAME_BYTES / 8)
+    let bound = api::sync::MAX_FRAME_BYTES / 8;
+    let most = (0..=bound)
         .take_while(|count| page_fits(std::iter::repeat_n(claims, *count)))
         .last()
-        .unwrap()
+        .unwrap();
+    assert!(
+        most < bound,
+        "a page holds {most} entries, a frame's bytes over 8: page_fits measures no frame"
+    );
+    most
 }
 
 fn per_page() -> usize {
