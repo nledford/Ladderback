@@ -439,6 +439,25 @@ impl AgentPairing {
         }
     }
 
+    /// Writes `pin` holding the guard. The answer may come long after the
+    /// last renewal, as to a machine that slept, and the write may stall:
+    /// the guard is held, a lock rather than a lease, from a last check to
+    /// the pin on disk, so no prune starts deleting under it, whatever the
+    /// clock does meanwhile (I1, #2215). Nothing else is written to the
+    /// store under it, which would wait on the hold itself.
+    async fn write_pin_held(
+        &self,
+        handshake: &AgentHandshake,
+        pin: &HubPin,
+    ) -> Result<(), AgentPairingError> {
+        let hold = self.hold_for_pin(handshake).await?;
+        let written = self.identity.write_pin(pin).await;
+        if let Some(hold) = hold {
+            hold.release().await;
+        }
+        Ok(written?)
+    }
+
     /// Holds the guard while this pairing writes its pin, after its `Pair`
     /// was sent: refused, the pairing stops, and the hub may list this
     /// machine already (#2215).
@@ -642,20 +661,9 @@ impl AgentPairing {
         {
             return Err(AgentPairingError::Unsigned);
         }
-        // The answer may come long after the last renewal, as to a machine
-        // that slept, and the pin write may stall: the guard is held, a
-        // lock rather than a lease, from a last check to the pin on disk,
-        // so no prune starts deleting under it, whatever the clock does
-        // meanwhile (I1, #2215). Refused, the hub may list this machine
-        // already.
-        let hold = self.hold_for_pin(&handshake).await?;
-        let pinned = self
+        let pin = self
             .write_answer(&handshake, paired, hub_key, &recoveries)
-            .await;
-        if let Some(hold) = hold {
-            hold.release().await;
-        }
-        let pin = pinned?;
+            .await?;
         drop(attempt);
         let held_as = paired
             .hostname
@@ -709,7 +717,7 @@ impl AgentPairing {
                 let named = (handshake.chosen || unnamed)
                     && kept.pair_as(handshake.hostname.clone()).unwrap_or(false);
                 if given || marked || ended || learned || named {
-                    self.identity.write_pin(&kept).await?;
+                    self.write_pin_held(handshake, &kept).await?;
                 }
                 kept
             }
@@ -755,7 +763,7 @@ impl AgentPairing {
                 if let Some(before) = &before {
                     pin.moved_from(before);
                 }
-                self.identity.write_pin(&pin).await?;
+                self.write_pin_held(handshake, &pin).await?;
                 pin
             }
         };

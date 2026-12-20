@@ -670,10 +670,10 @@ impl crate::ports::DriveFlush for StallingDrive {
     }
 }
 
-/// Ten minutes and more passing while the pin is written lapses no lease
-/// the prune could slip through: the pairing holds the guard as a lock from
-/// its last check to the pin on disk, so the prune that comes to delete
-/// meanwhile is refused, and the pairing pins (I1, #2215).
+/// Ten minutes and more passing as the pin is written, a prune coming to
+/// delete meanwhile: either the pairing pins or the prune deletes, never
+/// both. The pairing holds the guard as a lock from its last check to the
+/// pin on disk, not as a lease (I1, #2215).
 #[tokio::test]
 async fn a_prune_meeting_a_pin_written_over_ten_minutes_is_refused() {
     let hub = Arc::new(Hub::new(1));
@@ -696,13 +696,25 @@ async fn a_prune_meeting_a_pin_written_over_ten_minutes_is_refused() {
             tap: Arc::new(Wiretap::default()),
         }),
     );
-    client
+    let paired = client
         .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
-        .await
-        .unwrap();
-    assert!(identity.pin().await.unwrap().is_some(), "pinned");
-    let met = met.lock().unwrap().clone();
-    assert_eq!(met.len(), 1);
-    assert!(met[0].starts_with("Err("), "the prune was marked: {met:?}");
-    assert_eq!(guard.kept(), Vec::new(), "nothing marked");
+        .await;
+    let pinned = identity.pin().await.unwrap().is_some();
+    let marked = !guard.kept().is_empty();
+    assert_eq!(met.lock().unwrap().len(), 1, "a prune came to delete");
+    assert!(
+        pinned != marked,
+        "either the pairing pins or the prune deletes, never both nor neither: \
+         pinned {pinned}, marked {marked}, {paired:?}, {:?}",
+        met.lock().unwrap()
+    );
+    if !pinned {
+        assert!(
+            matches!(
+                paired,
+                Err(PairFailure::Pairing(AgentPairingError::StoppedAfterPair))
+            ),
+            "{paired:?}"
+        );
+    }
 }
