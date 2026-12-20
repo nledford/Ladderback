@@ -121,6 +121,19 @@ pub fn tidy_cache(
     tidying
 }
 
+/// [`tidy_cache`], with `locked` run on each repository's folder once its
+/// free slots are locked and before any is removed.
+fn tidy_cache_between(
+    root: &Path,
+    owner: &CacheOwner,
+    recorded: &Recorded,
+    now: SystemTime,
+    locked: &mut dyn FnMut(&Path),
+) -> CacheTidying {
+    let _ = (root, owner, recorded, now, locked);
+    todo!()
+}
+
 /// The file in a repository's folder of the cache that says since when no
 /// data folder claims it: it was last written then.
 const UNCLAIMED: &str = "unclaimed";
@@ -960,6 +973,96 @@ mod tests {
 
         assert!(!dir.exists(), "the folder is gone");
         assert_eq!(after.removed.len(), 1, "{:?}", after.removed);
+    }
+
+    /// A data folder's device number can change across a reboot or a
+    /// remount (a btrfs subvolume, a network mount, an external disk): its
+    /// own claim, with its agent ID, inode and path, is still its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_from_before_the_data_folders_device_changed_is_its_own() {
+        use std::os::unix::fs::MetadataExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let folder = fs::canonicalize(home.path().join("data")).unwrap();
+        let found = fs::metadata(&folder).unwrap();
+        let gone = id("86");
+        let bytes = cache(&slot(root, &gone, 0), 1000);
+        let mut held = format!(
+            "agent-data\n{}:{}\n",
+            found.dev().wrapping_add(1),
+            found.ino()
+        )
+        .into_bytes();
+        held.extend_from_slice(folder.as_os_str().as_encoded_bytes());
+        file(
+            &root
+                .join(gone.as_str())
+                .join(CLAIMS)
+                .join("0123456789abcdef"),
+            0,
+        );
+        fs::write(
+            root.join(gone.as_str())
+                .join(CLAIMS)
+                .join("0123456789abcdef"),
+            held,
+        )
+        .unwrap();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(!root.join(gone.as_str()).exists(), "the folder is gone");
+        assert_eq!(
+            tidying.removed,
+            [Removed {
+                repository: gone,
+                what: RemovedKind::Unrecorded,
+                count: 1,
+                bytes,
+            }]
+        );
+    }
+
+    /// A gone data folder's claim renewed after the tidy found it, before
+    /// any slot of its cache is removed, keeps the whole cache.
+    #[test]
+    fn a_gone_claim_renewed_while_the_tidy_runs_keeps_the_cache() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (home, this) = own_data_folder();
+        let unseen = data_folder(home.path(), "unseen");
+        let theirs = id("85");
+        let dir = root.join(theirs.as_str());
+        cache(&slot(root, &theirs, 0), 1000);
+        cache(&slot(root, &theirs, 1), 1000);
+        unseen.claim(&dir).unwrap();
+        backdate_claim(&dir, THIRTY_DAYS + DAY);
+        fs::remove_dir(home.path().join("unseen")).unwrap();
+
+        let tidying = tidy_cache_between(
+            root,
+            &this,
+            &recorded(&[]),
+            SystemTime::now(),
+            &mut |locked| {
+                if locked == dir {
+                    unseen.claim(locked).unwrap();
+                }
+            },
+        );
+
+        assert!(slot(root, &theirs, 0).join("CACHEDIR.TAG").exists());
+        assert!(
+            tidying
+                .removed
+                .iter()
+                .all(|removed| removed.what == RemovedKind::SpareSlots),
+            "{:?}",
+            tidying.removed
+        );
     }
 
     /// A copy of a data folder holds the original's agent ID: at another
