@@ -63,15 +63,8 @@ impl DeletionGuard for InMemoryDeletionGuard {
         Ok(markers)
     }
 
-    async fn sweep(&self, running: &[OperationId]) -> Result<u64, StoreError> {
-        let mut markers = self.markers()?;
-        let before = markers.len();
-        markers.retain(|kept| running.contains(&kept.operation));
-        Ok(u64::try_from(before.saturating_sub(markers.len())).unwrap_or(u64::MAX))
-    }
-
-    async fn drop_markers(&self) -> Result<(), StoreError> {
-        self.markers()?.clear();
-        Ok(())
+    async fn drop_markers(&self) -> Result<u64, StoreError> {
+        let dropped = self.markers()?.drain(..).count();
+        Ok(u64::try_from(dropped).unwrap_or(u64::MAX))
     }
 }

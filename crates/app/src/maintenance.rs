@@ -143,7 +143,7 @@ pub struct RunMaintenance {
 /// marker that can't be dropped is logged, and keeps pairing refused until
 /// a start drops it or `ladderback pair` runs with the daemon stopped.
 pub async fn sweep_deletions(guard: &dyn DeletionGuard) {
-    match guard.sweep(&[]).await {
+    match guard.drop_markers().await {
         Ok(0) => {}
         Ok(swept) => log::info!(
             "dropped the marks of {swept} prune(s) that were deleting when the daemon stopped"

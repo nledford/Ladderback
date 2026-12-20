@@ -18,9 +18,7 @@ use super::StoreError;
 ///   begun again for the same operation, the first is kept;
 /// - ending a deletion drops its own marker only, and ending one that has
 ///   none changes nothing;
-/// - a sweep drops every marker but those of the operations it names as
-///   running;
-/// - dropping the markers drops every one.
+/// - dropping the markers drops every one, and says how many.
 #[async_trait]
 pub trait DeletionGuard: Send + Sync {
     /// Marks the prune `marker` names as deleting, before its first
@@ -33,12 +31,8 @@ pub trait DeletionGuard: Send + Sync {
     /// The prunes marked as deleting, the longest deleting first.
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError>;
 
-    /// Drops the marker of every prune but the `running` ones: a marker no
-    /// running operation keeps was left by a run that never ended, as
-    /// when the daemon stopped mid-deletion. Returns how many it dropped.
-    async fn sweep(&self, running: &[OperationId]) -> Result<u64, StoreError>;
-
-    /// Drops every marker: the caller holds the data folder's lock, so no
-    /// daemon runs, and no prune deletes.
-    async fn drop_markers(&self) -> Result<(), StoreError>;
+    /// Drops every marker, and returns how many it dropped: the caller
+    /// knows no prune deletes, as the daemon starting, before any runs, or
+    /// `ladderback pair` holding the data folder's lock.
+    async fn drop_markers(&self) -> Result<u64, StoreError>;
 }

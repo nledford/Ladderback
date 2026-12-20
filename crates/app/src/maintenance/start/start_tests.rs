@@ -1338,11 +1338,7 @@ mod marked_deleting {
             Err(unwritable())
         }
 
-        async fn sweep(&self, _: &[OperationId]) -> Result<u64, StoreError> {
-            Err(unwritable())
-        }
-
-        async fn drop_markers(&self) -> Result<(), StoreError> {
+        async fn drop_markers(&self) -> Result<u64, StoreError> {
             Err(unwritable())
         }
     }

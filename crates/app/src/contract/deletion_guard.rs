@@ -1,7 +1,6 @@
 //! The `DeletionGuard` contract (I1; §7.3; #2214): the marker of each
 //! prune that is deleting reads back as begun, across a reopening, until
-//! its run ends it, a sweep finds it running no more, or the markers are
-//! dropped.
+//! its run ends it or the markers are dropped.
 
 use std::fmt;
 use std::sync::Arc;
@@ -28,7 +27,6 @@ pub async fn run(harness: &dyn DeletionGuardHarness) {
     a_marker_begun_again_keeps_the_first(harness).await;
     the_longest_deleting_reads_first(harness).await;
     ending_a_deletion_drops_its_own_marker_only(harness).await;
-    a_sweep_keeps_only_the_running_prunes_markers(harness).await;
     dropping_the_markers_drops_every_one(harness).await;
     two_prunes_beginning_at_once_are_both_marked(harness).await;
 }
@@ -114,25 +112,12 @@ async fn ending_a_deletion_drops_its_own_marker_only(harness: &dyn DeletionGuard
     assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(photos));
 }
 
-async fn a_sweep_keeps_only_the_running_prunes_markers(harness: &dyn DeletionGuardHarness) {
-    let guard = harness.empty().await;
-    let running = marker(2, "photos", 1);
-    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
-    begin(guard.as_ref(), running.as_ref()).await;
-    begin(guard.as_ref(), marker(3, "docs", 2).as_ref()).await;
-    let swept = ok(guard.sweep(&[operation(2), operation(8)]).await, "a sweep");
-    assert_eq!(swept, Some(2));
-    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(running));
-    let swept = ok(guard.sweep(&[]).await, "a sweep with none running");
-    assert_eq!(swept, Some(1));
-    assert_eq!(deleting(guard.as_ref()).await, Vec::new());
-}
-
 async fn dropping_the_markers_drops_every_one(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
     begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
     begin(guard.as_ref(), marker(2, "photos", 1).as_ref()).await;
-    ok(guard.drop_markers().await, "the markers drop");
+    let dropped = ok(guard.drop_markers().await, "the markers drop");
+    assert_eq!(dropped, Some(2), "it says how many it dropped");
     assert_eq!(deleting(guard.as_ref()).await, Vec::new());
     let reopened = harness.reopened().await;
     assert_eq!(deleting(reopened.as_ref()).await, Vec::new());

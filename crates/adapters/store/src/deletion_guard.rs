@@ -1,14 +1,13 @@
 //! The markers of the prunes that are deleting (I1; §7.3; #2214; table
 //! `maintenance_deleting`): the `DeletionGuard` port on the store's own
 //! file, which the daemon and `ladderback pair` both open. Each call is one
-//! statement, or one transaction under the write lock (`BEGIN IMMEDIATE`),
-//! so what a pairing reads is every marker a prune committed before it.
+//! statement, so what a pairing reads is every marker a prune committed before it.
 
 use app::ports::{DeletionGuard, StoreError};
 use async_trait::async_trait;
 use domain::fleet::DeletionMarker;
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
-use sqlx::{Connection, Row};
+use sqlx::Row;
 
 use crate::{SqliteStore, unavailable};
 
@@ -20,8 +19,6 @@ const END: &str = "DELETE FROM maintenance_deleting WHERE op_id = ?1";
 
 const DELETING: &str =
     "SELECT op_id, repo_alias, since FROM maintenance_deleting ORDER BY since, op_id";
-
-const OPERATIONS: &str = "SELECT op_id FROM maintenance_deleting";
 
 const DROP_ALL: &str = "DELETE FROM maintenance_deleting";
 
@@ -70,42 +67,13 @@ impl DeletionGuard for SqliteStore {
             .collect()
     }
 
-    async fn sweep(&self, running: &[OperationId]) -> Result<u64, StoreError> {
+    async fn drop_markers(&self) -> Result<u64, StoreError> {
         let _call = self.call().await;
-        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
-        let mut tx = conn
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(unavailable)?;
-        let kept: Vec<String> = sqlx::query_scalar(OPERATIONS)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(unavailable)?;
-        let mut swept = 0_u64;
-        for operation in kept {
-            if running.contains(&operation_id(&operation)?) {
-                continue;
-            }
-            swept = swept.saturating_add(
-                sqlx::query(END)
-                    .bind(operation)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(unavailable)?
-                    .rows_affected(),
-            );
-        }
-        tx.commit().await.map_err(unavailable)?;
-        Ok(swept)
-    }
-
-    async fn drop_markers(&self) -> Result<(), StoreError> {
-        let _call = self.call().await;
-        sqlx::query(DROP_ALL)
+        Ok(sqlx::query(DROP_ALL)
             .execute(&self.pool)
             .await
-            .map_err(unavailable)?;
-        Ok(())
+            .map_err(unavailable)?
+            .rows_affected())
     }
 }
 
