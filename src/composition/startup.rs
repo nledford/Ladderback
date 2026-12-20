@@ -828,7 +828,7 @@ async fn state_over(
         )
         .await,
     );
-    let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold));
+    let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold), Arc::clone(&bus));
     log_old_hub_gone(log.store.as_ref()).await;
     // No prune runs yet, so none deletes: a mark left by a run that
     // never ended would keep pairing refused (#2214).
@@ -1268,6 +1268,7 @@ fn maintenance_leases(
     data_dir: &std::path::Path,
     store: &Arc<SqliteStore>,
     hold: Arc<app::recovery_hold::CountedHold>,
+    events: Arc<dyn EventBus>,
 ) -> Arc<app::leases::MaintenanceLeases> {
     Arc::new(
         app::leases::MaintenanceLeases::new(
@@ -1275,7 +1276,8 @@ fn maintenance_leases(
             Arc::<SqliteStore>::clone(store),
             Arc::new(SystemClock),
         )
-        .with_hold(hold),
+        .with_hold(hold)
+        .with_events(events),
     )
 }
 

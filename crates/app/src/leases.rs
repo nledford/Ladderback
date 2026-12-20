@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use api::Topic;
 use domain::maintenance::{
     EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MAX_REPORT_PAGES, MaintenanceNeeds,
     MaintenanceStanding, NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants,
@@ -25,6 +26,7 @@ use domain::planning::AgentConfig;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 use futures::future::join_all;
 
+use crate::announce::announce_topics;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, EventBus, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
@@ -53,6 +55,16 @@ pub fn report_plan(config: &AgentConfig, paged: bool, held: &HeldLeases) -> Repo
     }
 }
 
+/// Each repository whose maintenance `held` keeps paused at `now`, and
+/// since when: what the status shows of each (decision 158).
+fn paused_at(held: &HeldLeases, now: Timestamp) -> BTreeMap<&RepositoryId, Timestamp> {
+    held.leases()
+        .map(|(repository, _)| repository)
+        .chain(held.pauses().map(|(repository, _)| repository))
+        .filter_map(|repository| Some((repository, held.paused_since(repository, now)?)))
+        .collect()
+}
+
 /// The machine's leases.
 pub struct MaintenanceLeases {
     identity: Arc<dyn Identity>,
@@ -75,6 +87,9 @@ pub struct MaintenanceLeases {
     /// from, and those whose lease a sync is releasing now: one excludes
     /// the other (§7.3, the long-backup guard's first layer; #2185).
     leans: Arc<Mutex<Leans>>,
+    /// Where a write that turns a pause is announced; none where nothing
+    /// shows the status.
+    events: Option<Arc<dyn EventBus>>,
 }
 
 /// The backups that lean on a lease, by repository, and the releases under
@@ -140,6 +155,7 @@ impl MaintenanceLeases {
             hold: None,
             hub_reads_pages: AtomicBool::new(false),
             leans: Arc::default(),
+            events: None,
         }
     }
 
@@ -213,8 +229,25 @@ impl MaintenanceLeases {
     /// pause is announced (decision 251).
     #[must_use]
     pub fn with_events(self, events: Arc<dyn EventBus>) -> Self {
-        let _ = events;
-        todo!()
+        Self {
+            events: Some(events),
+            ..self
+        }
+    }
+
+    /// Tells the daemon's clients that the maintained repositories' status
+    /// changed when the write from `before` to `after` turned a pause:
+    /// a repository's maintenance paused or no longer, or since another
+    /// time (decision 251, rule 4). A lease that runs out with time alone
+    /// is no write, and says nothing.
+    async fn tell_turned(&self, before: &HeldLeases, after: &HeldLeases) {
+        let Some(events) = self.events.as_deref() else {
+            return;
+        };
+        let now = self.now();
+        if paused_at(before, now) != paused_at(after, now) {
+            announce_topics(Some(events), &[Topic::MaintainedRepositories]).await;
+        }
     }
 
     /// Keeps whether the hub this session reached reads reports in pages,
@@ -381,9 +414,11 @@ impl MaintenanceLeases {
     ) -> Result<Vec<EpochLower>, StoreError> {
         let monotonic = self.clock.monotonic();
         let mut held = self.cache.load().await?;
+        let before = held.clone();
         let refused = held.take(grants, recovery_number, asked_at);
         self.cache.save(&held).await?;
         *self.taken.lock().unwrap_or_else(PoisonError::into_inner) = Some((asked_at, monotonic));
+        self.tell_turned(&before, &held).await;
         Ok(refused)
     }
 
@@ -434,8 +469,11 @@ impl MaintenanceLeases {
         epoch: LeaseEpoch,
     ) -> Result<(), StoreError> {
         let mut held = self.cache.load().await?;
+        let before = held.clone();
         held.released(repository, epoch);
-        self.cache.save(&held).await
+        self.cache.save(&held).await?;
+        self.tell_turned(&before, &held).await;
+        Ok(())
     }
 
     /// Since when this machine's maintenance of `repository`, known by its
@@ -608,6 +646,7 @@ impl MaintenanceLeases {
         let due = held.watch(maintained, self.now());
         if held != before {
             self.cache.save_pauses(&held).await?;
+            self.tell_turned(&before, &held).await;
         }
         if paired {
             log::info!(
@@ -655,6 +694,7 @@ impl MaintenanceLeases {
         held.turned(repository, maintained, self.now());
         if held != before {
             self.cache.save_pauses(&held).await?;
+            self.tell_turned(&before, &held).await;
         }
         Ok(())
     }
