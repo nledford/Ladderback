@@ -104,17 +104,20 @@ async fn a_queued_row_skipped_at_its_turn_names_maintained_repositories() {
         .leave_queue(&queued, Some(&skipped), &skips)
         .await;
     assert_eq!(left, Ok(true));
+    let mut so_far = Vec::new();
+    while let Some(Some(event)) = told.next().now_or_never() {
+        so_far.push(event);
+    }
     assert_eq!(
-        told.next().await,
-        Some(UiEvent::OperationRemoved {
-            operation: queued.id().as_uuid().hyphenated().to_string(),
-        })
-    );
-    assert_eq!(
-        told.next().await,
-        Some(UiEvent::Changed {
-            topics: vec![Topic::MaintainedRepositories],
-        })
+        so_far,
+        [
+            UiEvent::OperationRemoved {
+                operation: queued.id().as_uuid().hyphenated().to_string(),
+            },
+            UiEvent::Changed {
+                topics: vec![Topic::MaintainedRepositories],
+            },
+        ]
     );
 }
 

@@ -2074,30 +2074,33 @@ impl contract::daemon_feed::DaemonFeedHarness for FakeDaemons {
         self.last().change(status);
     }
 
-    async fn add_plan(&self) {
+    async fn add_plan(&self) -> domain::PlanId {
+        let plan = domain::PlanId::parse("docs").unwrap();
         self.last().add_plan(
-            domain::PlanId::parse("docs").unwrap(),
+            plan.clone(),
             Some(domain::execution::plan_state::PlanState::Ok),
         );
+        plan
     }
 
-    async fn queue_operation(&self) {
-        self.last().queue_operation(
-            domain::OperationId::from_uuid(domain::Uuid::from_u128(2)),
-            domain::execution::OperationKind::Prune,
-        );
-    }
-
-    async fn check_full_disk_access(&self) {
+    async fn queue_operation(&self) -> domain::OperationId {
+        let operation = domain::OperationId::from_uuid(domain::Uuid::from_u128(2));
         self.last()
-            .check_full_disk_access(domain::execution::full_disk_access::FullDiskAccess::Missing);
+            .queue_operation(operation, domain::execution::OperationKind::Prune);
+        operation
     }
 
-    async fn skip_scheduled_maintenance(&self) {
-        self.last().skip_scheduled_maintenance(
-            domain::RepositoryAlias::parse("nas").unwrap(),
-            domain::planning::ScheduledMaintenance::Prune,
-        );
+    async fn check_full_disk_access(&self) -> FullDiskAccess {
+        self.last().check_full_disk_access(FullDiskAccess::Missing);
+        FullDiskAccess::Missing
+    }
+
+    async fn skip_scheduled_maintenance(&self) -> domain::desktop::tray_state::SkippedMaintenance {
+        let repository = domain::RepositoryAlias::parse("nas").unwrap();
+        let kind = domain::planning::ScheduledMaintenance::Prune;
+        self.last()
+            .skip_scheduled_maintenance(repository.clone(), kind);
+        domain::desktop::tray_state::SkippedMaintenance { repository, kind }
     }
 
     async fn stop(&self) {
