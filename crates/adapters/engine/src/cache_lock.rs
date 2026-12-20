@@ -117,7 +117,7 @@ fn is_same_folder(_opened: &fs::Metadata, at_path: &fs::Metadata) -> bool {
 /// the daemon's user alone (mode 0700): rustic's files then sit under a
 /// private folder even when the cache root is wider, as a systemd
 /// `CacheDirectory=` is (0755). A folder already there is left as it is.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

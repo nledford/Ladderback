@@ -1059,7 +1059,10 @@ mod tests {
         );
         let cache_root = dir.path().join("cache");
         let engine = WorkerEngine::new("sh", ["-c", script.as_str()])
-            .with_cache_root(&cache_root)
+            .with_cache_root(
+                &cache_root,
+                crate::CacheOwner::of_data_folder(dir.path(), "agent"),
+            )
             .with_start_timeout(Duration::from_secs(1));
         let id = repository("ab");
         let identify = |repository: String| {

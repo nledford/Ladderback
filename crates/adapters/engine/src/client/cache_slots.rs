@@ -9,6 +9,7 @@ use domain::RepositoryId;
 
 use super::MAX_CACHE_SLOTS;
 use crate::cache_lock::CacheLock;
+use crate::cache_owner::CacheOwner;
 
 /// The cache directories of the running workers. Two workers of one
 /// repository must not share a cache: rustic's cache isn't safe for
@@ -20,15 +21,38 @@ use crate::cache_lock::CacheLock;
 #[derive(Default)]
 pub(super) struct CacheSlots {
     in_use: Mutex<HashMap<String, BTreeSet<u32>>>,
+    /// The data folder that claims the cache of each repository a slot is
+    /// handed out of (§16 decision 250); none claims nothing.
+    owner: Option<CacheOwner>,
 }
 
 impl CacheSlots {
+    /// Slots that claim their repository's cache for `owner`.
+    pub(super) fn claiming_for(owner: CacheOwner) -> Self {
+        Self {
+            in_use: Mutex::default(),
+            owner: Some(owner),
+        }
+    }
+
     /// `None` when every slot is taken: that worker runs without a cache.
+    /// The repository's cache is claimed first, so that no other data
+    /// folder's tidying finds it unclaimed while the worker uses it: a
+    /// claim that fails is said in the log, and the worker still runs with
+    /// the slot.
     pub(super) fn acquire(
         self: &Arc<Self>,
         root: &Path,
         repository: &RepositoryId,
     ) -> Option<CacheSlot> {
+        if let Some(owner) = &self.owner
+            && let Err(error) = owner.claim(&root.join(repository.as_str()))
+        {
+            log::warn!(
+                "the cache of repository {} is not claimed for this data folder, so another Ladderback's start may remove it: {error}",
+                repository.as_str()
+            );
+        }
         let directory = |number: u32| root.join(repository.as_str()).join(number.to_string());
         let mut in_use = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
         let taken = in_use.entry(repository.as_str().to_owned()).or_default();
@@ -139,6 +163,40 @@ mod tests {
             freed
         });
         assert!(freed, "the slot of a worker that is gone stayed taken");
+    }
+
+    /// The cache a worker uses is its data folder's, though the repository
+    /// was added since the daemon's start, which claimed only the caches
+    /// of the repositories its entries recorded then: another data
+    /// folder's start leaves it alone, past the time it would keep a cache
+    /// no data folder claims.
+    #[test]
+    fn a_slot_claims_its_repositorys_cache_for_the_data_folder() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("cache");
+        let data_folder = |name: &str| {
+            let dir = scratch.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            CacheOwner::of_data_folder(&dir, name)
+        };
+        let slots = Arc::new(CacheSlots::claiming_for(data_folder("data")));
+        let id = repository("ab");
+        let slot = slots.acquire(&root, &id).unwrap();
+        std::fs::write(slot.dir.join("CACHEDIR.TAG"), b"tag").unwrap();
+        drop(slot);
+
+        let other = data_folder("other");
+        let now = std::time::SystemTime::now();
+        for at in [now, now + Duration::from_secs(365 * 24 * 60 * 60)] {
+            crate::tidy_cache(
+                &root,
+                &other,
+                &crate::Recorded::Exactly(BTreeSet::new()),
+                at,
+            );
+        }
+
+        assert!(cache_dir(&root, &id, 0).join("CACHEDIR.TAG").exists());
     }
 
     /// A user who clears their caches while the daemon runs removes the

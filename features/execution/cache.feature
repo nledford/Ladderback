@@ -18,6 +18,14 @@ Feature: A repository's cache
   touches a slot a running worker holds, anything in the cache folder not
   named as its own, or anything a link points to.
 
+  Another Ladderback of the same user, on a data folder of its own, can share
+  the cache folder. Each data folder claims the caches its workers use, so the
+  agent removes the cache of a repository no entry records only once no other
+  data folder claims it: none that exists, and none that used it in the last
+  30 days. A cache no data folder claims, which a
+  build from before claims made, is kept for 30 days after the agent first
+  finds it, so the Ladderback that uses it can claim it first.
+
   Background:
     Given Ladderback is serving on loopback with the plan "home"
     And the configuration records the repository's ID
@@ -51,13 +59,21 @@ Feature: A repository's cache
 
   Scenario: Starting again removes the cache of a repository no entry records
     Given the repository's cache slot 0 holds a cache
-    And the cache folder holds the cache of a repository no entry records
+    And the cache folder holds the cache of a repository no entry records, which the agent's workers used
     And the cache folder holds a folder of the user's own
     When the daemon is told to stop
     And Ladderback is started again on the same folders
     Then the cache of the repository no entry records is gone
     And the daemon's log says it removed that cache, with its size
     And the cache folder still holds the user's own folder
+    And the repository's cache slot 0 still holds its cache
+
+  Scenario: Starting again leaves alone the cache of a repository another Ladderback uses
+    Given the repository's cache slot 0 holds a cache
+    And the cache folder holds the cache of a repository no entry records, which another Ladderback's workers use
+    When the daemon is told to stop
+    And Ladderback is started again on the same folders
+    Then the repository no entry records keeps its cache slot 0 and loses its cache slot 1
     And the repository's cache slot 0 still holds its cache
 
   Scenario: Starting again keeps every repository's cache while an entry records no ID

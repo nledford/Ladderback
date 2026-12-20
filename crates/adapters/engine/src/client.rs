@@ -19,6 +19,8 @@ use tokio::sync::watch;
 
 use cache_slots::CacheSlots;
 
+use crate::cache_owner::CacheOwner;
+
 mod cache_slots;
 mod events;
 mod job_kind;
@@ -126,10 +128,14 @@ impl WorkerEngine {
 
     /// Gives each worker of a repository with a known ID its own rustic cache
     /// under `root/<repository id>/<slot>`, where `root` is Ladderback's own
-    /// cache folder. Without a root, workers run without a cache.
+    /// cache folder, and claims the repository's cache there for `owner`,
+    /// the daemon's data folder, so that another data folder's tidying
+    /// leaves it alone (§16 decision 250). Without a root, workers run
+    /// without a cache.
     #[must_use]
-    pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
+    pub fn with_cache_root(mut self, root: impl Into<PathBuf>, owner: CacheOwner) -> Self {
         self.cache_root = Some(root.into());
+        self.slots = Arc::new(CacheSlots::claiming_for(owner));
         self
     }
 
