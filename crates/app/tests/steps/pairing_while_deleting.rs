@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use app::fakes::InMemoryDeletionGuard;
 use app::pairing::{AgentHandshake, AgentPairingError};
-use app::ports::DeletionGuard;
+use app::ports::{Clock as _, DeletionGuard};
 use cucumber::{given, then, when};
 use domain::fleet::DeletionMarker;
 use domain::{OperationId, RepositoryAlias, SignedDuration, Uuid};
@@ -229,5 +229,58 @@ fn refused_underway(agent: &mut Agent) {
     match agent.pairing.outcome.as_ref() {
         Some(Err(AgentPairingError::Underway)) => {}
         other => panic!("the pairing wasn't refused as under way: {other:?}"),
+    }
+}
+
+#[when(
+    "this machine pairs with the token, sleeping 11 minutes once its request reached the hub while a prune of the repository deletes and ends"
+)]
+async fn sleeps_after_pair(agent: &mut Agent) {
+    let guard = guard(agent);
+    let machine = machine(&guard);
+    let token = agent.pairing.token.clone().expect("a token");
+    let pairing = machine.pairing();
+    let (connect, handshake) = pairing
+        .connect(token, machine.agent_id, machine.hostname.clone(), None)
+        .await
+        .expect("the pairing begins");
+    let hub = agent.pairing.hub();
+    let (challenge, hub_side) = hub
+        .pairing
+        .challenge(&hub.keys, &connect, Some(EXPORTER))
+        .expect("the hub's challenge");
+    let (pair, awaiting) = pairing
+        .answer_challenge(handshake, &challenge, Some(EXPORTER))
+        .await
+        .expect("the pairing sends its Pair");
+    let answer = hub
+        .pairing
+        .pair(&hub.keys, &hub_side, &pair)
+        .await
+        .expect("the hub answers");
+    machine.clock.advance(minutes(11));
+    let begun = guard
+        .begin_deletion(&DeletionMarker {
+            operation: prune_operation(),
+            repository: pruned(),
+            since: machine.clock.now(),
+        })
+        .await
+        .expect("the guard reads");
+    assert_eq!(begun, Ok(()), "the prune deletes while the machine sleeps");
+    guard
+        .end_deletion(prune_operation())
+        .await
+        .expect("the prune ends");
+    guard.release(prune_operation());
+    agent.pairing.outcome = Some(pairing.take_answer(awaiting, &answer).await);
+    agent.pairing.first = Some(machine);
+}
+
+#[then("the pairing stops after its request reached the hub, saying the hub may list this machine")]
+fn stopped_after_pair(agent: &mut Agent) {
+    match agent.pairing.outcome.as_ref() {
+        Some(Err(AgentPairingError::StoppedAfterPair)) => {}
+        other => panic!("the pairing didn't stop after its request: {other:?}"),
     }
 }

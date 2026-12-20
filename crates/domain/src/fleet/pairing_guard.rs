@@ -84,6 +84,9 @@ pub enum PairBlocked {
     },
     /// Another pairing of this machine is under way.
     Underway,
+    /// This pairing's own attempt has lapsed, or is gone: a prune may have
+    /// deleted, and ended, meanwhile. Only [`decide_pin`] says so.
+    Lapsed,
 }
 
 /// Whether a prune may start deleting at `now`, with `attempt` the pairing
@@ -125,3 +128,17 @@ pub fn decide_pairing_start(
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the pairing `holder`, its `Pair` sent, may write its pin at
+/// `now`, while the prunes `deleting` mark are deleting and `attempt` is
+/// the pairing attempt kept: only while no prune is deleting and its own
+/// attempt is live. One that lapsed, or is gone, may have let a prune
+/// delete, and end, meanwhile (I1, #2215).
+pub fn decide_pin(
+    deleting: &[DeletionMarker],
+    attempt: Option<&PairingAttempt>,
+    holder: PairingAttemptId,
+    now: Timestamp,
+) -> Result<(), PairBlocked> {
+    todo!("{deleting:?} {attempt:?} {holder:?} {now}")
+}

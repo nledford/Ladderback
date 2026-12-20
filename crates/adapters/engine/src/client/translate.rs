@@ -483,6 +483,7 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::MaintenanceDeletionUnmarked
                 | ErrorCode::PairUnderway
                 | ErrorCode::PairStoppedAfterSending
+                | ErrorCode::PairStoppedUnreadable
                 | ErrorCode::MaintenancePairingUnderway
                 | ErrorCode::HubUntrusted
                 | ErrorCode::HubTlsRefused

@@ -151,3 +151,58 @@ fn a_prune_deleting_is_named_over_a_pairing_under_way() {
         })
     );
 }
+
+/// A pairing whose `Pair` was sent writes its pin only while its own
+/// attempt is live, the edge included (#2215).
+#[test]
+fn a_pin_is_written_while_the_pairings_own_attempt_is_live() {
+    assert_eq!(
+        decide_pin(&[], Some(&attempt(1, 0)), holder(1), at(LAPSE)),
+        Ok(())
+    );
+}
+
+/// One whose attempt lapsed, either way on the clock, or is gone, writes
+/// none: a prune may have deleted, and ended, meanwhile.
+#[test]
+fn a_pin_isnt_written_once_the_pairings_attempt_lapsed_or_went() {
+    for (kept, now) in [
+        (Some(attempt(1, 0)), at(LAPSE + 1)),
+        (Some(attempt(1, LAPSE + 1)), at(0)),
+        (None, at(0)),
+        (Some(attempt(2, 0)), at(LAPSE + 1)),
+    ] {
+        assert_eq!(
+            decide_pin(&[], kept.as_ref(), holder(1), now),
+            Err(PairBlocked::Lapsed),
+            "{kept:?} at {now}"
+        );
+    }
+}
+
+/// Another pairing's live attempt took its place: it says so.
+#[test]
+fn a_pin_isnt_written_while_another_pairing_is_under_way() {
+    assert_eq!(
+        decide_pin(&[], Some(&attempt(2, 0)), holder(1), at(0)),
+        Err(PairBlocked::Underway)
+    );
+}
+
+/// A prune deleting is named first.
+#[test]
+fn a_pin_isnt_written_while_a_prune_deletes() {
+    let deleting = marker(1, "demo", 0);
+    assert_eq!(
+        decide_pin(
+            std::slice::from_ref(&deleting),
+            Some(&attempt(1, 0)),
+            holder(1),
+            at(0)
+        ),
+        Err(PairBlocked::Deleting {
+            operation: deleting.operation,
+            repository: deleting.repository,
+        })
+    );
+}

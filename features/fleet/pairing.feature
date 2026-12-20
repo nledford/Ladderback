@@ -244,6 +244,15 @@ Feature: Pairing an agent with its hub
     Then the prune deleted nothing
     And the prune failed because a pairing of this machine was under way
 
+  # A machine that sleeps once its request reached the hub, longer than its
+  # attempt lasts, may have pruned meanwhile: it pins nothing, and says the
+  # hub may list it, so the person removes it there (I1, #2215).
+  Scenario: A pairing whose machine slept after its request while a prune deleted pins no hub, saying the hub may list it
+    Given a hub with a pairing token
+    When this machine pairs with the token, sleeping 11 minutes once its request reached the hub while a prune of the repository deletes and ends
+    Then the pairing stops after its request reached the hub, saying the hub may list this machine
+    And the agent pins no hub
+
   Scenario: A pairing that has renewed past ten minutes from its start still stops a prune
     Given a hub with a pairing token
     And a pairing of this machine with the token began 15 minutes ago and renewed a minute ago, waiting for the hub's answer

@@ -61,6 +61,7 @@ pub async fn run_attempts(harness: &dyn DeletionGuardHarness) {
     ending_a_pairing_drops_its_own_attempt_only(harness).await;
     a_deletion_and_a_pairing_begun_at_once_one_is_refused(harness).await;
     no_deletion_is_begun_while_a_pin_hold_is_held(harness).await;
+    a_pin_hold_isnt_given_once_its_attempt_lapsed_or_ended(harness).await;
     a_pin_hold_isnt_given_while_a_prune_deletes_or_another_pairs(harness).await;
 }
 
@@ -446,13 +447,13 @@ async fn pin_hold(
 }
 
 /// While a pairing holds the guard to write its pin, no prune is marked,
-/// however far the clock has moved since the attempt's last renewal: the
-/// hold is a lock, not a lease. Released, a prune is marked again.
+/// however far the clock moves while it is held: the hold is a lock, not a
+/// lease. Released, a prune is marked again.
 async fn no_deletion_is_begun_while_a_pin_hold_is_held(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
     let _workers = workers_holding(harness, &[1]).await;
     assert_eq!(pairing(guard.as_ref(), attempt(1, 0)).await, Some(Ok(())));
-    let hold = pin_hold(guard.as_ref(), attempt(1, 2_000)).await;
+    let hold = pin_hold(guard.as_ref(), attempt(1, 500)).await;
     assert!(matches!(hold, Some(Ok(_))), "the pin hold is given");
     let Some(Ok(hold)) = hold else {
         return;
@@ -521,4 +522,37 @@ impl BeginChecked for Arc<dyn DeletionGuard> {
     ) -> Option<Result<Result<(), PairingUnderway>, crate::ports::StoreError>> {
         Some(self.begin_deletion(&marker?).await)
     }
+}
+
+/// A pin hold is given only while the pairing's own attempt is live: one
+/// that lapsed, either way on the clock, or ended may have let a prune
+/// delete, and end, meanwhile (#2215).
+async fn a_pin_hold_isnt_given_once_its_attempt_lapsed_or_ended(
+    harness: &dyn DeletionGuardHarness,
+) {
+    let guard = harness.empty().await;
+    assert_eq!(
+        pairing(guard.as_ref(), attempt(1, 1_000)).await,
+        Some(Ok(()))
+    );
+    for at in [2_000, 399] {
+        let lapsed = pin_hold(guard.as_ref(), attempt(1, at)).await;
+        assert!(
+            matches!(lapsed, Some(Err(PairBlocked::Lapsed))),
+            "at {at}: {:?}",
+            lapsed.map(|held| held.err())
+        );
+    }
+    ok(
+        guard
+            .end_pairing(PairingAttemptId::from_uuid(Uuid::from_u128(1)))
+            .await,
+        "the pairing ends",
+    );
+    let ended = pin_hold(guard.as_ref(), attempt(1, 1_000)).await;
+    assert!(
+        matches!(ended, Some(Err(PairBlocked::Lapsed))),
+        "{:?}",
+        ended.map(|held| held.err())
+    );
 }

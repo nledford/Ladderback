@@ -1672,10 +1672,17 @@ pub enum ErrorCode {
     /// sent.
     PairUnderway => &[],
     /// After this machine sent its request, a prune of it began deleting,
-    /// another pairing took this one's place, or its database couldn't be
-    /// read, so it wrote no pin (I1, #2215). The hub may list the machine
-    /// already: remove it there, then pair again with a new token.
+    /// another pairing took this one's place, or the pairing waited longer
+    /// than its attempt lasts, so it wrote no pin (I1, #2215). The hub may
+    /// list the machine already: remove it there, then pair again with a
+    /// new token.
     PairStoppedAfterSending => &[],
+    /// After this machine sent its request, whether a prune of it is
+    /// deleting couldn't be read from its database, so it wrote no pin (I1,
+    /// #2215). The hub may list the machine already: remove it there, then
+    /// pair again with a new token, restarting the daemon first after an
+    /// upgrade.
+    PairStoppedUnreadable => &[],
     /// A prune of the repository whose alias is the argument `repository`,
     /// the operation whose ID is the argument `operation`, is deleting on
     /// this machine: a pairing waits for it to end, since the new hub may

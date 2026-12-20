@@ -176,6 +176,10 @@ pub enum AgentPairingError {
     /// place, or the database couldn't be read (#2215). No pin was
     /// written, but the hub may list this machine already.
     StoppedAfterPair,
+    /// After its `Pair` was sent, whether a prune is deleting couldn't be
+    /// read, so the pairing wrote no pin (#2215). The hub may list this
+    /// machine already.
+    StoppedAfterPairUnreadable,
     /// The hub refused the pairing, signed.
     Refused(Refused),
     Identity(IdentityError),
@@ -424,7 +428,11 @@ impl AgentPairing {
                 operation,
                 repository,
             }),
-            Ok(Err(PairBlocked::Underway)) => Err(AgentPairingError::Underway),
+            // Beginning or renewing an attempt is refused only as under way:
+            // only a pin's check says lapsed.
+            Ok(Err(PairBlocked::Underway | PairBlocked::Lapsed)) => {
+                Err(AgentPairingError::Underway)
+            }
             Err(error) => Err(AgentPairingError::Deletions(error)),
         }
     }
@@ -481,6 +489,7 @@ impl AgentPairing {
                     match blocked {
                         PairBlocked::Deleting { .. } => "a prune began deleting",
                         PairBlocked::Underway => "another pairing took its place",
+                        PairBlocked::Lapsed => "it waited longer than its attempt lasts",
                     }
                 );
                 Err(AgentPairingError::StoppedAfterPair)

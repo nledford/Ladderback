@@ -55,6 +55,18 @@ struct Kept {
     hold_refused: Option<IdentityError>,
     /// What writing the pin fails with, while it does.
     pin_write_refused: Option<IdentityError>,
+    /// What happens as the pin is written, before it is kept: time passing,
+    /// as on a drive that stalls, and what runs meanwhile.
+    before_pin_write: Option<PinWriteHook>,
+}
+
+/// What runs as the pin is written.
+struct PinWriteHook(Box<dyn Fn() + Send>);
+
+impl std::fmt::Debug for PinWriteHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PinWriteHook")
+    }
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -118,6 +130,12 @@ impl InMemoryIdentity {
     /// `None`, succeed again.
     pub fn refuse_hold(&self, error: Option<IdentityError>) {
         self.kept().hold_refused = error;
+    }
+
+    /// Runs `hook` as each pin is written, before it is kept, the identity's
+    /// own lock not held.
+    pub fn before_pin_write(&self, hook: Box<dyn Fn() + Send>) {
+        self.kept().before_pin_write = Some(PinWriteHook(hook));
     }
 
     /// Writing the pin fails with `error` from now on, or, with `None`,
@@ -209,7 +227,14 @@ impl Identity for InMemoryIdentity {
     }
 
     async fn write_pin(&self, pin: &HubPin) -> Result<(), IdentityError> {
+        let hook = self.kept().before_pin_write.take();
+        if let Some(PinWriteHook(hook)) = &hook {
+            hook();
+        }
         let mut kept = self.kept();
+        if kept.before_pin_write.is_none() {
+            kept.before_pin_write = hook;
+        }
         if let Some(error) = &kept.pin_write_refused {
             return Err(error.clone());
         }

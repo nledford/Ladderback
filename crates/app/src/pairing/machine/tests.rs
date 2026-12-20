@@ -1040,3 +1040,15 @@ fn a_pairing_stopped_after_its_pair_was_sent_says_so() {
         ErrorCode::PairStoppedAfterSending
     );
 }
+
+/// A pairing stopped after its `Pair` was sent as its database couldn't be
+/// read says so in its own code, not as a prune or another pairing (#2215).
+#[test]
+fn a_pairing_stopped_after_its_pair_as_its_database_couldnt_be_read_says_so() {
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::StoppedAfterPairUnreadable)
+            .refusal(ADDRESS)
+            .code,
+        ErrorCode::PairStoppedUnreadable
+    );
+}

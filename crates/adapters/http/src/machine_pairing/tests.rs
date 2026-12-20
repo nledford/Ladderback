@@ -900,3 +900,28 @@ async fn a_pairing_while_another_is_under_way_is_a_conflict() {
     assert_eq!(body["code"], "pair-underway");
     assert!(daemon.registry.agents().await.unwrap().is_empty());
 }
+
+/// A pairing stopped after its request reached the hub is the machine's
+/// own conflict, 409, and one stopped as its database couldn't be read
+/// is 503, as `pair-maintenance-unreadable` is (#2215).
+#[test]
+fn a_pairing_stopped_after_its_request_is_the_machines_own_refusal() {
+    for (code, status) in [
+        (
+            api::ErrorCode::PairStoppedAfterSending,
+            StatusCode::CONFLICT,
+        ),
+        (
+            api::ErrorCode::PairStoppedUnreadable,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        let response =
+            super::unpaired_refusal(app::pairing::Unpaired::Refused(app::pairing::Refusal {
+                code,
+                args: Vec::new(),
+                detail: None,
+            }));
+        assert_eq!(response.status(), status, "{code:?}");
+    }
+}

@@ -93,7 +93,8 @@ pub use outbox::{
 pub use own_address::HubOwnAddress;
 pub use pairing_guard::{
     DELETION_HOLDS, DeletionMarker, PAIRING_ATTEMPT_LAPSES, PairBlocked, PairingAttempt,
-    PairingAttemptId, PairingUnderway, decide_deletion, decide_pairing_start, deletion_hold_file,
+    PairingAttemptId, PairingUnderway, decide_deletion, decide_pairing_start, decide_pin,
+    deletion_hold_file,
 };
 pub use pin::{FRESH_PAIRING, ForkId, ForkedHubs, HubPin, KeptFork, MAX_PIN_BYTES, PinRefused};
 pub use plans::{

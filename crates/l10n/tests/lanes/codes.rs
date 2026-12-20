@@ -860,4 +860,22 @@ fn a_pairing_stopped_after_its_request_says_to_remove_the_machine_on_the_hub() {
         underway.text().contains("ten minutes at most"),
         "{underway}"
     );
+    assert!(
+        stopped.text().contains("waited too long"),
+        "a lapsed attempt is one of its causes: {stopped}"
+    );
+    let unreadable = localizer.error(ErrorCode::PairStoppedUnreadable, &[], None);
+    assert!(
+        unreadable.problems().is_empty(),
+        "{:?}",
+        unreadable.problems()
+    );
+    for said in [
+        "couldn't read whether a prune is deleting",
+        "may list this machine already",
+        "remove it there",
+        "restart its daemon",
+    ] {
+        assert!(unreadable.text().contains(said), "{said}: {unreadable}");
+    }
 }

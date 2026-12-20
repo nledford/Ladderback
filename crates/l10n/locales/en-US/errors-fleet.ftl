@@ -181,6 +181,11 @@ error-pair-underway = Another pairing of this { -machine } is under way, so this
 # be read, so it didn't finish pairing. The hub may list it already.
 error-pair-stopped-after-sending = This { -machine } stopped pairing after the { -hub } received its request: a prune began deleting, or another pairing started, before it could finish. The { -hub } may list this { -machine } already: remove it there, then pair again with a new token once the prune or the other pairing ends.
 
+# After this machine sent its request to the hub, it couldn't read from its
+# database whether a prune is deleting, so it didn't finish pairing. The hub
+# may list it already.
+error-pair-stopped-unreadable = This { -machine } stopped pairing.
+
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.
 # $address (text): the hub's address.
