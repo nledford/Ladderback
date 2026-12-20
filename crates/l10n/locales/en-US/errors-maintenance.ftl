@@ -133,6 +133,11 @@ error-maintenance-deletion-unheld = The prune stopped before deleting anything: 
 
 error-maintenance-deletion-unmarked = The prune stopped before deleting anything: this { -machine } couldn't note in its database that the prune was deleting. Nothing was deleted. Check that the data folder's drive has room and can be written, then prune again.
 
+# A prune came to its first delete while this machine was pairing with a hub,
+# which may grant the repository to another machine. Nothing was deleted; the
+# prune runs again at its next scheduled run.
+error-maintenance-pairing-underway = The prune stopped before deleting anything: this { -machine } was pairing with a { -hub }, which may let another { -machine } maintain the repository. Nothing was deleted. The prune runs again at its next scheduled run, or prune again once the pairing ends.
+
 # A prune this machine, a hub, ran for itself came to its first delete, asked
 # whether it may still maintain the repository, and wasn't let go on: the
 # hub's own lease on the repository lapsed while the prune ran, or a machine

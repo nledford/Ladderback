@@ -232,3 +232,50 @@ Feature: Pairing an agent with its hub
     When the prune's worker ends
     And this machine pairs with the token
     Then the hub lists the agent under its hostname as waiting for approval
+
+  # A pairing keeps one attempt from before it connects to its end, renewed
+  # before each of its waits. A prune that would start deleting meanwhile
+  # deletes nothing, since the new hub may grant the repository to another
+  # machine; it runs again at its next scheduled run (I1, #2215).
+  Scenario: A prune whose first delete meets a pairing under way deletes nothing, and says so
+    Given a hub with a pairing token
+    And a pairing of this machine with the token is under way
+    When this machine prunes the repository
+    Then the prune deleted nothing
+    And the prune failed because a pairing of this machine was under way
+
+  Scenario: A pairing that has renewed past ten minutes from its start still stops a prune
+    Given a hub with a pairing token
+    And a pairing of this machine with the token began 15 minutes ago and renewed a minute ago, waiting for the hub's answer
+    When this machine prunes the repository
+    Then the prune deleted nothing
+    And the prune failed because a pairing of this machine was under way
+
+  # A pairing whose process died never ends its attempt: it stops nothing
+  # once it is more than ten minutes from its last renewal, either way on
+  # the clock, since the clock may have been set back since.
+  Scenario: A pairing that stopped without ending stops no prune ten minutes after it last renewed
+    Given a hub with a pairing token
+    And a pairing of this machine with the token stopped without ending 11 minutes ago
+    When this machine prunes the repository
+    Then the prune deleted what it planned
+
+  Scenario: A pairing that stopped without ending stops no prune once the clock is set back
+    Given a hub with a pairing token
+    And a pairing of this machine with the token stopped without ending, and the clock was set back 11 minutes since
+    When this machine prunes the repository
+    Then the prune deleted what it planned
+
+  # One pairing at a time: the page and `ladderback pair` share the guard.
+  Scenario: A second pairing is refused while one is under way
+    Given a hub with a pairing token
+    And a pairing of this machine with the token is under way
+    When this machine pairs with the token
+    Then the pairing is refused, as another pairing of this machine is under way
+    And the hub lists no agent
+
+  Scenario: A pairing goes ahead once the one that stopped without ending has lapsed
+    Given a hub with a pairing token
+    And a pairing of this machine with the token stopped without ending 11 minutes ago
+    When this machine pairs with the token
+    Then the hub lists the agent under its hostname as waiting for approval

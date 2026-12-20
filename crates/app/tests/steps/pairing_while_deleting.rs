@@ -2,20 +2,21 @@
 //! prune deletes (I1; §7.3; #2214): this machine's prune runs as
 //! `prune_guard.feature`'s does, marking its deletion on the machine's
 //! guard, and the machine pairs while it deletes, after it ended, or after
-//! a daemon that stopped mid-deletion starts again.
+//! a daemon that stopped mid-deletion starts again. A pairing under way
+//! keeps its attempt on the same guard, and the prune meets it (#2215).
 
 use std::sync::Arc;
 
 use app::fakes::InMemoryDeletionGuard;
-use app::pairing::AgentPairingError;
+use app::pairing::{AgentHandshake, AgentPairingError};
 use app::ports::DeletionGuard;
 use cucumber::{given, then, when};
 use domain::fleet::DeletionMarker;
-use domain::{OperationId, RepositoryAlias, Uuid};
+use domain::{OperationId, RepositoryAlias, SignedDuration, Uuid};
 use futures::channel::oneshot;
 use futures::future::{self, Either};
 
-use super::{Agent, Machine};
+use super::{Agent, EXPORTER, Machine};
 use crate::prune_guard_steps::{WhileDeleting, run_prune};
 
 /// The operation the prune scenarios run, and the repository they prune.
@@ -153,4 +154,80 @@ async fn marker_gone(agent: &mut Agent) {
         Vec::new(),
         "the marker is kept, if not counted"
     );
+}
+
+/// The pairing under way: another process's, the page's or `pair`'s, on
+/// this machine, so what it draws differs from a later pairing's.
+fn under_way_on(guard: &Arc<InMemoryDeletionGuard>) -> Machine {
+    let mut machine = machine(guard);
+    machine.seed = 0x0bad_5eed;
+    machine
+}
+
+/// A pairing of this machine with the world's token sends its `Connect`
+/// and waits for the hub, the hub's `Challenge` never read: its attempt is
+/// kept on the machine's guard, as by a pairing in progress or one whose
+/// process died. Its clock is set by `clock_moves` first.
+async fn connects(
+    agent: &mut Agent,
+    clock_moves: impl FnOnce(&Machine),
+) -> (Machine, domain::fleet::Connect, AgentHandshake) {
+    let guard = guard(agent);
+    let machine = under_way_on(&guard);
+    clock_moves(&machine);
+    let token = agent.pairing.token.clone().expect("a token");
+    let (connect, handshake) = machine
+        .pairing()
+        .connect(token, machine.agent_id, machine.hostname.clone(), None)
+        .await
+        .expect("the pairing begins");
+    (machine, connect, handshake)
+}
+
+fn minutes(n: i64) -> SignedDuration {
+    SignedDuration::from_mins(n)
+}
+
+#[given("a pairing of this machine with the token is under way")]
+async fn under_way(agent: &mut Agent) {
+    connects(agent, |_| {}).await;
+}
+
+#[given(
+    "a pairing of this machine with the token began 15 minutes ago and renewed a minute ago, waiting for the hub's answer"
+)]
+async fn renewed_since(agent: &mut Agent) {
+    let (machine, connect, handshake) =
+        connects(agent, |machine| machine.clock.set_back(minutes(15))).await;
+    machine.clock.advance(minutes(14));
+    let hub = agent.pairing.hub();
+    let (challenge, _hub_side) = hub
+        .pairing
+        .challenge(&hub.keys, &connect, Some(EXPORTER))
+        .expect("the hub's challenge");
+    machine
+        .pairing()
+        .answer_challenge(handshake, &challenge, Some(EXPORTER))
+        .await
+        .expect("the pairing sends its Pair");
+}
+
+#[given("a pairing of this machine with the token stopped without ending 11 minutes ago")]
+async fn stopped_since(agent: &mut Agent) {
+    connects(agent, |machine| machine.clock.set_back(minutes(11))).await;
+}
+
+#[given(
+    "a pairing of this machine with the token stopped without ending, and the clock was set back 11 minutes since"
+)]
+async fn stopped_before_set_back(agent: &mut Agent) {
+    connects(agent, |machine| machine.clock.advance(minutes(11))).await;
+}
+
+#[then("the pairing is refused, as another pairing of this machine is under way")]
+fn refused_underway(agent: &mut Agent) {
+    match agent.pairing.outcome.as_ref() {
+        Some(Err(AgentPairingError::Underway)) => {}
+        other => panic!("the pairing wasn't refused as under way: {other:?}"),
+    }
 }

@@ -172,6 +172,10 @@ error-pair-maintenance-deleting = A prune of { $repository } (operation { $opera
 # from before the upgrade, still running, keeps the database as it was.
 error-pair-maintenance-unreadable = This { -machine } couldn't read whether a prune is deleting, so it wasn't paired and nothing was sent. If you have just upgraded Ladderback, restart its daemon, then pair again; otherwise, try again in a moment.
 
+# Another pairing of this machine is under way, from its page or from a
+# terminal: one pairs at a time. Nothing was sent.
+error-pair-underway = Another pairing of this { -machine } is under way, so this one didn't start and nothing was sent. Wait for it to end, then pair again.
+
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.
 # $address (text): the hub's address.

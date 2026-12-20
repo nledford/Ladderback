@@ -17,7 +17,7 @@ pub(super) fn stopped_prune() -> OperationId {
     OperationId::from_uuid(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_00cc))
 }
 
-async fn machine_store(agent: &Agent) -> SqliteStore {
+pub(super) async fn machine_store(agent: &Agent) -> SqliteStore {
     let data_dir = testkit::daemon::data_dir(&machine_root(agent));
     std::fs::create_dir_all(&data_dir).expect("the machine's data folder");
     SqliteStore::open(&data_dir.join("ladderback.db"))
@@ -37,7 +37,8 @@ async fn marker_left(agent: &mut Agent) {
             since: Timestamp::now(),
         })
         .await
-        .expect("the marker is kept");
+        .expect("the marker is kept")
+        .expect("no pairing is under way");
     store.close().await;
     // Its worker made its deletion hold before it asked, and has let go of
     // it since, unless a later step says it still holds it.

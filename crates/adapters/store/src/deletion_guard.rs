@@ -19,7 +19,10 @@ use async_trait::async_trait;
 use std::fs::File;
 use std::path::PathBuf;
 
-use domain::fleet::{DELETION_HOLDS, DeletionMarker, deletion_hold_file};
+use domain::fleet::{
+    DELETION_HOLDS, DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+    deletion_hold_file,
+};
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
 use sqlx::Row;
 
@@ -139,7 +142,10 @@ impl SqliteStore {
 
 #[async_trait]
 impl DeletionGuard for SqliteStore {
-    async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError> {
+    async fn begin_deletion(
+        &self,
+        marker: &DeletionMarker,
+    ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let _call = self.call().await;
         sqlx::query(BEGIN)
             .bind(marker.operation.as_uuid().to_string())
@@ -148,7 +154,7 @@ impl DeletionGuard for SqliteStore {
             .execute(&self.pool)
             .await
             .map_err(unavailable)?;
-        Ok(())
+        Ok(Ok(()))
     }
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
@@ -194,6 +200,17 @@ impl DeletionGuard for SqliteStore {
         }
         self.tidy_holds();
         Ok(dropped)
+    }
+
+    async fn begin_pairing(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<(), PairBlocked>, StoreError> {
+        todo!("{attempt:?}")
+    }
+
+    async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError> {
+        todo!("{holder:?}")
     }
 }
 

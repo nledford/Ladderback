@@ -1067,6 +1067,10 @@ pub enum ErrorCode {
     /// (I1, #2214). It asked nothing, and nothing was deleted. The detail is
     /// the operating system's own message.
     MaintenanceDeletionUnheld => &[],
+    /// A prune came to its first delete while a pairing of this machine was
+    /// under way, whose new hub may grant the repository to another machine
+    /// (I1, #2215). Nothing was deleted.
+    MaintenancePairingUnderway => &[],
     /// A prune the hub ran for itself came to its first delete and was
     /// told that the hub may no longer maintain the repository: its own
     /// lease on it lapsed while the prune ran, or a machine was granted the
@@ -1659,15 +1663,19 @@ pub enum ErrorCode {
     /// leaves its hub with `ladderback unpair` first (decision 169). The
     /// system's words for a pin that can't be read are its detail.
     HubPairedWithAHub => &[],
+    /// Whether a prune of this machine is deleting couldn't be read from
+    /// its database, so the machine can't tell whether a pairing is safe
+    /// (I1, #2214). Nothing was sent.
+    PairMaintenanceUnreadable => &[],
+    /// Another pairing of this machine is under way, from its page or
+    /// `ladderback pair`: one pairs at a time (I1, I10, #2215). Nothing was
+    /// sent.
+    PairUnderway => &[],
     /// A prune of the repository whose alias is the argument `repository`,
     /// the operation whose ID is the argument `operation`, is deleting on
     /// this machine: a pairing waits for it to end, since the new hub may
     /// grant the repository to another machine meanwhile (I1, #2214).
     /// Nothing was sent.
-    /// Whether a prune of this machine is deleting couldn't be read from
-    /// its database, so the machine can't tell whether a pairing is safe
-    /// (I1, #2214). Nothing was sent.
-    PairMaintenanceUnreadable => &[],
     PairMaintenanceDeleting => &[
         ArgSpec {
             name: "repository",

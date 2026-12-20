@@ -70,6 +70,7 @@ impl FailureReason {
             | Self::LeaseLapsed
             | Self::DeletionUnmarked
             | Self::DeletionUnheld { .. }
+            | Self::PairingUnderway
             | Self::HubLeaseLapsed
             | Self::DeletionUnanswered
             | Self::TurnRefused(_) => FailureReport::Failed,

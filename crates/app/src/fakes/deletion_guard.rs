@@ -5,7 +5,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::OperationId;
-use domain::fleet::DeletionMarker;
+use domain::fleet::{
+    DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+};
 
 use crate::ports::{DeletionGuard, StoreError};
 
@@ -96,7 +98,10 @@ impl InMemoryDeletionGuard {
 
 #[async_trait]
 impl DeletionGuard for InMemoryDeletionGuard {
-    async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError> {
+    async fn begin_deletion(
+        &self,
+        marker: &DeletionMarker,
+    ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let mut markers = self.markers()?;
         if !markers
             .iter()
@@ -104,7 +109,7 @@ impl DeletionGuard for InMemoryDeletionGuard {
         {
             markers.push(marker.clone());
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
@@ -125,5 +130,16 @@ impl DeletionGuard for InMemoryDeletionGuard {
         markers.retain(|marker| !self.let_go(marker.operation));
         let dropped = before.saturating_sub(markers.len());
         Ok(u64::try_from(dropped).unwrap_or(u64::MAX))
+    }
+
+    async fn begin_pairing(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<(), PairBlocked>, StoreError> {
+        todo!("{attempt:?}")
+    }
+
+    async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError> {
+        todo!("{holder:?}")
     }
 }

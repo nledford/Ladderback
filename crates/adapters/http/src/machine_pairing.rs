@@ -186,9 +186,9 @@ fn unpaired_refusal(unpaired: Unpaired) -> Response {
             let status = match code {
                 // This machine's own state refuses it, before anything
                 // is sent: no failure at the hub (#2214).
-                ErrorCode::PinnedToAnotherHub | ErrorCode::PairMaintenanceDeleting => {
-                    StatusCode::CONFLICT
-                }
+                ErrorCode::PinnedToAnotherHub
+                | ErrorCode::PairMaintenanceDeleting
+                | ErrorCode::PairUnderway => StatusCode::CONFLICT,
                 ErrorCode::PairMaintenanceUnreadable => StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::PlainAddress => StatusCode::BAD_REQUEST,
                 _ => StatusCode::BAD_GATEWAY,

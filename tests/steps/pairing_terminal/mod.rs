@@ -28,6 +28,7 @@ use testkit::children::Owned;
 
 use super::{Agent, LADDERBACK, blocking};
 
+mod attempt;
 mod build_refused;
 mod claim_rejected;
 mod deleting;

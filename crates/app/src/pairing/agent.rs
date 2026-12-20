@@ -4,9 +4,9 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingToken, PinPresence, PublicKey,
-    Recovery, Refused, SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
-    decide_pairing_start,
+    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingAttempt, PairingAttemptId,
+    PairingToken, PinPresence, PublicKey, Recovery, Refused, SeedFile, ShapesRead, SignedMessage,
+    SigningSeed, decide_one_hub,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
@@ -76,6 +76,16 @@ pub struct AgentHandshake {
     zone: Option<MachineZone>,
     agent_nonce: Nonce,
     kind: BindingKind,
+    /// The pairing attempt this pairing keeps on the deletion guard until
+    /// it ends, when there is a guard (I1, #2215).
+    attempt: Option<PairingAttemptId>,
+}
+
+impl AgentHandshake {
+    /// The pairing attempt this pairing keeps, when there is a guard.
+    pub fn attempt(&self) -> Option<PairingAttemptId> {
+        self.attempt
+    }
 }
 
 impl fmt::Debug for AgentHandshake {
@@ -158,6 +168,9 @@ pub enum AgentPairingError {
     /// The markers of the prunes that are deleting couldn't be read, so
     /// the machine can't tell whether one is: nothing was sent.
     Deletions(StoreError),
+    /// Another pairing of this machine is under way: one pairs at a time,
+    /// so a prune deletes only while none is (I1, #2215). Nothing was sent.
+    Underway,
     /// The hub refused the pairing, signed.
     Refused(Refused),
     Identity(IdentityError),
@@ -353,8 +366,9 @@ impl AgentPairing {
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
         self.pins_no_other(&token).await?;
-        self.none_deleting().await?;
         let asked = hostname.into();
+        let agent_nonce = Nonce::from_bytes(self.random.token()?);
+        let attempt = self.begin_attempt().await?;
         let handshake = AgentHandshake {
             kind: BindingKind::of_token(token.tls()),
             token,
@@ -362,31 +376,33 @@ impl AgentPairing {
             chosen: matches!(asked, AskedName::Chosen(_)),
             hostname: asked.into_hostname(),
             zone,
-            agent_nonce: Nonce::from_bytes(self.random.token()?),
+            agent_nonce,
+            attempt,
         };
         let connect = handshake.connect();
         Ok((connect, handshake))
     }
 
-    /// Whether a pairing may start: only while no prune on this machine is
-    /// deleting (I1, #2214).
-    async fn none_deleting(&self) -> Result<(), AgentPairingError> {
-        let Some(guard) = &self.deletions else {
-            return Ok(());
-        };
-        let deleting = guard
-            .deleting()
-            .await
-            .map_err(AgentPairingError::Deletions)?;
-        decide_pairing_start(&deleting).map_err(|blocked| match blocked {
-            PairBlocked::Deleting {
-                operation,
-                repository,
-            } => AgentPairingError::MaintenanceDeleting {
-                operation,
-                repository,
-            },
-        })
+    /// Begins this pairing's attempt on the guard, when there is one: only
+    /// while no prune on this machine is deleting and no other pairing is
+    /// under way (I1, #2214, #2215). From then on, a prune deletes nothing
+    /// until the attempt ends or lapses.
+    async fn begin_attempt(&self) -> Result<Option<PairingAttemptId>, AgentPairingError> {
+        todo!()
+    }
+
+    /// Renews `handshake`'s attempt before the pairing waits again, so it
+    /// stays live however long the pairing takes; refused as beginning it
+    /// is, should it have lapsed meanwhile (#2215).
+    pub async fn renew_attempt(&self, handshake: &AgentHandshake) -> Result<(), AgentPairingError> {
+        todo!("{handshake:?}")
+    }
+
+    /// Ends the attempt `attempt`, however its pairing ended. One that
+    /// can't be ended is logged: it lapses ten minutes after its last
+    /// renewal, and keeps prunes from deleting until then (#2215).
+    pub async fn end_attempt(&self, attempt: Option<PairingAttemptId>) {
+        todo!("{attempt:?}")
     }
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or
@@ -418,6 +434,8 @@ impl AgentPairing {
         challenge: &Challenge,
         exporter: Option<[u8; KEY_BYTES]>,
     ) -> Result<(Pair, AwaitingPaired), AgentPairingError> {
+        // The `Pair` goes out next, and the hub's answer is waited for.
+        self.renew_attempt(&handshake).await?;
         let hub_key = *handshake.token.hub_key();
         let binding = check_challenge(
             self.signing.as_ref(),
@@ -476,7 +494,19 @@ impl AgentPairing {
     /// hub of it, moves to that hub as to a new one (decision 212). The pin
     /// learns the recovery key its own came from out of the recoveries the
     /// hub listed, the one session a hub proved the token's key in.
+    /// However it ends, the pairing's attempt ends with it (#2215).
     pub async fn take_answer(
+        &self,
+        awaiting: AwaitingPaired,
+        answer: &PairAnswer,
+    ) -> Result<PairedHub, AgentPairingError> {
+        let attempt = awaiting.handshake.attempt;
+        let taken = self.took_answer(awaiting, answer).await;
+        self.end_attempt(attempt).await;
+        taken
+    }
+
+    async fn took_answer(
         &self,
         awaiting: AwaitingPaired,
         answer: &PairAnswer,

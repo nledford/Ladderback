@@ -128,6 +128,7 @@ impl OperationStatus {
                 | Why::LeaseLapsed
                 | Why::DeletionUnmarked
                 | Why::DeletionUnheld { .. }
+                | Why::PairingUnderway
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
                 | Why::TurnRefused(_) => None,
@@ -318,6 +319,11 @@ pub enum FailureReason {
     /// nothing, and nothing was deleted. `detail` is the operating system's
     /// own message.
     DeletionUnheld { detail: String },
+    /// A prune came to its first delete while a pairing of this machine was
+    /// under way, whose new hub may grant the repository to another machine
+    /// (I1, #2215). Nothing was deleted; the prune runs again at its next
+    /// scheduled run.
+    PairingUnderway,
     /// A prune the hub ran for itself came to its first delete and wasn't
     /// let go on: the hub's own lease on the repository, the one the run
     /// started under, no longer bound, or a machine was granted the
@@ -474,6 +480,7 @@ impl FailureReason {
             Self::LeaseLapsed => "maintenance-lease-lapsed",
             Self::DeletionUnmarked => "maintenance-deletion-unmarked",
             Self::DeletionUnheld { .. } => "maintenance-deletion-unheld",
+            Self::PairingUnderway => "maintenance-pairing-underway",
             Self::HubLeaseLapsed => "maintenance-hub-lease-lapsed",
             Self::DeletionUnanswered => "maintenance-deletion-unanswered",
             Self::TurnRefused(refusal) => refusal.code(),

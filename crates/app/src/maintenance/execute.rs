@@ -191,8 +191,8 @@ impl RunMaintenance {
                             let marked = self.marked_deleting(operation).await;
                             let answer = if futures::poll!(cancel.as_mut()).is_ready() {
                                 Err(None)
-                            } else if !marked {
-                                Err(Some(FailureReason::DeletionUnmarked))
+                            } else if let Err(reason) = marked {
+                                Err(Some(reason))
                             } else {
                                 let answer = self.deletion(operation, repository, lease).await;
                                 if futures::poll!(cancel.as_mut()).is_ready() {

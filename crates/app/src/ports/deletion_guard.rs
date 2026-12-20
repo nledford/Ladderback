@@ -1,11 +1,15 @@
-//! The deletion guard (I1; §7.3; #2214): a marker for each prune on this
-//! machine that is deleting, kept from its first delete to its run's end,
-//! so a pairing that starts meanwhile is refused. Both processes that may
+//! The deletion guard (I1; §7.3; #2214, #2215): a marker for each prune on
+//! this machine that is deleting, kept from its first delete to its run's
+//! end, so a pairing that starts meanwhile is refused; and the one pairing
+//! attempt under way, renewed before each of its waits, so a prune that
+//! would start deleting meanwhile deletes nothing. Both processes that may
 //! pair, the daemon and `ladderback pair`, read the one store.
 
 use async_trait::async_trait;
 use domain::OperationId;
-use domain::fleet::DeletionMarker;
+use domain::fleet::{
+    DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+};
 
 use super::StoreError;
 
@@ -23,12 +27,26 @@ use super::StoreError;
 ///   kernel lets go of when the worker exits, however it exits, or while
 ///   that can't be told. One whose worker let go of it is not read;
 /// - dropping the markers drops only those whose worker let go of its
-///   hold, and says how many.
+///   hold, and says how many;
+/// - a deletion isn't begun while a pairing attempt is live at its marker's
+///   `since`, and a pairing isn't begun while a marker counts or another
+///   holder's attempt is live at its `renewed`
+///   (`domain::fleet::decide_deletion`, `decide_pairing_start`); each
+///   decides and writes in one transaction, so of a deletion and a pairing
+///   begun at once, one is refused;
+/// - a pairing begun again by its holder renews its attempt; ending it
+///   drops its holder's attempt only, and dropping the markers leaves the
+///   attempt as it is.
 #[async_trait]
 pub trait DeletionGuard: Send + Sync {
     /// Marks the prune `marker` names as deleting, before its first
-    /// delete. An error means it isn't marked, so it must not delete.
-    async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError>;
+    /// delete, unless a pairing is under way at `marker.since`, when it
+    /// isn't marked. Either refusal or an error means it isn't marked, so it
+    /// must not delete.
+    async fn begin_deletion(
+        &self,
+        marker: &DeletionMarker,
+    ) -> Result<Result<(), PairingUnderway>, StoreError>;
 
     /// The prune `operation` no longer deletes: its run ended.
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError>;
@@ -42,4 +60,17 @@ pub trait DeletionGuard: Send + Sync {
     /// worker of a daemon that died may outlive it, so a marker whose
     /// worker still holds its hold is kept.
     async fn drop_markers(&self) -> Result<u64, StoreError>;
+
+    /// Keeps `attempt` as the pairing under way, renewed at
+    /// `attempt.renewed`: it begins one, or renews its holder's own before
+    /// each wait. Refused, keeping nothing, while a prune is deleting or
+    /// another pairing's attempt is live.
+    async fn begin_pairing(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<(), PairBlocked>, StoreError>;
+
+    /// The pairing `holder` has ended, however it ended: its attempt goes,
+    /// and another's is left as it is.
+    async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError>;
 }
