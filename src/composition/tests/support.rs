@@ -175,6 +175,7 @@ pub(super) async fn runner_at_a_gate() -> (
         .await
         .expect("the config saves");
     let runner = PlanRunner {
+        deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
         secrets: Arc::new(crate::composition::system_secrets()),
         config: config_store,
         resolve: Arc::new(ResolveRepository::new(Arc::new(

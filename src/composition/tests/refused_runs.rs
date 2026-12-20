@@ -55,6 +55,7 @@ async fn a_backup_started_by_hand_and_refused_for_its_secret_says_why_in_the_log
         .expect("the config saves");
     let scripted = engine();
     let runner = PlanRunner {
+        deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
         secrets: Arc::new(crate::composition::system_secrets()),
         config: config_store,
         resolve: Arc::new(ResolveRepository::new(Arc::new(
@@ -390,6 +391,7 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
     let (ends, heard) = app::retry::run_ends();
     let store = Arc::new(app::fakes::InMemoryOperationStore::new());
     let runner = PlanRunner {
+        deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
         secrets: Arc::new(crate::composition::system_secrets()),
         config: config_store,
         resolve: Arc::new(daemon_resolve(
@@ -2297,6 +2299,7 @@ async fn refused_runner(
     let scripted = engine();
     let (ends, heard) = app::retry::run_ends();
     let runner = PlanRunner {
+        deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
         secrets: Arc::new(crate::composition::system_secrets()),
         config: config_store,
         resolve: Arc::new(ResolveRepository::new(Arc::new(

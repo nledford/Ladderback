@@ -812,6 +812,9 @@ async fn state_over(
     );
     let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold));
     log_old_hub_gone(log.store.as_ref()).await;
+    // No prune runs yet, so none deletes: a mark left by a run that
+    // never ended would keep pairing refused (#2214).
+    app::maintenance::sweep_deletions(log.store.as_ref()).await;
     let leases = Some(Arc::clone(&held));
     let notify = notify_over(
         bus.as_ref(),
@@ -994,6 +997,7 @@ async fn state_over(
         engine: Arc::clone(&engine),
         locations: Some(locations),
         store: Arc::clone(&store),
+        deletions: Arc::<SqliteStore>::clone(&log.store),
         retention: Arc::new(engine::RusticRetention::new(guard.clone())),
         registry: Arc::new(CancelRegistry::new()),
         // The hooks around a backup step aside as its worker does.

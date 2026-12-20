@@ -106,9 +106,7 @@ async fn machine_pairs(agent: &mut Agent) {
     world.first = Some(machine);
 }
 
-#[then(
-    "the pairing waits for the prune that is deleting, naming its repository and operation"
-)]
+#[then("the pairing waits for the prune that is deleting, naming its repository and operation")]
 fn refused_while_deleting(agent: &mut Agent) {
     match agent.pairing.outcome.as_ref() {
         Some(Err(AgentPairingError::MaintenanceDeleting {

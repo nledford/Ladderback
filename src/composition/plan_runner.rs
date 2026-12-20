@@ -59,6 +59,9 @@ pub(super) struct PlanRunner {
     /// every job. Without it, such a repository's retention fails.
     pub(super) locations: Option<Arc<ChooseLocation>>,
     pub(super) store: Arc<dyn OperationStore>,
+    /// Where each prune marks that it deletes, so no pairing starts
+    /// meanwhile (I1, #2214).
+    pub(super) deletions: Arc<dyn app::ports::DeletionGuard>,
     /// Evaluates each plan's retention for a forget run (§7.3).
     pub(super) retention: Arc<dyn Retention>,
     /// The running operations' cancel switches, shared with the routes.

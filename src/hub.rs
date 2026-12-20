@@ -17,8 +17,8 @@ use app::pairing::{
     forked_after, hello_name, hostname_or_own,
 };
 use app::ports::{
-    AgentRegistry as _, EventBus, Identity as _, IdentityError, Signing as _, StoreError,
-    ThisMachine as _,
+    AgentRegistry as _, DeletionGuard, EventBus, Identity as _, IdentityError, Signing as _,
+    StoreError, ThisMachine as _,
 };
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
 use domain::execution::data_folder::DATABASE_FILE;
@@ -1028,6 +1028,19 @@ async fn on_the_agent(
         Arc::new(SystemClock),
         Arc::<SqliteStore>::clone(&store),
     );
+    // Holding the data folder's lock, kept until the pairing ends, no
+    // daemon runs, so no prune deletes: a mark one left is dropped. Without
+    // it, a daemon runs and its prunes' marks decide (I1, #2214).
+    let held = DataDirLock::acquire(data_dir).ok();
+    let dropped = match &held {
+        Some(_) => store.drop_markers().await.is_ok(),
+        None => false,
+    };
+    let pairing = if dropped {
+        pairing
+    } else {
+        pairing.with_deletion_guard(Arc::<SqliteStore>::clone(&store) as Arc<dyn DeletionGuard>)
+    };
     // A hub pairs with no other hub (I10), and a machine that can't tell
     // whether it is one pairs with none either.
     let config_file = dirs::config_dir().map(|folder| folder.join("config.toml"));
@@ -1222,8 +1235,9 @@ pub(crate) fn page_pairing(
         Arc::<SqliteStore>::clone(&store),
         Arc::<SqliteStore>::clone(&store),
         Arc::new(SystemClock),
-        store,
-    );
+        Arc::<SqliteStore>::clone(&store),
+    )
+    .with_deletion_guard(store);
     let ids = data_dir.to_owned();
     let page = PairFromPage::new(
         PairWithHub::new(pairing, Arc::new(WebSocketHubConnector::new())).with_version(own_build()),
