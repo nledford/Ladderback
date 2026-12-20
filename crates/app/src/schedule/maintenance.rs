@@ -8,12 +8,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use api::Topic;
 use domain::execution::next_run::NextRun;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::planning::{AgentConfig, Maintenance, NoNextRun, Schedule, ScheduledMaintenance};
 use domain::{RepositoryAlias, SignedDuration, Timestamp};
 
 use super::{ScheduleReport, Scheduler, same_runs};
+use crate::announce::announce_topics;
 use crate::conditions::{PowerCheck, check_power};
 use crate::maintenance::DueMaintenance;
 use crate::ports::PlannedMaintenance;
@@ -326,6 +328,8 @@ impl Scheduler {
         };
         if let Err(error) = self.schedules.record_skipped(&skipped).await {
             self.runs.report(ScheduleReport::Store(error));
+        } else {
+            announce_topics(Some(self.events.as_ref()), &[Topic::MaintainedRepositories]).await;
         }
     }
 

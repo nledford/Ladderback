@@ -86,10 +86,67 @@ impl FakeDaemonFeed {
     /// stream says the status changed.
     pub fn add_plan(
         &self,
-        _plan: domain::PlanId,
-        _state: Option<domain::execution::plan_state::PlanState>,
+        plan: domain::PlanId,
+        state: Option<domain::execution::plan_state::PlanState>,
     ) {
-        todo!("add the plan and tell each stream of the changed status")
+        let mut daemon = self.state();
+        let reading = domain::desktop::tray_state::PlanReading { plan, state };
+        match daemon
+            .status
+            .plans
+            .iter_mut()
+            .find(|existing| existing.plan == reading.plan)
+        {
+            Some(existing) => *existing = reading,
+            None => daemon.status.plans.push(reading),
+        }
+        daemon.tell(DaemonEvent::Changed);
+    }
+
+    /// Queues `operation` of `kind` in the daemon's status, and each stream
+    /// says the status changed.
+    pub fn queue_operation(&self, operation: OperationId, kind: domain::execution::OperationKind) {
+        let mut daemon = self.state();
+        let reading = domain::desktop::tray_state::LiveOperation {
+            operation,
+            kind,
+            live: domain::desktop::tray_state::Live::Queued,
+        };
+        if !daemon
+            .status
+            .operations
+            .iter()
+            .any(|live| live.operation == operation)
+        {
+            daemon.status.operations.insert(0, reading);
+        }
+        daemon.tell(DaemonEvent::Changed);
+    }
+
+    /// Shows what the Full Disk Access probe found as `found`, and each
+    /// stream says the status changed.
+    pub fn check_full_disk_access(
+        &self,
+        found: domain::execution::full_disk_access::FullDiskAccess,
+    ) {
+        let mut daemon = self.state();
+        daemon.status.full_disk_access = Some(found);
+        daemon.tell(DaemonEvent::Changed);
+    }
+
+    /// Shows a scheduled maintenance run of `repository` and `kind` as
+    /// skipped, and each stream says the status changed.
+    pub fn skip_scheduled_maintenance(
+        &self,
+        repository: domain::RepositoryAlias,
+        kind: domain::planning::ScheduledMaintenance,
+    ) {
+        let mut daemon = self.state();
+        let skipped = domain::desktop::tray_state::SkippedMaintenance { repository, kind };
+        if !daemon.status.skipped_maintenance.contains(&skipped) {
+            daemon.status.skipped_maintenance.push(skipped);
+        }
+        daemon.tell(DaemonEvent::Changed);
     }
 
     /// Each stream tells of `operation`'s `progress`.

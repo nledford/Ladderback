@@ -15,13 +15,14 @@ use futures::stream::BoxStream;
 /// Contract (checked by `contract::daemon_feed`):
 /// - a daemon that answers gives its build and its status, its plans'
 ///   states and its live operations as it shows them, and a stream of its
-///   events that says [`DaemonEvent::Changed`] after an operation started,
-///   ended or was removed, or a backup retried or was missed, and carries a
-///   running operation's [`DaemonEvent::Progress`]. It says nothing when an
-///   operation is queued, a plan is added, removed or edited, Full Disk
-///   Access is checked again or a scheduled maintenance run is skipped, so
-///   the tray reads the status again at least every
-///   [`STATUS_READ_EVERY`](domain::desktop::tray_state::STATUS_READ_EVERY);
+///   events that says [`DaemonEvent::Changed`] after an operation is
+///   queued, started, ended or removed, a backup retried or was missed, a
+///   plan or configuration changed, Full Disk Access was checked or a
+///   scheduled maintenance run was skipped, and carries a running
+///   operation's [`DaemonEvent::Progress`]. The tray still reads the status
+///   again at least every
+///   [`STATUS_READ_EVERY`](domain::desktop::tray_state::STATUS_READ_EVERY)
+///   as a safety net (decision 251);
 /// - the stream ends when the daemon stops, and every read after is
 ///   [`FeedError::NotAnswering`];
 /// - a daemon that doesn't run answers each read with

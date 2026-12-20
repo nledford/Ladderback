@@ -65,6 +65,7 @@ impl RunMaintenance {
             .save(&operation, None)
             .await
             .map_err(MaintenanceError::Store)?;
+        announce_queued(self.events.as_deref(), &operation).await;
         Ok(Queued::Waiting(WaitingMaintenance {
             assessment,
             operation: Box::new(operation),

@@ -75,6 +75,11 @@ pub(crate) struct OperationRow {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OperationsState {
     pub(crate) rows: Vec<OperationRow>,
+    /// How many status hints (`UiEvent::Changed`) arrived since the state was
+    /// read, so the hub's own card reads its status again for each, whatever
+    /// the hint named (decision 251). A read from history starts the count
+    /// over; a merge keeps it.
+    pub(crate) status_hints: u64,
     /// The newest numbered event each row merged, by operation ID.
     event_positions: HashMap<String, EventCursor>,
     /// The operations a live event said left the history: a scheduled
@@ -101,6 +106,7 @@ impl OperationsState {
                     progress: None,
                 })
                 .collect(),
+            status_hints: 0,
             event_positions: HashMap::new(),
             removed: HashSet::new(),
             next,
@@ -122,16 +128,56 @@ impl OperationsState {
     }
 
     /// Applies one live event. An event about an operation the state doesn't
-    /// hold is ignored: the missed part of the story is what the next
-    /// initial fetch brings back, never a half-invented row. Nor does an
-    /// event take a row back: the page reads the history again once its
-    /// stream is open (#305), so news told before that read can arrive after
-    /// it. A start moves only a queued row, and progress, warnings and ends
-    /// reach only a row that has not ended. A removal is the exception: the
-    /// row goes, held or not, and no read brings it back, since a merge
-    /// keeps a row that hasn't ended.
+    /// hold is ignored, but one that says the history has the queued row
+    /// (`OperationQueued`) inserts that row as it does the others; the
+    /// missed part of any other story is what the next initial fetch brings
+    /// back, never a half-invented row. Nor does an event take a row back:
+    /// the page reads the history again once its stream is open (#305), so
+    /// news told before that read can arrive after it. A start moves only a
+    /// queued row, and progress, warnings and ends reach only a row that has
+    /// not ended. A removal is the exception: the row goes, held or not, and
+    /// no read brings it back, since a merge keeps a row that hasn't ended.
     pub(crate) fn apply(&mut self, event: &UiEvent) {
         match event {
+            UiEvent::OperationQueued {
+                operation,
+                kind,
+                plan,
+                repository,
+                queued_at,
+            } => {
+                if self.removed.contains(operation)
+                    || self.rows.iter().any(|row| row.summary.id == *operation)
+                {
+                    return;
+                }
+                self.rows.insert(
+                    0,
+                    OperationRow {
+                        summary: OperationSummaryDto {
+                            id: operation.clone(),
+                            plan: plan.clone().unwrap_or_default(),
+                            kind: kind.clone(),
+                            status: "queued".to_owned(),
+                            queued_at: queued_at.clone(),
+                            started_at: None,
+                            finished_at: None,
+                            warning_codes: Vec::new(),
+                            failure_code: None,
+                            failure: None,
+                            result: None,
+                            repository: repository.clone(),
+                            locations: Vec::new(),
+                            entry: None,
+                            restored_to: None,
+                        },
+                        progress: None,
+                    },
+                );
+            }
+            UiEvent::Changed { .. } => {
+                self.status_hints = self.status_hints.saturating_add(1);
+            }
             UiEvent::OperationStarted {
                 operation,
                 started_at,
@@ -256,6 +302,13 @@ impl OperationsState {
     /// number, held or not: nothing comes after it.
     pub(crate) fn apply_sequenced(&mut self, event: &SequencedEvent) {
         if matches!(event.event, UiEvent::OperationRemoved { .. }) {
+            self.apply(&event.event);
+            return;
+        }
+        if matches!(
+            event.event,
+            UiEvent::OperationQueued { .. } | UiEvent::Changed { .. }
+        ) {
             self.apply(&event.event);
             return;
         }
@@ -596,6 +649,8 @@ pub(crate) fn succeeded(status: u16) -> bool {
 /// shows without a reload. A run canceled elsewhere, a waiting one above all,
 /// so ends on the page too, and its plan's start button with it (#1518). A
 /// run started elsewhere, which the page did not hold, comes in with it.
+/// `OperationQueued` and a status hint need no history read: the former
+/// inserts its row, and the latter asks the status story, not this history.
 pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
     matches!(
         event,
@@ -609,7 +664,8 @@ pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
 /// The operation one live event belongs to, if it is an operation event.
 fn operation_of(event: &UiEvent) -> Option<&str> {
     match event {
-        UiEvent::OperationStarted { operation, .. }
+        UiEvent::OperationQueued { operation, .. }
+        | UiEvent::OperationStarted { operation, .. }
         | UiEvent::OperationProgress { operation, .. }
         | UiEvent::OperationWarning { operation, .. }
         | UiEvent::OperationSucceeded { operation, .. }
@@ -629,6 +685,7 @@ fn operation_of(event: &UiEvent) -> Option<&str> {
         | UiEvent::MachineNoted { .. }
         | UiEvent::MachineRefused { .. }
         | UiEvent::ProposalChanged { .. }
+        | UiEvent::Changed { .. }
         | UiEvent::BackupMissed { .. } => None,
     }
 }
@@ -1011,6 +1068,83 @@ mod tests {
             None,
         );
         assert_eq!(both.changes_since(&shown), 3);
+    }
+
+    #[test]
+    fn an_operation_queued_merges_into_the_table_even_when_the_page_holds_none() {
+        let mut state = OperationsState::default();
+        let queued = numbered(
+            "e1",
+            1,
+            UiEvent::OperationQueued {
+                operation: id(FIRST),
+                kind: "backup".to_owned(),
+                plan: Some("demo-home".to_owned()),
+                repository: None,
+                queued_at: "2026-11-09T10:00:00Z".to_owned(),
+            },
+        );
+        state.apply_sequenced(&queued);
+        assert_eq!(state.rows.len(), 1);
+        let row = &state.rows[0];
+        assert_eq!(row.summary.id, id(FIRST));
+        assert_eq!(row.summary.plan, "demo-home");
+        assert_eq!(row.summary.kind, "backup");
+        assert_eq!(row.summary.status, "queued");
+        assert_eq!(row.summary.queued_at, "2026-11-09T10:00:00Z");
+        assert_eq!(row.progress, None);
+
+        state.apply_sequenced(&queued);
+        assert_eq!(
+            state.rows.len(),
+            1,
+            "a repeated queued event invents no row"
+        );
+        state.apply(&UiEvent::OperationStarted {
+            operation: id(FIRST),
+            repository: None,
+            started_at: "2026-11-09T10:00:01Z".to_owned(),
+        });
+        assert_eq!(state.rows[0].summary.status, "running");
+        assert_eq!(
+            state.rows[0].summary.started_at.as_deref(),
+            Some("2026-11-09T10:00:01Z")
+        );
+        state.apply(&UiEvent::OperationQueued {
+            operation: id(SECOND),
+            kind: "prune".to_owned(),
+            plan: None,
+            repository: Some("nas".to_owned()),
+            queued_at: "2026-11-09T10:01:00Z".to_owned(),
+        });
+        assert_eq!(state.rows[0].summary.id, id(SECOND));
+        assert_eq!(state.rows[0].summary.plan, "");
+        assert_eq!(state.rows[0].summary.repository.as_deref(), Some("nas"));
+        state.apply(&UiEvent::OperationRemoved {
+            operation: id(SECOND),
+        });
+        state.apply(&UiEvent::OperationQueued {
+            operation: id(SECOND),
+            kind: "prune".to_owned(),
+            plan: None,
+            repository: Some("nas".to_owned()),
+            queued_at: "2026-11-09T10:01:00Z".to_owned(),
+        });
+        assert_eq!(state.rows.len(), 1, "a removed row never comes back");
+        assert_eq!(state.rows[0].summary.id, id(FIRST));
+    }
+
+    #[test]
+    fn a_changed_hint_counts_for_a_status_read_and_asks_no_history_reread() {
+        let mut state = OperationsState::from_history(Vec::new(), None);
+        let hint = UiEvent::Changed {
+            topics: vec![api::Topic::Unknown],
+        };
+        assert!(!asks_for_a_reread(&hint));
+        state.apply(&hint);
+        state.apply(&hint);
+        assert_eq!(state.status_hints, 2);
+        assert!(state.rows.is_empty());
     }
 
     #[test]

@@ -1,11 +1,13 @@
-//! The tray following the daemon (decision 242; #1352; decision 244): the
-//! tray's state, read on start, again on every event and at least every
-//! [`STATUS_READ_EVERY`], since the daemon sends no event for some of what
-//! its status shows, and while the daemon doesn't answer, why. Its builds
-//! are compared before the status is read, so a daemon whose status this
-//! build can't read is a different build, not an error. A stream that drops
-//! is followed again after a capped backoff, and the status read again
-//! then, so a missed event can't leave the state wrong past one read.
+//! The tray following the daemon (decision 242; #1352; decision 244; decision
+//! 251): the tray's state, read on start, again on every operation event or
+//! status hint, and at least every [`STATUS_READ_EVERY`] as a safety net,
+//! while the daemon doesn't answer, why. Its builds are compared before the
+//! status is read, so a daemon whose status this build can't read is a
+//! different build, not an error. A stream that drops is followed again after
+//! a capped backoff, and the status read again then, so a missed event can't
+//! leave the state wrong past one read. A timed read that follows a stream
+//! which held warns, one fact at a time, when a status fact outside the
+//! time-driven ones changed with no event announcing it (decision 251).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ use domain::desktop::not_answering::{
     CantRead, LOCK_READ_EVERY, LockHolder, ProcessId, STREAM_HELD, reconnect_after,
 };
 use domain::desktop::tray_state::{DaemonStatus, Live, Progress, STATUS_READ_EVERY, TrayState};
+use domain::execution::plan_state::PlanState;
 use domain::{OperationId, SignedDuration, Timestamp};
 use futures::future::{self, Either, FutureExt};
 use futures::stream::{BoxStream, StreamExt};
@@ -72,9 +75,18 @@ struct Followed {
     read_at: SignedDuration,
     /// Whether its stream told of anything.
     heard: bool,
-    /// Whether its status is to be read again before anything else: a
-    /// read begun and dropped.
-    stale: bool,
+    /// Why its status is to be read again before anything else: a read
+    /// begun and dropped, and whether an event or the timer began it.
+    stale: Option<ReadCause>,
+}
+
+/// Why the tray is reading the daemon's status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadCause {
+    /// An event asked for it; the event announced whatever changed.
+    Event,
+    /// The timer the status gave, or [`STATUS_READ_EVERY`], asked for it.
+    Timed,
 }
 
 impl Followed {
@@ -113,7 +125,7 @@ enum Woke {
     Event(Option<DaemonEvent>),
     /// The time the status said it changes on its own, [`STATUS_READ_EVERY`]
     /// after it was last read, or a read of it begun and dropped.
-    Reread,
+    Reread(ReadCause),
 }
 
 impl FollowDaemon {
@@ -161,8 +173,8 @@ impl FollowDaemon {
             let Some(followed) = self.followed.as_mut() else {
                 return self.reconnect().await;
             };
-            if followed.stale {
-                Woke::Reread
+            if let Some(cause) = followed.stale {
+                Woke::Reread(cause)
             } else {
                 let review = match followed.read_again_at(self.clock.as_ref()) {
                     Some(at) => self.clock.sleep_until(at).left_future(),
@@ -170,7 +182,7 @@ impl FollowDaemon {
                 };
                 match future::select(followed.events.next(), review).await {
                     Either::Left((event, _)) => Woke::Event(event),
-                    Either::Right(((), _)) => Woke::Reread,
+                    Either::Right(((), _)) => Woke::Reread(ReadCause::Timed),
                 }
             }
         };
@@ -192,9 +204,9 @@ impl FollowDaemon {
                         return TrayState::of(&followed.status, &self.progress);
                     }
                 }
-                self.reread().await
+                self.reread(ReadCause::Event).await
             }
-            Woke::Reread => self.reread().await,
+            Woke::Reread(cause) => self.reread(cause).await,
         }
     }
 
@@ -254,7 +266,7 @@ impl FollowDaemon {
                     since: now,
                     read_at: now,
                     heard: false,
-                    stale: false,
+                    stale: None,
                 };
                 let state = state_of(&followed, &mut self.progress);
                 self.followed = Some(followed);
@@ -264,13 +276,13 @@ impl FollowDaemon {
         }
     }
 
-    /// Reads the status again, still following the daemon.
-    async fn reread(&mut self) -> TrayState {
+    /// Reads the status again, still following the daemon, for `cause`.
+    async fn reread(&mut self, cause: ReadCause) -> TrayState {
         if let Some(followed) = self.followed.as_mut() {
-            followed.stale = true;
+            followed.stale = Some(cause);
         }
         match self.feed.status().await {
-            Ok(status) => self.show(status),
+            Ok(status) => self.show(status, cause),
             Err(error) => {
                 self.stop_following();
                 self.unanswered(error).await
@@ -295,15 +307,21 @@ impl FollowDaemon {
     }
 
     /// Keeps `status` as the one last read of the daemon followed, and
-    /// works out the state from it.
-    fn show(&mut self, status: DaemonStatus) -> TrayState {
+    /// works out the state from it. A timed read that follows a stream which
+    /// held warns about each fact outside the time-driven arm that changed
+    /// with no event announcing it (decision 251).
+    fn show(&mut self, status: DaemonStatus, cause: ReadCause) -> TrayState {
         let status = self.floored(status);
         let Some(followed) = self.followed.as_mut() else {
             return TrayState::of(&status, &self.progress);
         };
+        let now = self.clock.monotonic();
+        if cause == ReadCause::Timed && followed.held(now) {
+            warn_unannounced(&followed.status, &status);
+        }
         followed.status = status;
-        followed.read_at = self.clock.monotonic();
-        followed.stale = false;
+        followed.read_at = now;
+        followed.stale = None;
         state_of(followed, &mut self.progress)
     }
 
@@ -371,6 +389,54 @@ impl FollowDaemon {
 fn state_of(followed: &Followed, progress: &mut BTreeMap<OperationId, Progress>) -> TrayState {
     progress.retain(|operation, _| followed.runs(*operation));
     TrayState::of(&followed.status, progress)
+}
+
+/// Warns, one fact at a time, about each status fact that differs between
+/// `before` and `after` after a timed read no event asked for (decision 251).
+/// The time-driven facts the status names are left out: a plan turning
+/// Overdue and `review_at` change with time alone, and the client reads them
+/// again when the status says.
+fn warn_unannounced(before: &DaemonStatus, after: &DaemonStatus) {
+    let mut facts = Vec::new();
+    if plans_changed(before, after) {
+        facts.push("plans");
+    }
+    if before.operations != after.operations {
+        facts.push("operations");
+    }
+    if before.unreadable_repositories != after.unreadable_repositories {
+        facts.push("unreadable-repositories");
+    }
+    if before.repository_attention != after.repository_attention {
+        facts.push("repository-attention");
+    }
+    if before.skipped_maintenance != after.skipped_maintenance {
+        facts.push("maintained-repositories");
+    }
+    if before.full_disk_access != after.full_disk_access {
+        facts.push("full-disk-access");
+    }
+    for fact in facts {
+        log::warn!(
+            "the daemon's status changed in {fact} with no event announcing it; the tray read it on its timed read"
+        );
+    }
+}
+
+/// Whether `before` and `after` show a different plan, plan order or plan
+/// state, except a plan turning Overdue, which time alone does.
+fn plans_changed(before: &DaemonStatus, after: &DaemonStatus) -> bool {
+    if before.plans.len() != after.plans.len() {
+        return true;
+    }
+    before
+        .plans
+        .iter()
+        .zip(&after.plans)
+        .any(|(before, after)| {
+            before.plan != after.plan
+                || (before.state != after.state && after.state != Some(PlanState::Overdue))
+        })
 }
 
 #[cfg(test)]

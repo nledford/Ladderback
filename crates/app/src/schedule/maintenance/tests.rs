@@ -17,7 +17,8 @@ use domain::{OperationId, PlanId, RepositoryAlias, TimeZone, Timestamp};
 
 use super::super::{PlanRuns, ScheduleReport, Scheduler};
 use crate::fakes::{
-    FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
+    FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryEventBus,
+    InMemoryScheduleStore, SeededRandom,
 };
 use crate::ports::{
     PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
@@ -413,6 +414,40 @@ async fn a_skip_the_store_cannot_keep_is_reported() {
             },
             ScheduleReport::Store(locked()),
         ]
+    );
+}
+
+#[tokio::test]
+async fn an_on_battery_skip_names_maintained_repositories() {
+    use api::{Topic, UiEvent};
+    use futures::{FutureExt, StreamExt};
+
+    use crate::ports::EventBus as _;
+
+    let said = Arc::new(Said::default());
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let power = Arc::new(FakePower::new());
+    power.set(Ok(domain::execution::conditions::PowerSource::Battery));
+    let events = Arc::new(InMemoryEventBus::new());
+    let mut told = events.subscribe().await;
+    let mut scheduler = scheduler(Arc::new(InMemoryScheduleStore::new()), said);
+    scheduler.clock = Arc::clone(&clock) as _;
+    scheduler.power = Arc::clone(&power) as _;
+    scheduler.events = events;
+    let config = checked_on_ac_power("0 4 * * 0");
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(&config, &mut plans, at("2026-06-10T00:00:00Z"))
+        .await;
+    clock.advance(domain::SignedDuration::from_hours(4 * 24 + 4));
+
+    scheduler.start_due_maintenance(&mut plans).await;
+
+    assert_eq!(
+        told.next().now_or_never().flatten(),
+        Some(UiEvent::Changed {
+            topics: vec![Topic::MaintainedRepositories],
+        })
     );
 }
 

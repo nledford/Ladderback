@@ -20,13 +20,22 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::Poll;
 
-use api::{EventCursor, EventResyncReason, EventStreamControl, SequencedEvent, UiEvent};
+use api::{EventCursor, EventResyncReason, EventStreamControl, SequencedEvent, Topic, UiEvent};
 use async_trait::async_trait;
+use domain::SignedDuration;
+use futures::channel::mpsc;
+use futures::future::Either;
 use futures::{Stream, StreamExt};
 
 use crate::ports::{
-    EVENT_BUFFER, EVENT_REPLAY_BUFFER, EventBus, EventSubscription, Random, RandomUnavailable,
+    Clock, EVENT_BUFFER, EVENT_REPLAY_BUFFER, EventBus, EventSubscription, Random,
+    RandomUnavailable,
 };
+
+/// The longest a status hint waits at the event bus for other hints to join
+/// it (decision 251): the first hint of a topic leaves at most this long after
+/// it, and a later hint that joins an open wait doesn't put it back.
+pub const HINT_COALESCE_EVERY: SignedDuration = SignedDuration::from_millis(100);
 
 /// Broadcasts live updates to any number of subscribers.
 ///
@@ -175,6 +184,150 @@ impl EventBus for BroadcastEventBus {
         ));
         state.subscribers.push(Arc::downgrade(&queue));
         Subscriber { queue }.map(|event| event.event).boxed()
+    }
+}
+
+/// Merges status hints by topic at the event bus (decision 251): the first
+/// hint of a topic starts a wait of at most [`HINT_COALESCE_EVERY`], later
+/// hints during it fold into the same [`UiEvent::Changed`], and the wait
+/// doesn't start over. Every other event passes through at once. The daemon
+/// starts its [`CoalescedHints::run`] loop when it starts the bus.
+pub struct CoalescingEventBus {
+    inner: Arc<dyn EventBus>,
+    pending: Arc<Mutex<Pending>>,
+    wake: mpsc::UnboundedSender<()>,
+}
+
+/// The hints waiting for the coalescer's wait to end, or none.
+#[derive(Debug, Default)]
+struct Pending {
+    topics: Option<Vec<Topic>>,
+}
+
+impl Pending {
+    /// Folds `topics` into the wait: no topics, or one with no topics, means
+    /// every topic, and topics are kept once each.
+    fn merge(&mut self, topics: Vec<Topic>) {
+        match self.topics.as_mut() {
+            None => {
+                let mut unique = Vec::with_capacity(topics.len());
+                for topic in topics {
+                    if !unique.contains(&topic) {
+                        unique.push(topic);
+                    }
+                }
+                self.topics = Some(unique);
+            }
+            Some(waiting) if waiting.is_empty() || topics.is_empty() => {
+                if topics.is_empty() {
+                    waiting.clear();
+                }
+            }
+            Some(waiting) => {
+                for topic in topics {
+                    if !waiting.contains(&topic) {
+                        waiting.push(topic);
+                    }
+                }
+            }
+        }
+    }
+
+    fn take(&mut self) -> Option<Vec<Topic>> {
+        self.topics.take()
+    }
+}
+
+/// The loop that runs [`CoalescingEventBus`]'s wait. It runs until its bus is
+/// dropped, and sends each wait's merged hint to the bus it wraps.
+pub struct CoalescedHints {
+    inner: Arc<dyn EventBus>,
+    pending: Arc<Mutex<Pending>>,
+    wake: mpsc::UnboundedReceiver<()>,
+    clock: Arc<dyn Clock>,
+}
+
+impl CoalescedHints {
+    async fn flush(inner: &Arc<dyn EventBus>, pending: &Mutex<Pending>) {
+        let topics = {
+            let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+            pending.take()
+        };
+        if let Some(topics) = topics {
+            inner.publish(UiEvent::Changed { topics }).await;
+        }
+    }
+
+    /// Runs the coalescer: waits for a hint, then for at most
+    /// [`HINT_COALESCE_EVERY`], folding every hint that arrives meanwhile into
+    /// one, and sends it. The wait doesn't start over when another hint joins.
+    pub async fn run(mut self) {
+        let inner = Arc::clone(&self.inner);
+        let pending = Arc::clone(&self.pending);
+        loop {
+            if self.wake.next().await.is_none() {
+                Self::flush(&inner, &pending).await;
+                return;
+            }
+            let sleep = self.clock.sleep(HINT_COALESCE_EVERY);
+            futures::pin_mut!(sleep);
+            loop {
+                match futures::future::select(self.wake.next(), sleep.as_mut()).await {
+                    Either::Left((Some(()), _)) => {}
+                    Either::Left((None, _)) => {
+                        Self::flush(&inner, &pending).await;
+                        return;
+                    }
+                    Either::Right(((), _)) => break,
+                }
+            }
+            Self::flush(&inner, &pending).await;
+        }
+    }
+}
+
+impl CoalescingEventBus {
+    /// Wraps `inner` so hints coalesce by topic for `clock`'s next
+    /// [`HINT_COALESCE_EVERY`]; returns the bus and the loop its daemon runs.
+    pub fn new(inner: Arc<dyn EventBus>, clock: Arc<dyn Clock>) -> (Arc<Self>, CoalescedHints) {
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let (wake, runner) = mpsc::unbounded();
+        let bus = Arc::new(Self {
+            inner: Arc::clone(&inner),
+            pending: Arc::clone(&pending),
+            wake,
+        });
+        let hints = CoalescedHints {
+            inner,
+            pending,
+            wake: runner,
+            clock,
+        };
+        (bus, hints)
+    }
+}
+
+#[async_trait]
+impl EventBus for CoalescingEventBus {
+    async fn publish(&self, event: UiEvent) {
+        match event {
+            UiEvent::Changed { topics } => {
+                {
+                    let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+                    pending.merge(topics);
+                }
+                let _ = self.wake.unbounded_send(());
+            }
+            event => self.inner.publish(event).await,
+        }
+    }
+
+    async fn subscribe_from(&self, after: Option<EventCursor>) -> EventSubscription {
+        self.inner.subscribe_from(after).await
+    }
+
+    async fn subscribe(&self) -> futures::stream::BoxStream<'static, UiEvent> {
+        self.inner.subscribe().await
     }
 }
 
@@ -374,6 +527,113 @@ mod tests {
                 event,
             })
         );
+    }
+
+    #[test]
+    fn pending_hints_merge_and_no_topic_means_every_topic() {
+        let mut pending = Pending::default();
+        assert_eq!(pending.take(), None);
+        pending.merge(vec![Topic::Plans, Topic::Plans]);
+        pending.merge(vec![Topic::FullDiskAccess]);
+        assert_eq!(
+            pending.take(),
+            Some(vec![Topic::Plans, Topic::FullDiskAccess])
+        );
+        pending.merge(vec![Topic::Plans]);
+        pending.merge(Vec::new());
+        assert_eq!(pending.take(), Some(Vec::new()));
+        pending.merge(Vec::new());
+        pending.merge(vec![Topic::Plans]);
+        assert_eq!(pending.take(), Some(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn hints_coalesce_by_topic_without_putting_the_wait_back() {
+        let clock = Arc::new(crate::fakes::FakeClock::new(domain::Timestamp::UNIX_EPOCH));
+        let (bus, hints) =
+            CoalescingEventBus::new(Arc::new(BroadcastEventBus::new()), clock.clone());
+        let running = tokio::spawn(hints.run());
+        let mut events = bus.subscribe().await;
+
+        bus.publish(UiEvent::Changed {
+            topics: vec![Topic::Plans],
+        })
+        .await;
+        assert_eq!(
+            clock.next_sleeper().await,
+            HINT_COALESCE_EVERY,
+            "the first hint starts a wait of at most 100 ms"
+        );
+        clock.advance(HINT_COALESCE_EVERY - SignedDuration::from_millis(60));
+        bus.publish(UiEvent::Changed {
+            topics: vec![Topic::FullDiskAccess],
+        })
+        .await;
+        tokio::task::yield_now().await;
+        clock.advance(SignedDuration::from_millis(60));
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
+            .await
+            .expect("the wait ends")
+            .expect("the merged hint arrives");
+        assert_eq!(
+            event,
+            UiEvent::Changed {
+                topics: vec![Topic::Plans, Topic::FullDiskAccess],
+            },
+            "the second hint joins the first without starting a new wait"
+        );
+        running.abort();
+    }
+
+    #[tokio::test]
+    async fn a_closed_wake_channel_flushes_the_waiting_hint() {
+        let clock = Arc::new(crate::fakes::FakeClock::new(domain::Timestamp::UNIX_EPOCH));
+        let broadcast = Arc::new(BroadcastEventBus::new());
+        let (bus, hints) = CoalescingEventBus::new(broadcast.clone(), clock);
+        let mut events = broadcast.subscribe().await;
+        let running = tokio::spawn(hints.run());
+        bus.publish(UiEvent::Changed {
+            topics: vec![Topic::Plans],
+        })
+        .await;
+        drop(bus);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
+            .await
+            .expect("the closed channel flushes its hint")
+            .expect("the hint arrives");
+        assert_eq!(
+            event,
+            UiEvent::Changed {
+                topics: vec![Topic::Plans],
+            }
+        );
+        running
+            .await
+            .expect("the runner returns when its bus is gone");
+    }
+
+    #[tokio::test]
+    async fn another_event_does_not_wait_for_the_hints() {
+        let clock = Arc::new(crate::fakes::FakeClock::new(domain::Timestamp::UNIX_EPOCH));
+        let (bus, hints) = CoalescingEventBus::new(Arc::new(BroadcastEventBus::new()), clock);
+        let running = tokio::spawn(hints.run());
+        let mut events = bus.subscribe().await;
+        bus.publish(UiEvent::Changed {
+            topics: vec![Topic::Plans],
+        })
+        .await;
+        let started = UiEvent::OperationStarted {
+            operation: "018f0000-0000-7000-8000-000000000001".to_owned(),
+            repository: None,
+            started_at: "2026-11-09T10:00:00Z".to_owned(),
+        };
+        bus.publish(started.clone()).await;
+        assert_eq!(
+            events.next().now_or_never().flatten(),
+            Some(started),
+            "a non-hint event passes through at once"
+        );
+        running.abort();
     }
 
     #[tokio::test]

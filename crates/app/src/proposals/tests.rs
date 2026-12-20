@@ -500,7 +500,11 @@ async fn an_approval_applies_the_proposal_tells_the_scheduler_and_announces_each
     assert_eq!(kept.status, ProposalStatus::Applied);
     assert_eq!(kept.approved_from, Some(HOME));
     assert_eq!(kept.decided_at, Some(world.clock.now()));
-    let steps = [announced(&mut events).await, announced(&mut events).await];
+    let steps = [
+        announced(&mut events).await,
+        announced(&mut events).await,
+        announced(&mut events).await,
+    ];
     assert_eq!(
         steps,
         [
@@ -511,6 +515,9 @@ async fn an_approval_applies_the_proposal_tells_the_scheduler_and_announces_each
             UiEvent::ProposalChanged {
                 proposal: made.id.to_string(),
                 status: ProposalStatusDto::Applied,
+            },
+            UiEvent::Changed {
+                topics: vec![api::Topic::Plans],
             },
         ]
     );

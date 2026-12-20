@@ -1,9 +1,14 @@
 use domain::desktop::builds::Commit;
 use domain::desktop::not_answering::CantRead;
-use domain::desktop::tray_state::{Outcome, PlanReading, STATUS_READ_EVERY};
+use domain::desktop::tray_state::{
+    Attention, Live, LiveOperation, Outcome, PlanReading, STATUS_READ_EVERY, SkippedMaintenance,
+};
+use domain::execution::OperationKind;
+use domain::execution::full_disk_access::FullDiskAccess;
 use domain::execution::plan_state::PlanState;
+use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, Timestamp, Uuid};
 use futures::{FutureExt, poll};
 
 use super::*;
@@ -364,6 +369,127 @@ async fn a_timed_read_that_finds_a_change_no_event_announced_names_the_fact() {
             .any(|(level, line)| *level == log::Level::Warn && line.contains("plans")),
         "the warning names the changed fact: {logged:?}"
     );
+}
+
+#[tokio::test]
+async fn an_event_read_announcing_a_plan_change_logs_no_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.change(status(PlanState::Failed));
+    let state = tray.follow.next().now_or_never().expect("the event read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged.iter().all(|(level, _)| *level != log::Level::Warn),
+        "an event announced the change: {logged:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_timed_read_names_each_unannounced_fact() {
+    let alias = || RepositoryAlias::parse("nas").unwrap();
+    // A different plan with the same state changes the plan list.
+    let renamed_plan = DaemonStatus {
+        plans: vec![PlanReading {
+            plan: PlanId::parse("docs").unwrap(),
+            state: Some(PlanState::Ok),
+        }],
+        ..status(PlanState::Ok)
+    };
+    let added_plan = DaemonStatus {
+        plans: vec![
+            PlanReading {
+                plan: PlanId::parse("home").unwrap(),
+                state: Some(PlanState::Ok),
+            },
+            PlanReading {
+                plan: PlanId::parse("docs").unwrap(),
+                state: Some(PlanState::Ok),
+            },
+        ],
+        ..status(PlanState::Ok)
+    };
+    let operations = DaemonStatus {
+        operations: vec![LiveOperation {
+            operation: OperationId::from_uuid(Uuid::from_u128(9)),
+            kind: OperationKind::Backup,
+            live: Live::Queued,
+        }],
+        ..status(PlanState::Ok)
+    };
+    let unreadable = DaemonStatus {
+        unreadable_repositories: vec![alias()],
+        ..status(PlanState::Ok)
+    };
+    let attention = DaemonStatus {
+        repository_attention: vec![alias()],
+        ..status(PlanState::Ok)
+    };
+    let maintained = DaemonStatus {
+        skipped_maintenance: vec![SkippedMaintenance {
+            repository: alias(),
+            kind: ScheduledMaintenance::Prune,
+        }],
+        ..status(PlanState::Ok)
+    };
+    let full_disk_access = DaemonStatus {
+        full_disk_access: Some(FullDiskAccess::Missing),
+        ..status(PlanState::Ok)
+    };
+    for (fact, changed) in [
+        ("plans", renamed_plan),
+        ("plans", added_plan),
+        ("operations", operations),
+        ("unreadable-repositories", unreadable),
+        ("repository-attention", attention),
+        ("maintained-repositories", maintained),
+        ("full-disk-access", full_disk_access),
+    ] {
+        crate::test_log::capture_the_log();
+        let mut tray = tray_on_a_manual_clock();
+        tray.follow.start().await;
+        tray.daemon.set_status(changed);
+        tray.clock.advance(STATUS_READ_EVERY);
+        let _ = tray.follow.next().now_or_never().expect("the timed read");
+        let logged = crate::test_log::logged_by("app::tray");
+        assert!(
+            logged
+                .iter()
+                .any(|(level, line)| *level == log::Level::Warn && line.contains(fact)),
+            "{fact}: {logged:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_timed_read_that_only_finds_a_plan_overdue_logs_no_warning() {
+    for before in [Some(PlanState::Ok), None] {
+        crate::test_log::capture_the_log();
+        let mut tray = tray_on_a_manual_clock();
+        let initial = DaemonStatus {
+            plans: vec![PlanReading {
+                plan: PlanId::parse("home").unwrap(),
+                state: before,
+            }],
+            ..status(PlanState::Ok)
+        };
+        tray.daemon.set_status(initial);
+        tray.follow.start().await;
+        tray.daemon.set_status(status(PlanState::Overdue));
+        tray.clock.advance(STATUS_READ_EVERY);
+        let state = tray.follow.next().now_or_never().expect("the timed read");
+        assert!(matches!(
+            state.outcome,
+            Outcome::NeedsAttention { ref reasons }
+                if matches!(reasons.as_slice(), [Attention::Overdue(_)])
+        ));
+        let logged = crate::test_log::logged_by("app::tray");
+        assert!(
+            logged.iter().all(|(level, _)| *level != log::Level::Warn),
+            "a plan turning Overdue is the time-driven arm: {logged:?}"
+        );
+    }
 }
 
 #[tokio::test]

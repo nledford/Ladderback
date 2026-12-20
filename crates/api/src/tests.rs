@@ -3,6 +3,47 @@ use std::collections::BTreeMap;
 use super::*;
 
 #[test]
+fn every_status_field_is_mapped_to_an_event_a_topic_or_time() {
+    let status = StatusDto {
+        plans: Vec::new(),
+        running: Vec::new(),
+        unreadable_repositories: Vec::new(),
+        full_disk_access: FullDiskAccessStateDto::Unknown,
+        maintained: Vec::new(),
+        repository_attention: Vec::new(),
+        coverage: None,
+        read_at: None,
+        untold_failures: None,
+    };
+    use StatusFact::{Operation, TimeDriven};
+    assert_eq!(
+        status_facts(&status),
+        vec![
+            ("plans", StatusFact::Topic(Topic::Plans)),
+            ("plans.overdue", TimeDriven),
+            ("running", Operation),
+            (
+                "unreadable-repositories",
+                StatusFact::Topic(Topic::UnreadableRepositories),
+            ),
+            ("full-disk-access", StatusFact::Topic(Topic::FullDiskAccess),),
+            (
+                "maintained",
+                StatusFact::Topic(Topic::MaintainedRepositories),
+            ),
+            (
+                "repository-attention",
+                StatusFact::Topic(Topic::RepositoryAttention),
+            ),
+            ("coverage", TimeDriven),
+            ("coverage.review-at", TimeDriven),
+            ("read-at", TimeDriven),
+            ("untold-failures", StatusFact::Topic(Topic::UntoldFailures),),
+        ]
+    );
+}
+
+#[test]
 fn codes_travel_as_kebab_case_strings() {
     assert_eq!(
         serde_json::to_string(&ErrorCode::InvalidJobSpec).unwrap(),

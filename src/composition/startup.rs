@@ -6,7 +6,7 @@ use api::{MsgArg, WarningCode};
 use app::conditions::NameWatch;
 use app::daily_copy::KeepDailyCopy;
 use app::data_folder::CopyBeforeBackup;
-use app::event_bus::BroadcastEventBus;
+use app::event_bus::{BroadcastEventBus, CoalescingEventBus};
 use app::full_disk_access::{FullDiskAccessCheck, StartNote};
 use app::locations::{ChooseLocation, LocationReport};
 use app::notifications::{Notify, Report};
@@ -792,12 +792,19 @@ async fn state_over(
     let schedules: Arc<dyn ScheduleStore> = Arc::<SqliteStore>::clone(&log.store);
     // The bus and the notification rules come first, so that recovery can
     // announce each operation it ends (decision 91).
-    let bus: Arc<dyn EventBus> = Arc::new(BroadcastEventBus::for_this_start(&OsRandom).map_err(
-        |unavailable| Refused {
+    let broadcast =
+        BroadcastEventBus::for_this_start(&OsRandom).map_err(|unavailable| Refused {
             message: msg::CLI_NO_RANDOMNESS,
             args: vec![("detail", text(unavailable.0))],
-        },
-    )?);
+        })?;
+    let (bus, hints) =
+        CoalescingEventBus::new(Arc::new(broadcast), Arc::new(SystemClock) as Arc<dyn Clock>);
+    tokio::spawn(hints.run());
+    let bus: Arc<dyn EventBus> = bus;
+    let config: Arc<dyn ConfigStore> = Arc::new(app::config_watch::WatchingConfig::new(
+        config,
+        Arc::clone(&bus),
+    ));
     // One for maintenance, its pause watch, the catalog and the sync with a
     // hub alike: the floor the sync's take of the hub's grants sets is the
     // one maintenance judges a lease by (I1, decision 151).
@@ -874,7 +881,8 @@ async fn state_over(
         this_machine.as_ref(),
     )));
     // Before serving: a missing grant is said in the log once, at the start.
-    let (full_disk_access, full_disk_access_route) = full_disk_access_over(&program).await;
+    let (full_disk_access, full_disk_access_route) =
+        full_disk_access_over(&program, Arc::clone(&bus)).await;
     // Background work runs at the agent's priority, read at each start
     // (decision 209).
     let mut workers = WorkerEngine::new(program, ["worker"])
@@ -1333,6 +1341,7 @@ fn machine_checked(machine: &dyn app::ports::ThisMachine) -> app::machine::Stand
 /// here, and a grant found missing is said in the log.
 async fn full_disk_access_over(
     program: &std::path::Path,
+    bus: Arc<dyn EventBus>,
 ) -> (
     Option<Arc<FullDiskAccessCheck>>,
     http_adapter::FullDiskAccessRoute,
@@ -1340,7 +1349,7 @@ async fn full_disk_access_over(
     let Some(probe) = platform::full_disk_access::system_probe() else {
         return (None, http_adapter::FullDiskAccessRoute::default());
     };
-    let check = Arc::new(FullDiskAccessCheck::new(Arc::new(probe)));
+    let check = Arc::new(FullDiskAccessCheck::new(Arc::new(probe)).with_events(bus));
     if let Some(StartNote::FullDiskAccessMissing) = check.at_start().await {
         log::warn!(
             "this program hasn't been given Full Disk Access, so backups can't read Mail, Messages, Safari and other apps' data on this Mac: turn it on in System Settings, under Privacy & Security, then Full Disk Access; the start page shows how"

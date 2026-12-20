@@ -15,7 +15,7 @@ use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Snapsho
 use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
 
-use crate::announce::{announce_end, announce_start, hook_warning};
+use crate::announce::{announce_end, announce_queued, announce_start, hook_warning};
 use crate::data_folder::CopyBeforeBackup;
 use crate::full_disk_access::FullDiskAccessCheck;
 use crate::log_write::save_within_bound;
@@ -274,7 +274,9 @@ impl RunOperation {
             recording_errors: Vec::new(),
             stopped_by_hook: false,
         };
-        self.record(&mut run).await;
+        if self.record(&mut run).await {
+            announce_queued(self.events.as_deref(), &run.operation).await;
+        }
         Queued {
             run,
             job,
@@ -303,6 +305,9 @@ impl RunOperation {
         let refused = save_within_bound(&*self.clock, &*self.store, &operation, None)
             .await
             .err();
+        if refused.is_none() {
+            announce_queued(self.events.as_deref(), &operation).await;
+        }
         (operation, refused)
     }
 
@@ -331,7 +336,7 @@ impl RunOperation {
             recording_errors: Vec::new(),
             stopped_by_hook: false,
         };
-        self.record(&mut run).await;
+        let _ = self.record(&mut run).await;
         announce_end(self.events.as_deref(), &run.operation).await;
         Finished {
             operation: run.operation,
@@ -421,7 +426,7 @@ impl RunOperation {
             self.run_ending_hooks(&mut run).await;
         })
         .await;
-        self.record(&mut run).await;
+        let _ = self.record(&mut run).await;
         announce_end(self.events.as_deref(), &run.operation).await;
         Finished {
             operation: run.operation,
@@ -482,7 +487,7 @@ impl RunOperation {
     /// announces it.
     async fn end_canceled(&self, mut run: Run) -> Finished {
         self.cancel(&mut run);
-        self.record(&mut run).await;
+        let _ = self.record(&mut run).await;
         announce_end(self.events.as_deref(), &run.operation).await;
         Finished {
             operation: run.operation,
@@ -803,8 +808,8 @@ impl RunOperation {
     }
 
     /// Writes the operation as it stands. A refused write, or one that
-    /// stalls past [`crate::log_write::SAVE_BOUND`], is noted for the caller and nothing more.
-    async fn record(&self, run: &mut Run) {
+    /// stalls past [`crate::log_write::SAVE_BOUND`], is noted for the caller and nothing more; whether the log took it.
+    async fn record(&self, run: &mut Run) -> bool {
         let saved = save_within_bound(
             &*self.clock,
             &*self.store,
@@ -812,8 +817,12 @@ impl RunOperation {
             run.result.as_ref(),
         )
         .await;
-        if let Err(error) = saved {
-            run.recording_errors.push(error);
+        match saved {
+            Ok(()) => true,
+            Err(error) => {
+                run.recording_errors.push(error);
+                false
+            }
         }
     }
 
@@ -1382,6 +1391,66 @@ mod tests {
             }
         }
         (warnings, finished.operation.status().clone())
+    }
+
+    #[tokio::test]
+    async fn queueing_an_operation_announces_it_with_its_plan_or_repository() {
+        use futures::{FutureExt, StreamExt};
+
+        use crate::fakes::InMemoryEventBus;
+        use crate::ports::{EventBus, FakeEnd, FakeJob, Job};
+
+        let bus = Arc::new(InMemoryEventBus::new());
+        let mut heard = bus.subscribe().await;
+        let clock = Arc::new(FakeClock::new(t(0)));
+        let use_case = RunOperation::new(
+            Arc::new(SimulatedEngine::new(clock.clone())),
+            clock,
+            Arc::new(InMemoryOperationStore::new()),
+        )
+        .with_events(bus);
+        let job = Job::Fake(FakeJob {
+            steps: 0,
+            step_delay: std::time::Duration::ZERO,
+            warnings: Vec::new(),
+            end: FakeEnd::Succeed,
+            deadline_budget: None,
+        });
+        let id = OperationId::from_uuid(uuid::Uuid::from_u128(7));
+        let _queued = use_case.queue(id, Trigger::Manual, job).await;
+        assert_eq!(
+            heard.next().now_or_never().flatten(),
+            Some(api::UiEvent::OperationQueued {
+                operation: id.as_uuid().hyphenated().to_string(),
+                kind: "fake".to_owned(),
+                plan: None,
+                repository: None,
+                queued_at: t(0).to_string(),
+            })
+        );
+        let backup = OperationId::from_uuid(uuid::Uuid::from_u128(8));
+        let (_operation, refused) = use_case
+            .queue_backup(
+                backup,
+                Trigger::Manual,
+                Target {
+                    plan: Some(PlanId::parse("home").unwrap()),
+                    repository: None,
+                },
+                RepositoryAlias::parse("nas").unwrap(),
+            )
+            .await;
+        assert_eq!(refused, None);
+        assert_eq!(
+            heard.next().now_or_never().flatten(),
+            Some(api::UiEvent::OperationQueued {
+                operation: backup.as_uuid().hyphenated().to_string(),
+                kind: "backup".to_owned(),
+                plan: Some("home".to_owned()),
+                repository: Some("nas".to_owned()),
+                queued_at: t(0).to_string(),
+            })
+        );
     }
 
     /// An open page is told of each hook's warning as the hook ends, with

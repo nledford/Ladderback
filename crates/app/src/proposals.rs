@@ -27,6 +27,7 @@ use domain::{OperationId, RepositoryAlias};
 use futures::{StreamExt as _, stream};
 
 use crate::access::{Access, StepUpRefused, confirm_step_up};
+use crate::config_watch::status_topics;
 use crate::maintenance::{MaintenanceError, RunMaintenance};
 use crate::ports::{
     Admission, ChangeCodec, Clock, CodecError, ConfigDraft, ConfigDrafts, ConfigError, ConfigStore,
@@ -509,6 +510,7 @@ impl Proposals {
             .await
         {
             Ok(SavedOver::Saved { kept }) => {
+                let topics = status_topics(&config, &after);
                 self.ports.changed.tell();
                 // The file holds the changes whatever the store records: the
                 // answer is that it is applied, with why the store shows
@@ -517,6 +519,9 @@ impl Proposals {
                 proposal.status = ProposalStatus::Applied;
                 proposal.applied_as = kept;
                 self.announce(id, proposal.status).await;
+                if !topics.is_empty() {
+                    self.ports.events.publish(UiEvent::Changed { topics }).await;
+                }
                 Ok(Applied {
                     proposal,
                     unrecorded,

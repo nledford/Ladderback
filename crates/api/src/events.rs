@@ -4,6 +4,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ErrorCode, MsgArg, OperationStep, ProgressUnit, ProposalStatusDto, WarningCode};
 
+/// A group of what the daemon's status shows, named by a [`UiEvent::Changed`]
+/// hint so a client knows what to read again (decision 251). Topics are only
+/// ever added, never renamed or removed; an older client reads `Unknown` as
+/// every topic, and a daemon this build is older than sends topics only this
+/// build can read as `Unknown` too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Topic {
+    /// The plans, their states and each plan's last operation.
+    Plans,
+    /// The operations queued or running.
+    Operations,
+    /// The repositories that couldn't be read at their last attempt.
+    UnreadableRepositories,
+    /// What the Full Disk Access probe found.
+    FullDiskAccess,
+    /// Each maintained repository's scheduled maintenance, skips included.
+    MaintainedRepositories,
+    /// The repositories that need attention for what they hold.
+    RepositoryAttention,
+    /// Which failed scheduled backups a notification rule wouldn't tell.
+    UntoldFailures,
+    /// A topic a later daemon added; a client reads it as every topic and
+    /// never sends it.
+    #[serde(other)]
+    Unknown,
+}
+
 /// One live update the daemon pushes to a connected page over the events
 /// WebSocket (technical design §4.4): what an operation reported, or that an
 /// agent came or went. Identifiers are text, counts are numbers, and times
@@ -16,6 +44,19 @@ use crate::{ErrorCode, MsgArg, OperationStep, ProgressUnit, ProposalStatusDto, W
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum UiEvent {
+    /// An operation was queued and the history now has its queued row. A page
+    /// that shows the history merges it as it does the other operation events;
+    /// `plan` names the plan it belongs to, when it has one, and `repository`
+    /// the alias the log recorded, for a maintenance, restore or download
+    /// operation, or a backup a job named one for. Either is absent when the
+    /// operation has none.
+    OperationQueued {
+        operation: String,
+        kind: String,
+        plan: Option<String>,
+        repository: Option<String>,
+        queued_at: String,
+    },
     /// An operation left the queue and is running, and the history says so.
     /// `started_at` is the history's start time.
     OperationStarted {
@@ -96,6 +137,12 @@ pub enum UiEvent {
     /// here (decision 184, point 5). A page that shows it reads the history
     /// again on hearing it.
     OperationRemoved { operation: String },
+    /// Something the status shows may have changed, named by `topics`: one of
+    /// each group of facts listed in [`Topic`]. The event carries no state, and
+    /// an event with no topics, or with [`Topic::Unknown`], means every topic:
+    /// a client reads what it shows again. Hints are coalesced by the daemon
+    /// for up to 100 ms per topic.
+    Changed { topics: Vec<Topic> },
     /// A plan's backup failed, and the agent retries it (`backup.retrying`,
     /// §5, §11): `operation` is the run that failed, `attempt` which of the
     /// plan's `attempts` retries this is, and `at` when it runs. Told once,

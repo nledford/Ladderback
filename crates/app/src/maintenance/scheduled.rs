@@ -19,7 +19,7 @@ use domain::planning::{Maintenance, MaintenanceSchedules, RepositoryConfig, Sche
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use api::UiEvent;
+use api::{Topic, UiEvent};
 use futures::future::Fuse;
 
 use super::*;
@@ -227,12 +227,17 @@ impl RunMaintenance {
         skips: &dyn ScheduleStore,
     ) -> Result<bool, StoreError> {
         let left = skips.skip_queued(operation.id(), skipped).await?;
-        if left && let Some(events) = &self.events {
-            events
-                .publish(UiEvent::OperationRemoved {
-                    operation: operation.id().as_uuid().hyphenated().to_string(),
-                })
-                .await;
+        if left {
+            if let Some(events) = &self.events {
+                events
+                    .publish(UiEvent::OperationRemoved {
+                        operation: operation.id().as_uuid().hyphenated().to_string(),
+                    })
+                    .await;
+            }
+            if skipped.is_some() {
+                announce_topics(self.events.as_deref(), &[Topic::MaintainedRepositories]).await;
+            }
         }
         Ok(left)
     }
@@ -293,7 +298,8 @@ impl RunMaintenance {
                 waits = entry.schedules.waits_for_backups(due.kind);
                 with_current_values(&mut assessment.job, &entry.schedules);
                 if skipped_at(now, due.until) {
-                    let (skipped, unrecorded) = Self::skip(due, now, reason, skips).await;
+                    let (skipped, unrecorded) =
+                        Self::skip(due, now, reason, skips, self.events.as_deref()).await;
                     return Ok(ScheduledStart::Skipped {
                         skipped,
                         unrecorded,
@@ -318,7 +324,8 @@ impl RunMaintenance {
                 None => {
                     let now = self.clock.now();
                     let (skipped, unrecorded) =
-                        Self::skip(due, now, SkipReason::Restart, skips).await;
+                        Self::skip(due, now, SkipReason::Restart, skips, self.events.as_deref())
+                            .await;
                     return Ok(ScheduledStart::Skipped {
                         skipped,
                         unrecorded,
@@ -405,9 +412,13 @@ impl RunMaintenance {
         now: Timestamp,
         reason: SkipReason,
         skips: &dyn ScheduleStore,
+        events: Option<&dyn EventBus>,
     ) -> (SkippedRun, Option<StoreError>) {
         let skipped = skipped_run(due, now, reason);
         let unrecorded = skips.record_skipped(&skipped).await.err();
+        if unrecorded.is_none() {
+            announce_topics(events, &[Topic::MaintainedRepositories]).await;
+        }
         log_skip(due, reason);
         (skipped, unrecorded)
     }
@@ -586,7 +597,9 @@ impl ScheduledWaits {
                 }
                 Ok(false) if *queued => {}
                 Ok(false) => {
-                    cut_off.push(RunMaintenance::skip(due, now, SkipReason::Restart, skips).await);
+                    cut_off.push(
+                        RunMaintenance::skip(due, now, SkipReason::Restart, skips, None).await,
+                    );
                 }
                 Err(error) => cut_off.push((skipped, Some(error))),
             }

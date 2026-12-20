@@ -39,6 +39,48 @@ async fn a_look_at_the_sources_that_never_answers_is_given_up() {
 }
 
 #[tokio::test]
+async fn adding_a_plan_announces_the_plans_hint() {
+    use futures::StreamExt;
+
+    let scratch = tempfile::tempdir().expect("a scratch dir");
+    let (config, data) = own_folders(scratch.path());
+    std::fs::write(
+        config.join("config.toml"),
+        "schema = 1\n\n\
+         [repositories.demo]\nrepository = \"/srv/demo-repo\"\npassword = \"demo-password\"\n",
+    )
+    .expect("the config file");
+    let Ok(daemon) = daemon_at(Some(config), Some(data), None).await else {
+        panic!("the daemon starts");
+    };
+    let mut events = daemon.state.events.subscribe().await;
+    let plan = api::PlanDto(
+        serde_json::from_value(serde_json::json!({
+            "id": "home",
+            "repository": "demo",
+            "sources": ["/home/demo"],
+        }))
+        .expect("a plan table"),
+    );
+    daemon
+        .state
+        .plans
+        .create(plan)
+        .await
+        .expect("the plan is created");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
+        .await
+        .expect("a hint arrives")
+        .expect("the stream stays open");
+    assert_eq!(
+        event,
+        api::UiEvent::Changed {
+            topics: vec![api::Topic::Plans],
+        }
+    );
+}
+
+#[tokio::test]
 async fn the_daemon_starts_with_no_configuration() {
     let scratch = tempfile::tempdir().expect("a scratch dir");
     let (config, data) = own_folders(scratch.path());

@@ -2081,6 +2081,25 @@ impl contract::daemon_feed::DaemonFeedHarness for FakeDaemons {
         );
     }
 
+    async fn queue_operation(&self) {
+        self.last().queue_operation(
+            domain::OperationId::from_uuid(domain::Uuid::from_u128(2)),
+            domain::execution::OperationKind::Prune,
+        );
+    }
+
+    async fn check_full_disk_access(&self) {
+        self.last()
+            .check_full_disk_access(domain::execution::full_disk_access::FullDiskAccess::Missing);
+    }
+
+    async fn skip_scheduled_maintenance(&self) {
+        self.last().skip_scheduled_maintenance(
+            domain::RepositoryAlias::parse("nas").unwrap(),
+            domain::planning::ScheduledMaintenance::Prune,
+        );
+    }
+
     async fn stop(&self) {
         self.last().stop();
     }
