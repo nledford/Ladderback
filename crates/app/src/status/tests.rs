@@ -973,6 +973,108 @@ async fn refusals_before_the_oldest_skip_are_neither_counted_nor_read() {
     );
 }
 
+/// `minutes` after an hour ago.
+fn minute(minutes: i64) -> Timestamp {
+    now() - SignedDuration::from_hours(1) + SignedDuration::from_mins(minutes)
+}
+
+/// How a prune in [`Log::prune_as`] ended.
+#[derive(Clone, Copy)]
+enum PruneEnd {
+    Ran,
+    Refused,
+}
+
+impl Log {
+    /// A prune of "nas" with the ID `id`, queued by `trigger` `minutes`
+    /// after an hour ago, that `ended`. An operation's ID is made before it
+    /// is queued, so a scheduled prune that waited for backups may be
+    /// queued after one with a later ID.
+    async fn prune_as(&self, id: u128, minutes: i64, trigger: Trigger, ended: PruneEnd) {
+        let at = minute(minutes);
+        let target = Target {
+            plan: None,
+            repository: None,
+        };
+        let mut prune = Operation::queue(
+            OperationId::from_uuid(Uuid::from_u128(id)),
+            OperationKind::Prune,
+            trigger,
+            target,
+            at,
+        )
+        .with_repository_alias(alias("nas"));
+        match ended {
+            PruneEnd::Ran => {
+                prune
+                    .start(at)
+                    .unwrap_or_else(|e| panic!("a queued prune starts: {e:?}"));
+                prune
+                    .succeed(at)
+                    .unwrap_or_else(|e| panic!("a running prune succeeds: {e:?}"));
+            }
+            PruneEnd::Refused => prune
+                .fail(
+                    FailureReason::TurnRefused(domain::execution::TurnRefusal::ResticActive {
+                        alias: alias("nas"),
+                    }),
+                    at,
+                )
+                .unwrap_or_else(|e| panic!("a queued prune is refused: {e:?}")),
+        }
+        self.keep(&prune).await;
+    }
+}
+
+/// A refusal queued before the oldest skip doesn't hide a prune that ran
+/// after it with an earlier ID: newest ID first, prunes queued at 50, 40,
+/// 10 and 30, the one at 30 ran, and the skip at 20 is before it (#2447).
+#[tokio::test]
+async fn a_refusal_before_the_oldest_skip_hides_no_later_run_with_an_earlier_id() {
+    let log = Log::default();
+    log.prune_as(1, 30, Trigger::Schedule, PruneEnd::Ran).await;
+    log.prune_as(2, 10, Trigger::Manual, PruneEnd::Refused)
+        .await;
+    log.prune_as(3, 40, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_as(4, 50, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_skipped(minute(20)).await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
+/// Of two prunes that ran, the one queued last starts the count, whatever
+/// their IDs: the skip at 20 is before the run at 30, though a run at 10
+/// has a later ID (#2447).
+#[tokio::test]
+async fn the_run_queued_last_starts_the_count_whatever_its_id() {
+    let log = Log::default();
+    log.prune_as(1, 30, Trigger::Schedule, PruneEnd::Ran).await;
+    log.prune_as(2, 10, Trigger::Manual, PruneEnd::Ran).await;
+    log.prune_as(3, 50, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_skipped(minute(20)).await;
+    log.prune_skipped(minute(40)).await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
+/// A scheduled prune refused after the last run counts though its ID is
+/// earlier than the run's: it waited for backups before it was queued
+/// (#2447).
+#[tokio::test]
+async fn a_refusal_queued_after_the_last_run_counts_whatever_its_id() {
+    let log = Log::default();
+    log.prune_as(1, 45, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_as(2, 30, Trigger::Manual, PruneEnd::Ran).await;
+    log.prune_skipped(minute(40)).await;
+    log.prune_skipped(minute(50)).await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), [ScheduledMaintenance::Prune]);
+}
+
 /// The repositories "nas" and "office", each maintained here with a created
 /// repository's schedules and recording its ID, "a…" and "b…", with a check
 /// of "office" planned in a day and a prune of "nas" in two.
