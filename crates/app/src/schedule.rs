@@ -942,6 +942,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex, PoisonError};
 
+    use api::Topic;
     use async_trait::async_trait;
     use domain::execution::next_run::NextRun;
     use domain::execution::queue::Overlapping;
@@ -1669,6 +1670,79 @@ mod tests {
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
             Err(_) => panic!("the loop never slept: it spins inside one poll"),
         }
+    }
+
+    /// Each write of a plan's planned run is announced on the daemon's
+    /// coalesced bus once the store has it, and only when it moved
+    /// (decision 251, rule 4): a plan first scheduled, its run fired and
+    /// planned again, and its schedule removed. A refresh that changes
+    /// nothing, and a wake that keeps the same run, say nothing.
+    #[tokio::test]
+    async fn each_write_of_a_planned_run_announces_the_plans() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            events: hints.bus.clone(),
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let unscheduled = home_retries_docs_does_not();
+        let mut scheduled = unscheduled.plan(&home()).unwrap().clone();
+        scheduled.schedule = Some(daily());
+        scheduler
+            .config
+            .save(&unscheduled.change_plan(scheduled).unwrap())
+            .await
+            .unwrap();
+        let mut plans = Plans::default();
+
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "planned");
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "the same");
+        scheduler.resume_all(&mut plans.planned).await;
+        assert_eq!(
+            hints.told().await,
+            Vec::<Vec<Topic>>::new(),
+            "a wake before the run keeps it"
+        );
+
+        clock.advance(SignedDuration::from_mins(20));
+        scheduler.start_due(&mut plans.planned).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "fired");
+
+        scheduler.config.save(&unscheduled).await.unwrap();
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "unplanned");
+        assert_eq!(scheduler.schedules.planned_runs().await.unwrap(), vec![]);
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "gone");
+    }
+
+    /// A planned run the store can't keep is not announced: the status
+    /// still reads the run before it.
+    #[tokio::test]
+    async fn a_planned_run_the_store_refuses_announces_nothing() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+        let schedules = Arc::new(InMemoryScheduleStore::new());
+        schedules.refuse_planned_runs();
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            events: hints.bus.clone(),
+            schedules,
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let unscheduled = home_retries_docs_does_not();
+        let mut scheduled = unscheduled.plan(&home()).unwrap().clone();
+        scheduled.schedule = Some(daily());
+        scheduler
+            .config
+            .save(&unscheduled.change_plan(scheduled).unwrap())
+            .await
+            .unwrap();
+        scheduler.refresh(&mut Plans::default()).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new());
     }
 
     async fn plan_saved_while_the_loop_sleeps() {

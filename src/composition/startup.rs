@@ -801,10 +801,21 @@ async fn state_over(
         CoalescingEventBus::new(Arc::new(broadcast), Arc::new(SystemClock) as Arc<dyn Clock>);
     tokio::spawn(hints.run());
     let bus: Arc<dyn EventBus> = bus;
-    let config: Arc<dyn ConfigStore> = Arc::new(app::config_watch::WatchingConfig::new(
+    // The configuration file a proposal's apply writes through, wrapped with
+    // the store so the apply's change is remembered and announced in one
+    // place (decision 251).
+    let config_file_store = Arc::new(FileConfigStore::new(
+        config_file.clone(),
+        Arc::new(SystemClock),
+    ));
+    let watching = Arc::new(app::config_watch::WatchingConfig::new(
         config,
+        Arc::<FileConfigStore>::clone(&config_file_store),
         Arc::clone(&bus),
     ));
+    let drafts: Arc<dyn app::ports::ConfigDrafts> =
+        Arc::<app::config_watch::WatchingConfig>::clone(&watching);
+    let config: Arc<dyn ConfigStore> = watching;
     // One for maintenance, its pause watch, the catalog and the sync with a
     // hub alike: the floor the sync's take of the hub's grants sets is the
     // one maintenance judges a lease by (I1, decision 151).
@@ -1094,10 +1105,8 @@ async fn state_over(
         Arc::new(SystemClock),
     ));
     let proposal_parts = proposals::ProposalParts {
-        file: Arc::new(FileConfigStore::new(
-            config_file.clone(),
-            Arc::new(SystemClock),
-        )),
+        file: config_file_store,
+        drafts,
         store: Arc::<SqliteStore>::clone(&log.store),
         config: Arc::clone(&config),
         secrets: Arc::clone(&secrets),

@@ -26,7 +26,7 @@ use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 use futures::future::join_all;
 
 use crate::notifications::{Notify, Report};
-use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
+use crate::ports::{Clock, ConfigStore, EventBus, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
 
 /// Which repositories `config` uses that a report to the hub names, page
@@ -207,6 +207,14 @@ impl MaintenanceLeases {
             hold: Some(hold),
             ..self
         }
+    }
+
+    /// With `events`, where a write of the leases that turns a repository's
+    /// pause is announced (decision 251).
+    #[must_use]
+    pub fn with_events(self, events: Arc<dyn EventBus>) -> Self {
+        let _ = events;
+        todo!()
     }
 
     /// Keeps whether the hub this session reached reads reports in pages,

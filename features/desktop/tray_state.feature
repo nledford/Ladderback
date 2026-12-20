@@ -207,6 +207,7 @@ Feature: The tray's state
       And the tray has started
       When the plan "home" is added, and Ladderback says so
       Then the tray's outcome is none
+      And the tray's outcome changed 0 seconds after it started
       And the tray read Ladderback's status 2 times
 
     Scenario: The tray reads the status five minutes after its last read, not after it started

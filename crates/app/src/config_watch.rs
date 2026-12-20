@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::{Topic, UiEvent};
 use async_trait::async_trait;
-use domain::planning::AgentConfig;
+use domain::planning::{AgentConfig, ConfigRevision, ProposalId};
 use domain::{RepositoryAlias, RepositoryId};
 
-use crate::ports::{ConfigError, ConfigStore, EventBus, RecordError};
+use crate::ports::{
+    ConfigDraft, ConfigDrafts, ConfigError, ConfigStore, EventBus, RecordError, SavedOver,
+};
 
 /// Which status topics differ between `before` and `after` (decision 251).
 /// A plan change names `plans`; a notification rule change names
@@ -47,14 +49,20 @@ pub fn status_topics(before: &AgentConfig, after: &AgentConfig) -> Vec<Topic> {
 /// changes no fact the status shows.
 pub struct WatchingConfig {
     inner: Arc<dyn ConfigStore>,
+    drafts: Arc<dyn ConfigDrafts>,
     events: Arc<dyn EventBus>,
     last: Mutex<Option<AgentConfig>>,
 }
 
 impl WatchingConfig {
-    pub fn new(inner: Arc<dyn ConfigStore>, events: Arc<dyn EventBus>) -> Self {
+    pub fn new(
+        inner: Arc<dyn ConfigStore>,
+        drafts: Arc<dyn ConfigDrafts>,
+        events: Arc<dyn EventBus>,
+    ) -> Self {
         Self {
             inner,
+            drafts,
             events,
             last: Mutex::new(None),
         }
@@ -138,6 +146,24 @@ impl ConfigStore for WatchingConfig {
     }
 }
 
+#[async_trait]
+impl ConfigDrafts for WatchingConfig {
+    async fn draft(&self, config: &AgentConfig) -> Result<ConfigDraft, ConfigError> {
+        let _ = (&self.drafts, config);
+        todo!()
+    }
+
+    async fn save_over(
+        &self,
+        base: &ConfigRevision,
+        config: &AgentConfig,
+        proposal: &ProposalId,
+    ) -> Result<SavedOver, ConfigError> {
+        let _ = (base, config, proposal);
+        todo!()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -146,7 +172,8 @@ mod tests {
         Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
     };
     use domain::planning::{
-        AgentSettings, Hooks, Plan, RepositoryConfig, RepositorySettings, Source,
+        AgentSettings, Hooks, Maintenance, Plan, ProposalId, RepositoryConfig, RepositorySettings,
+        Source,
     };
     use domain::secrets::SecretRef;
     use domain::{PlanId, RepositoryAlias, RepositoryId};
@@ -154,6 +181,7 @@ mod tests {
 
     use super::*;
     use crate::fakes::{InMemoryConfigStore, InMemoryEventBus};
+    use crate::ports::SavedOver;
 
     fn alias() -> RepositoryAlias {
         RepositoryAlias::parse("nas").unwrap()
@@ -236,7 +264,7 @@ mod tests {
         inner.save(&first).await.unwrap();
         let events = Arc::new(InMemoryEventBus::new());
         let mut heard = events.subscribe().await;
-        let watched = WatchingConfig::new(inner.clone(), events);
+        let watched = WatchingConfig::new(inner.clone(), inner.clone(), events);
 
         assert_eq!(watched.load().await.unwrap(), first);
         assert_eq!(watched.load().await.unwrap(), first);
@@ -255,7 +283,8 @@ mod tests {
         assert_eq!(status_topics(&base, &base), Vec::<Topic>::new());
         assert_eq!(
             status_topics(&base, &config(&["home", "docs"])),
-            vec![Topic::Plans]
+            vec![Topic::Plans, Topic::UntoldFailures],
+            "which plans are scheduled decides which failures no rule tells"
         );
         let mut changed_repository = repository();
         changed_repository.settings.repository = "/srv/other-repo".to_owned();
@@ -282,22 +311,107 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recording_a_repository_id_remembers_it_without_a_hint() {
+    async fn recording_a_repository_id_names_only_what_an_id_changes() {
+        for (maintained, expected) in [
+            (
+                Maintenance::Local,
+                vec![vec![
+                    Topic::MaintainedRepositories,
+                    Topic::RepositoryAttention,
+                ]],
+            ),
+            (Maintenance::None, vec![vec![Topic::RepositoryAttention]]),
+        ] {
+            let inner = Arc::new(InMemoryConfigStore::new());
+            let mut entry = repository();
+            entry.maintenance = maintained;
+            let initial = AgentConfig::new(
+                AgentSettings::default(),
+                Hooks::default(),
+                BTreeMap::from([(alias(), entry)]),
+                config(&["home"]).plans().to_vec(),
+            )
+            .unwrap();
+            inner.save(&initial).await.unwrap();
+            let events = Arc::new(InMemoryEventBus::new());
+            let mut heard = events.subscribe().await;
+            let watched = WatchingConfig::new(inner.clone(), inner, events);
+            watched.load().await.unwrap();
+            let read = initial.repositories()[&alias()].clone();
+            let id = RepositoryId::parse(&"a".repeat(64)).unwrap();
+            watched.record_id(&alias(), &read, &id).await.unwrap();
+            assert_eq!(hints(&mut heard).await, expected, "{maintained:?}");
+            assert_eq!(
+                watched.load().await.unwrap().repositories()[&alias()].id,
+                Some(id)
+            );
+            assert_eq!(
+                hints(&mut heard).await,
+                Vec::<Vec<Topic>>::new(),
+                "the recorded ID is remembered: {maintained:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn recording_an_id_after_a_hand_edit_still_announces_the_edit() {
         let inner = Arc::new(InMemoryConfigStore::new());
         let initial = config(&["home"]);
         inner.save(&initial).await.unwrap();
         let events = Arc::new(InMemoryEventBus::new());
         let mut heard = events.subscribe().await;
-        let watched = WatchingConfig::new(inner, events);
+        let watched = WatchingConfig::new(inner.clone(), inner.clone(), events);
         watched.load().await.unwrap();
+        // The person adds a plan by hand; the first backup records its
+        // repository's ID before anything loads the file again.
+        inner.save(&config(&["home", "docs"])).await.unwrap();
         let read = initial.repositories()[&alias()].clone();
         let id = RepositoryId::parse(&"a".repeat(64)).unwrap();
         watched.record_id(&alias(), &read, &id).await.unwrap();
-        assert_eq!(
-            watched.load().await.unwrap().repositories()[&alias()].id,
-            Some(id)
-        );
+        let told: Vec<Topic> = hints(&mut heard).await.concat();
+        assert!(told.contains(&Topic::Plans), "{told:?}");
+        watched.load().await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
+    }
+
+    #[tokio::test]
+    async fn a_proposals_apply_announces_once_and_is_remembered() {
+        let inner = Arc::new(InMemoryConfigStore::new());
+        inner.save(&config(&["home"])).await.unwrap();
+        let events = Arc::new(InMemoryEventBus::new());
+        let mut heard = events.subscribe().await;
+        let watched = WatchingConfig::new(inner.clone(), inner, events);
+        watched.load().await.unwrap();
+        let after = config(&["home", "docs"]);
+        let draft = watched.draft(&after).await.unwrap();
+        let proposal = ProposalId::from_bytes(&[3; domain::access::TOKEN_BYTES]);
+        assert!(matches!(
+            watched
+                .save_over(&draft.revision, &after, &proposal)
+                .await
+                .unwrap(),
+            SavedOver::Saved { .. }
+        ));
+        assert_eq!(
+            hints(&mut heard).await,
+            vec![vec![Topic::Plans, Topic::UntoldFailures]]
+        );
+        watched.load().await.unwrap();
+        assert_eq!(
+            hints(&mut heard).await,
+            Vec::<Vec<Topic>>::new(),
+            "the load after the apply finds nothing new"
+        );
+        let stale = watched
+            .save_over(&draft.revision, &config(&["home"]), &proposal)
+            .await
+            .unwrap();
+        assert_eq!(stale, SavedOver::ChangedMeanwhile);
+        assert_eq!(
+            hints(&mut heard).await,
+            Vec::<Vec<Topic>>::new(),
+            "a save over a file that changed writes nothing and says nothing"
+        );
     }
 
     #[tokio::test]
@@ -306,7 +420,7 @@ mod tests {
         inner.save(&config(&["home"])).await.unwrap();
         let events = Arc::new(InMemoryEventBus::new());
         let mut heard = events.subscribe().await;
-        let watched = WatchingConfig::new(inner, events);
+        let watched = WatchingConfig::new(inner.clone(), inner, events);
 
         watched.save(&config(&["home"])).await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
@@ -320,7 +434,7 @@ mod tests {
         inner.save(&config(&["home"])).await.unwrap();
         let events = Arc::new(InMemoryEventBus::new());
         let mut heard = events.subscribe().await;
-        let watched = WatchingConfig::new(inner, events);
+        let watched = WatchingConfig::new(inner.clone(), inner, events);
         watched.load().await.unwrap();
 
         watched.save(&config(&["home"])).await.unwrap();

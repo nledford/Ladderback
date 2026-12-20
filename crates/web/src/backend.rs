@@ -1134,6 +1134,86 @@ mod tests {
         assert_eq!(state.rows[0].summary.id, id(FIRST));
     }
 
+    /// A restore queued elsewhere, as `OperationQueued` tells it.
+    fn restore_queued(short: &str) -> UiEvent {
+        UiEvent::OperationQueued {
+            operation: id(short),
+            kind: "restore".to_owned(),
+            plan: None,
+            repository: Some("nas".to_owned()),
+            queued_at: "2026-11-09T10:00:00Z".to_owned(),
+        }
+    }
+
+    /// The same restore as the history holds it, at `status`: with the
+    /// entry it reads and where it writes.
+    fn restore_read(short: &str, status: &str) -> OperationSummaryDto {
+        let mut summary = summary(short, status, status != "queued", false);
+        summary.plan = String::new();
+        summary.kind = "restore".to_owned();
+        summary.repository = Some("nas".to_owned());
+        summary.entry = Some("/home/demo/notes.txt".to_owned());
+        summary.restored_to = Some(api::RestoredToDto::InPlace);
+        summary
+    }
+
+    #[test]
+    fn a_queued_row_built_from_its_event_takes_the_historys_summary_on_a_merge() {
+        for (held, read) in [
+            ("queued", "queued"),
+            ("running", "running"),
+            ("running", "queued"),
+        ] {
+            let mut state = OperationsState::default();
+            state.apply(&restore_queued(FIRST));
+            if held == "running" {
+                state.apply(&UiEvent::OperationStarted {
+                    operation: id(FIRST),
+                    repository: None,
+                    started_at: "2026-11-09T10:00:01Z".to_owned(),
+                });
+            }
+            state.apply(&UiEvent::OperationWarning {
+                operation: id(FIRST),
+                code: WarningCode::SourceUnreadable,
+                args: Vec::new(),
+            });
+            state.merge(page(vec![restore_read(FIRST, read)], None));
+            let row = state.row(&id(FIRST)).expect("the row stays");
+            assert_eq!(row.summary.status, held, "{held} over {read}");
+            assert_eq!(
+                row.summary.entry.as_deref(),
+                Some("/home/demo/notes.txt"),
+                "{held} over {read}"
+            );
+            assert_eq!(
+                row.summary.restored_to,
+                Some(api::RestoredToDto::InPlace),
+                "{held} over {read}"
+            );
+            assert_eq!(
+                row.summary.warning_codes,
+                vec![WarningCode::SourceUnreadable],
+                "the warning the page heard stays, {held} over {read}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_queued_event_for_a_row_the_page_doesnt_hold_asks_for_the_history() {
+        let mut state = OperationsState::default();
+        assert!(state.misses_a_start(&restore_queued(FIRST)));
+        state.apply(&restore_queued(FIRST));
+        assert!(!state.misses_a_start(&restore_queued(FIRST)), "held");
+        state.apply(&UiEvent::OperationRemoved {
+            operation: id(FIRST),
+        });
+        assert!(
+            !state.misses_a_start(&restore_queued(FIRST)),
+            "a row the history let go of stays gone"
+        );
+    }
+
     #[test]
     fn a_changed_hint_counts_for_a_status_read_and_asks_no_history_reread() {
         let mut state = OperationsState::from_history(Vec::new(), None);

@@ -24,6 +24,15 @@ use futures::stream::{BoxStream, StreamExt};
 
 use crate::ports::{Clock, DaemonEvent, DaemonFeed, DataFolderHolder, FeedError};
 
+/// How long after a timed read that found a change the tray waits for the
+/// hint announcing it before it warns that none came (decision 251, rule 8):
+/// the daemon holds a hint up to
+/// [`HINT_COALESCE_EVERY`](crate::event_bus::HINT_COALESCE_EVERY), and a read
+/// of the status can itself find a hand edit of the configuration and
+/// announce it, so a timed read can land between a change and its hint. Ten
+/// times that wait leaves room for the hint's trip over the socket.
+pub const HINT_GRACE: SignedDuration = SignedDuration::from_secs(1);
+
 /// Follows the daemon and works out the tray's state.
 ///
 /// [`next`](Self::next) is cancel-safe: a shell may drop its future, as a

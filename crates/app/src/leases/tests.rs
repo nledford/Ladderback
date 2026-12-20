@@ -2215,3 +2215,44 @@ async fn i3_a_lease_permits_until_it_ends_on_the_machines_clock() {
         Ok(Some(ends - SignedDuration::from_hours(24)))
     );
 }
+
+/// Each write of the leases that changes which repositories' maintenance is
+/// paused, and since when, is announced on the daemon's coalesced bus once
+/// the cache has it (decision 251, rule 4); a write that leaves the pauses
+/// as they were, and a lease running out with time alone, say nothing.
+#[tokio::test]
+async fn a_write_that_turns_a_pause_announces_the_maintained_repositories() {
+    use api::Topic;
+
+    let identity = paired().await;
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let clock = Arc::new(FakeClock::new(start()));
+    let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+    let leases =
+        MaintenanceLeases::new(identity, cache, clock.clone()).with_events(hints.bus.clone());
+    let maintained = || vec![vec![Topic::MaintainedRepositories]];
+    let none = Vec::<Vec<Topic>>::new;
+
+    leases.watch(&[repository('a')]).await.unwrap();
+    assert_eq!(hints.told().await, maintained(), "a pause noted");
+    leases.watch(&[repository('a')]).await.unwrap();
+    assert_eq!(hints.told().await, none(), "the same pause");
+
+    leases.take(&grants(start()), 0, start()).await.unwrap();
+    assert_eq!(hints.told().await, maintained(), "a grant ends it");
+    leases.take(&grants(start()), 0, start()).await.unwrap();
+    assert_eq!(hints.told().await, none(), "the same grant");
+
+    clock.advance(SignedDuration::from_hours(7 * 24));
+    leases.watch(&[repository('a')]).await.unwrap();
+    assert_eq!(
+        hints.told().await,
+        none(),
+        "a lease that ran out was paused since it ended already"
+    );
+
+    leases.turned(&repository('b'), true).await.unwrap();
+    assert_eq!(hints.told().await, maintained(), "turned on here");
+    leases.turned(&repository('b'), false).await.unwrap();
+    assert_eq!(hints.told().await, maintained(), "turned off here");
+}

@@ -454,6 +454,49 @@ impl Stream for Subscriber {
     }
 }
 
+/// The daemon's coalescing bus over an in-memory one, its wait run by hand
+/// on a manual clock, so a test of a writer hears each hint as a client of
+/// the daemon would (decision 251, rule 6).
+#[cfg(test)]
+pub(crate) struct HeardHints {
+    pub(crate) bus: Arc<CoalescingEventBus>,
+    clock: Arc<crate::fakes::FakeClock>,
+    run: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
+    heard: futures::stream::BoxStream<'static, UiEvent>,
+}
+
+#[cfg(test)]
+impl HeardHints {
+    /// A bus whose waits run on `clock`.
+    pub(crate) async fn on(clock: Arc<crate::fakes::FakeClock>) -> Self {
+        let inner = Arc::new(crate::fakes::InMemoryEventBus::new());
+        let heard = inner.subscribe().await;
+        let (bus, hints) = CoalescingEventBus::new(inner, Arc::clone(&clock) as Arc<dyn Clock>);
+        Self {
+            bus,
+            clock,
+            run: Box::pin(hints.run()),
+            heard,
+        }
+    }
+
+    /// The topics of each hint the bus sent since the last call, once the
+    /// wait of any hint published meanwhile is over. It moves the clock on
+    /// by [`HINT_COALESCE_EVERY`].
+    pub(crate) async fn told(&mut self) -> Vec<Vec<Topic>> {
+        let _ = futures::poll!(self.run.as_mut());
+        self.clock.advance(HINT_COALESCE_EVERY);
+        let _ = futures::poll!(self.run.as_mut());
+        let mut told = Vec::new();
+        while let Some(Some(event)) = futures::FutureExt::now_or_never(self.heard.next()) {
+            if let UiEvent::Changed { topics } = event {
+                told.push(topics);
+            }
+        }
+        told
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use futures::{FutureExt, StreamExt};

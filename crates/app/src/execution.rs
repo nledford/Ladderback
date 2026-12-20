@@ -1453,6 +1453,52 @@ mod tests {
         );
     }
 
+    /// A queued write the log refuses announces no `operation-queued`: the
+    /// event says the history has the row (decision 251, rule 7).
+    #[tokio::test]
+    async fn a_queued_write_the_log_refuses_announces_nothing() {
+        use futures::{FutureExt, StreamExt};
+
+        use crate::fakes::InMemoryEventBus;
+        use crate::ports::{EventBus, FakeEnd, FakeJob, Job};
+
+        let bus = Arc::new(InMemoryEventBus::new());
+        let mut heard = bus.subscribe().await;
+        let clock = Arc::new(FakeClock::new(t(0)));
+        let store = Arc::new(InMemoryOperationStore::new());
+        store.refuses_saves();
+        let use_case =
+            RunOperation::new(Arc::new(SimulatedEngine::new(clock.clone())), clock, store)
+                .with_events(bus);
+        let job = Job::Fake(FakeJob {
+            steps: 0,
+            step_delay: std::time::Duration::ZERO,
+            warnings: Vec::new(),
+            end: FakeEnd::Succeed,
+            deadline_budget: None,
+        });
+        let _queued = use_case
+            .queue(
+                OperationId::from_uuid(uuid::Uuid::from_u128(7)),
+                Trigger::Manual,
+                job,
+            )
+            .await;
+        let (_operation, refused) = use_case
+            .queue_backup(
+                OperationId::from_uuid(uuid::Uuid::from_u128(8)),
+                Trigger::Manual,
+                Target {
+                    plan: Some(PlanId::parse("home").unwrap()),
+                    repository: None,
+                },
+                RepositoryAlias::parse("nas").unwrap(),
+            )
+            .await;
+        assert!(refused.is_some());
+        assert_eq!(heard.next().now_or_never().flatten(), None);
+    }
+
     /// An open page is told of each hook's warning as the hook ends, with
     /// its phase and, for an exit, its status, as the history shows it
     /// (#369).

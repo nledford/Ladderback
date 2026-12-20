@@ -362,12 +362,51 @@ async fn a_timed_read_that_finds_a_change_no_event_announced_names_the_fact() {
     tray.clock.advance(STATUS_READ_EVERY);
     let state = tray.follow.next().now_or_never().expect("the timed read");
     assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
     let logged = crate::test_log::logged_by("app::tray");
     assert!(
         logged
             .iter()
             .any(|(level, line)| *level == log::Level::Warn && line.contains("plans")),
         "the warning names the changed fact: {logged:?}"
+    );
+}
+
+/// No hint comes within [`HINT_GRACE`] of a timed read: the tray waits on
+/// for what comes next.
+fn no_hint_within_its_wait(tray: &mut Tray) {
+    tray.clock.advance(HINT_GRACE);
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "nothing else comes"
+    );
+}
+
+/// A timed read can land between a change and its hint: the daemon holds a
+/// hint up to 100 ms, and a read of the status can itself find a hand edit
+/// of the configuration and announce it. The hint that follows is no
+/// missing hint (decision 251, rule 8).
+#[tokio::test]
+async fn a_timed_read_just_before_the_changes_hint_logs_no_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock.advance(STATUS_READ_EVERY);
+    let state = tray.follow.next().now_or_never().expect("the timed read");
+    assert!(
+        matches!(state.outcome, Outcome::Failed { .. }),
+        "the read shows the change at once"
+    );
+    tray.clock.advance(SignedDuration::from_millis(100));
+    tray.daemon.change(status(PlanState::Failed));
+    let state = tray.follow.next().now_or_never().expect("the event read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged.iter().all(|(level, _)| *level != log::Level::Warn),
+        "the hint came: {logged:?}"
     );
 }
 
@@ -452,6 +491,7 @@ async fn a_timed_read_names_each_unannounced_fact() {
         tray.daemon.set_status(changed);
         tray.clock.advance(STATUS_READ_EVERY);
         let _ = tray.follow.next().now_or_never().expect("the timed read");
+        no_hint_within_its_wait(&mut tray);
         let logged = crate::test_log::logged_by("app::tray");
         assert!(
             logged
@@ -484,6 +524,7 @@ async fn a_timed_read_that_only_finds_a_plan_overdue_logs_no_warning() {
             Outcome::NeedsAttention { ref reasons }
                 if matches!(reasons.as_slice(), [Attention::Overdue(_)])
         ));
+        no_hint_within_its_wait(&mut tray);
         let logged = crate::test_log::logged_by("app::tray");
         assert!(
             logged.iter().all(|(level, _)| *level != log::Level::Warn),

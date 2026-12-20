@@ -537,3 +537,11 @@ fn a_resync_says_why_and_where_the_stream_starts() {
         assert_eq!(from_value::<EventStreamControl>(wire).unwrap(), control);
     }
 }
+
+#[test]
+fn a_changed_hint_with_no_topics_field_reads_as_every_topic() {
+    assert_eq!(
+        from_value::<UiEvent>(serde_json::json!({ "type": "changed" })).unwrap(),
+        UiEvent::Changed { topics: Vec::new() }
+    );
+}
