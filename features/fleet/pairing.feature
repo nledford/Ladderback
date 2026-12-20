@@ -227,6 +227,7 @@ Feature: Pairing an agent with its hub
     When this machine's daemon starts again
     And this machine pairs with the token
     Then the pairing waits for the prune that is deleting, naming its repository and operation
+    And the prune's marker is kept
     And the hub lists no agent
     When the prune's worker ends
     And this machine pairs with the token

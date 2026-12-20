@@ -130,6 +130,16 @@ fn refused_while_deleting(agent: &mut Agent) {
     }
 }
 
+#[then("the prune's marker is kept")]
+fn marker_kept(agent: &mut Agent) {
+    let kept: Vec<OperationId> = kept_guard(agent)
+        .kept()
+        .iter()
+        .map(|marker| marker.operation)
+        .collect();
+    assert_eq!(kept, [prune_operation()]);
+}
+
 #[then("the prune's marker is gone")]
 async fn marker_gone(agent: &mut Agent) {
     let guard = kept_guard(agent);
