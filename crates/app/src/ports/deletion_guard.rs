@@ -90,11 +90,7 @@ pub trait DeletionGuard: Send + Sync {
     ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError>;
 }
 
-/// The guard held while a pairing writes its pin: released once the pin is
-/// on disk, or dropped, as when the pairing's task is, and with its process
-/// at the latest.
-#[async_trait]
-pub trait PinHold: Send {
-    /// Lets prunes be marked again.
-    async fn release(self: Box<Self>);
-}
+/// The guard held while a pairing writes its pin: dropped, it lets prunes
+/// be marked again, once the pin is on disk, or as the pairing's task is
+/// dropped, and with its process at the latest.
+pub trait PinHold: Send {}

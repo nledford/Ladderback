@@ -460,9 +460,7 @@ impl AgentPairing {
     ) -> Result<(), AgentPairingError> {
         let hold = self.hold_for_pin(handshake).await?;
         let written = self.identity.write_pin(pin).await;
-        if let Some(hold) = hold {
-            hold.release().await;
-        }
+        drop(hold);
         Ok(written?)
     }
 
@@ -673,9 +671,7 @@ impl AgentPairing {
         // Checked before anything is changed, so a pairing refused here
         // leaves the pin, leases, floors, pauses and reports as they were;
         // the pin's own write checks again, under the lock (#2215).
-        if let Some(hold) = self.hold_for_pin(&handshake).await? {
-            hold.release().await;
-        }
+        drop(self.hold_for_pin(&handshake).await?);
         let pin = self
             .write_answer(&handshake, paired, hub_key, &recoveries)
             .await?;

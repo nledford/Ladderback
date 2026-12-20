@@ -464,7 +464,7 @@ async fn no_deletion_is_begun_while_a_pin_hold_is_held(harness: &dyn DeletionGua
         "a prune was marked while a pin was written: {during:?}"
     );
     assert_eq!(deleting(guard.as_ref()).await, Vec::new(), "nothing marked");
-    hold.release().await;
+    drop(hold);
     ok(
         guard
             .end_pairing(PairingAttemptId::from_uuid(Uuid::from_u128(1)))

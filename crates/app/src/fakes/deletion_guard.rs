@@ -31,13 +31,10 @@ pub struct InMemoryDeletionGuard {
     pinning: Arc<AtomicBool>,
 }
 
-/// A pin hold on the fake: it lets go when released or dropped.
+/// A pin hold on the fake: it lets go when dropped.
 struct FakePinHold(Arc<AtomicBool>);
 
-#[async_trait]
-impl PinHold for FakePinHold {
-    async fn release(self: Box<Self>) {}
-}
+impl PinHold for FakePinHold {}
 
 impl Drop for FakePinHold {
     fn drop(&mut self) {

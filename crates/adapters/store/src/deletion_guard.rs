@@ -316,7 +316,10 @@ impl DeletionGuard for SqliteStore {
             tx.rollback().await.map_err(unavailable)?;
             return Ok(Err(blocked));
         }
-        Ok(Ok(Box::new(SqlitePinHold { tx, _call: call })))
+        Ok(Ok(Box::new(SqlitePinHold {
+            _tx: tx,
+            _call: call,
+        })))
     }
 }
 
@@ -329,21 +332,15 @@ fn operation_id(text: &str) -> Result<OperationId, StoreError> {
 /// The write lock a pairing holds while it writes its pin: an open
 /// `BEGIN IMMEDIATE` transaction, which writes nothing, so a prune's mark
 /// waits for it, and fails once `BUSY_TIMEOUT` has passed. The kernel lets
-/// go of it with the process, however it ends.
+/// go of it with the process, however it ends. Dropped, it rolls back,
+/// having written nothing.
 struct SqlitePinHold {
-    tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    _tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     /// Keeps the store from closing under the lock.
     _call: tokio::sync::OwnedRwLockReadGuard<()>,
 }
 
-#[async_trait]
-impl PinHold for SqlitePinHold {
-    async fn release(self: Box<Self>) {
-        // Nothing was written. A rollback that fails leaves the lock to the
-        // connection's end, which a failed connection meets.
-        let _ = self.tx.rollback().await;
-    }
-}
+impl PinHold for SqlitePinHold {}
 
 fn attempt_corrupt(name: &str) -> StoreError {
     StoreError::Corrupt {

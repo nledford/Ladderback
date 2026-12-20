@@ -63,7 +63,7 @@ pub use event_bus::InMemoryEventBus;
 pub use full_disk_access::FakeFullDiskAccessProbe;
 pub use hooks::{FakeHookRunner, HookCall, Scripted};
 pub use hub_connector::{ANY_KEY_EXPORTER, Garbled, LOOPBACK_EXPORTER, LoopbackHubConnector};
-pub use identity::InMemoryIdentity;
+pub use identity::{BeforePinWrite, InMemoryIdentity};
 pub use kit_views::InMemoryKitViews;
 pub use lease_cache::{HoldDamage, InMemoryLeaseCache};
 pub use listing_engine::ListingEngine;

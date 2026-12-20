@@ -731,15 +731,35 @@ fn stalling_pin_write(
     guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
 ) -> Arc<Mutex<Vec<String>>> {
     let met = Arc::new(Mutex::new(Vec::new()));
-    let (clock, guard, seen) = (clock.clone(), guard.clone(), met.clone());
-    identity.before_pin_write(Box::new(move || {
-        clock.advance(domain::SignedDuration::from_mins(11));
-        let prune = prune_at(1, clock.now());
-        guard.hold(prune.operation);
-        let begun = futures::executor::block_on(guard.begin_deletion(&prune));
-        seen.lock().unwrap().push(format!("{begun:?}"));
+    identity.before_pin_write(Arc::new(StallingPinWrite {
+        clock: clock.clone(),
+        guard: guard.clone(),
+        met: met.clone(),
     }));
     met
+}
+
+/// The stall [`stalling_pin_write`] puts in the pin's write.
+struct StallingPinWrite {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Arc<Mutex<Vec<String>>>,
+}
+
+impl std::fmt::Debug for StallingPinWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StallingPinWrite")
+    }
+}
+
+impl crate::fakes::BeforePinWrite for StallingPinWrite {
+    fn run(&self) {
+        self.clock.advance(domain::SignedDuration::from_mins(11));
+        let prune = prune_at(1, self.clock.now());
+        self.guard.hold(prune.operation);
+        let begun = futures::executor::block_on(self.guard.begin_deletion(&prune));
+        self.met.lock().unwrap().push(format!("{begun:?}"));
+    }
 }
 
 /// A pin write that outlasts the attempt, a prune coming to delete as it is
