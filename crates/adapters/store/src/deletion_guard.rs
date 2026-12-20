@@ -20,7 +20,7 @@
 //! beginning at once, on the daemon and `ladderback pair` alike, the second
 //! to take the write lock sees the first and is refused.
 
-use app::ports::{DeletionGuard, StoreError};
+use app::ports::{DeletionGuard, PinHold, StoreError};
 use async_trait::async_trait;
 use std::fs::File;
 use std::path::PathBuf;
@@ -297,6 +297,13 @@ impl DeletionGuard for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn hold_for_pin(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
+        todo!("{attempt:?}")
     }
 }
 

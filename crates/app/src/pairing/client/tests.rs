@@ -519,6 +519,21 @@ fn agent_on(
     guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
     identity: Arc<InMemoryIdentity>,
 ) -> AgentPairing {
+    agent_flushing(
+        clock,
+        guard,
+        identity,
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    )
+}
+
+/// An agent as [`agent_on`]'s, flushing its drive through `drive`.
+fn agent_flushing(
+    clock: &Arc<crate::fakes::FakeClock>,
+    guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
+    identity: Arc<InMemoryIdentity>,
+    drive: Arc<dyn crate::ports::DriveFlush>,
+) -> AgentPairing {
     AgentPairing::new(
         identity,
         Arc::new(crate::fakes::FakeSigning),
@@ -526,7 +541,7 @@ fn agent_on(
         Arc::new(crate::fakes::InMemoryLeaseCache::default()),
         Arc::new(crate::pairing::tests::outbox()),
         clock.clone(),
-        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+        drive,
     )
     .with_deletion_guard(guard.clone())
 }
@@ -627,11 +642,67 @@ async fn a_pairing_whose_attempt_lapsed_while_a_prune_began_deleting_pins_no_hub
     assert!(
         matches!(
             failure,
-            Err(PairFailure::Pairing(
-                AgentPairingError::MaintenanceDeleting { .. }
-            ))
+            Err(PairFailure::Pairing(AgentPairingError::StoppedAfterPair))
         ),
         "{failure:?}"
     );
     assert_eq!(identity.pin().await.unwrap(), None);
+}
+
+/// A drive whose flush, as the pin is written, takes eleven minutes, as
+/// one that stalls or a machine that sleeps meanwhile, while a prune of the
+/// machine comes to its first delete.
+struct StallingDrive {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl crate::ports::DriveFlush for StallingDrive {
+    async fn flush(&self) -> Result<(), crate::ports::StoreError> {
+        self.clock.advance(domain::SignedDuration::from_mins(11));
+        let prune = prune_at(1, self.clock.now());
+        self.guard.hold(prune.operation);
+        let met = self.guard.begin_deletion(&prune).await;
+        self.met.lock().unwrap().push(format!("{met:?}"));
+        Ok(())
+    }
+}
+
+/// Ten minutes and more passing while the pin is written lapses no lease
+/// the prune could slip through: the pairing holds the guard as a lock from
+/// its last check to the pin on disk, so the prune that comes to delete
+/// meanwhile is refused, and the pairing pins (I1, #2215).
+#[tokio::test]
+async fn a_prune_meeting_a_pin_written_over_ten_minutes_is_refused() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let met = Arc::new(Mutex::new(Vec::new()));
+    let drive = Arc::new(StallingDrive {
+        clock: clock.clone(),
+        guard: guard.clone(),
+        met: met.clone(),
+    });
+    let client = PairWithHub::new(
+        agent_flushing(&clock, &guard, identity.clone(), drive),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: Arc::new(Wiretap::default()),
+        }),
+    );
+    client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await
+        .unwrap();
+    assert!(identity.pin().await.unwrap().is_some(), "pinned");
+    let met = met.lock().unwrap().clone();
+    assert_eq!(met.len(), 1);
+    assert!(met[0].starts_with("Err("), "the prune was marked: {met:?}");
+    assert_eq!(guard.kept(), Vec::new(), "nothing marked");
 }

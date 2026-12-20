@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingAttempt, PairingAttemptId,
+    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, Paired, PairingAttempt, PairingAttemptId,
     PairingToken, PinPresence, PublicKey, Recovery, Refused, SeedFile, ShapesRead, SignedMessage,
     SigningSeed, decide_one_hub,
 };
@@ -12,8 +12,8 @@ use domain::{AgentId, Uuid};
 
 use super::machine::AskedName;
 use crate::ports::{
-    Attempt, Clock, DeletionGuard, DriveFlush, Identity, IdentityError, LeaseCache, Outbox, Random,
-    RandomUnavailable, Signing, SigningError, StoreError,
+    Attempt, Clock, DeletionGuard, DriveFlush, Identity, IdentityError, LeaseCache, Outbox,
+    PinHold, Random, RandomUnavailable, Signing, SigningError, StoreError,
 };
 
 /// The agent's side of pairing: it checks the hub against the token before
@@ -171,6 +171,11 @@ pub enum AgentPairingError {
     /// Another pairing of this machine is under way: one pairs at a time,
     /// so a prune deletes only while none is (I1, #2215). Nothing was sent.
     Underway,
+    /// After its `Pair` was sent, the pairing couldn't hold the guard to
+    /// write its pin: a prune began deleting, another pairing took its
+    /// place, or the database couldn't be read (#2215). No pin was
+    /// written, but the hub may list this machine already.
+    StoppedAfterPair,
     /// The hub refused the pairing, signed.
     Refused(Refused),
     Identity(IdentityError),
@@ -434,6 +439,16 @@ impl AgentPairing {
         }
     }
 
+    /// Holds the guard while this pairing writes its pin, after its `Pair`
+    /// was sent: refused, the pairing stops, and the hub may list this
+    /// machine already (#2215).
+    async fn hold_for_pin(
+        &self,
+        handshake: &AgentHandshake,
+    ) -> Result<Option<Box<dyn PinHold>>, AgentPairingError> {
+        todo!("{handshake:?}")
+    }
+
     /// Ends the attempt `attempt`, however its pairing ended. One that
     /// can't be ended is logged: it lapses ten minutes after its last
     /// renewal, and keeps prunes from deleting until then (#2215).
@@ -600,10 +615,42 @@ impl AgentPairing {
             return Err(AgentPairingError::Unsigned);
         }
         // The answer may come long after the last renewal, as to a machine
-        // that slept: the attempt is renewed once more before the pin is
-        // written, refused should a prune have begun deleting since it
-        // lapsed (I1, #2215).
-        self.renew_attempt(&handshake).await?;
+        // that slept, and the pin write may stall: the guard is held, a
+        // lock rather than a lease, from a last check to the pin on disk,
+        // so no prune starts deleting under it, whatever the clock does
+        // meanwhile (I1, #2215). Refused, the hub may list this machine
+        // already.
+        let hold = self.hold_for_pin(&handshake).await?;
+        let pinned = self
+            .write_answer(&handshake, paired, hub_key, &recoveries)
+            .await;
+        if let Some(hold) = hold {
+            hold.release().await;
+        }
+        let pin = pinned?;
+        drop(attempt);
+        let held_as = paired
+            .hostname
+            .as_ref()
+            .filter(|held| **held != handshake.hostname)
+            .cloned();
+        Ok(PairedHub {
+            pin,
+            agent_key,
+            held_as,
+            approved: paired.approval == Some(Approval::Approved),
+        })
+    }
+
+    /// The pin the hub's signed answer `paired` leaves this machine with,
+    /// written.
+    async fn write_answer(
+        &self,
+        handshake: &AgentHandshake,
+        paired: &Paired,
+        hub_key: PublicKey,
+        recoveries: &[Recovery],
+    ) -> Result<HubPin, AgentPairingError> {
         let now = self.clock.now();
         let pin = match self.identity.pin().await? {
             // A token paired it again: the pin says so. Pairing again at
@@ -623,7 +670,7 @@ impl AgentPairing {
                 // person keeps it, of two hubs recovered from one Recovery
                 // Kit (decision 212).
                 let ended = kept.end_fork();
-                let learned = kept.learn_followed_from(&recoveries).unwrap_or(false);
+                let learned = kept.learn_followed_from(recoveries).unwrap_or(false);
                 // The name the machine asked for in its own signed `Pair`,
                 // which its `Hello` carries from now on (#2179), never the
                 // `Paired` answer's, which the hub's signature doesn't cover
@@ -675,7 +722,7 @@ impl AgentPairing {
                 );
                 // A new pin has room for these.
                 pin.paired_at = Some(now);
-                pin.learn_followed_from(&recoveries).unwrap_or(false);
+                pin.learn_followed_from(recoveries).unwrap_or(false);
                 pin.pair_as(handshake.hostname.clone()).unwrap_or(false);
                 if let Some(before) = &before {
                     pin.moved_from(before);
@@ -684,18 +731,7 @@ impl AgentPairing {
                 pin
             }
         };
-        drop(attempt);
-        let held_as = paired
-            .hostname
-            .as_ref()
-            .filter(|held| **held != handshake.hostname)
-            .cloned();
-        Ok(PairedHub {
-            pin,
-            agent_key,
-            held_as,
-            approved: paired.approval == Some(Approval::Approved),
-        })
+        Ok(pin)
     }
 
     /// Leaves the hub this machine pins, as `ladderback unpair` does

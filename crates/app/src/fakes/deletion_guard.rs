@@ -1,7 +1,8 @@
 //! A [`DeletionGuard`] in memory.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::OperationId;
@@ -10,7 +11,7 @@ use domain::fleet::{
     decide_deletion, decide_pairing_start,
 };
 
-use crate::ports::{DeletionGuard, StoreError};
+use crate::ports::{DeletionGuard, PinHold, StoreError};
 
 /// The markers of the prunes that are deleting, in memory, for use-case
 /// tests and acceptance scenarios: one instance stands for one database,
@@ -26,6 +27,22 @@ pub struct InMemoryDeletionGuard {
     /// The pairing attempt kept, if any. Read and written only under the
     /// markers' lock, as one transaction.
     attempt: Mutex<Option<PairingAttempt>>,
+    /// Whether a pin hold is held: no deletion is begun meanwhile.
+    pinning: Arc<AtomicBool>,
+}
+
+/// A pin hold on the fake: it lets go when released or dropped.
+struct FakePinHold(Arc<AtomicBool>);
+
+#[async_trait]
+impl PinHold for FakePinHold {
+    async fn release(self: Box<Self>) {}
+}
+
+impl Drop for FakePinHold {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// A prune's deletion hold, as the store finds it on disk.
@@ -111,6 +128,11 @@ impl DeletionGuard for InMemoryDeletionGuard {
         marker: &DeletionMarker,
     ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let mut markers = self.markers()?;
+        if self.pinning.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "database is locked: a pairing is writing its pin".to_owned(),
+            });
+        }
         if let Err(underway) = decide_deletion(self.attempt().as_ref(), marker.since) {
             return Ok(Err(underway));
         }
@@ -170,5 +192,12 @@ impl DeletionGuard for InMemoryDeletionGuard {
             *kept = None;
         }
         Ok(())
+    }
+
+    async fn hold_for_pin(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
+        todo!("{attempt:?}")
     }
 }

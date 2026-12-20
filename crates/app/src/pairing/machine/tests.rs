@@ -1028,3 +1028,15 @@ fn a_pairing_refused_as_the_prunes_marks_cant_be_read_says_so() {
     .refusal(ADDRESS);
     assert_eq!(refusal.code, ErrorCode::PairMaintenanceUnreadable);
 }
+
+/// A pairing stopped after its `Pair` was sent says so in its own code:
+/// the hub may list the machine already (#2215).
+#[test]
+fn a_pairing_stopped_after_its_pair_was_sent_says_so() {
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::StoppedAfterPair)
+            .refusal(ADDRESS)
+            .code,
+        ErrorCode::PairStoppedAfterSending
+    );
+}

@@ -19,7 +19,7 @@ use domain::fleet::{
 };
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
 
-use crate::ports::DeletionGuard;
+use crate::ports::{DeletionGuard, PinHold};
 
 /// Opens a guard: a new, empty one, or the one before opened again on the
 /// same place.
@@ -60,6 +60,8 @@ pub async fn run_attempts(harness: &dyn DeletionGuardHarness) {
     a_second_pairing_is_refused_while_the_first_renews(harness).await;
     ending_a_pairing_drops_its_own_attempt_only(harness).await;
     a_deletion_and_a_pairing_begun_at_once_one_is_refused(harness).await;
+    no_deletion_is_begun_while_a_pin_hold_is_held(harness).await;
+    a_pin_hold_isnt_given_while_a_prune_deletes_or_another_pairs(harness).await;
 }
 
 /// The value of `result`, after a failed assertion if it is an error.
@@ -431,5 +433,92 @@ async fn a_deletion_and_a_pairing_begun_at_once_one_is_refused(harness: &dyn Del
             deleting(guard.as_ref()).await.len(),
             usize::from(deleted.is_ok())
         );
+    }
+}
+
+/// Gives the pin hold of `attempt` on `guard`, or says why not.
+async fn pin_hold(
+    guard: &dyn DeletionGuard,
+    attempt: Option<PairingAttempt>,
+) -> Option<Result<Box<dyn PinHold>, PairBlocked>> {
+    assert!(attempt.is_some(), "an attempt");
+    ok(guard.hold_for_pin(&attempt?).await, "the pin hold reads")
+}
+
+/// While a pairing holds the guard to write its pin, no prune is marked,
+/// however far the clock has moved since the attempt's last renewal: the
+/// hold is a lock, not a lease. Released, a prune is marked again.
+async fn no_deletion_is_begun_while_a_pin_hold_is_held(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1]).await;
+    assert_eq!(pairing(guard.as_ref(), attempt(1, 0)).await, Some(Ok(())));
+    let hold = pin_hold(guard.as_ref(), attempt(1, 2_000)).await;
+    assert!(matches!(hold, Some(Ok(_))), "the pin hold is given");
+    let Some(Ok(hold)) = hold else {
+        return;
+    };
+    let during = guard.begin_deletion_checked(marker(1, "demo", 2_000)).await;
+    assert!(
+        !matches!(during, Some(Ok(Ok(())))),
+        "a prune was marked while a pin was written: {during:?}"
+    );
+    assert_eq!(deleting(guard.as_ref()).await, Vec::new(), "nothing marked");
+    hold.release().await;
+    ok(
+        guard
+            .end_pairing(PairingAttemptId::from_uuid(Uuid::from_u128(1)))
+            .await,
+        "the pairing ends",
+    );
+    assert_eq!(
+        deletion(guard.as_ref(), marker(1, "demo", 2_001)).await,
+        Some(Ok(())),
+        "released"
+    );
+}
+
+/// A pin hold isn't given while a prune deletes, nor while another
+/// pairing's attempt is live: the pairing pins nothing.
+async fn a_pin_hold_isnt_given_while_a_prune_deletes_or_another_pairs(
+    harness: &dyn DeletionGuardHarness,
+) {
+    let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1]).await;
+    assert_eq!(pairing(guard.as_ref(), attempt(2, 0)).await, Some(Ok(())));
+    let other = pin_hold(guard.as_ref(), attempt(1, 10)).await;
+    assert!(
+        matches!(other, Some(Err(PairBlocked::Underway))),
+        "{:?}",
+        other.map(|held| held.err())
+    );
+    drop(other);
+    let deleting_now = harness.empty().await;
+    let _deleting_workers = workers_holding(harness, &[1]).await;
+    begin(deleting_now.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    let blocked = pin_hold(deleting_now.as_ref(), attempt(1, 10)).await;
+    assert!(
+        matches!(blocked, Some(Err(PairBlocked::Deleting { .. }))),
+        "{:?}",
+        blocked.map(|held| held.err())
+    );
+}
+
+/// `begin_deletion`'s whole answer, an error included, for a prune that
+/// may be refused either way.
+#[async_trait]
+trait BeginChecked {
+    async fn begin_deletion_checked(
+        &self,
+        marker: Option<DeletionMarker>,
+    ) -> Option<Result<Result<(), PairingUnderway>, crate::ports::StoreError>>;
+}
+
+#[async_trait]
+impl BeginChecked for Arc<dyn DeletionGuard> {
+    async fn begin_deletion_checked(
+        &self,
+        marker: Option<DeletionMarker>,
+    ) -> Option<Result<Result<(), PairingUnderway>, crate::ports::StoreError>> {
+        Some(self.begin_deletion(&marker?).await)
     }
 }

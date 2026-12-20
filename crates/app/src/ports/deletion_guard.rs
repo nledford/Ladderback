@@ -34,6 +34,11 @@ use super::StoreError;
 ///   (`domain::fleet::decide_deletion`, `decide_pairing_start`); each
 ///   decides and writes in one transaction, so of a deletion and a pairing
 ///   begun at once, one is refused;
+/// - while a pin hold is held, no deletion is begun: `begin_deletion`
+///   fails, as on a database another process is writing, until it is
+///   released; a pin hold isn't given while a marker counts or another
+///   holder's attempt is live, and is given whatever the clock says of its
+///   own attempt, since it is a lock, not a lease;
 /// - a pairing begun again by its holder renews its attempt; ending it
 ///   drops its holder's attempt only, and dropping the markers leaves the
 ///   attempt as it is.
@@ -73,4 +78,23 @@ pub trait DeletionGuard: Send + Sync {
     /// The pairing `holder` has ended, however it ended: its attempt goes,
     /// and another's is left as it is.
     async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError>;
+
+    /// Holds the guard while the pairing `attempt` names writes its pin:
+    /// from the check to the release, no prune is marked as deleting, so
+    /// none starts deleting under the new pin whatever the clock does
+    /// meanwhile (I1, #2215). Refused, holding nothing, while a prune is
+    /// deleting or another pairing's attempt is live.
+    async fn hold_for_pin(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError>;
+}
+
+/// The guard held while a pairing writes its pin: released once the pin is
+/// on disk, or dropped, as when the pairing's task is, and with its process
+/// at the latest.
+#[async_trait]
+pub trait PinHold: Send {
+    /// Lets prunes be marked again.
+    async fn release(self: Box<Self>);
 }

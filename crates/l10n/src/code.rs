@@ -280,6 +280,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     PairMaintenanceDeleting => msg::ERROR_PAIR_MAINTENANCE_DELETING,
     PairMaintenanceUnreadable => msg::ERROR_PAIR_MAINTENANCE_UNREADABLE,
     PairUnderway => msg::ERROR_PAIR_UNDERWAY,
+    PairStoppedAfterSending => msg::ERROR_PAIR_STOPPED_AFTER_SENDING,
     RepositoryReadTimedOut => msg::ERROR_REPOSITORY_READ_TIMED_OUT,
     NoLocationUsable => msg::ERROR_NO_LOCATION_USABLE,
     NoLocationRuleHolds => msg::ERROR_NO_LOCATION_RULE_HOLDS,

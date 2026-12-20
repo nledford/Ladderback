@@ -1671,6 +1671,11 @@ pub enum ErrorCode {
     /// `ladderback pair`: one pairs at a time (I1, I10, #2215). Nothing was
     /// sent.
     PairUnderway => &[],
+    /// After this machine sent its request, a prune of it began deleting,
+    /// another pairing took this one's place, or its database couldn't be
+    /// read, so it wrote no pin (I1, #2215). The hub may list the machine
+    /// already: remove it there, then pair again with a new token.
+    PairStoppedAfterSending => &[],
     /// A prune of the repository whose alias is the argument `repository`,
     /// the operation whose ID is the argument `operation`, is deleting on
     /// this machine: a pairing waits for it to end, since the new hub may

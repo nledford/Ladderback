@@ -1357,6 +1357,13 @@ mod marked_deleting {
         async fn end_pairing(&self, _: PairingAttemptId) -> Result<(), StoreError> {
             Err(unwritable())
         }
+
+        async fn hold_for_pin(
+            &self,
+            _: &PairingAttempt,
+        ) -> Result<Result<Box<dyn crate::ports::PinHold>, PairBlocked>, StoreError> {
+            Err(unwritable())
+        }
     }
 
     fn standalone(guard: Arc<dyn DeletionGuard>, clock: Arc<FakeClock>) -> RunMaintenance {

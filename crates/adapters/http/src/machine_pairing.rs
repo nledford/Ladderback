@@ -188,7 +188,8 @@ fn unpaired_refusal(unpaired: Unpaired) -> Response {
                 // is sent: no failure at the hub (#2214).
                 ErrorCode::PinnedToAnotherHub
                 | ErrorCode::PairMaintenanceDeleting
-                | ErrorCode::PairUnderway => StatusCode::CONFLICT,
+                | ErrorCode::PairUnderway
+                | ErrorCode::PairStoppedAfterSending => StatusCode::CONFLICT,
                 ErrorCode::PairMaintenanceUnreadable => StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::PlainAddress => StatusCode::BAD_REQUEST,
                 _ => StatusCode::BAD_GATEWAY,
