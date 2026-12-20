@@ -273,7 +273,7 @@ ui-dashboard-attention-unknown-condition = { $repository } on { $hostname } need
 # $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-dashboard-attention-due = { $plan } on { $hostname } was due { $due } and hasn't run.
 
-# A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind were skipped three times or more in a row, as ui-machine-card-skipped says it. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
+# A link after ui-dashboard-summary to the page of a machine whose repository's scheduled runs of one kind didn't run three times or more in a row, each skipped or, for a prune, refused before it ran, at least one skipped, as ui-machine-card-skipped says it. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $repository (string): the repository's alias on the machine.
 # $kind (string): the kind of run: check or prune.
@@ -287,11 +287,11 @@ ui-dashboard-attention-skipped = { $kind ->
            *[held-by-backups] Scheduled checks of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
         }
        *[prune] { $reason ->
-            [run-going] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
-            [on-battery] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
-            [restart] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
-            [unsaid] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row.
-           *[held-by-backups] Scheduled prunes of { $repository } on { $hostname } were skipped at least three times in a row, the last time while backups to it ran.
+            [run-going] Scheduled prunes of { $repository } on { $hostname } didn't run at least three times in a row, each time skipped or refused, the last skip while another of its maintenance runs went on.
+            [on-battery] Scheduled prunes of { $repository } on { $hostname } didn't run at least three times in a row, each time skipped or refused, the last skip while the { -machine } ran on battery.
+            [restart] Scheduled prunes of { $repository } on { $hostname } didn't run at least three times in a row, each time skipped or refused, the last skip when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled prunes of { $repository } on { $hostname } didn't run at least three times in a row, each time skipped or refused.
+           *[held-by-backups] Scheduled prunes of { $repository } on { $hostname } didn't run at least three times in a row, each time skipped or refused, the last skip while backups to it ran.
         }
     }
 
@@ -352,7 +352,7 @@ ui-machine-card-unknown-condition = { $repository } needs attention for a reason
 # $due (string): when the run was planned for, as its age, which a ui-time-text-* message writes ("3 hours ago").
 ui-machine-card-due = { $plan } was due { $due } and hasn't run.
 
-# Why a card needs attention: a repository's scheduled runs of one kind were skipped three times or more in a row, with no run of that kind between them (decision 184, point 6). Three is the count that makes a repository need attention.
+# Why a card needs attention: a repository's scheduled runs of one kind didn't run three times or more in a row, each skipped or, for a prune, refused before it ran, at least one skipped, with no run of that kind between them (decision 184, points 3 and 6). Three is the count that makes a repository need attention.
 # $repository (string): the repository's alias on the machine.
 # $kind (string): the kind of run: check or prune.
 # $reason (string): why the last of them was skipped: held-by-backups (backups to the repository held it), run-going (another maintenance run of the repository went on), on-battery (its schedule asks for AC power, and the machine ran on battery), restart (the daemon stopped or restarted while it waited) or unsaid (the machine's report doesn't say).
@@ -365,11 +365,11 @@ ui-machine-card-skipped = { $kind ->
            *[held-by-backups] Scheduled checks of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
         }
        *[prune] { $reason ->
-            [run-going] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while another of its maintenance runs went on.
-            [on-battery] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while the { -machine } ran on battery.
-            [restart] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time when { -brand-name } stopped or restarted while it waited.
-            [unsaid] Scheduled prunes of { $repository } were skipped at least three times in a row.
-           *[held-by-backups] Scheduled prunes of { $repository } were skipped at least three times in a row, the last time while backups to it ran.
+            [run-going] Scheduled prunes of { $repository } didn't run at least three times in a row, each time skipped or refused, the last skip while another of its maintenance runs went on.
+            [on-battery] Scheduled prunes of { $repository } didn't run at least three times in a row, each time skipped or refused, the last skip while the { -machine } ran on battery.
+            [restart] Scheduled prunes of { $repository } didn't run at least three times in a row, each time skipped or refused, the last skip when { -brand-name } stopped or restarted while it waited.
+            [unsaid] Scheduled prunes of { $repository } didn't run at least three times in a row, each time skipped or refused.
+           *[held-by-backups] Scheduled prunes of { $repository } didn't run at least three times in a row, each time skipped or refused, the last skip while backups to it ran.
         }
     }
 

@@ -330,13 +330,13 @@ ui-last-check-found =
 # In a repository's maintenance section, when no check of it has run to its end on this machine.
 ui-last-check-none = No check of this { -repository } has run to its end on this { -machine } yet.
 
-# A warning in a repository's maintenance section: its scheduled checks or prunes were skipped three times or more with no run of that kind between them. ui-skipped-in-a-row-reason, in a paragraph of its own after it in the same alert, says why the last was skipped.
+# A warning in a repository's maintenance section: its scheduled checks or prunes didn't run three times or more with no run of that kind between them, each skipped or, for a prune, refused before it ran, at least one skipped (decision 184, point 3). ui-skipped-in-a-row-reason, in a paragraph of its own after it in the same alert, says why the last was skipped.
 # $kind (text): check or prune.
 # $at (time): when the last of them was skipped.
 ui-skipped-in-a-row =
     { $kind ->
         [check] Needs attention: this { -repository }'s scheduled check was skipped at least three times in a row, the last time on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
-       *[prune] Needs attention: this { -repository }'s scheduled prune was skipped at least three times in a row, the last time on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
+       *[prune] Needs attention: this { -repository }'s scheduled prune didn't run at least three times in a row, each time skipped or refused, the last skip on { DATETIME($at, dateStyle: "medium", timeStyle: "short") }.
     }
 
 # Why the last of those scheduled runs was skipped, in a paragraph of its own after ui-skipped-in-a-row, in the same alert.

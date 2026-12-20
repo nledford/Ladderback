@@ -285,7 +285,8 @@ pub const STATUS_RESOURCE_DESCRIPTION: &str = "What the status tool answers: eac
     its state and whether a backup of it is running or waiting; the operations queued or \
     running; the repositories that couldn't be read at their last \
     attempt; the repositories this machine maintains, each with its last check and the kinds \
-    of its scheduled runs skipped at least three times in a row; the repositories that need \
+    of its scheduled runs that didn't run at least three times in a row, each skipped or, for \
+    a prune, refused before it ran, at least one skipped; the repositories that need \
     attention for what they hold, such as an incomplete index, and whether this machine's own \
     check ends it; whether this machine is covered; and the Full Disk Access state.";
 
@@ -1047,7 +1048,9 @@ fn tools() -> Vec<Tool> {
              a backup of it is running or waiting; the operations queued \
              or running; the repositories that couldn't be read at their last attempt; the \
              repositories this machine maintains, each with its last check and the kinds of its \
-             scheduled runs skipped at least three times in a row; the repositories that need \
+             scheduled runs that didn't run at least three times in a row, each skipped or, for a \
+             prune, refused before it ran, at least one skipped; \
+             the repositories that need \
              attention for what they hold, such as an incomplete index, and whether this \
              machine's own check ends it; whether this machine is covered; the Full Disk \
              Access state; this program's build and, in connect mode, the daemon's \

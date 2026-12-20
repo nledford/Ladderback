@@ -31,7 +31,7 @@ The hub decides whether each machine is covered, and the card and the sentence a
 - A plan that runs on a schedule has no backup yet, an hour after its first planned run.
 - A plan is overdue: it missed a planned run, and no backup made up for it within an hour.
 - When none of the machine's plans runs on a schedule, a plan has no backup yet, or its last good backup is more than a week old.
-- A repository's scheduled checks or prunes were skipped three times or more in a row.
+- A repository's scheduled checks or prunes didn't run three times or more in a row, each skipped or, for a prune, refused, at least one skipped.
 
 A machine needs attention, too, while one of its repositories does for what it holds: its index doesn't list data a snapshot uses, which a backup, a check, a restore, a download or a prune met. The card says it in its own mark, beside any reason above, and the sentence above the cards links to the machine once for each; nothing dismisses it, and only a check that starts after the damage was met and finds the index whole ends it. On a machine that doesn't maintain the repository, it says so: for now, only a check on that machine ends it, once its maintenance of the repository is `local`. Today only the hub's own card says this; another machine's card says it once machines report it ([When a check finds damage](check-finds-damage.md)).
 

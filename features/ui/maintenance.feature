@@ -407,7 +407,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And I skip to the content
     And I press Tab until focus is on the button "Snapshots of demo"
     And I press Enter
-    Then the page shows a warning alert containing "Needs attention: this repository's scheduled prune was skipped at least three times in a row, the last time on Nov 28, 2026"
+    Then the page shows a warning alert containing "Needs attention: this repository's scheduled prune didn't run at least three times in a row, each time skipped or refused, the last skip on Nov 28, 2026"
     And the page shows a warning alert containing "Backups to it were still running when the next one came due."
     And the page has no accessibility violations
 

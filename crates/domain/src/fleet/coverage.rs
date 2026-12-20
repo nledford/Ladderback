@@ -137,8 +137,9 @@ pub enum Attention {
     /// [`PAST_DUE_AFTER`] past its next planned run, while the machine is
     /// offline or nothing of its runs: the earliest such run.
     PastDue { plan: PlanId, due: Timestamp },
-    /// A repository's scheduled runs were skipped three times in a row:
-    /// the first the machine reported.
+    /// A repository's scheduled runs of one kind didn't run three times in a
+    /// row, each skipped or, for a prune, refused before it ran, at least one
+    /// skipped: the first the machine reported.
     Skipped(ReportedSkips),
 }
 
