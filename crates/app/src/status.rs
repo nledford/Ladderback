@@ -511,20 +511,32 @@ impl ReadStatus {
     }
 
     /// `repository`'s prunes since its oldest skipped scheduled prune kept,
-    /// `oldest` (#2447): when the newest that wasn't refused before it ran,
+    /// `oldest` (#2447): when the last that wasn't refused before it ran,
     /// whatever its end, was queued, what its skips are counted from, and
-    /// how many scheduled prunes were refused before they ran after it. A
-    /// person's prune refused before it ran is neither. Nothing older than
-    /// `oldest` counts, so a schedule added again, or maintenance come
-    /// back, starts with none (decision 184, point 3). Its prunes are read
-    /// newest first, first its newest [`FIRST_PRUNES`], as the newest most
-    /// often ran, then a page at a time, down to that one or to `oldest`.
+    /// how many scheduled prunes were refused before they ran, queued after
+    /// it. A person's prune refused before it ran is neither. Nothing
+    /// queued before `oldest` counts, so a schedule added again, or
+    /// maintenance come back, starts with none (decision 184, point 3).
+    ///
+    /// Its prunes are read newest ID first, first its newest
+    /// [`FIRST_PRUNES`], as the newest most often ran, then a page at a
+    /// time. An ID is made before its prune is queued, and a scheduled
+    /// prune waits for backups or a run going before it is, so one may be
+    /// queued after a person's prune with a later ID: the IDs don't order
+    /// the times queued. So the times decide: the last run is the one
+    /// queued last on the pages read, a refusal counts when queued after
+    /// it, and a refusal queued before `oldest` stops nothing. Reading
+    /// stops at the end of the page where a run is met, or of a page all
+    /// queued before `oldest`. A prune queued later than one with a later
+    /// ID on an earlier page still escapes it: a person's prunes would
+    /// have to fill the rest of a page while it waited.
     async fn prunes_since(
         &self,
         repository: &RepositoryAlias,
         oldest: Timestamp,
     ) -> Result<RunsSince, StatusError> {
-        let mut since = RunsSince::default();
+        let mut last_run = None;
+        let mut refusals = Vec::new();
         let mut after = None;
         loop {
             let rows = if after.is_none() { FIRST_PRUNES } else { PAGE };
@@ -540,22 +552,29 @@ impl ReadStatus {
                 })
                 .await?;
             for record in &page.operations {
-                if record.queued_at < oldest {
-                    return Ok(since);
-                }
                 if !refused_before_it_ran(record) {
-                    since.last_run = Some(record.queued_at);
-                    return Ok(since);
-                }
-                if matches!(record.trigger, Trigger::Schedule | Trigger::CatchUp) {
-                    since.refused = since.refused.saturating_add(1);
+                    last_run = last_run.max(Some(record.queued_at));
+                } else if record.queued_at >= oldest
+                    && matches!(record.trigger, Trigger::Schedule | Trigger::CatchUp)
+                {
+                    refusals.push(record.queued_at);
                 }
             }
+            let settled = last_run.is_some()
+                || page
+                    .operations
+                    .iter()
+                    .all(|record| record.queued_at < oldest);
             match page.next {
-                Some(next) => after = Some(next),
-                None => return Ok(since),
+                Some(next) if !settled => after = Some(next),
+                _ => break,
             }
         }
+        let refused = refusals
+            .iter()
+            .filter(|at| last_run.is_none_or(|run| **at > run))
+            .count();
+        Ok(RunsSince { last_run, refused })
     }
 
     /// `plan` as it stands at `now`; `scheduled` is when it was first
