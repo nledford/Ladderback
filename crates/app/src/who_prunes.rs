@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use domain::execution::deadline::Pruner;
+use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId};
 
 use crate::leases::{Leaning, MaintenanceLeases};
@@ -83,18 +84,68 @@ impl WhoPrunes {
         entry: Option<&SavedEntry>,
         repository: Option<&RepositoryId>,
     ) -> Judged {
-        let _ = (
-            entry,
-            repository,
-            &self.config,
-            &self.machine,
-            &self.leases,
-            &self.others,
-            &self.agent,
-            &self.clock,
-            &self.hub,
-        );
-        todo!()
+        let unknown = Judged {
+            pruner: Pruner::Unknown,
+            leaning: None,
+        };
+        let Some(entry) = entry else {
+            return unknown;
+        };
+        let Ok(config) = self.config.load().await else {
+            return unknown;
+        };
+        let Some(standing) = config.repository(&entry.alias) else {
+            return unknown;
+        };
+        if standing.maintenance != Maintenance::Local || !self.machine.maintains() {
+            return unknown;
+        }
+        let repository = standing.id.as_ref().or(repository);
+        let scheduled = standing
+            .schedules
+            .prune
+            .as_ref()
+            .map(|prune| prune.keep_delete);
+        if repository.is_some_and(|id| self.others.shows_others(id, &self.agent, self.clock.now()))
+        {
+            return unknown;
+        }
+        if let Some(owners) = &self.hub {
+            let Some(id) = repository else {
+                return unknown;
+            };
+            return match owners.own_lease_end(self.agent, id).await {
+                Ok(Some(end)) => Judged {
+                    pruner: Pruner::Here {
+                        scheduled,
+                        lease_ends: Some(end),
+                    },
+                    leaning: None,
+                },
+                Ok(None) | Err(_) => unknown,
+            };
+        }
+        // Leaning first: a release that began before cannot end after the
+        // lease is read, and one that would begin after waits for the
+        // backup.
+        let leaning = repository.and_then(|id| self.leases.lean(id));
+        match self.leases.permits_until(repository).await {
+            Ok(None) => Judged {
+                pruner: Pruner::Here {
+                    scheduled,
+                    lease_ends: None,
+                },
+                leaning: None,
+            },
+            Ok(Some(end)) if leaning.is_some() => Judged {
+                pruner: Pruner::Here {
+                    scheduled,
+                    lease_ends: Some(end),
+                },
+                leaning,
+            },
+            Ok(Some(_)) | Err(_) => unknown,
+        }
     }
 }
 

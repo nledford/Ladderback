@@ -122,8 +122,11 @@ impl OthersSnapshots {
     /// shows none: a standalone machine lists only when a person or a prune
     /// asks, and the long budget then rests on its warning (I1).
     pub fn shows_others(&self, repository: &RepositoryId, agent: &AgentId, now: Timestamp) -> bool {
-        let _ = (repository, agent, now);
-        todo!()
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(repository)
+            .is_some_and(|seen| seen.agent == *agent && seen.others.recent_at(now))
     }
 
     /// What the machine `agent` reports of `repository`, which it asks

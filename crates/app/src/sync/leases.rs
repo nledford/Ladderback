@@ -17,7 +17,8 @@ use crate::ports::{ConfigStore, DriveFlush, OperationStore};
 
 /// What a session needs to ask for the machine's leases: the repositories
 /// it uses, from its configuration, where it keeps what it is granted, the
-/// maintenance running here, which keeps its lease from a release, what
+/// maintenance running here, which keeps its lease from a release as the
+/// backups leaning on it do (decision 257), what
 /// its listings showed of other agents' snapshots in each repository, and
 /// the drive its leases are kept on.
 pub(super) struct Leasing {
@@ -97,6 +98,14 @@ impl SyncWithHub {
             if running.is_some() {
                 continue;
             }
+            // Nor while a backup that took its deadline from the lease runs
+            // here: the hub could grant the repository to a machine that
+            // prunes it sooner (I3, decision 257). The lease runs out on its
+            // own meanwhile, and that backup's deadline comes no later than
+            // rustic's budget after it. Held until the hub has the release.
+            let Some(_releasing) = leasing.leases.begin_release(&repository) else {
+                continue;
+            };
             // Let go first: a release the hub takes but whose answer is
             // lost must leave nothing here to maintain under. The letting
             // go is on the drive's permanent storage before the release

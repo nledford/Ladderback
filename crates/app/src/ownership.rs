@@ -607,8 +607,17 @@ impl RepositoryOwners {
         hub: AgentId,
         repository: &RepositoryId,
     ) -> Result<Option<Timestamp>, StoreError> {
-        let _ = (hub, repository);
-        todo!()
+        if self.held() || !matches!(self.own_lease(hub, repository).await?, Ok(Some(_))) {
+            return Ok(None);
+        }
+        let now = self.clock.now();
+        Ok(self
+            .owners
+            .ownership(repository)
+            .await?
+            .binding(now)
+            .filter(|lease| lease.holder == hub && now < lease.expires_at)
+            .map(|lease| lease.expires_at))
     }
 
     /// Why the hub's own maintenance waits for `holder`'s lease: named by

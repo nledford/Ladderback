@@ -105,15 +105,23 @@ pub struct Releasing {
 
 impl Drop for Leaning {
     fn drop(&mut self) {
-        let _ = (&self.repository, &self.leans);
-        todo!()
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = leans.backups.get_mut(&self.repository) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                leans.backups.remove(&self.repository);
+            }
+        }
     }
 }
 
 impl Drop for Releasing {
     fn drop(&mut self) {
-        let _ = (&self.repository, &self.leans);
-        todo!()
+        self.leans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .releasing
+            .remove(&self.repository);
     }
 }
 
@@ -140,16 +148,31 @@ impl MaintenanceLeases {
     /// does; none while a sync releases it, as the backup then mustn't
     /// take a long budget from it (§7.3; #2185).
     pub fn lean(&self, repository: &RepositoryId) -> Option<Leaning> {
-        let _ = repository;
-        todo!()
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if leans.releasing.contains(repository) {
+            return None;
+        }
+        let count = leans.backups.entry(repository.clone()).or_default();
+        *count = count.saturating_add(1);
+        Some(Leaning {
+            repository: repository.clone(),
+            leans: Arc::clone(&self.leans),
+        })
     }
 
     /// A sync's release of the lease of `repository` under way; none
     /// while a backup leans on it, and the lease is then kept until it
     /// ends or runs out.
     pub fn begin_release(&self, repository: &RepositoryId) -> Option<Releasing> {
-        let _ = repository;
-        todo!()
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if leans.backups.contains_key(repository) {
+            return None;
+        }
+        leans.releasing.insert(repository.clone());
+        Some(Releasing {
+            repository: repository.clone(),
+            leans: Arc::clone(&self.leans),
+        })
     }
 
     /// [`Self::permits`], with when the lease it permits under ends on the
@@ -160,8 +183,18 @@ impl MaintenanceLeases {
         &self,
         repository: Option<&RepositoryId>,
     ) -> Result<Option<Timestamp>, NoLease> {
-        let _ = repository;
-        todo!()
+        if self.permits(repository).await?.is_none() {
+            return Ok(None);
+        }
+        let repository = repository.ok_or(NoLease::NoneHeld)?;
+        let held = self.cache.load().await.map_err(|_| NoLease::NoneHeld)?;
+        let lease = held.lease(repository).ok_or(NoLease::NoneHeld)?;
+        // The lease is judged on the machine's own count of time, never
+        // behind its wall clock: the wall clock's end is earlier by as much.
+        let ahead = self.now().duration_since(self.clock.now());
+        Ok(Some(
+            lease.ends_at.checked_sub(ahead).unwrap_or(Timestamp::MIN),
+        ))
     }
 
     /// The leases of the machine that runs the hub, whose maintenance of

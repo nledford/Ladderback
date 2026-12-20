@@ -114,14 +114,27 @@ impl Pruner {
     /// granted the repository and prune it with rustic's `keep-delete`, so
     /// rustic's budget counts from the lease's end. None without a lease.
     pub fn latest_deadline(self) -> Option<Timestamp> {
-        todo!()
+        match self {
+            Self::Here {
+                lease_ends: Some(end),
+                ..
+            } => Some(
+                end.checked_add(backup_budget(None, None))
+                    .unwrap_or(Timestamp::MAX),
+            ),
+            Self::Here {
+                lease_ends: None, ..
+            }
+            | Self::Unknown => None,
+        }
     }
 
     /// The budget a worker that starts at `now` is given: [`Self::backup_budget`],
     /// or less when [`Self::latest_deadline`] comes first.
     pub fn budget_at(self, now: Timestamp) -> SignedDuration {
-        let _ = now;
-        todo!()
+        let budget = self.backup_budget();
+        self.latest_deadline()
+            .map_or(budget, |latest| budget.min(latest.duration_since(now)))
     }
 }
 
@@ -146,8 +159,10 @@ impl KeepPack {
     /// whichever it runs with. A backup that began under a longer
     /// `keep-delete` isn't covered: a scheduled prune waits for this
     /// machine's backups to its repository, and a prune a person starts
-    /// keeps the default (decision 184, point 5). Other machines' backups
-    /// take rustic's `keep-delete`, the shortest one there is.
+    /// keeps the default (decision 184, point 5). A backup that may meet
+    /// another machine's prune takes rustic's `keep-delete`, the shortest
+    /// one there is, from the end of the lease it counts on at the latest
+    /// (decision 257).
     pub fn for_prune(keep_delete: KeepDelete) -> Self {
         let longest = Pruner::Here {
             scheduled: Some(keep_delete),
@@ -220,8 +235,7 @@ impl Deadline {
     /// `self`, or `latest` when it comes first.
     #[must_use]
     pub fn no_later_than(self, latest: Option<Timestamp>) -> Self {
-        let _ = latest;
-        todo!()
+        latest.map_or(self, |latest| Self(self.0.min(latest)))
     }
 
     pub fn at(self) -> Timestamp {
