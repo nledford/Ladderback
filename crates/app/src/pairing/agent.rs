@@ -599,6 +599,11 @@ impl AgentPairing {
         {
             return Err(AgentPairingError::Unsigned);
         }
+        // The answer may come long after the last renewal, as to a machine
+        // that slept: the attempt is renewed once more before the pin is
+        // written, refused should a prune have begun deleting since it
+        // lapsed (I1, #2215).
+        self.renew_attempt(&handshake).await?;
         let now = self.clock.now();
         let pin = match self.identity.pin().await? {
             // A token paired it again: the pin says so. Pairing again at
