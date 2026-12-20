@@ -103,6 +103,26 @@ Feature: A repository's last check, when its maintenance is next due, and the at
     When an AI agent reads the status summary
     Then the repository "nas" needs no attention
 
+  # #2447: a scheduled prune refused before it ran, as one is while restic
+  # writes to the repository, deleted nothing: it counts toward the skips
+  # in a row and never starts the count again.
+  Scenario: Scheduled prunes refused before they ran count toward the skips in a row
+    Given a person pruned the repository "nas" 10 days ago
+    And the scheduled prune of the repository "nas" was refused 4 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was refused 3 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was refused 2 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was skipped 1 day ago because "held-by-backups"
+    When an AI agent reads the status summary
+    Then the repository "nas" needs attention, its scheduled prunes skipped in a row, the last 1 day ago because "held-by-backups"
+
+  Scenario: A prune refused before it ran between the skips doesn't start the count again
+    Given the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was refused 2 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was skipped 1 day ago because "run-going"
+    When an AI agent reads the status summary
+    Then the repository "nas" needs attention, its scheduled prunes skipped in a row, the last 1 day ago because "run-going"
+
   Scenario: A check doesn't start the count of the prunes again
     Given the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
     And the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"

@@ -378,7 +378,7 @@ impl ReadStatus {
                     ScheduledMaintenance::Check => checks.newest,
                     ScheduledMaintenance::Prune => self.newest_prune(alias).await?,
                 };
-                in_a_row.extend(skipped_in_a_row(&skips, last_run));
+                in_a_row.extend(skipped_in_a_row(&skips, 0, last_run));
             }
             maintained.push(MaintainedRepository {
                 repository: alias.clone(),

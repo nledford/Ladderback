@@ -15,7 +15,8 @@ use cucumber::{given, then, when};
 use domain::execution::plan_state::{PlanActivity, PlanState};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
-    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning, WarningKind,
+    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, TurnRefusal,
+    Warning, WarningKind,
 };
 use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
@@ -778,6 +779,24 @@ async fn pruned(agent: &mut Agent, repository: String, amount: i64, unit: String
     prune
         .succeed(queued + SignedDuration::from_mins(5))
         .expect("a running prune succeeds");
+    world.keep(&prune).await;
+}
+
+#[given(
+    regex = r#"^the scheduled prune of the repository "([^"]+)" was refused (\d+) (hours?|days?) ago because restic was writing to it$"#
+)]
+async fn prune_refused_restic(agent: &mut Agent, repository: String, amount: i64, unit: String) {
+    let queued = now() - days_or_hours(amount, &unit);
+    let world = &mut agent.status;
+    let mut prune = world.maintenance(OperationKind::Prune, Trigger::Schedule, &repository, queued);
+    prune
+        .fail(
+            FailureReason::TurnRefused(TurnRefusal::ResticActive {
+                alias: repository_alias(&repository),
+            }),
+            queued,
+        )
+        .expect("a queued prune is refused");
     world.keep(&prune).await;
 }
 
