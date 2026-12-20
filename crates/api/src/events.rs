@@ -141,8 +141,12 @@ pub enum UiEvent {
     /// each group of facts listed in [`Topic`]. The event carries no state, and
     /// an event with no topics, or with [`Topic::Unknown`], means every topic:
     /// a client reads what it shows again. Hints are coalesced by the daemon
-    /// for up to 100 ms per topic.
-    Changed { topics: Vec<Topic> },
+    /// for up to 100 ms per topic. A hint with no `topics` field reads as
+    /// one with none.
+    Changed {
+        #[serde(default)]
+        topics: Vec<Topic>,
+    },
     /// A plan's backup failed, and the agent retries it (`backup.retrying`,
     /// §5, §11): `operation` is the run that failed, `attempt` which of the
     /// plan's `attempts` retries this is, and `at` when it runs. Told once,
