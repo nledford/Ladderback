@@ -319,6 +319,9 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         }
         F::LeaseLapsed => ErrorDto::new(ErrorCode::MaintenanceLeaseLapsed, [], None),
         F::DeletionUnmarked => ErrorDto::new(ErrorCode::MaintenanceDeletionUnmarked, [], None),
+        F::DeletionUnheld { detail } => {
+            ErrorDto::new(ErrorCode::MaintenanceDeletionUnheld, [], said(detail))
+        }
         F::HubLeaseLapsed => ErrorDto::new(ErrorCode::MaintenanceHubLeaseLapsed, [], None),
         F::DeletionUnanswered => ErrorDto::new(ErrorCode::MaintenanceDeletionUnanswered, [], None),
         F::TurnRefused(refusal) => {
@@ -1369,6 +1372,16 @@ mod tests {
             (
                 F::DeletionUnmarked,
                 ErrorDto::new(C::MaintenanceDeletionUnmarked, [], None),
+            ),
+            (
+                F::DeletionUnheld {
+                    detail: "Permission denied (os error 13)".to_owned(),
+                },
+                ErrorDto::new(
+                    C::MaintenanceDeletionUnheld,
+                    [],
+                    Some("Permission denied (os error 13)".to_owned()),
+                ),
             ),
             (
                 F::HubLeaseLapsed,

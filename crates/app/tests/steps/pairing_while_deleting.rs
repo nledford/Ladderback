@@ -38,6 +38,9 @@ fn machine(guard: &Arc<InMemoryDeletionGuard>) -> Machine {
 /// world so a later step finds the same one.
 fn guard(agent: &mut Agent) -> Arc<InMemoryDeletionGuard> {
     let guard = Arc::new(InMemoryDeletionGuard::default());
+    // The prune's worker takes its hold before it asks to delete, and
+    // keeps it until it exits.
+    guard.hold(prune_operation());
     agent.prune_guard.guard = Some(Arc::clone(&guard));
     guard
 }

@@ -2,7 +2,9 @@
 //! prune that is deleting reads back as begun, across a reopening, until
 //! its run ends it, or until its worker's deletion hold is free and the
 //! markers are dropped. A marker whose hold its worker still holds, or
-//! whose hold can't be found, counts and is kept.
+//! whose hold can't be opened, counts and is kept. One whose hold is gone
+//! counts no more and is dropped: a worker takes its hold before it asks to
+//! delete, so no worker can be deleting under a hold that isn't there.
 
 use std::fmt;
 use std::sync::Arc;
@@ -27,6 +29,9 @@ pub trait DeletionGuardHarness: Send + Sync {
     /// asks to delete; dropped, the hold is let go, as when the worker
     /// exits, and stays where it is.
     async fn worker_holds(&self, operation: OperationId) -> Box<dyn Send>;
+    /// Leaves the deletion hold of the prune `operation` where it is but
+    /// unopenable for writing, as one whose permissions were changed.
+    async fn unopenable_hold(&self, operation: OperationId);
 }
 
 pub async fn run(harness: &dyn DeletionGuardHarness) {
@@ -36,6 +41,8 @@ pub async fn run(harness: &dyn DeletionGuardHarness) {
     ending_a_deletion_drops_its_own_marker_only(harness).await;
     dropping_the_markers_keeps_those_whose_worker_may_still_delete(harness).await;
     a_marker_whose_worker_ended_no_longer_counts(harness).await;
+    a_marker_whose_hold_is_gone_no_longer_counts(harness).await;
+    a_marker_whose_hold_cant_be_opened_counts(harness).await;
     two_prunes_beginning_at_once_are_both_marked(harness).await;
 }
 
@@ -66,12 +73,27 @@ async fn begin(guard: &dyn DeletionGuard, marker: Option<&DeletionMarker>) {
     ok(guard.begin_deletion(marker).await, "a deletion begins");
 }
 
+/// The holds of the prunes `numbers` name, held as their workers hold them
+/// from before they ask to delete: a marker counts only while it can't be
+/// told that its worker has ended.
+async fn workers_holding(
+    harness: &dyn DeletionGuardHarness,
+    numbers: &[u128],
+) -> Vec<Box<dyn Send>> {
+    let mut holds = Vec::new();
+    for number in numbers {
+        holds.push(harness.worker_holds(operation(*number)).await);
+    }
+    holds
+}
+
 async fn deleting(guard: &dyn DeletionGuard) -> Vec<DeletionMarker> {
     ok(guard.deleting().await, "the markers read").unwrap_or_default()
 }
 
 async fn a_marker_reads_back_as_begun_after_a_reopening(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1]).await;
     assert_eq!(deleting(guard.as_ref()).await, Vec::new(), "none at first");
     let demo = marker(1, "demo", 0);
     begin(guard.as_ref(), demo.as_ref()).await;
@@ -86,6 +108,7 @@ async fn a_marker_reads_back_as_begun_after_a_reopening(harness: &dyn DeletionGu
 
 async fn a_marker_begun_again_keeps_the_first(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1]).await;
     let first = marker(1, "demo", 0);
     begin(guard.as_ref(), first.as_ref()).await;
     begin(guard.as_ref(), marker(1, "demo", 60).as_ref()).await;
@@ -94,6 +117,7 @@ async fn a_marker_begun_again_keeps_the_first(harness: &dyn DeletionGuardHarness
 
 async fn the_longest_deleting_reads_first(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1, 2]).await;
     let (later, earlier) = (marker(1, "demo", 60), marker(2, "photos", 0));
     begin(guard.as_ref(), later.as_ref()).await;
     begin(guard.as_ref(), earlier.as_ref()).await;
@@ -105,6 +129,7 @@ async fn the_longest_deleting_reads_first(harness: &dyn DeletionGuardHarness) {
 
 async fn ending_a_deletion_drops_its_own_marker_only(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1, 2]).await;
     let (demo, photos) = (marker(1, "demo", 0), marker(2, "photos", 1));
     begin(guard.as_ref(), demo.as_ref()).await;
     begin(guard.as_ref(), photos.as_ref()).await;
@@ -120,22 +145,22 @@ async fn ending_a_deletion_drops_its_own_marker_only(harness: &dyn DeletionGuard
     assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(photos));
 }
 
-/// A marker is dropped only once its worker has let go of its hold: one
-/// whose worker still holds it, as one a daemon that died left running,
-/// and one whose hold can't be found, are kept and still count.
+/// A marker is dropped only once its worker has let go of its hold, or its
+/// hold is gone: one whose worker still holds it, as one a daemon that died
+/// left running, is kept and still counts.
 async fn dropping_the_markers_keeps_those_whose_worker_may_still_delete(
     harness: &dyn DeletionGuardHarness,
 ) {
     let guard = harness.empty().await;
-    let (running, unheld) = (marker(1, "demo", 0), marker(3, "docs", 2));
+    let running = marker(1, "demo", 0);
     begin(guard.as_ref(), running.as_ref()).await;
     begin(guard.as_ref(), marker(2, "photos", 1).as_ref()).await;
-    begin(guard.as_ref(), unheld.as_ref()).await;
+    begin(guard.as_ref(), marker(3, "docs", 2).as_ref()).await;
     let _still_running = harness.worker_holds(operation(1)).await;
     drop(harness.worker_holds(operation(2)).await);
     let dropped = ok(guard.drop_markers().await, "the markers drop");
-    assert_eq!(dropped, Some(1), "it says how many it dropped");
-    let kept = running.into_iter().chain(unheld).collect::<Vec<_>>();
+    assert_eq!(dropped, Some(2), "it says how many it dropped");
+    let kept = Vec::from_iter(running);
     assert_eq!(deleting(guard.as_ref()).await, kept);
     let reopened = harness.reopened().await;
     assert_eq!(deleting(reopened.as_ref()).await, kept);
@@ -159,8 +184,42 @@ async fn a_marker_whose_worker_ended_no_longer_counts(harness: &dyn DeletionGuar
     assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(running));
 }
 
+/// A marker whose hold isn't there, as after a power cut took the folder's
+/// entry or the folder went missing from a restore, counts no more: its
+/// worker took the hold before it asked, so none can be deleting.
+async fn a_marker_whose_hold_is_gone_no_longer_counts(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let running = marker(2, "photos", 1);
+    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    begin(guard.as_ref(), running.as_ref()).await;
+    let _still_running = harness.worker_holds(operation(2)).await;
+    assert_eq!(
+        deleting(guard.as_ref()).await,
+        Vec::from_iter(running.clone())
+    );
+    assert_eq!(ok(guard.drop_markers().await, "the markers drop"), Some(1));
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(running));
+}
+
+/// A marker whose hold is there but can't be opened to lock can't be told
+/// free, so it counts and is kept, however long.
+async fn a_marker_whose_hold_cant_be_opened_counts(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let stuck = marker(1, "demo", 0);
+    begin(guard.as_ref(), stuck.as_ref()).await;
+    drop(harness.worker_holds(operation(1)).await);
+    harness.unopenable_hold(operation(1)).await;
+    assert_eq!(
+        deleting(guard.as_ref()).await,
+        Vec::from_iter(stuck.clone())
+    );
+    assert_eq!(ok(guard.drop_markers().await, "the markers drop"), Some(0));
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(stuck));
+}
+
 async fn two_prunes_beginning_at_once_are_both_marked(harness: &dyn DeletionGuardHarness) {
     let guard = harness.empty().await;
+    let _workers = workers_holding(harness, &[1, 2]).await;
     let (demo, photos) = (marker(1, "demo", 0), marker(2, "photos", 1));
     assert!(demo.is_some() && photos.is_some(), "two markers");
     let (Some(first), Some(second)) = (demo.as_ref(), photos.as_ref()) else {

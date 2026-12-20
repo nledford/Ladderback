@@ -17,9 +17,20 @@ pub struct InMemoryDeletionGuard {
     markers: Mutex<Vec<DeletionMarker>>,
     /// What every call fails with, while it is set.
     failing: Mutex<Option<StoreError>>,
-    /// The prunes whose worker let go of its deletion hold. A marker whose
-    /// worker didn't, or that has no hold, counts.
-    holds: Mutex<HashMap<OperationId, bool>>,
+    /// The deletion holds there are, by prune. A marker counts while its
+    /// hold is held or can't be opened; one with no hold doesn't.
+    holds: Mutex<HashMap<OperationId, Hold>>,
+}
+
+/// A prune's deletion hold, as the store finds it on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// Its worker holds it.
+    Held,
+    /// Its worker exited.
+    LetGo,
+    /// It is there but can't be opened.
+    Unopenable,
 }
 
 impl InMemoryDeletionGuard {
@@ -38,20 +49,41 @@ impl InMemoryDeletionGuard {
             .clone()
     }
 
+    /// The worker of the prune `operation` takes its deletion hold, as it
+    /// does before it asks to delete.
+    pub fn hold(&self, operation: OperationId) {
+        self.holds().insert(operation, Hold::Held);
+    }
+
     /// The worker of the prune `operation` let go of its deletion hold:
     /// it exited.
     pub fn release(&self, operation: OperationId) {
-        self.holds().insert(operation, false);
+        self.holds().insert(operation, Hold::LetGo);
     }
 
-    fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, bool>> {
+    /// The deletion hold of the prune `operation` is there, but can't be
+    /// opened.
+    pub fn unopenable(&self, operation: OperationId) {
+        self.holds().insert(operation, Hold::Unopenable);
+    }
+
+    /// The deletion hold of the prune `operation` is gone, as when a power
+    /// cut took the folder's entry for it.
+    pub fn lose_hold(&self, operation: OperationId) {
+        self.holds().remove(&operation);
+    }
+
+    fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, Hold>> {
         self.holds.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the worker of the prune `operation` let go of its hold: it
-    /// has one, and holds it no more.
+    /// Whether no worker of the prune `operation` can be deleting: its
+    /// hold is free, or gone.
     fn let_go(&self, operation: OperationId) -> bool {
-        self.holds().get(&operation) == Some(&false)
+        !matches!(
+            self.holds().get(&operation),
+            Some(Hold::Held | Hold::Unopenable)
+        )
     }
 
     /// The markers, or the error a test set.
@@ -83,7 +115,6 @@ impl DeletionGuard for InMemoryDeletionGuard {
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
         self.markers()?.retain(|kept| kept.operation != operation);
-        self.holds().remove(&operation);
         Ok(())
     }
 

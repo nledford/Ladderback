@@ -1062,6 +1062,11 @@ pub enum ErrorCode {
     /// machine's database, that it deletes, which keeps a pairing from
     /// starting meanwhile (I1, #2214). Nothing was deleted.
     MaintenanceDeletionUnmarked => &[],
+    /// A prune came to its first delete and its worker couldn't take its
+    /// deletion hold, the file in the data folder it locks until it exits
+    /// (I1, #2214). It asked nothing, and nothing was deleted. The detail is
+    /// the operating system's own message.
+    MaintenanceDeletionUnheld => &[],
     /// A prune the hub ran for itself came to its first delete and was
     /// told that the hub may no longer maintain the repository: its own
     /// lease on it lapsed while the prune ran, or a machine was granted the

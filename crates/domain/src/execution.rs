@@ -127,6 +127,7 @@ impl OperationStatus {
                 | Why::PruneRefusedPackMissing { .. }
                 | Why::LeaseLapsed
                 | Why::DeletionUnmarked
+                | Why::DeletionUnheld { .. }
                 | Why::HubLeaseLapsed
                 | Why::DeletionUnanswered
                 | Why::TurnRefused(_) => None,
@@ -311,6 +312,12 @@ pub enum FailureReason {
     /// the mark that keeps a pairing from starting meanwhile (I1, #2214).
     /// Nothing was deleted.
     DeletionUnmarked,
+    /// A prune came to its first delete and its worker couldn't take its
+    /// deletion hold, the file it locks until it exits so that a pairing
+    /// waits for it even after its daemon is gone (I1, #2214). It asked
+    /// nothing, and nothing was deleted. `detail` is the operating system's
+    /// own message.
+    DeletionUnheld { detail: String },
     /// A prune the hub ran for itself came to its first delete and wasn't
     /// let go on: the hub's own lease on the repository, the one the run
     /// started under, no longer bound, or a machine was granted the
@@ -466,6 +473,7 @@ impl FailureReason {
             Self::SecretRefused { refusal, .. } => refusal.code(),
             Self::LeaseLapsed => "maintenance-lease-lapsed",
             Self::DeletionUnmarked => "maintenance-deletion-unmarked",
+            Self::DeletionUnheld { .. } => "maintenance-deletion-unheld",
             Self::HubLeaseLapsed => "maintenance-hub-lease-lapsed",
             Self::DeletionUnanswered => "maintenance-deletion-unanswered",
             Self::TurnRefused(refusal) => refusal.code(),

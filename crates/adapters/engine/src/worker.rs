@@ -313,6 +313,9 @@ pub(crate) struct Context {
     /// The deletion hold, once taken: held until the worker ends, so the
     /// kernel lets go of it however the worker ends (I1, #2214).
     held: Arc<OnceLock<File>>,
+    /// Why the deletion hold couldn't be taken, if it couldn't: the
+    /// operating system's own message.
+    unheld: Arc<OnceLock<String>>,
 }
 
 impl Context {
@@ -329,6 +332,7 @@ impl Context {
             answers: RefCell::new(None),
             deletion_hold: spec.deletion_hold.clone(),
             held: Arc::default(),
+            unheld: Arc::default(),
         }
     }
 
@@ -353,13 +357,26 @@ impl Context {
         let wait = self.process.answer_wait;
         let hold = self.deletion_hold.clone();
         let held = Arc::clone(&self.held);
+        let unheld = Arc::clone(&self.unheld);
         DeleteGate::new(move || {
             let answers = answers?;
             if let Some(hold) = hold {
-                held.set(take_hold(&hold).ok()?).ok()?;
+                match take_hold(&hold) {
+                    Ok(file) => held.set(file).ok()?,
+                    Err(error) => {
+                        let _ = unheld.set(error.to_string());
+                        return None;
+                    }
+                }
             }
             ask_to_delete(&events, answers, wait)
         })
+    }
+
+    /// Why the prune's deletion hold couldn't be taken, if it was tried and
+    /// couldn't be.
+    pub(crate) fn unheld(&self) -> Option<&str> {
+        self.unheld.get().map(String::as_str)
     }
 
     /// Takes `dir` as this worker's cache until the worker ends. Two workers
@@ -1779,6 +1796,40 @@ mod tests {
             assert_eq!(capture.parsed(), [], "{hold:?}");
         }
         assert!(!locked(&target), "the link was followed");
+    }
+
+    /// A prune that couldn't take its hold fails saying so, with the
+    /// operating system's words, never that the daemon didn't answer: it
+    /// asked nothing (#2214).
+    #[test]
+    fn a_prune_that_cant_take_its_hold_fails_saying_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let hold = dir.path().join("no-such-folder").join("hold.lock");
+        let (ctx, _capture) = holding(lines("{\"answer\":\"delete\"}\n"), &hold);
+        assert_eq!(asked(&ctx), None);
+        let Some(JobError::Failed { code, detail }) =
+            jobs::stopped_at_first_delete(&ctx, Some(None))
+        else {
+            panic!("the prune didn't fail");
+        };
+        assert_eq!(code, ErrorCode::MaintenanceDeletionUnheld);
+        assert!(detail.contains("No such file or directory"), "{detail}");
+    }
+
+    /// A prune that took its hold and had no answer says the daemon didn't
+    /// answer.
+    #[test]
+    fn a_prune_that_held_and_heard_nothing_fails_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _capture) = holding(lines(""), &dir.path().join("hold.lock"));
+        assert_eq!(asked(&ctx), None);
+        assert!(matches!(
+            jobs::stopped_at_first_delete(&ctx, Some(None)),
+            Some(JobError::Failed {
+                code: ErrorCode::MaintenanceDeletionUnanswered,
+                ..
+            })
+        ));
     }
 
     /// A daemon that doesn't answer in time is no answer: the prune waits

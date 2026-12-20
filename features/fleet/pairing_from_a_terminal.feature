@@ -210,6 +210,17 @@ Feature: Pairing a machine from a terminal
     Then the machine isn't paired, as it can't read whether a prune is deleting, and is told to restart its daemon
     And the machine's database is still from before the deletion guard
 
+  # Only a lock another process holds says another Ladderback has the data
+  # folder; a lock that can't be taken at all is said as itself.
+  @e2e
+  Scenario: A machine whose data folder's lock can't be taken isn't paired, and is told why
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's data folder's lock file can't be opened
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, and is told the data folder can't be locked
+    And the machine's data folder holds no database
+
   @e2e
   Scenario: A machine whose data folder another Ladderback holds isn't paired while a prune's marker is kept
     Given a hub with a pairing token made at its terminal

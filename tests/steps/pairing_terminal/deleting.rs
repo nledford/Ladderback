@@ -148,3 +148,27 @@ fn refused_unreadable(agent: &mut Agent) {
         "{said:?}"
     );
 }
+
+/// A folder where the lock file goes: it opens, but not as a file.
+#[given("the machine's data folder's lock file can't be opened")]
+fn lock_unopenable(agent: &mut Agent) {
+    let data_dir = testkit::daemon::data_dir(&machine_root(agent));
+    std::fs::create_dir_all(data_dir.join(platform::data_dir_lock::LOCK_FILE))
+        .expect("a folder in the lock file's place");
+}
+
+#[then("the machine isn't paired, and is told the data folder can't be locked")]
+fn refused_unlockable(agent: &mut Agent) {
+    let said = super::said(agent);
+    assert!(!said.success, "{said:?}");
+    assert!(
+        said.stderr.contains("cannot lock the data folder through"),
+        "{said:?}"
+    );
+}
+
+#[then("the machine's data folder holds no database")]
+fn no_database(agent: &mut Agent) {
+    let data_dir = testkit::daemon::data_dir(&machine_root(agent));
+    assert!(!data_dir.join("ladderback.db").exists());
+}

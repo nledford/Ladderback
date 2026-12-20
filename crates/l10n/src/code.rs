@@ -251,6 +251,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     MaintenanceResticActive => msg::ERROR_MAINTENANCE_RESTIC_ACTIVE,
     MaintenanceLeaseLapsed => msg::ERROR_MAINTENANCE_LEASE_LAPSED,
     MaintenanceDeletionUnmarked => msg::ERROR_MAINTENANCE_DELETION_UNMARKED,
+    MaintenanceDeletionUnheld => msg::ERROR_MAINTENANCE_DELETION_UNHELD,
     MaintenanceHubLeaseLapsed => msg::ERROR_MAINTENANCE_HUB_LEASE_LAPSED,
     MaintenanceDeletionUnanswered => msg::ERROR_MAINTENANCE_DELETION_UNANSWERED,
     RetentionKeepsNothing => msg::ERROR_RETENTION_KEEPS_NOTHING,

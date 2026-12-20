@@ -600,3 +600,46 @@ async fn opened_unmigrated_an_older_database_keeps_its_schema_and_its_markers_ca
             .expect("the migrations read");
     assert_eq!(applied, 0, "the database was migrated");
 }
+
+/// Dropping the markers tidies the holds no marker names whose worker has
+/// ended, as ones whose run ended before its worker did leave; a hold its
+/// worker still holds, and a file that is no hold, stay (#2214).
+#[tokio::test]
+async fn dropping_the_markers_removes_the_free_holds_no_marker_names() {
+    use app::ports::DeletionGuard as _;
+    use domain::fleet::{DELETION_HOLDS, deletion_hold_file};
+    use domain::{OperationId, Uuid};
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let holds = scratch
+        .path()
+        .parent()
+        .expect("the database is in a folder")
+        .join(DELETION_HOLDS);
+    fs::create_dir_all(&holds).expect("the holds' folder");
+    let hold = |number: u128| {
+        holds.join(deletion_hold_file(OperationId::from_uuid(Uuid::from_u128(
+            number,
+        ))))
+    };
+    let (ended, running, other) = (hold(1), hold(2), holds.join("notes.txt"));
+    for file in [&ended, &running, &other] {
+        fs::write(file, b"").expect("a file is made");
+    }
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .open(&running)
+        .expect("the running worker's hold opens");
+    held.try_lock().expect("the worker holds its hold");
+
+    assert_eq!(
+        store.drop_markers().await.ok(),
+        Some(0),
+        "no marker to drop"
+    );
+    assert!(!ended.exists(), "the ended worker's hold is left");
+    assert!(running.exists(), "a held hold was removed");
+    assert!(other.exists(), "a file that is no hold was removed");
+    store.close().await;
+}

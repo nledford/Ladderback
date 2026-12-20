@@ -1191,3 +1191,39 @@ async fn status_says_plan_state(agent: &mut Agent, plan: String, state: String, 
         "the plan {plan}'s standing: {standing:?}"
     );
 }
+
+#[then("the daemon's data folder holds the folder of the prunes' deletion holds, owner-only")]
+fn holds_folder(agent: &mut Agent) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = Events::data_dir(agent).join(domain::fleet::DELETION_HOLDS);
+    let mode = std::fs::metadata(&folder)
+        .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "{}", folder.display());
+}
+
+/// A worker takes its hold before it asks to delete, so a mark with no
+/// hold, as one a power cut parted from its hold, has no worker deleting.
+#[then("a mark of a prune whose hold isn't there keeps no pairing from starting and is dropped")]
+async fn unheld_mark_counts_no_more(agent: &mut Agent) {
+    use app::ports::DeletionGuard as _;
+
+    let store = store::SqliteStore::open_unmigrated(&Events::data_dir(agent).join("ladderback.db"))
+        .await
+        .expect("the daemon's database opens");
+    store
+        .begin_deletion(&domain::fleet::DeletionMarker {
+            operation: domain::OperationId::from_uuid(domain::Uuid::from_u128(0xcc)),
+            repository: domain::RepositoryAlias::parse("demo").expect("an alias"),
+            since: domain::Timestamp::from_second(1_800_000_000).expect("a time"),
+        })
+        .await
+        .expect("the mark is written");
+    let counted = store.deleting().await.expect("the marks read");
+    let dropped = store.drop_markers().await.expect("the marks drop");
+    store.close().await;
+    assert_eq!(counted, Vec::new(), "a mark with no hold counts");
+    assert_eq!(dropped, 1);
+}

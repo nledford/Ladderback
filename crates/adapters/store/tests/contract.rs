@@ -71,6 +71,24 @@ impl SqliteFiles {
         store
     }
 
+    /// Where the prune `operation`'s worker takes its hold, beside the last
+    /// database, its folder made.
+    fn hold_path(&self, operation: domain::OperationId) -> std::path::PathBuf {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let holds = path
+            .parent()
+            .expect("the database is in a folder")
+            .join(domain::fleet::DELETION_HOLDS);
+        std::fs::create_dir_all(&holds).expect("the holds' folder");
+        holds.join(domain::fleet::deletion_hold_file(operation))
+    }
+
     async fn last_store(&self) -> store::SqliteStore {
         let path = self
             .0
@@ -591,26 +609,25 @@ impl contract::deletion_guard::DeletionGuardHarness for SqliteFiles {
     /// does, and locks it through a file of its own: a lock on another
     /// open file of the same file conflicts, as another process's does.
     async fn worker_holds(&self, operation: domain::OperationId) -> Box<dyn Send> {
-        let path = self
-            .0
-            .lock()
-            .unwrap()
-            .last()
-            .expect("a store was opened")
-            .path();
-        let holds = path
-            .parent()
-            .expect("the database is in a folder")
-            .join(domain::fleet::DELETION_HOLDS);
-        std::fs::create_dir_all(&holds).expect("the holds' folder");
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(holds.join(domain::fleet::deletion_hold_file(operation)))
+            .open(self.hold_path(operation))
             .expect("the hold opens");
         file.try_lock().expect("the hold is free");
         Box::new(file)
+    }
+
+    /// Leaves the hold readable but not writable: the store opens it for
+    /// writing, as `flock` on some network file systems needs, so it can't
+    /// lock it.
+    async fn unopenable_hold(&self, operation: domain::OperationId) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = self.hold_path(operation);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400))
+            .expect("the hold's permissions change");
     }
 }
 

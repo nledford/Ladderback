@@ -825,6 +825,11 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         F::DeletionUnmarked => {
             unavailable(ErrorCode::MaintenanceDeletionUnmarked, Vec::new(), None)
         }
+        F::DeletionUnheld { detail } => unavailable(
+            ErrorCode::MaintenanceDeletionUnheld,
+            Vec::new(),
+            Some(detail),
+        ),
         F::HubLeaseLapsed => unavailable(ErrorCode::MaintenanceHubLeaseLapsed, Vec::new(), None),
         F::DeletionUnanswered => {
             unavailable(ErrorCode::MaintenanceDeletionUnanswered, Vec::new(), None)

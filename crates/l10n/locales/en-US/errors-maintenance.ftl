@@ -126,6 +126,11 @@ error-maintenance-lease-lapsed = The prune stopped before deleting anything: thi
 # A prune came to its first delete and couldn't write, in this machine's
 # database, that it is deleting; that mark keeps a pairing from starting
 # meanwhile. Nothing was deleted.
+# A prune came to its first delete, and its worker couldn't take the file in
+# the data folder it holds while it deletes, which keeps a pairing from
+# starting meanwhile, even after the daemon is gone. Nothing was deleted.
+error-maintenance-deletion-unheld = The prune stopped before deleting anything: it couldn't take its hold in the data folder's "deleting" folder, which keeps this { -machine } from pairing while it deletes. Nothing was deleted. Check that the folder exists and can be written, then prune again.
+
 error-maintenance-deletion-unmarked = The prune stopped before deleting anything: this { -machine } couldn't note in its database that the prune was deleting. Nothing was deleted. Check that the data folder's drive has room and can be written, then prune again.
 
 # A prune this machine, a hub, ran for itself came to its first delete, asked
