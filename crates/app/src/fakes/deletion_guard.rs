@@ -67,12 +67,6 @@ impl InMemoryDeletionGuard {
         self.holds().insert(operation, Hold::Unopenable);
     }
 
-    /// The deletion hold of the prune `operation` is gone, as when a power
-    /// cut took the folder's entry for it.
-    pub fn lose_hold(&self, operation: OperationId) {
-        self.holds().remove(&operation);
-    }
-
     fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, Hold>> {
         self.holds.lock().unwrap_or_else(PoisonError::into_inner)
     }

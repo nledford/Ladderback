@@ -852,10 +852,13 @@ async fn a_pairing_while_a_prune_deletes_is_a_conflict_naming_the_prune() {
     use app::ports::DeletionGuard as _;
 
     let daemon = Daemon::machine(false);
+    let operation = domain::OperationId::from_uuid(Uuid::from_u128(0xcc));
+    // Its worker holds its deletion hold while it may delete.
+    daemon.deletions.hold(operation);
     daemon
         .deletions
         .begin_deletion(&domain::fleet::DeletionMarker {
-            operation: domain::OperationId::from_uuid(Uuid::from_u128(0xcc)),
+            operation,
             repository: domain::RepositoryAlias::parse("demo").unwrap(),
             since: domain::Timestamp::UNIX_EPOCH,
         })
