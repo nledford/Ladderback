@@ -461,16 +461,7 @@ async fn a_pairing_keeps_its_attempt_renewed_while_it_waits_and_ends_it_when_it_
     ));
     let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
     let met = Met::default();
-    let pairing = AgentPairing::new(
-        Arc::new(InMemoryIdentity::default()),
-        Arc::new(crate::fakes::FakeSigning),
-        Arc::new(crate::fakes::SeededRandom::new(9_000)),
-        Arc::new(crate::fakes::InMemoryLeaseCache::default()),
-        Arc::new(crate::pairing::tests::outbox()),
-        clock.clone(),
-        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
-    )
-    .with_deletion_guard(guard.clone());
+    let pairing = agent_on(&clock, &guard, Arc::new(InMemoryIdentity::default()));
     let client = PairWithHub::new(
         pairing,
         Arc::new(SlowSilent {
@@ -519,4 +510,128 @@ async fn a_pairing_that_pairs_ends_its_attempt() {
             .await,
         Ok(Ok(()))
     );
+}
+
+/// An agent on `clock`, keeping its pairing attempt on `guard` and its key
+/// files in `identity`.
+fn agent_on(
+    clock: &Arc<crate::fakes::FakeClock>,
+    guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
+    identity: Arc<InMemoryIdentity>,
+) -> AgentPairing {
+    AgentPairing::new(
+        identity,
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(9_000)),
+        Arc::new(crate::fakes::InMemoryLeaseCache::default()),
+        Arc::new(crate::pairing::tests::outbox()),
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    )
+    .with_deletion_guard(guard.clone())
+}
+
+/// A connector to the hub in this process whose answer to the `Pair`
+/// arrives eleven minutes late, as to a machine that slept meanwhile, by
+/// when the attempt has lapsed and a prune of the machine has begun
+/// deleting.
+struct LateAnswer {
+    hub: Loopback,
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+}
+
+struct LateAnswerLink {
+    link: Box<dyn HubLink>,
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    received: usize,
+}
+
+#[async_trait]
+impl HubConnector for LateAnswer {
+    async fn connect_any_key(
+        &self,
+        _: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
+    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        Ok(Box::new(LateAnswerLink {
+            link: self.hub.connect(route).await?,
+            clock: self.clock.clone(),
+            guard: self.guard.clone(),
+            received: 0,
+        }))
+    }
+}
+
+#[async_trait]
+impl HubLink for LateAnswerLink {
+    fn exporter(&self) -> Option<[u8; KEY_BYTES]> {
+        self.link.exporter()
+    }
+
+    async fn send(&mut self, frame: &AgentFrame) -> Result<(), LinkError> {
+        self.link.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        let frame = self.link.receive().await;
+        self.received += 1;
+        if self.received == 2 {
+            self.clock.advance(domain::SignedDuration::from_mins(11));
+            let prune = prune_at(1, self.clock.now());
+            self.guard.hold(prune.operation);
+            assert_eq!(
+                self.guard.begin_deletion(&prune).await,
+                Ok(Ok(())),
+                "the lapsed attempt stops no prune"
+            );
+        }
+        frame
+    }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.link.close(reason).await
+    }
+}
+
+/// A pairing whose attempt lapsed during its last wait, while a prune began
+/// deleting, pins no hub: it checks its attempt once more before it pins,
+/// so the new hub's pin never meets a deletion under way (I1, #2215).
+#[tokio::test]
+async fn a_pairing_whose_attempt_lapsed_while_a_prune_began_deleting_pins_no_hub() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let client = PairWithHub::new(
+        agent_on(&clock, &guard, identity.clone()),
+        Arc::new(LateAnswer {
+            hub: Loopback {
+                hub: hub.clone(),
+                exporter: None,
+                tap: Arc::new(Wiretap::default()),
+            },
+            clock: clock.clone(),
+            guard: guard.clone(),
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(
+        matches!(
+            failure,
+            Err(PairFailure::Pairing(
+                AgentPairingError::MaintenanceDeleting { .. }
+            ))
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None);
 }
