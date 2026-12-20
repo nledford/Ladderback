@@ -1,9 +1,14 @@
 use domain::desktop::builds::Commit;
 use domain::desktop::not_answering::CantRead;
-use domain::desktop::tray_state::{Outcome, PlanReading, STATUS_READ_EVERY};
+use domain::desktop::tray_state::{
+    Attention, Live, LiveOperation, Outcome, PlanReading, STATUS_READ_EVERY, SkippedMaintenance,
+};
+use domain::execution::OperationKind;
+use domain::execution::full_disk_access::FullDiskAccess;
 use domain::execution::plan_state::PlanState;
+use domain::planning::ScheduledMaintenance;
 use domain::updates::Version;
-use domain::{PlanId, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, Timestamp, Uuid};
 use futures::{FutureExt, poll};
 
 use super::*;
@@ -346,6 +351,236 @@ async fn the_status_is_read_again_five_minutes_after_the_last_read() {
         "read five minutes after the last, though each wait was dropped"
     );
     assert_eq!(tray.daemon.status_reads(), 2);
+}
+
+#[tokio::test]
+async fn a_timed_read_that_finds_a_change_no_event_announced_names_the_fact() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock.advance(STATUS_READ_EVERY);
+    let state = tray.follow.next().now_or_never().expect("the timed read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged
+            .iter()
+            .any(|(level, line)| *level == log::Level::Warn && line.contains("plans")),
+        "the warning names the changed fact: {logged:?}"
+    );
+}
+
+/// No hint comes within [`HINT_GRACE`] of a timed read: the tray waits on
+/// for what comes next.
+fn no_hint_within_its_wait(tray: &mut Tray) {
+    tray.clock.advance(HINT_GRACE);
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "nothing else comes"
+    );
+}
+
+/// A timed read can land between a change and its hint: the daemon holds a
+/// hint up to 100 ms, and a read of the status can itself find a hand edit
+/// of the configuration and announce it. The hint that follows is no
+/// missing hint (decision 251, rule 8).
+#[tokio::test]
+async fn a_timed_read_just_before_the_changes_hint_logs_no_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.set_status(status(PlanState::Failed));
+    tray.clock.advance(STATUS_READ_EVERY);
+    let state = tray.follow.next().now_or_never().expect("the timed read");
+    assert!(
+        matches!(state.outcome, Outcome::Failed { .. }),
+        "the read shows the change at once"
+    );
+    tray.clock.advance(SignedDuration::from_millis(100));
+    tray.daemon.change(status(PlanState::Failed));
+    let state = tray.follow.next().now_or_never().expect("the event read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged.iter().all(|(level, _)| *level != log::Level::Warn),
+        "the hint came: {logged:?}"
+    );
+}
+
+/// A second timed read inside the first one's wait, at the time the status
+/// gave, adds what it found to the same warning, at the first one's time.
+#[tokio::test]
+async fn a_second_timed_read_within_the_wait_joins_the_first_ones_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    let first_read = tray.clock.now().checked_add(STATUS_READ_EVERY).unwrap();
+    tray.daemon.set_status(DaemonStatus {
+        review_at: Some(
+            first_read
+                .checked_add(SignedDuration::from_millis(500))
+                .unwrap(),
+        ),
+        ..status(PlanState::Failed)
+    });
+    tray.clock.advance(STATUS_READ_EVERY);
+    let _ = tray.follow.next().now_or_never().expect("the timed read");
+    tray.daemon.set_status(DaemonStatus {
+        full_disk_access: Some(FullDiskAccess::Missing),
+        ..status(PlanState::Ok)
+    });
+    tray.clock.advance(SignedDuration::from_millis(500));
+    let _ = tray
+        .follow
+        .next()
+        .now_or_never()
+        .expect("the read at review");
+    tray.clock.advance(SignedDuration::from_millis(500));
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "nothing else comes"
+    );
+    let warned: Vec<String> = crate::test_log::logged_by("app::tray")
+        .into_iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned.iter().any(|line| line.contains("in plans ")),
+        "{warned:?}"
+    );
+    assert!(
+        warned.iter().any(|line| line.contains("full-disk-access")),
+        "{warned:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_event_read_announcing_a_plan_change_logs_no_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    tray.daemon.change(status(PlanState::Failed));
+    let state = tray.follow.next().now_or_never().expect("the event read");
+    assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
+    let logged = crate::test_log::logged_by("app::tray");
+    assert!(
+        logged.iter().all(|(level, _)| *level != log::Level::Warn),
+        "an event announced the change: {logged:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_timed_read_names_each_unannounced_fact() {
+    let alias = || RepositoryAlias::parse("nas").unwrap();
+    // A different plan with the same state changes the plan list.
+    let renamed_plan = DaemonStatus {
+        plans: vec![PlanReading {
+            plan: PlanId::parse("docs").unwrap(),
+            state: Some(PlanState::Ok),
+        }],
+        ..status(PlanState::Ok)
+    };
+    let added_plan = DaemonStatus {
+        plans: vec![
+            PlanReading {
+                plan: PlanId::parse("home").unwrap(),
+                state: Some(PlanState::Ok),
+            },
+            PlanReading {
+                plan: PlanId::parse("docs").unwrap(),
+                state: Some(PlanState::Ok),
+            },
+        ],
+        ..status(PlanState::Ok)
+    };
+    let operations = DaemonStatus {
+        operations: vec![LiveOperation {
+            operation: OperationId::from_uuid(Uuid::from_u128(9)),
+            kind: OperationKind::Backup,
+            live: Live::Queued,
+        }],
+        ..status(PlanState::Ok)
+    };
+    let unreadable = DaemonStatus {
+        unreadable_repositories: vec![alias()],
+        ..status(PlanState::Ok)
+    };
+    let attention = DaemonStatus {
+        repository_attention: vec![alias()],
+        ..status(PlanState::Ok)
+    };
+    let maintained = DaemonStatus {
+        skipped_maintenance: vec![SkippedMaintenance {
+            repository: alias(),
+            kind: ScheduledMaintenance::Prune,
+        }],
+        ..status(PlanState::Ok)
+    };
+    let full_disk_access = DaemonStatus {
+        full_disk_access: Some(FullDiskAccess::Missing),
+        ..status(PlanState::Ok)
+    };
+    for (fact, changed) in [
+        ("plans", renamed_plan),
+        ("plans", added_plan),
+        ("operations", operations),
+        ("unreadable-repositories", unreadable),
+        ("repository-attention", attention),
+        ("maintained-repositories", maintained),
+        ("full-disk-access", full_disk_access),
+    ] {
+        crate::test_log::capture_the_log();
+        let mut tray = tray_on_a_manual_clock();
+        tray.follow.start().await;
+        tray.daemon.set_status(changed);
+        tray.clock.advance(STATUS_READ_EVERY);
+        let _ = tray.follow.next().now_or_never().expect("the timed read");
+        no_hint_within_its_wait(&mut tray);
+        let logged = crate::test_log::logged_by("app::tray");
+        assert!(
+            logged
+                .iter()
+                .any(|(level, line)| *level == log::Level::Warn && line.contains(fact)),
+            "{fact}: {logged:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_timed_read_that_only_finds_a_plan_overdue_logs_no_warning() {
+    for before in [Some(PlanState::Ok), None] {
+        crate::test_log::capture_the_log();
+        let mut tray = tray_on_a_manual_clock();
+        let initial = DaemonStatus {
+            plans: vec![PlanReading {
+                plan: PlanId::parse("home").unwrap(),
+                state: before,
+            }],
+            ..status(PlanState::Ok)
+        };
+        tray.daemon.set_status(initial);
+        tray.follow.start().await;
+        tray.daemon.set_status(status(PlanState::Overdue));
+        tray.clock.advance(STATUS_READ_EVERY);
+        let state = tray.follow.next().now_or_never().expect("the timed read");
+        assert!(matches!(
+            state.outcome,
+            Outcome::NeedsAttention { ref reasons }
+                if matches!(reasons.as_slice(), [Attention::Overdue(_)])
+        ));
+        no_hint_within_its_wait(&mut tray);
+        let logged = crate::test_log::logged_by("app::tray");
+        assert!(
+            logged.iter().all(|(level, _)| *level != log::Level::Warn),
+            "a plan turning Overdue is the time-driven arm: {logged:?}"
+        );
+    }
 }
 
 #[tokio::test]

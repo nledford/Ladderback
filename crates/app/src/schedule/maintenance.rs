@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use api::Topic;
 use domain::execution::next_run::NextRun;
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::planning::{AgentConfig, Maintenance, NoNextRun, Schedule, ScheduledMaintenance};
@@ -123,28 +124,35 @@ impl Scheduler {
         let (here, passed) = maintenance_schedules(config);
         let mut kept = plans.kept.take().unwrap_or_default();
         for (key, schedule) in &here {
-            let next = match plans.planned.get_mut(key) {
+            // The run the store keeps for the schedule now, which the
+            // status reads until the new one is kept.
+            let (before, next) = match plans.planned.get_mut(key) {
                 Some(held) if same_runs(&held.schedule, schedule) => {
                     held.schedule = schedule.clone();
                     continue;
                 }
-                Some(_) => {
-                    NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
-                }
+                Some(held) => (
+                    held.next.as_ref().map(|next| next.at),
+                    NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw()),
+                ),
                 None => match kept.remove(key) {
-                    Some(at) => NextRun::resume(
-                        schedule,
-                        self.zone_of(schedule),
-                        at,
-                        now,
-                        self.random.draw(),
+                    Some(at) => (
+                        Some(at),
+                        NextRun::resume(
+                            schedule,
+                            self.zone_of(schedule),
+                            at,
+                            now,
+                            self.random.draw(),
+                        ),
                     ),
-                    None => {
-                        NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
-                    }
+                    None => (
+                        None,
+                        NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw()),
+                    ),
                 },
             };
-            let next = self.keep_maintenance(key, next).await;
+            let next = self.keep_maintenance(key, before, next).await;
             plans.planned.insert(
                 key.clone(),
                 HeldMaintenance {
@@ -160,9 +168,13 @@ impl Scheduler {
             .filter(|key| !here.contains_key(*key))
             .cloned()
             .collect();
+        let mut unplanned = false;
         for key in gone.iter().chain(kept.keys()) {
             plans.planned.remove(key);
-            self.unplan_maintenance(key).await;
+            unplanned |= self.unplan_maintenance(key).await;
+        }
+        if unplanned {
+            self.hint(Topic::MaintainedRepositories).await;
         }
         plans.passed_over.retain(|key| passed.contains(key));
         for key in passed {
@@ -192,7 +204,7 @@ impl Scheduler {
             held.after_wake = resumed
                 .as_ref()
                 .is_ok_and(|run| run.trigger == domain::execution::Trigger::CatchUp);
-            held.next = self.keep_maintenance(key, resumed).await;
+            held.next = self.keep_maintenance(key, Some(next.at), resumed).await;
         }
     }
 
@@ -257,7 +269,7 @@ impl Scheduler {
                     });
                 }
             }
-            held.next = self.keep_maintenance(key, following).await;
+            held.next = self.keep_maintenance(key, Some(next.at), following).await;
             // After each run, as the plans' starts do (decision 196).
             self.pulse.passed();
         }
@@ -279,34 +291,43 @@ impl Scheduler {
     }
 
     /// Keeps `next` as the planned run of `key` and returns it; a schedule
-    /// with no run left is reported and forgotten.
+    /// with no run left is reported and forgotten. When the store took it
+    /// and it moved from `before`, the run the store kept for `key`, the
+    /// maintained repositories' status changed, and a hint says so
+    /// (decision 251, rule 4).
     async fn keep_maintenance(
         &self,
         key: &MaintenanceKey,
+        before: Option<Timestamp>,
         next: Result<NextRun, NoNextRun>,
     ) -> Option<NextRun> {
         let (repository, kind) = key;
-        match &next {
-            Ok(next) => {
-                if let Err(error) = self
-                    .schedules
-                    .plan_maintenance(&PlannedMaintenance {
-                        repository: repository.clone(),
-                        kind: *kind,
-                        at: next.at,
-                    })
-                    .await
-                {
+        let kept = match &next {
+            Ok(next) => match self
+                .schedules
+                .plan_maintenance(&PlannedMaintenance {
+                    repository: repository.clone(),
+                    kind: *kind,
+                    at: next.at,
+                })
+                .await
+            {
+                Ok(()) => true,
+                Err(error) => {
                     self.runs.report(ScheduleReport::Store(error));
+                    false
                 }
-            }
+            },
             Err(NoNextRun) => {
                 self.runs.report(ScheduleReport::MaintenanceNoNextRun {
                     repository: repository.clone(),
                     kind: *kind,
                 });
-                self.unplan_maintenance(key).await;
+                self.unplan_maintenance(key).await
             }
+        };
+        if kept && next.as_ref().ok().map(|next| next.at) != before {
+            self.hint(Topic::MaintainedRepositories).await;
         }
         next.ok()
     }
@@ -326,12 +347,19 @@ impl Scheduler {
         };
         if let Err(error) = self.schedules.record_skipped(&skipped).await {
             self.runs.report(ScheduleReport::Store(error));
+        } else {
+            self.hint(Topic::MaintainedRepositories).await;
         }
     }
 
-    async fn unplan_maintenance(&self, (repository, kind): &MaintenanceKey) {
-        if let Err(error) = self.schedules.unplan_maintenance(repository, *kind).await {
-            self.runs.report(ScheduleReport::Store(error));
+    /// Forgets the planned run of `key`; whether the store did.
+    async fn unplan_maintenance(&self, (repository, kind): &MaintenanceKey) -> bool {
+        match self.schedules.unplan_maintenance(repository, *kind).await {
+            Ok(()) => true,
+            Err(error) => {
+                self.runs.report(ScheduleReport::Store(error));
+                false
+            }
         }
     }
 }

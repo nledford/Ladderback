@@ -83,6 +83,45 @@ async fn a_queued_row_that_leaves_the_history_is_told_to_live_pages() {
 }
 
 #[tokio::test]
+async fn a_queued_row_skipped_at_its_turn_names_maintained_repositories() {
+    let events = Arc::new(InMemoryEventBus::new());
+    let mut told = events.subscribe().await;
+    let skips = InMemoryScheduleStore::new();
+    let queued = queued_prune(1);
+    let saved = skips.operations().save(&queued, None).await;
+    assert!(saved.is_ok(), "the log keeps the run: {saved:?}");
+    let skipped = SkippedRun {
+        run: ScheduledRun::Maintenance {
+            repository: RepositoryAlias::parse("nas").unwrap(),
+            kind: ScheduledMaintenance::Prune,
+        },
+        due: Timestamp::UNIX_EPOCH,
+        skipped_at: Timestamp::UNIX_EPOCH,
+        reason: SkipReason::HeldByBackups,
+    };
+
+    let left = use_case(events)
+        .leave_queue(&queued, Some(&skipped), &skips)
+        .await;
+    assert_eq!(left, Ok(true));
+    let mut so_far = Vec::new();
+    while let Some(Some(event)) = told.next().now_or_never() {
+        so_far.push(event);
+    }
+    assert_eq!(
+        so_far,
+        [
+            UiEvent::OperationRemoved {
+                operation: queued.id().as_uuid().hyphenated().to_string(),
+            },
+            UiEvent::Changed {
+                topics: vec![Topic::MaintainedRepositories],
+            },
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_row_no_longer_queued_is_told_to_no_page() {
     let events = Arc::new(InMemoryEventBus::new());
     let mut told = events.subscribe().await;

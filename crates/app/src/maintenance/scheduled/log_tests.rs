@@ -19,7 +19,7 @@ use futures::stream;
 
 use super::*;
 use crate::fakes::{
-    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore,
+    FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryEventBus,
     InMemoryOperationStore, InMemoryScheduleStore,
 };
 use crate::ports::{EventBus, EventSubscription, JobControl};
@@ -502,9 +502,47 @@ async fn a_run_whose_schedule_is_gone_at_its_turn_is_logged() {
 }
 
 #[tokio::test]
+async fn queueing_a_waiting_run_names_operation_queued() {
+    use futures::FutureExt;
+
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let events = Arc::new(InMemoryEventBus::new());
+    let mut told = events.subscribe().await;
+    let use_case = machine.use_case().with_events(events);
+    let due = due(SignedDuration::from_hours(24));
+    let _going = machine.run_going("laptop", 0xee);
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    let started = at_once(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due,
+        machine.skips.as_ref(),
+        || Some(()),
+    ))
+    .await;
+    assert!(matches!(
+        started,
+        Ok(ScheduledStart::Queued { queued, .. }) if matches!(*queued, Queued::Waiting(_))
+    ));
+    assert_eq!(
+        told.next().now_or_never().flatten(),
+        Some(UiEvent::OperationQueued {
+            operation: scheduled_operation().as_uuid().hyphenated().to_string(),
+            kind: "prune".to_owned(),
+            plan: None,
+            repository: Some("nas".to_owned()),
+            queued_at: due_at().to_string(),
+        })
+    );
+}
+
+#[tokio::test]
 async fn a_run_its_next_occurrence_finds_held_is_logged_skipped() {
+    use futures::{FutureExt, StreamExt};
+
     let machine = Machine::new(FakeClock::auto_advancing(due_at())).await;
-    let use_case = machine.use_case();
+    let events = Arc::new(InMemoryEventBus::new());
+    let mut told = events.subscribe().await;
+    let use_case = machine.use_case().with_events(events);
     let _going = machine.run_going("nas", 0xcc);
     crate::test_log::capture_the_log();
 
@@ -522,6 +560,12 @@ async fn a_run_its_next_occurrence_finds_held_is_logged_skipped() {
             "the scheduled prune of repository nas waits: run-going".to_owned(),
             skipped("run-going")
         ]
+    );
+    assert_eq!(
+        told.next().now_or_never().flatten(),
+        Some(UiEvent::Changed {
+            topics: vec![Topic::MaintainedRepositories],
+        })
     );
 }
 

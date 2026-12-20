@@ -358,6 +358,21 @@ fn a_new_operation_or_a_changed_status_reads_the_hubs_status_again() {
     });
     assert!(story.moves_on(&operations), "it ended");
     assert!(!story.moves_on(&operations), "the end was read for");
+    operations.apply(&UiEvent::Changed {
+        topics: vec![api::Topic::Plans],
+    });
+    assert!(
+        story.moves_on(&operations),
+        "a status hint reads the status again"
+    );
+    assert!(!story.moves_on(&operations), "the hint was read for");
+    operations.apply(&UiEvent::Changed {
+        topics: vec![api::Topic::Unknown],
+    });
+    assert!(
+        story.moves_on(&operations),
+        "a topic this build doesn't know reads the status again too"
+    );
 }
 
 /// The hub's own card comes first, then each approved machine in the order

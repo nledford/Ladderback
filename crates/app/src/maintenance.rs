@@ -44,7 +44,7 @@ use futures::StreamExt;
 use futures::future::{FusedFuture, FutureExt};
 use futures::select_biased;
 
-use crate::announce::{announce_end, announce_start};
+use crate::announce::{announce_end, announce_queued, announce_start, announce_topics};
 use crate::execution::Finished;
 use crate::log_write::save_within_bound;
 use crate::ports::{

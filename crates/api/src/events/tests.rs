@@ -375,6 +375,80 @@ fn a_progress_event_says_what_it_counts_and_reads_without_a_unit_it_knows() {
 }
 
 #[test]
+fn an_operation_queued_names_its_kind_plan_or_repository_and_queue_time() {
+    let queued = UiEvent::OperationQueued {
+        operation: "018f0000-0000-7000-8000-000000000001".into(),
+        kind: "backup".into(),
+        plan: Some("home".into()),
+        repository: None,
+        queued_at: "2026-11-09T10:00:00Z".into(),
+    };
+    assert_eq!(
+        to_value(&queued).unwrap(),
+        serde_json::json!({
+            "type": "operation-queued",
+            "operation": "018f0000-0000-7000-8000-000000000001",
+            "kind": "backup",
+            "plan": "home",
+            "repository": null,
+            "queued_at": "2026-11-09T10:00:00Z",
+        })
+    );
+    assert_eq!(
+        from_value::<UiEvent>(to_value(&queued).unwrap()).unwrap(),
+        queued
+    );
+}
+
+#[test]
+fn topics_are_kebab_case_glossary_nouns_and_an_unknown_topic_reads_as_unknown() {
+    for (topic, name) in [
+        (Topic::Plans, "plans"),
+        (Topic::Operations, "operations"),
+        (Topic::UnreadableRepositories, "unreadable-repositories"),
+        (Topic::FullDiskAccess, "full-disk-access"),
+        (Topic::MaintainedRepositories, "maintained-repositories"),
+        (Topic::RepositoryAttention, "repository-attention"),
+        (Topic::UntoldFailures, "untold-failures"),
+    ] {
+        assert_eq!(to_value(topic).unwrap(), Value::from(name));
+        assert_eq!(from_value::<Topic>(Value::from(name)).unwrap(), topic);
+    }
+    assert_eq!(
+        from_value::<Topic>(Value::from("future-topic")).unwrap(),
+        Topic::Unknown
+    );
+}
+
+#[test]
+fn a_changed_hint_carries_its_topics_and_an_unknown_topic_reads_as_unknown() {
+    let changed = UiEvent::Changed {
+        topics: vec![Topic::Plans, Topic::FullDiskAccess],
+    };
+    assert_eq!(
+        to_value(&changed).unwrap(),
+        serde_json::json!({
+            "type": "changed",
+            "topics": ["plans", "full-disk-access"],
+        })
+    );
+    assert_eq!(
+        from_value::<UiEvent>(serde_json::json!({
+            "type": "changed",
+            "topics": ["plans", "future-topic"],
+        }))
+        .unwrap(),
+        UiEvent::Changed {
+            topics: vec![Topic::Plans, Topic::Unknown],
+        }
+    );
+    assert_eq!(
+        from_value::<UiEvent>(to_value(&changed).unwrap()).unwrap(),
+        changed
+    );
+}
+
+#[test]
 fn an_event_of_an_unknown_type_is_not_one() {
     let wire = serde_json::json!({"type": "operation-paused"});
     assert!(from_value::<UiEvent>(wire).is_err());
@@ -462,4 +536,12 @@ fn a_resync_says_why_and_where_the_stream_starts() {
         );
         assert_eq!(from_value::<EventStreamControl>(wire).unwrap(), control);
     }
+}
+
+#[test]
+fn a_changed_hint_with_no_topics_field_reads_as_every_topic() {
+    assert_eq!(
+        from_value::<UiEvent>(serde_json::json!({ "type": "changed" })).unwrap(),
+        UiEvent::Changed { topics: Vec::new() }
+    );
 }

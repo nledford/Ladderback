@@ -17,10 +17,12 @@ use domain::{OperationId, PlanId, RepositoryAlias, TimeZone, Timestamp};
 
 use super::super::{PlanRuns, ScheduleReport, Scheduler};
 use crate::fakes::{
-    FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
+    FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryEventBus,
+    InMemoryScheduleStore, SeededRandom,
 };
 use crate::ports::{
-    PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
+    Clock as _, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
+    StoreError,
 };
 use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::secrets::UnlockWait;
@@ -416,6 +418,40 @@ async fn a_skip_the_store_cannot_keep_is_reported() {
     );
 }
 
+#[tokio::test]
+async fn an_on_battery_skip_names_maintained_repositories() {
+    use api::{Topic, UiEvent};
+    use futures::{FutureExt, StreamExt};
+
+    use crate::ports::EventBus as _;
+
+    let said = Arc::new(Said::default());
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let power = Arc::new(FakePower::new());
+    power.set(Ok(domain::execution::conditions::PowerSource::Battery));
+    let events = Arc::new(InMemoryEventBus::new());
+    let mut told = events.subscribe().await;
+    let mut scheduler = scheduler(Arc::new(InMemoryScheduleStore::new()), said);
+    scheduler.clock = Arc::clone(&clock) as _;
+    scheduler.power = Arc::clone(&power) as _;
+    scheduler.events = events;
+    let config = checked_on_ac_power("0 4 * * 0");
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(&config, &mut plans, at("2026-06-10T00:00:00Z"))
+        .await;
+    clock.advance(domain::SignedDuration::from_hours(4 * 24 + 4));
+
+    scheduler.start_due_maintenance(&mut plans).await;
+
+    assert_eq!(
+        told.next().now_or_never().flatten(),
+        Some(UiEvent::Changed {
+            topics: vec![Topic::MaintainedRepositories],
+        })
+    );
+}
+
 /// [`checked_on`], its schedule asking for AC power.
 fn checked_on_ac_power(cron: &str) -> AgentConfig {
     let config = checked_on(Some(cron));
@@ -431,4 +467,68 @@ fn checked_on_ac_power(cron: &str) -> AgentConfig {
             config.plans().to_vec(),
         )
         .unwrap()
+}
+
+/// Each write of a repository's planned maintenance run is announced on the
+/// daemon's coalesced bus once the store has it, and only when it moved
+/// (decision 251, rule 4).
+#[tokio::test]
+async fn each_write_of_a_planned_maintenance_run_announces_the_maintained_repositories() {
+    use api::Topic;
+
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+    let mut scheduler = scheduler(
+        Arc::new(InMemoryScheduleStore::new()),
+        Arc::new(Said::default()),
+    );
+    scheduler.clock = Arc::clone(&clock) as _;
+    scheduler.events = hints.bus.clone();
+    let mut plans = super::MaintenancePlans::default();
+    let maintained = || vec![vec![Topic::MaintainedRepositories]];
+
+    let checked = checked_on(Some("0 4 * * 0"));
+    scheduler
+        .refresh_maintenance(&checked, &mut plans, clock.now())
+        .await;
+    assert_eq!(hints.told().await, maintained(), "planned");
+    scheduler
+        .refresh_maintenance(&checked, &mut plans, clock.now())
+        .await;
+    assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "the same");
+    scheduler.resume_maintenance(&mut plans).await;
+    assert_eq!(
+        hints.told().await,
+        Vec::<Vec<Topic>>::new(),
+        "a wake before the run keeps it"
+    );
+
+    clock.advance(domain::SignedDuration::from_hours(4 * 24 + 4));
+    scheduler.start_due_maintenance(&mut plans).await;
+    assert_eq!(hints.told().await, maintained(), "fired");
+
+    scheduler
+        .refresh_maintenance(&checked_on(None), &mut plans, clock.now())
+        .await;
+    assert_eq!(hints.told().await, maintained(), "unplanned");
+}
+
+/// A planned maintenance run the store can't keep or forget is not
+/// announced: the status still reads the run before it.
+#[tokio::test]
+async fn a_planned_maintenance_run_the_store_refuses_announces_nothing() {
+    use api::Topic;
+
+    let clock = Arc::new(FakeClock::new(at("2026-06-10T00:00:00Z")));
+    let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+    let mut scheduler = scheduler(Arc::new(LockedSchedules), Arc::new(Said::default()));
+    scheduler.events = hints.bus.clone();
+    let mut plans = super::MaintenancePlans::default();
+    scheduler
+        .refresh_maintenance(&checked_on(Some("0 4 * * 0")), &mut plans, clock.now())
+        .await;
+    scheduler
+        .refresh_maintenance(&checked_on(None), &mut plans, clock.now())
+        .await;
+    assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new());
 }

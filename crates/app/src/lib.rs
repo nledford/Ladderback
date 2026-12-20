@@ -18,6 +18,7 @@ pub mod access;
 pub mod announce;
 pub mod browse;
 pub mod conditions;
+pub mod config_watch;
 pub mod daily_copy;
 pub mod data_folder;
 pub mod download;

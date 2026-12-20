@@ -15,21 +15,25 @@ Several facts the status shows change with no event on the stream (`api::UiEvent
 
    |Topic|What it covers in the status|
    |---|---|
-   |`plans`|`plans`: a plan added, removed or edited, and each plan's last operation|
+   |`plans`|`plans`: a plan added, removed or edited, each plan's next run and when it was first scheduled, and each plan's last operation|
    |`operations`|`running`: the operations queued or running|
    |`unreadable-repositories`|`unreadable_repositories`|
    |`full-disk-access`|`full_disk_access`|
-   |`maintained-repositories`|`maintained`: each maintained repository's scheduled maintenance, skips included|
+   |`maintained-repositories`|`maintained`: each maintained repository's scheduled maintenance, its next runs, a pause and skips included|
    |`repository-attention`|`repository_attention`|
    |`untold-failures`|`untold_failures`|
 
    A topic is only ever added, in a minor, never renamed or removed. The wire's topic enum carries `Unknown` from 1.0, as the plan state does (decision 242), and a client reads an unknown topic as every topic, so an older tray or page reads more rather than stays stale.
 3. **From 1.0, status news is only ever a new topic**, never a new event type, which an older client would drop.
 4. **When it's sent.** A hint goes out once the change is where the status reads it, committed to the store or applied in memory (a `config.toml` reload, the Full Disk Access probe), and only when the value changed. One coalescer at the event bus merges hints by topic: the first hint of a topic leaves at most 100 ms after it, and later ones don't put it back, so two plans saved within 100 ms are one event.
+   - **The writers.** The configuration store's wrapper, for a save, a proposal's apply, a hand edit read back and a recorded repository ID; the scheduler, once the store took a planned run that moved (`plans`, `maintained-repositories`); the maintenance leases, when a repository's pause turns (`maintained-repositories`); the Full Disk Access probe; and each skipped scheduled maintenance run. A plan change names `untold-failures` too, since which plans are scheduled decides which failures no rule tells.
+   - **No writer.** The system keyring's reach, which `untold_failures` also reads, is a constant of the operating system the daemon runs on, not a fact that changes, so it needs no hint.
 5. **Every fact mapped.** One `match` that destructures the status's DTO without `..` maps each field to an operation event, a topic, or a third, named arm for the facts that change with time alone: `read_at`, `coverage` with its `review-at`, and a plan turning Overdue. Those need no hint; a client reads them again at the time the status says. A new field in none of the three doesn't compile.
 6. **Tested by writer.** The `DaemonFeed` contract has one test for each path that writes a fact, not for each fact: changing it is followed by `DaemonEvent::Changed`. Every scheduled maintenance skip publishes `maintained-repositories`, whether or not it also takes a queued run from the history. Until #2459 gives `DaemonFeed` a real adapter, the daemon's side is proved by a composition or `@e2e` test.
 7. **`operation-queued`** joins the operation events, published once the history has the queued row, by decision 68's rule for a start. It carries the operation, its kind, its plan or repository and when it was queued, so a page merges it as it does the others. It isn't forwarded to the hub, which hears of an operation as it does today.
 8. **The safety net stays.** The tray still reads the status at least every 5 minutes (decision 244, item 12). When that timed read follows a stream that held since the last read, and a fact outside rule 5's time-driven arm differs with no event announcing it, the tray logs a warning naming the fact, so a hint that was never published shows in the field, not as a stale tray.
+   - **The hint's wait.** A timed read can land between a change and its hint, which the daemon holds up to 100 ms, and a status read can itself find a hand edit and announce it. So the tray warns only once `HINT_GRACE` (1 s) has passed since that read with no `changed` hint; one that comes first cancels the warning.
+   - **What it compares.** Only the facts the tray reads: its comparison destructures them without `..` and names each by its rule 5 arm, so a fact the tray starts to read doesn't compile until it is mapped.
 
 ## Rejected
 

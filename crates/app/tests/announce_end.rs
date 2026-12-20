@@ -66,6 +66,17 @@ fn failed_saying(detail: &str) -> EngineEvent {
     })
 }
 
+/// The news that the operation these tests run was queued, at `at`.
+fn queued_at(at: Timestamp) -> UiEvent {
+    UiEvent::OperationQueued {
+        operation: ID.to_owned(),
+        kind: "fake".to_owned(),
+        plan: None,
+        repository: None,
+        queued_at: at.to_string(),
+    }
+}
+
 /// The news that the operation these tests run started, at `at`.
 fn started_at(at: Timestamp) -> UiEvent {
     UiEvent::OperationStarted {
@@ -291,7 +302,7 @@ async fn the_end_is_not_announced_until_the_log_has_it() {
     store.arrived().await;
     assert_eq!(
         heard_so_far(&mut page),
-        [started_at(t(0))],
+        [queued_at(t(0)), started_at(t(0))],
         "the page heard the end before the log had it"
     );
     assert_eq!(
@@ -339,7 +350,7 @@ async fn the_start_is_not_announced_until_the_log_has_it() {
     store.arrived().await;
     assert_eq!(
         heard_so_far(&mut page),
-        [],
+        [queued_at(t(0))],
         "the page heard the start before the log had it"
     );
     assert_eq!(
@@ -380,6 +391,10 @@ async fn a_start_the_log_refuses_is_announced_all_the_same() {
             .run(id(), Trigger::Manual, job(None), future::pending())
             .await
     });
+    let queued = tokio::time::timeout(Duration::from_secs(5), page.next())
+        .await
+        .expect("the page hears the operation was queued");
+    assert_eq!(queued, Some(queued_at(t(0))));
     let news = tokio::time::timeout(Duration::from_secs(5), page.next())
         .await
         .expect("the page hears the start");
@@ -418,11 +433,14 @@ async fn a_run_canceled_before_the_log_has_its_start_announces_only_its_cancel()
     assert_eq!(ended.operation.status(), &OperationStatus::Canceled);
     assert_eq!(
         heard_so_far(&mut page),
-        [UiEvent::OperationCanceled {
-            operation: id().as_uuid().hyphenated().to_string(),
-            finished_at: t(0).to_string(),
-            warnings: Vec::new(),
-        }]
+        [
+            queued_at(t(0)),
+            UiEvent::OperationCanceled {
+                operation: id().as_uuid().hyphenated().to_string(),
+                finished_at: t(0).to_string(),
+                warnings: Vec::new(),
+            }
+        ]
     );
 }
 
@@ -500,6 +518,7 @@ async fn a_first_jobs_start_names_the_repository_the_engine_opened() {
     assert_eq!(
         news,
         [
+            queued_at(t(0)),
             UiEvent::OperationStarted {
                 operation: ID.to_owned(),
                 repository: Some(opened),
@@ -765,11 +784,14 @@ async fn an_engine_that_cannot_be_started_is_announced_as_unavailable() {
     assert!(ended.operation.status().is_finished());
     assert_eq!(
         news,
-        [failed_at(
-            t(0),
-            ErrorCode::EngineUnavailable,
-            vec![MsgArg::Text("no such program".to_owned())]
-        )]
+        [
+            queued_at(t(0)),
+            failed_at(
+                t(0),
+                ErrorCode::EngineUnavailable,
+                vec![MsgArg::Text("no such program".to_owned())]
+            )
+        ]
     );
 }
 
@@ -778,7 +800,10 @@ async fn an_engine_that_does_not_take_its_job_in_time_is_announced_as_failed() {
     let (_, news) = run_heard_by_a_page(Refuses(EngineError::StartTimedOut)).await;
     assert_eq!(
         news,
-        [failed_at(t(0), ErrorCode::EngineStartTimedOut, vec![])]
+        [
+            queued_at(t(0)),
+            failed_at(t(0), ErrorCode::EngineStartTimedOut, vec![])
+        ]
     );
 }
 
@@ -794,6 +819,7 @@ async fn an_engine_that_stops_without_a_result_is_announced_as_exited() {
     assert_eq!(
         news,
         [
+            queued_at(t(0)),
             started_at(t(0)),
             failed_at(t(0), ErrorCode::EngineExited, vec![])
         ]
@@ -805,11 +831,14 @@ async fn an_event_out_of_order_is_announced_as_a_protocol_violation() {
     let (_, news) = run_heard_by_a_page(Plays::then_ends(vec![succeeded()])).await;
     assert_eq!(
         news,
-        [failed_at(
-            t(0),
-            ErrorCode::ProtocolViolated,
-            vec![MsgArg::Text("Succeed".to_owned())]
-        )]
+        [
+            queued_at(t(0)),
+            failed_at(
+                t(0),
+                ErrorCode::ProtocolViolated,
+                vec![MsgArg::Text("Succeed".to_owned())]
+            )
+        ]
     );
 }
 
@@ -835,7 +864,7 @@ async fn a_run_stopped_by_its_deadline_is_announced_as_failed() {
     }
     assert_eq!(
         heard_so_far(&mut page),
-        [started_at(t(0))],
+        [queued_at(t(0)), started_at(t(0))],
         "the run is still working"
     );
 

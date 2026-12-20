@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{OperationSummaryDto, PlanSummaryDto};
+use crate::{OperationSummaryDto, PlanSummaryDto, Topic};
 
 /// What `GET /api/v1/full-disk-access` answers, and `POST …/check` once the
 /// probe has run again (§16, decision 115): what the agent's Full Disk Access
@@ -114,6 +114,57 @@ pub struct StatusDto {
     /// not said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untold_failures: Option<UntoldFailuresDto>,
+}
+
+/// How a field of [`StatusDto`] is announced (decision 251): by an operation
+/// event that carries its data, by one [`UiEvent::Changed`](crate::UiEvent::Changed)
+/// hint naming a [`Topic`], or by time alone, when a client reads again at the
+/// review time the status gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusFact {
+    Operation,
+    Topic(Topic),
+    TimeDriven,
+}
+
+/// Each field of [`StatusDto`] and how a change to it is announced. This
+/// destructures the DTO without `..`, so a field added to [`StatusDto`] fails
+/// to compile until it is mapped to an operation event, a topic, or time
+/// alone (decision 251).
+pub fn status_facts(status: &StatusDto) -> Vec<(&'static str, StatusFact)> {
+    let StatusDto {
+        plans: _,
+        running: _,
+        unreadable_repositories: _,
+        full_disk_access: _,
+        maintained: _,
+        repository_attention: _,
+        coverage: _,
+        read_at: _,
+        untold_failures: _,
+    } = status;
+    vec![
+        ("plans", StatusFact::Topic(Topic::Plans)),
+        ("plans.overdue", StatusFact::TimeDriven),
+        ("running", StatusFact::Operation),
+        (
+            "unreadable-repositories",
+            StatusFact::Topic(Topic::UnreadableRepositories),
+        ),
+        ("full-disk-access", StatusFact::Topic(Topic::FullDiskAccess)),
+        (
+            "maintained",
+            StatusFact::Topic(Topic::MaintainedRepositories),
+        ),
+        (
+            "repository-attention",
+            StatusFact::Topic(Topic::RepositoryAttention),
+        ),
+        ("coverage", StatusFact::TimeDriven),
+        ("coverage.review-at", StatusFact::TimeDriven),
+        ("read-at", StatusFact::TimeDriven),
+        ("untold-failures", StatusFact::Topic(Topic::UntoldFailures)),
+    ]
 }
 
 /// Whether a failed backup of each scheduled plan would be told by a

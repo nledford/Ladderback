@@ -8,16 +8,80 @@
 //! has them.
 
 use api::{
-    ErrorCode, ErrorDto, IndexFinding, MsgArg, PackFinding, UiEvent, WarningCode, WarningCount,
+    ErrorCode, ErrorDto, IndexFinding, MsgArg, PackFinding, Topic, UiEvent, WarningCode,
+    WarningCount,
 };
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{
-    FailureReason, HookEnd, HookPlace, Operation, OperationStatus, TurnRefusal, Warning,
-    WarningKind,
+    FailureReason, HookEnd, HookPlace, Operation, OperationKind, OperationStatus, TurnRefusal,
+    Warning, WarningKind,
 };
 use domain::{OperationId, RepositoryId, Timestamp};
 
 use crate::ports::{EventBus, HookPhase};
+
+/// The wire name of `kind`.
+pub fn kind_name(kind: OperationKind) -> &'static str {
+    match kind {
+        OperationKind::Fake => "fake",
+        OperationKind::Identify => "identify",
+        OperationKind::Init => "init",
+        OperationKind::Backup => "backup",
+        OperationKind::Forget => "forget",
+        OperationKind::Adopt => "adopt",
+        OperationKind::Prune => "prune",
+        OperationKind::Check => "check",
+        OperationKind::Ls => "ls",
+        OperationKind::Restore => "restore",
+        OperationKind::Download => "download",
+    }
+}
+
+/// The news that `operation` is queued in the history: its ID, kind, plan or
+/// repository alias, and when it was queued. `None` for an operation that is
+/// not queued.
+pub fn queued_of(operation: &Operation) -> Option<UiEvent> {
+    if *operation.status() != OperationStatus::Queued {
+        return None;
+    }
+    Some(UiEvent::OperationQueued {
+        operation: operation.id().as_uuid().hyphenated().to_string(),
+        kind: kind_name(operation.kind()).to_owned(),
+        plan: operation
+            .target()
+            .plan
+            .as_ref()
+            .map(|plan| plan.as_str().to_owned()),
+        repository: operation
+            .repository_alias()
+            .map(|alias| alias.as_str().to_owned()),
+        queued_at: operation.queued_at().to_string(),
+    })
+}
+
+/// Tells `events`, when a run has a bus, that `operation` was queued, once the
+/// history has the queued row.
+pub(crate) async fn announce_queued(events: Option<&dyn EventBus>, operation: &Operation) {
+    if let Some(events) = events
+        && let Some(news) = queued_of(operation)
+    {
+        events.publish(news).await;
+    }
+}
+
+/// Tells `events`, when anything listens, that the status facts in `topics`
+/// changed, with one hint naming them (decision 251).
+pub(crate) async fn announce_topics(events: Option<&dyn EventBus>, topics: &[Topic]) {
+    if let Some(events) = events
+        && !topics.is_empty()
+    {
+        events
+            .publish(UiEvent::Changed {
+                topics: topics.to_vec(),
+            })
+            .await;
+    }
+}
 
 /// The news that `operation` started: what is running, on which repository,
 /// and when it started, as the log has it. `opened` is the repository the
@@ -602,6 +666,76 @@ mod tests {
         let mut operation = queued();
         operation.start(t(1)).expect("a queued operation starts");
         operation
+    }
+
+    #[test]
+    fn queued_news_names_its_kind_plan_or_repository_and_no_other_status() {
+        let plan = domain::PlanId::parse("home").unwrap();
+        let alias = domain::RepositoryAlias::parse("nas").unwrap();
+        let operation = Operation::queue(
+            OperationId::from_uuid(Uuid::from_u128(1)),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(plan),
+                repository: None,
+            },
+            t(0),
+        )
+        .with_repository_alias(alias);
+        assert_eq!(
+            queued_of(&operation),
+            Some(UiEvent::OperationQueued {
+                operation: ID.to_owned(),
+                kind: "backup".to_owned(),
+                plan: Some("home".to_owned()),
+                repository: Some("nas".to_owned()),
+                queued_at: t(0).to_string(),
+            })
+        );
+        let mut started = operation;
+        started.start(t(1)).expect("a queued operation starts");
+        assert_eq!(queued_of(&started), None);
+    }
+
+    #[test]
+    fn kind_names_cover_every_operation_kind() {
+        for (kind, name) in [
+            (OperationKind::Fake, "fake"),
+            (OperationKind::Identify, "identify"),
+            (OperationKind::Init, "init"),
+            (OperationKind::Backup, "backup"),
+            (OperationKind::Forget, "forget"),
+            (OperationKind::Adopt, "adopt"),
+            (OperationKind::Prune, "prune"),
+            (OperationKind::Check, "check"),
+            (OperationKind::Ls, "ls"),
+            (OperationKind::Restore, "restore"),
+            (OperationKind::Download, "download"),
+        ] {
+            assert_eq!(kind_name(kind), name, "{kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn announcing_no_topics_publishes_nothing() {
+        use std::sync::Arc;
+
+        use crate::event_bus::BroadcastEventBus;
+        use crate::ports::EventBus as _;
+        use futures::{FutureExt, StreamExt};
+
+        let bus = Arc::new(BroadcastEventBus::new());
+        let mut heard = bus.subscribe().await;
+        announce_topics(Some(bus.as_ref()), &[]).await;
+        assert_eq!(heard.next().now_or_never().flatten(), None);
+        announce_topics(Some(bus.as_ref()), &[Topic::Plans]).await;
+        assert_eq!(
+            heard.next().now_or_never().flatten(),
+            Some(UiEvent::Changed {
+                topics: vec![Topic::Plans],
+            })
+        );
     }
 
     fn warning() -> Warning {

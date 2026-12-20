@@ -26,6 +26,9 @@ pub struct InMemoryScheduleStore {
     skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
     /// Whether it refuses to keep a skipped run, as a locked database does.
     refusing_skips: std::sync::atomic::AtomicBool,
+    /// Whether it refuses to keep or forget a planned run, a plan's or a
+    /// repository's, as a locked database does.
+    refusing_plans: std::sync::atomic::AtomicBool,
     /// Whether its planned maintenance holds a row it can't read, as one a
     /// newer version wrote.
     unreadable_maintenance: std::sync::atomic::AtomicBool,
@@ -59,6 +62,26 @@ impl InMemoryScheduleStore {
     pub fn refuse_skips(&self) {
         self.refusing_skips
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, refuses to keep or forget a planned run, a plan's or a
+    /// repository's.
+    pub fn refuse_planned_runs(&self) {
+        self.refusing_plans
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The refusal of a write of planned runs, while the store refuses them.
+    fn refusing_planned(&self) -> Result<(), StoreError> {
+        if self
+            .refusing_plans
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// From now on, reports its planned maintenance corrupt, as a row of a
@@ -154,6 +177,7 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
+        self.refusing_planned()?;
         let at = to_the_millisecond(run.at);
         self.kept()
             .entry(run.plan.clone())
@@ -163,6 +187,7 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn unplan(&self, plan: &PlanId) -> Result<(), StoreError> {
+        self.refusing_planned()?;
         self.kept().remove(plan);
         Ok(())
     }
@@ -236,6 +261,7 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn plan_maintenance(&self, run: &PlannedMaintenance) -> Result<(), StoreError> {
+        self.refusing_planned()?;
         self.maintenance().insert(
             (run.repository.clone(), run.kind),
             to_the_millisecond(run.at),
@@ -248,6 +274,7 @@ impl ScheduleStore for InMemoryScheduleStore {
         repository: &RepositoryAlias,
         kind: ScheduledMaintenance,
     ) -> Result<(), StoreError> {
+        self.refusing_planned()?;
         self.maintenance().remove(&(repository.clone(), kind));
         self.skipped
             .lock()

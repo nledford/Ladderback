@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use api::UiEvent;
+use api::{Topic, UiEvent};
 use async_trait::async_trait;
 use domain::execution::OperationKind;
 use domain::execution::Trigger;
@@ -37,6 +37,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::future::{Either, select};
 
+use crate::announce::announce_topics;
 use crate::conditions::{
     LinkReading, NetworkWait, PowerCheck, WakeWatch, check_location_rules, check_power,
     wait_for_network,
@@ -432,7 +433,9 @@ impl Scheduler {
         let scheduled = scheduled(&config);
         let mut kept = plans.kept.take().unwrap_or_default();
         for (plan, (schedule, overlap, rules)) in &scheduled {
-            let next = match plans.planned.get_mut(plan) {
+            // The run the store keeps for the plan now, which the status
+            // reads until the new one is kept.
+            let (before, next) = match plans.planned.get_mut(plan) {
                 Some(held) if same_runs(&held.schedule, schedule) => {
                     // Its conditions, overlap policy and locations' rules may
                     // have changed; its runs haven't.
@@ -441,26 +444,31 @@ impl Scheduler {
                     held.rules.clone_from(rules);
                     continue;
                 }
-                Some(_) => {
-                    NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
-                }
+                Some(held) => (
+                    held.next.as_ref().map(|next| next.at),
+                    NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw()),
+                ),
                 None => match kept.remove(plan) {
                     Some(at) => {
                         self.tell_missed(plan, schedule, at, now).await;
-                        NextRun::resume(
-                            schedule,
-                            self.zone_of(schedule),
-                            at,
-                            now,
-                            self.random.draw(),
+                        (
+                            Some(at),
+                            NextRun::resume(
+                                schedule,
+                                self.zone_of(schedule),
+                                at,
+                                now,
+                                self.random.draw(),
+                            ),
                         )
                     }
-                    None => {
-                        NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw())
-                    }
+                    None => (
+                        None,
+                        NextRun::after(schedule, self.zone_of(schedule), now, self.random.draw()),
+                    ),
                 },
             };
-            let next = self.keep(plan, next).await;
+            let next = self.keep(plan, before, next).await;
             plans.planned.insert(
                 plan.clone(),
                 Planned {
@@ -478,11 +486,16 @@ impl Scheduler {
             .filter(|plan| !scheduled.contains_key(*plan))
             .cloned()
             .collect();
+        let mut unplanned = false;
         for plan in gone.iter().chain(kept.keys()) {
             plans.planned.remove(plan);
-            if let Err(error) = self.schedules.unplan(plan).await {
-                self.runs.report(ScheduleReport::Store(error));
+            match self.schedules.unplan(plan).await {
+                Ok(()) => unplanned = true,
+                Err(error) => self.runs.report(ScheduleReport::Store(error)),
             }
+        }
+        if unplanned {
+            self.hint(Topic::Plans).await;
         }
         self.refresh_maintenance(&config, &mut plans.maintenance, now)
             .await;
@@ -548,7 +561,7 @@ impl Scheduler {
             held.after_wake = resumed
                 .as_ref()
                 .is_ok_and(|run| run.trigger == Trigger::CatchUp);
-            held.next = self.keep(plan, resumed).await;
+            held.next = self.keep(plan, Some(next.at), resumed).await;
         }
     }
 
@@ -659,7 +672,7 @@ impl Scheduler {
                 ),
                 other => other,
             };
-            held.next = self.keep(plan, following).await;
+            held.next = self.keep(plan, Some(next.at), following).await;
             // After each plan, as a plan's start resolves its secrets: a long
             // pass that keeps starting plans stays fresh (decision 196).
             self.pulse.passed();
@@ -845,8 +858,15 @@ impl Scheduler {
     }
 
     /// Keeps `next` as `plan`'s planned run and returns it; a schedule with
-    /// no run left is reported and forgotten.
-    async fn keep(&self, plan: &PlanId, next: Result<NextRun, NoNextRun>) -> Option<NextRun> {
+    /// no run left is reported and forgotten. When the store took it and it
+    /// moved from `before`, the run the store kept for the plan, the plans'
+    /// status changed, and a hint says so (decision 251, rule 4).
+    async fn keep(
+        &self,
+        plan: &PlanId,
+        before: Option<Timestamp>,
+        next: Result<NextRun, NoNextRun>,
+    ) -> Option<NextRun> {
         let kept = match &next {
             Ok(next) => {
                 self.schedules
@@ -863,10 +883,21 @@ impl Scheduler {
                 self.schedules.unplan(plan).await
             }
         };
-        if let Err(error) = kept {
-            self.runs.report(ScheduleReport::Store(error));
+        match kept {
+            Ok(()) => {
+                if next.as_ref().ok().map(|next| next.at) != before {
+                    self.hint(Topic::Plans).await;
+                }
+            }
+            Err(error) => self.runs.report(ScheduleReport::Store(error)),
         }
         next.ok()
+    }
+
+    /// Tells the daemon's clients that `topic` of its status changed, once
+    /// the store has the change (decision 251).
+    async fn hint(&self, topic: Topic) {
+        announce_topics(Some(self.events.as_ref()), &[topic]).await;
     }
 
     /// How long the loop sleeps: until the first planned run or pending
@@ -942,6 +973,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex, PoisonError};
 
+    use api::Topic;
     use async_trait::async_trait;
     use domain::execution::next_run::NextRun;
     use domain::execution::queue::Overlapping;
@@ -1669,6 +1701,79 @@ mod tests {
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
             Err(_) => panic!("the loop never slept: it spins inside one poll"),
         }
+    }
+
+    /// Each write of a plan's planned run is announced on the daemon's
+    /// coalesced bus once the store has it, and only when it moved
+    /// (decision 251, rule 4): a plan first scheduled, its run fired and
+    /// planned again, and its schedule removed. A refresh that changes
+    /// nothing, and a wake that keeps the same run, say nothing.
+    #[tokio::test]
+    async fn each_write_of_a_planned_run_announces_the_plans() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            events: hints.bus.clone(),
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let unscheduled = home_retries_docs_does_not();
+        let mut scheduled = unscheduled.plan(&home()).unwrap().clone();
+        scheduled.schedule = Some(daily());
+        scheduler
+            .config
+            .save(&unscheduled.change_plan(scheduled).unwrap())
+            .await
+            .unwrap();
+        let mut plans = Plans::default();
+
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "planned");
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "the same");
+        scheduler.resume_all(&mut plans.planned).await;
+        assert_eq!(
+            hints.told().await,
+            Vec::<Vec<Topic>>::new(),
+            "a wake before the run keeps it"
+        );
+
+        clock.advance(SignedDuration::from_mins(20));
+        scheduler.start_due(&mut plans.planned).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "fired");
+
+        scheduler.config.save(&unscheduled).await.unwrap();
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, vec![vec![Topic::Plans]], "unplanned");
+        assert_eq!(scheduler.schedules.planned_runs().await.unwrap(), vec![]);
+        scheduler.refresh(&mut plans).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "gone");
+    }
+
+    /// A planned run the store can't keep is not announced: the status
+    /// still reads the run before it.
+    #[tokio::test]
+    async fn a_planned_run_the_store_refuses_announces_nothing() {
+        let clock = Arc::new(FakeClock::new(at("2026-06-10T02:40:00Z")));
+        let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+        let schedules = Arc::new(InMemoryScheduleStore::new());
+        schedules.refuse_planned_runs();
+        let scheduler = Scheduler {
+            clock: clock.clone(),
+            events: hints.bus.clone(),
+            schedules,
+            ..scheduler("2026-06-10T02:40:00Z", Arc::new(Started::default()))
+        };
+        let unscheduled = home_retries_docs_does_not();
+        let mut scheduled = unscheduled.plan(&home()).unwrap().clone();
+        scheduled.schedule = Some(daily());
+        scheduler
+            .config
+            .save(&unscheduled.change_plan(scheduled).unwrap())
+            .await
+            .unwrap();
+        scheduler.refresh(&mut Plans::default()).await;
+        assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new());
     }
 
     async fn plan_saved_while_the_loop_sleeps() {

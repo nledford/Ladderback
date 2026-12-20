@@ -495,6 +495,14 @@ async fn plan_added(agent: &mut Agent, plan: String) {
     agent.tray.shown();
 }
 
+#[when(expr = "the plan {string} is added, and Ladderback says so")]
+async fn plan_added_and_says_so(agent: &mut Agent, plan: String) {
+    let id = PlanId::parse(&plan).unwrap();
+    agent.tray.set_plan(&plan, Some(PlanState::NeverRun));
+    agent.tray.daemon().add_plan(id, Some(PlanState::NeverRun));
+    agent.tray.next().await;
+}
+
 #[when(expr = "the plan {string} fails, with no event")]
 async fn plan_fails(agent: &mut Agent, plan: String) {
     agent.tray.set_plan(&plan, Some(PlanState::Failed));

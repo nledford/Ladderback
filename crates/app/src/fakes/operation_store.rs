@@ -22,6 +22,8 @@ pub struct InMemoryOperationStore {
     recovered: Mutex<BTreeMap<OperationId, Timestamp>>,
     /// Whether `get` fails, as a database that can't be read does.
     failing_get: AtomicBool,
+    /// Whether `save` refuses, as a locked database does.
+    refusing_saves: AtomicBool,
 }
 
 impl InMemoryOperationStore {
@@ -33,6 +35,11 @@ impl InMemoryOperationStore {
     /// does.
     pub fn fails_to_get(&self) {
         self.failing_get.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes each `save` refuse from now on, as a locked database does.
+    pub fn refuses_saves(&self) {
+        self.refusing_saves.store(true, Ordering::SeqCst);
     }
 
     /// Removes `op` while it is queued, as the real store does when a
@@ -82,6 +89,11 @@ impl OperationStore for InMemoryOperationStore {
         operation: &Operation,
         result: Option<&EngineResult>,
     ) -> Result<(), StoreError> {
+        if self.refusing_saves.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
         let record = OperationRecord::of(operation, result);
         let mut stored = self.stored();
         // The backstop: a second running maintenance operation never gets in

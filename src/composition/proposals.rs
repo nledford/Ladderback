@@ -11,7 +11,8 @@ use api::{ChangeProblem, ErrorCode, PlanProblem, ProposalChangeDto};
 use app::maintenance::RunMaintenance;
 use app::ports::config_unusable;
 use app::ports::{
-    ConfigError, ConfigStore, EventBus, Problem, ProposalStore, Random as _, RandomUnavailable,
+    ConfigDrafts, ConfigError, ConfigStore, EventBus, Problem, ProposalStore, Random as _,
+    RandomUnavailable,
 };
 use app::proposals::{ApprovalAsk, ProposalError, ProposalPorts, Proposals, RepositoryForget};
 use app::reads::ReadTurns;
@@ -41,6 +42,9 @@ pub(super) struct ProposalParts {
     /// The configuration file: its revision, and the drafts and saves of
     /// an apply.
     pub(super) file: Arc<FileConfigStore>,
+    /// What an apply saves through: the daemon's watching store over
+    /// `file`, which remembers and announces the change (decision 251).
+    pub(super) drafts: Arc<dyn ConfigDrafts>,
     pub(super) store: Arc<dyn ProposalStore>,
     pub(super) config: Arc<dyn ConfigStore>,
     /// What a refused read reads the repository's secrets again through.
@@ -73,7 +77,7 @@ impl ProposalParts {
             store: Arc::clone(&self.store),
             codec: Arc::new(config_adapter::JsonChangeCodec),
             config: Arc::clone(&self.config),
-            drafts: Arc::<FileConfigStore>::clone(&self.file),
+            drafts: Arc::clone(&self.drafts),
             writes: Arc::clone(&self.writes),
             changed: self.changed.another(),
             events: Arc::clone(&self.events),
@@ -690,6 +694,7 @@ sources = ["/home/demo"]
         let parts = ProposalParts {
             config: file_store.clone(),
             secrets: Arc::new(crate::composition::system_secrets()),
+            drafts: file_store.clone(),
             file: file_store,
             store: Arc::new(InMemoryProposalStore::new()),
             writes: Arc::default(),

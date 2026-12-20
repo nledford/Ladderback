@@ -953,8 +953,10 @@ async fn stream(
                 event,
                 reread: asks,
             } => {
-                // A start the page doesn't hold asks for the history too:
-                // the page invents no row for it (#1518).
+                // A start or a queued run the page doesn't hold asks for the
+                // history too: the page invents no row for a start (#1518),
+                // and the row a queued event builds lacks what only the
+                // history has, a restore's entry and target among them.
                 let missed = state.with_untracked(|state| state.misses_a_start(&event.event));
                 state.update(|state| state.apply_sequenced(&event));
                 if asks || missed {
