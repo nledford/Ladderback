@@ -115,6 +115,14 @@ impl CacheOwner {
         })
     }
 
+    /// [`Self::write_claim`], with `between` run once the claim is staged
+    /// and before it is named as a claim.
+    #[cfg(test)]
+    fn write_claim_between(&self, claims: &Path, between: impl FnOnce()) -> io::Result<()> {
+        let _ = (claims, between);
+        todo!()
+    }
+
     /// Writes or renews this data folder's claim in the claims' folder
     /// `claims`.
     fn write_claim(&self, claims: &Path) -> io::Result<()> {
@@ -349,6 +357,90 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(claims, [OsStr::new(&owner.name)]);
+    }
+
+    /// What it holds, as this data folder writes it.
+    fn held_by(owner: &CacheOwner) -> Vec<u8> {
+        let mut held = format!("{}\n{}\n", owner.agent, owner.identity).into_bytes();
+        held.extend_from_slice(owner.folder.as_os_str().as_encoded_bytes());
+        held
+    }
+
+    /// A link put where a claim used to be staged leads nowhere the claim
+    /// is written: what it points to is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_where_a_claim_is_staged_is_never_followed() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let owner = CacheOwner::of_data_folder(&folder, "agent");
+        let claims = scratch
+            .path()
+            .join("cache")
+            .join("ab".repeat(32))
+            .join(CLAIMS);
+        fs::create_dir_all(&claims).unwrap();
+        let outside = scratch.path().join("outside");
+        fs::write(&outside, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, claims.join(format!("{}.partial", owner.name)))
+            .unwrap();
+
+        owner.claim(claims.parent().unwrap()).unwrap();
+
+        assert_eq!(fs::read(&outside).unwrap(), b"untouched");
+        assert_eq!(fs::read(claims.join(&owner.name)).unwrap(), held_by(&owner));
+    }
+
+    /// Two claims written at once for one repository, as by a start and a
+    /// worker taking a slot, each stage their own: both succeed, and the
+    /// claim is whole.
+    #[test]
+    fn two_claims_written_at_once_leave_one_whole_claim() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let owner = CacheOwner::of_data_folder(&folder, "agent");
+        let claims = scratch
+            .path()
+            .join("cache")
+            .join("ab".repeat(32))
+            .join(CLAIMS);
+        fs::create_dir_all(&claims).unwrap();
+        let mut second = None;
+
+        let first = owner.write_claim_between(&claims, || {
+            second = Some(owner.write_claim(&claims));
+        });
+
+        assert!(first.is_ok(), "{first:?}");
+        assert!(matches!(second, Some(Ok(()))), "{second:?}");
+        assert_eq!(fs::read(claims.join(&owner.name)).unwrap(), held_by(&owner));
+        let left: Vec<_> = fs::read_dir(&claims)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [OsStr::new(&owner.name)], "nothing staged is left");
+    }
+
+    /// A claim this data folder's name has that doesn't hold what it would
+    /// write, as one cut short, is written again whole.
+    #[test]
+    fn a_malformed_claim_is_written_again_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("data");
+        fs::create_dir_all(&folder).unwrap();
+        let owner = CacheOwner::of_data_folder(&folder, "agent");
+        let repository = scratch.path().join("cache").join("ab".repeat(32));
+        fs::create_dir_all(repository.join(CLAIMS)).unwrap();
+        fs::write(repository.join(CLAIMS).join(&owner.name), b"age").unwrap();
+
+        owner.claim(&repository).unwrap();
+
+        assert_eq!(
+            fs::read(repository.join(CLAIMS).join(&owner.name)).unwrap(),
+            held_by(&owner)
+        );
     }
 
     /// A claim's name lasts across builds: the one a data folder's path

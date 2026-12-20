@@ -1499,6 +1499,73 @@ mod tests {
         );
     }
 
+    /// A repository's folder whose slots can't be listed may still hold
+    /// one: its claims stay, and the failure is listed.
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_whose_slots_cannot_be_listed_keeps_its_claims() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("8f");
+        let dir = root.join(gone.as_str());
+        cache(&slot(root, &gone, 0), 10);
+        this.claim(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o300)).unwrap();
+        let listable_anyway = fs::read_dir(&dir).is_ok();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if listable_anyway {
+            testkit::skip!("running as root: permissions don't stop listing a folder");
+        }
+        assert!(slot(root, &gone, 0).join("CACHEDIR.TAG").exists());
+        assert!(
+            dir.join(CLAIMS).join(this_claim_name(&this)).exists(),
+            "the claim stays"
+        );
+        assert!(
+            tidying.failed.iter().any(|failed| failed.path == dir
+                && failed.error.kind() == io::ErrorKind::PermissionDenied),
+            "{:?}",
+            tidying.failed
+        );
+        assert!(tidying.removed.is_empty(), "{:?}", tidying.removed);
+    }
+
+    /// A repository's folder listed whole that holds no slot, only this
+    /// data folder's claim, goes.
+    #[test]
+    fn a_repository_listed_with_no_slot_goes() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let (_home, this) = own_data_folder();
+        let gone = id("90");
+        let dir = root.join(gone.as_str());
+        this.claim(&dir).unwrap();
+
+        let tidying = tidy_cache(root, &this, &recorded(&[]), SystemTime::now());
+
+        assert!(!dir.exists(), "the folder is gone");
+        assert!(tidying.failed.is_empty(), "{:?}", tidying.failed);
+    }
+
+    /// The name of `owner`'s claim, the one file it puts in a claims'
+    /// folder.
+    fn this_claim_name(owner: &CacheOwner) -> std::ffi::OsString {
+        let scratch = tempfile::tempdir().unwrap();
+        owner.claim(scratch.path()).unwrap();
+        fs::read_dir(scratch.path().join(CLAIMS))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name()
+    }
+
     /// The claims' folder of a cache that went and can't be removed is
     /// said: the folder it is in can't be written to.
     #[cfg(unix)]
