@@ -410,6 +410,55 @@ async fn a_timed_read_just_before_the_changes_hint_logs_no_warning() {
     );
 }
 
+/// A second timed read inside the first one's wait, at the time the status
+/// gave, adds what it found to the same warning, at the first one's time.
+#[tokio::test]
+async fn a_second_timed_read_within_the_wait_joins_the_first_ones_warning() {
+    crate::test_log::capture_the_log();
+    let mut tray = tray_on_a_manual_clock();
+    tray.follow.start().await;
+    let first_read = tray.clock.now().checked_add(STATUS_READ_EVERY).unwrap();
+    tray.daemon.set_status(DaemonStatus {
+        review_at: Some(
+            first_read
+                .checked_add(SignedDuration::from_millis(500))
+                .unwrap(),
+        ),
+        ..status(PlanState::Failed)
+    });
+    tray.clock.advance(STATUS_READ_EVERY);
+    let _ = tray.follow.next().now_or_never().expect("the timed read");
+    tray.daemon.set_status(DaemonStatus {
+        full_disk_access: Some(FullDiskAccess::Missing),
+        ..status(PlanState::Ok)
+    });
+    tray.clock.advance(SignedDuration::from_millis(500));
+    let _ = tray
+        .follow
+        .next()
+        .now_or_never()
+        .expect("the read at review");
+    tray.clock.advance(SignedDuration::from_millis(500));
+    assert!(
+        tray.follow.next().now_or_never().is_none(),
+        "nothing else comes"
+    );
+    let warned: Vec<String> = crate::test_log::logged_by("app::tray")
+        .into_iter()
+        .filter(|(level, _)| *level == log::Level::Warn)
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(
+        warned.iter().any(|line| line.contains("in plans ")),
+        "{warned:?}"
+    );
+    assert!(
+        warned.iter().any(|line| line.contains("full-disk-access")),
+        "{warned:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_event_read_announcing_a_plan_change_logs_no_warning() {
     crate::test_log::capture_the_log();
