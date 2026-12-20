@@ -1910,7 +1910,10 @@ mod tests {
         let prune = crate::job::PruneJobSpec {
             repo,
             keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-            keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+            keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                domain::execution::deadline::KeepDelete::MIN,
+            )
+            .get(),
         };
         let (exit, events) = run_job(JobKind::Prune(prune), Process::real(PROGRAM));
         assert_eq!(exit.code(), 1, "{events:?}");
@@ -1992,7 +1995,10 @@ mod tests {
                 job(crate::job::PruneJobSpec {
                     repo: repo.clone(),
                     keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                    keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                    keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                        domain::execution::deadline::KeepDelete::MIN,
+                    )
+                    .get(),
                 }),
                 Process::real(PROGRAM),
             );
@@ -2030,7 +2036,10 @@ mod tests {
             JobKind::Prune(crate::job::PruneJobSpec {
                 repo,
                 keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                    domain::execution::deadline::KeepDelete::MIN,
+                )
+                .get(),
             }),
             Process::real(PROGRAM),
         );
@@ -2118,7 +2127,10 @@ mod tests {
             JobKind::PrunePlan(crate::job::PruneJobSpec {
                 repo,
                 keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                    domain::execution::deadline::KeepDelete::MIN,
+                )
+                .get(),
             }),
             Process::real(PROGRAM),
         );

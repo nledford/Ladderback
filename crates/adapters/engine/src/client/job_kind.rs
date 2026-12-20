@@ -257,12 +257,12 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
         Job::Prune(job) => JobKind::Prune(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
-            keep_pack: KeepPack::longest_backup().get(),
+            keep_pack: KeepPack::for_prune(job.keep_delete).get(),
         }),
         Job::PrunePlan(job) => JobKind::PrunePlan(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
-            keep_pack: KeepPack::longest_backup().get(),
+            keep_pack: KeepPack::for_prune(job.keep_delete).get(),
         }),
         Job::Check(job) => JobKind::Check(CheckJobSpec {
             repo: repository_spec(job.repository),

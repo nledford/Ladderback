@@ -11,7 +11,7 @@ pub const RUSTIC_KEEP_DELETE: SignedDuration = SignedDuration::from_hours(23);
 /// How long a pruned pack stays marked before a later prune may delete it.
 /// Never shorter than rustic's default, so a backup that read the index
 /// before the marking prune has that long to finish (§7.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeepDelete(SignedDuration);
 
 impl KeepDelete {
@@ -90,31 +90,28 @@ impl Pruner {
     /// keeps them for (decision 184), whichever is shorter; none when the
     /// pruner is unknown, and [`backup_budget`] then assumes rustic's.
     pub fn keep_delete(self) -> Option<KeepDelete> {
-        todo!()
+        match self {
+            Self::Here { scheduled } => {
+                Some(scheduled.map_or(KeepDelete::DEFAULT, |keep| keep.min(KeepDelete::DEFAULT)))
+            }
+            Self::Unknown => None,
+        }
     }
 
     /// [`backup_budget`] at [`Self::keep_delete`], with the margin's fixed
     /// hour alone, as no prune's length is recorded yet (#1779).
     pub fn backup_budget(self) -> SignedDuration {
-        todo!()
+        backup_budget(self.keep_delete(), None)
     }
-}
-
-/// The budget every backup runs with today: [`backup_budget`] at rustic's
-/// default `keep-delete`, whatever the repository's own. The plan runner
-/// gives it to each backup, and [`KeepPack`] derives from it, so a change to
-/// it (#2185) moves both.
-pub fn every_backup_budget() -> SignedDuration {
-    backup_budget(None, None)
 }
 
 /// rustic's `keep-pack` for every prune and prune preview: an indexed pack
 /// younger than it is neither marked nor repacked. A running backup's packs
 /// are indexed every few minutes, before the snapshot that uses them exists,
-/// so a prune may only touch packs older than the longest any backup can
-/// run, plus the margin that covers the snapshot written as the deadline
-/// passes, the prune's own planning and clocks a little apart (I2, I3;
-/// #2186; decision 227).
+/// so a prune may only touch packs older than the longest a backup to its
+/// repository can run, plus the margin that covers the snapshot written as
+/// the deadline passes, the prune's own planning and clocks a little apart
+/// (I2, I3; #2186, #2185; decision 227).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeepPack(SignedDuration);
 
@@ -122,9 +119,21 @@ impl KeepPack {
     /// The `keep-pack` of a prune that keeps what it marks for
     /// `keep_delete`: the longest budget a backup to its repository may
     /// run with while it runs, plus [`PRUNE_MARGIN_BASE`] (#2185).
+    ///
+    /// A backup here takes its budget from the shorter of its repository's
+    /// scheduled `keep-delete` and the default ([`Pruner::keep_delete`]),
+    /// and a prune runs with one of the two, so this budget is the longest
+    /// whichever it runs with. A backup that began under a longer
+    /// `keep-delete` isn't covered: a scheduled prune waits for this
+    /// machine's backups to its repository, and a prune a person starts
+    /// keeps the default (decision 184, point 5). Other machines' backups
+    /// take rustic's `keep-delete`, the shortest one there is.
     pub fn for_prune(keep_delete: KeepDelete) -> Self {
-        let _ = keep_delete;
-        todo!()
+        let longest = Pruner::Here {
+            scheduled: Some(keep_delete),
+        }
+        .backup_budget();
+        Self(longest.saturating_add(PRUNE_MARGIN_BASE))
     }
 
     /// `value`, unless it is shorter than [`Self::for_prune`] at
@@ -133,21 +142,7 @@ impl KeepPack {
         value: SignedDuration,
         keep_delete: KeepDelete,
     ) -> Result<Self, KeepPackTooShort> {
-        let _ = (value, keep_delete);
-        todo!()
-    }
-}
-
-impl KeepPack {
-    /// The longest budget a backup runs with, [`every_backup_budget`], plus
-    /// [`PRUNE_MARGIN_BASE`].
-    pub fn longest_backup() -> Self {
-        Self(every_backup_budget().saturating_add(PRUNE_MARGIN_BASE))
-    }
-
-    /// `value`, unless it is shorter than [`Self::longest_backup`].
-    pub fn new(value: SignedDuration) -> Result<Self, KeepPackTooShort> {
-        if value < Self::longest_backup().0 {
+        if value < Self::for_prune(keep_delete).0 {
             Err(KeepPackTooShort { value })
         } else {
             Ok(Self(value))
@@ -159,7 +154,8 @@ impl KeepPack {
     }
 }
 
-/// A `keep-pack` shorter than [`KeepPack::longest_backup`].
+/// A `keep-pack` shorter than [`KeepPack::for_prune`] at its prune's
+/// `keep-delete`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeepPackTooShort {
     pub value: SignedDuration,
@@ -270,29 +266,6 @@ mod tests {
     #[test]
     fn a_margin_longer_than_keep_delete_leaves_no_time() {
         assert_eq!(backup_budget(Some(keep(23)), Some(hours(30))), hours(-8));
-    }
-
-    #[test]
-    fn a_prune_keeps_every_pack_younger_than_the_longest_backup_budget_and_its_margin() {
-        assert_eq!(every_backup_budget(), hours(22));
-        assert_eq!(
-            KeepPack::longest_backup().get(),
-            every_backup_budget() + PRUNE_MARGIN_BASE
-        );
-        assert_eq!(KeepPack::longest_backup().get(), hours(23));
-        assert_eq!(KeepPack::new(hours(23)), Ok(KeepPack::longest_backup()));
-        assert_eq!(KeepPack::new(hours(48)).map(KeepPack::get), Ok(hours(48)));
-        for short in [
-            hours(23) - SignedDuration::from_secs(1),
-            SignedDuration::ZERO,
-            hours(-1),
-        ] {
-            assert_eq!(
-                KeepPack::new(short),
-                Err(KeepPackTooShort { value: short }),
-                "{short:?}"
-            );
-        }
     }
 
     /// The worker's refusal of a prune spec carries this text as its detail.

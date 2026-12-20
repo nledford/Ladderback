@@ -134,14 +134,16 @@ pub(crate) fn backup_result(
 /// under rustic's default is refused like the daemon refuses it
 /// ([`KeepDelete`]). The job's `keep_pack` is rustic's `keep_pack`: an
 /// indexed pack younger than it, as a running backup's are, is neither
-/// marked nor repacked; one under the longest backup budget and its margin
-/// is refused ([`KeepPack`]).
+/// marked nor repacked; one under the longest budget a backup may run with
+/// under its `keep_delete`, and that budget's margin, is refused
+/// ([`KeepPack`]).
 pub(crate) fn prune_options(
     keep_delete: SignedDuration,
     keep_pack: SignedDuration,
 ) -> Result<PruneOptions, JobError> {
     let keep_delete = KeepDelete::new(keep_delete).map_err(|error| invalid_spec(&error))?;
-    let keep_pack = KeepPack::new(keep_pack).map_err(|error| invalid_spec(&error))?;
+    let keep_pack =
+        KeepPack::checked(keep_pack, keep_delete).map_err(|error| invalid_spec(&error))?;
     Ok(PruneOptions::default()
         .keep_marked(span(keep_delete.get(), "keep_delete")?)
         .keep_pack(span(keep_pack.get(), "keep_pack")?)

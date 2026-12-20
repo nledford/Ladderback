@@ -22,7 +22,7 @@ use domain::maintenance::{
     MaintenanceStanding, NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants,
     ReportPlan, ReportedHold, RepositoryReport, StandingFacts, maintenance_needs,
 };
-use domain::planning::{AgentConfig, RepositoryConfig};
+use domain::planning::{AgentConfig, Maintenance, RepositoryConfig};
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 use futures::future::join_all;
 
@@ -42,8 +42,21 @@ pub async fn pruner(
     machine: &MachineStanding,
     leases: Option<&MaintenanceLeases>,
 ) -> Pruner {
-    let _ = (entry, machine, leases);
-    todo!()
+    if entry.maintenance != Maintenance::Local || !machine.maintains() {
+        return Pruner::Unknown;
+    }
+    if let Some(leases) = leases
+        && leases.permits(entry.id.as_ref()).await.is_err()
+    {
+        return Pruner::Unknown;
+    }
+    Pruner::Here {
+        scheduled: entry
+            .schedules
+            .prune
+            .as_ref()
+            .map(|prune| prune.keep_delete),
+    }
 }
 
 /// Which repositories `config` uses that a report to the hub names, page
