@@ -941,8 +941,9 @@ fn maintenance_requested(
 
 /// A repository maintained here, on the wire (decision 184, points 3, 6 and
 /// 7): its last check, what it read as its summary keeps it, its kinds of
-/// scheduled runs skipped three times in a row, and when each of its
-/// scheduled runs is next due.
+/// scheduled runs that didn't run three times in a row, each skipped or,
+/// for a prune, refused before it ran, at least one skipped, and when each
+/// of its scheduled runs is next due.
 fn maintained_dto(maintained: &app::status::MaintainedRepository) -> api::MaintainedRepositoryDto {
     use domain::execution::skipped::SkipReason;
     use domain::planning::ScheduledMaintenance;
