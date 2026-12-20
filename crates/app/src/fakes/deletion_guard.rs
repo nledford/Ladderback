@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use domain::OperationId;
 use domain::fleet::{
     DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+    decide_deletion, decide_pairing_start,
 };
 
 use crate::ports::{DeletionGuard, StoreError};
@@ -22,6 +23,9 @@ pub struct InMemoryDeletionGuard {
     /// The deletion holds there are, by prune. A marker counts while its
     /// hold is held or can't be opened; one with no hold doesn't.
     holds: Mutex<HashMap<OperationId, Hold>>,
+    /// The pairing attempt kept, if any. Read and written only under the
+    /// markers' lock, as one transaction.
+    attempt: Mutex<Option<PairingAttempt>>,
 }
 
 /// A prune's deletion hold, as the store finds it on disk.
@@ -69,6 +73,10 @@ impl InMemoryDeletionGuard {
         self.holds().insert(operation, Hold::Unopenable);
     }
 
+    fn attempt(&self) -> MutexGuard<'_, Option<PairingAttempt>> {
+        self.attempt.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, Hold>> {
         self.holds.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -103,6 +111,9 @@ impl DeletionGuard for InMemoryDeletionGuard {
         marker: &DeletionMarker,
     ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let mut markers = self.markers()?;
+        if let Err(underway) = decide_deletion(self.attempt().as_ref(), marker.since) {
+            return Ok(Err(underway));
+        }
         if !markers
             .iter()
             .any(|kept| kept.operation == marker.operation)
@@ -136,10 +147,28 @@ impl DeletionGuard for InMemoryDeletionGuard {
         &self,
         attempt: &PairingAttempt,
     ) -> Result<Result<(), PairBlocked>, StoreError> {
-        todo!("{attempt:?}")
+        let markers = self.markers()?;
+        let counting: Vec<DeletionMarker> = markers
+            .iter()
+            .filter(|marker| !self.let_go(marker.operation))
+            .cloned()
+            .collect();
+        let mut kept = self.attempt();
+        if let Err(blocked) =
+            decide_pairing_start(&counting, kept.as_ref(), attempt.holder, attempt.renewed)
+        {
+            return Ok(Err(blocked));
+        }
+        *kept = Some(*attempt);
+        Ok(Ok(()))
     }
 
     async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError> {
-        todo!("{holder:?}")
+        let _markers = self.markers()?;
+        let mut kept = self.attempt();
+        if kept.is_some_and(|attempt| attempt.holder == holder) {
+            *kept = None;
+        }
+        Ok(())
     }
 }

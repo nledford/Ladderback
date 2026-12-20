@@ -64,7 +64,7 @@ impl PairingAttempt {
     /// further than [`PAIRING_ATTEMPT_LAPSES`] from its last renewal, before
     /// or after it.
     pub fn live_at(&self, now: Timestamp) -> bool {
-        todo!("{now}")
+        now.duration_since(self.renewed).abs() <= PAIRING_ATTEMPT_LAPSES
     }
 }
 
@@ -92,7 +92,10 @@ pub fn decide_deletion(
     attempt: Option<&PairingAttempt>,
     now: Timestamp,
 ) -> Result<(), PairingUnderway> {
-    todo!("{attempt:?} {now}")
+    match attempt {
+        Some(attempt) if attempt.live_at(now) => Err(PairingUnderway),
+        _ => Ok(()),
+    }
 }
 
 /// Whether the pairing `holder` may start, or go on, at `now`, while the
@@ -106,7 +109,18 @@ pub fn decide_pairing_start(
     holder: PairingAttemptId,
     now: Timestamp,
 ) -> Result<(), PairBlocked> {
-    todo!("{deleting:?} {attempt:?} {holder:?} {now}")
+    if let Some(marker) = deleting.iter().min_by_key(|marker| marker.since) {
+        return Err(PairBlocked::Deleting {
+            operation: marker.operation,
+            repository: marker.repository.clone(),
+        });
+    }
+    match attempt {
+        Some(attempt) if attempt.holder != holder && attempt.live_at(now) => {
+            Err(PairBlocked::Underway)
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

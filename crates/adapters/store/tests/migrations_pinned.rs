@@ -147,6 +147,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "deletion guard",
         "e2c8bd95e301da524e20387cb1819680ba8fa4dde17aab8edf8e0d2b14ba62b06b1c354ce79bfa3ff253be89c41fb271",
     ),
+    (
+        27,
+        "pairing attempt",
+        "a5b8cbb18b43e0ffd2d596ef413f42f337f472d85859deed70e440acc0ccd737a4f0e46bd948226d5985919dc068bbc9",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

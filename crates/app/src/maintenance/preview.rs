@@ -614,7 +614,14 @@ impl RunMaintenance {
         };
         match guard.begin_deletion(&marker).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(PairingUnderway)) => todo!(),
+            Ok(Err(PairingUnderway)) => {
+                log::warn!(
+                    "prune of {} deletes nothing: a pairing of this machine is under way, and \
+                     its new hub may let another machine maintain the repository",
+                    repository.as_str()
+                );
+                Err(FailureReason::PairingUnderway)
+            }
             Err(error) => {
                 log::warn!(
                     "prune of {} deletes nothing: it couldn't be marked as deleting ({})",

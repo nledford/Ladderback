@@ -1,7 +1,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
     MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingAttempt, PairingAttemptId,
@@ -9,6 +8,7 @@ use domain::fleet::{
     SigningSeed, decide_one_hub,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
+use domain::{AgentId, Uuid};
 
 use super::machine::AskedName;
 use crate::ports::{
@@ -388,21 +388,66 @@ impl AgentPairing {
     /// under way (I1, #2214, #2215). From then on, a prune deletes nothing
     /// until the attempt ends or lapses.
     async fn begin_attempt(&self) -> Result<Option<PairingAttemptId>, AgentPairingError> {
-        todo!()
+        if self.deletions.is_none() {
+            return Ok(None);
+        }
+        let mut drawn = [0; 16];
+        for (byte, token) in drawn.iter_mut().zip(self.random.token()?) {
+            *byte = token;
+        }
+        let holder = PairingAttemptId::from_uuid(Uuid::from_bytes(drawn));
+        self.keep_attempt(holder).await?;
+        Ok(Some(holder))
+    }
+
+    /// Keeps the attempt `holder` on the guard, renewed now, unless a prune
+    /// is deleting or another pairing is under way.
+    async fn keep_attempt(&self, holder: PairingAttemptId) -> Result<(), AgentPairingError> {
+        let Some(guard) = &self.deletions else {
+            return Ok(());
+        };
+        let attempt = PairingAttempt {
+            holder,
+            renewed: self.clock.now(),
+        };
+        match guard.begin_pairing(&attempt).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(PairBlocked::Deleting {
+                operation,
+                repository,
+            })) => Err(AgentPairingError::MaintenanceDeleting {
+                operation,
+                repository,
+            }),
+            Ok(Err(PairBlocked::Underway)) => Err(AgentPairingError::Underway),
+            Err(error) => Err(AgentPairingError::Deletions(error)),
+        }
     }
 
     /// Renews `handshake`'s attempt before the pairing waits again, so it
     /// stays live however long the pairing takes; refused as beginning it
     /// is, should it have lapsed meanwhile (#2215).
     pub async fn renew_attempt(&self, handshake: &AgentHandshake) -> Result<(), AgentPairingError> {
-        todo!("{handshake:?}")
+        match handshake.attempt {
+            Some(holder) => self.keep_attempt(holder).await,
+            None => Ok(()),
+        }
     }
 
     /// Ends the attempt `attempt`, however its pairing ended. One that
     /// can't be ended is logged: it lapses ten minutes after its last
     /// renewal, and keeps prunes from deleting until then (#2215).
     pub async fn end_attempt(&self, attempt: Option<PairingAttemptId>) {
-        todo!("{attempt:?}")
+        let (Some(guard), Some(holder)) = (&self.deletions, attempt) else {
+            return;
+        };
+        if let Err(error) = guard.end_pairing(holder).await {
+            log::warn!(
+                "couldn't end this pairing's attempt ({}): prunes delete nothing until it \
+                 lapses, ten minutes after its last renewal",
+                error.code()
+            );
+        }
     }
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or

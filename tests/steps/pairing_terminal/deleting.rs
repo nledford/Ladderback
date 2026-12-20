@@ -108,9 +108,10 @@ async fn before_the_guard(agent: &mut Agent) {
     store.close().await;
     let path = testkit::daemon::data_dir(&machine_root(agent)).join("ladderback.db");
     let mut raw = raw(&path).await;
-    // The deletion guard's migration, 0026, and any after it.
+    // The deletion guard's migrations, 0026 and 0027, and any after them.
     sqlx::raw_sql(
-        "DROP TABLE maintenance_deleting; DELETE FROM _sqlx_migrations WHERE version >= 26;",
+        "DROP TABLE maintenance_deleting; DROP TABLE pairing_attempt; \
+         DELETE FROM _sqlx_migrations WHERE version >= 26;",
     )
     .execute(&mut raw)
     .await
