@@ -130,8 +130,22 @@ pub fn skipped_in_a_row(
     refused: usize,
     last_run: Option<Timestamp>,
 ) -> Option<SkippedInARow> {
-    let _ = (skipped, refused, last_run);
-    todo!("#2447")
+    let newest = skipped.first()?;
+    let ScheduledRun::Maintenance { repository, kind } = &newest.run else {
+        return None;
+    };
+    let since_run = skipped
+        .iter()
+        .take_while(|skip| last_run.is_none_or(|run| skip.skipped_at > run))
+        .count();
+    (since_run > 0 && since_run.saturating_add(refused) >= SKIPS_FOR_ATTENTION).then(|| {
+        SkippedInARow {
+            repository: repository.clone(),
+            kind: *kind,
+            reason: newest.reason,
+            skipped_at: newest.skipped_at,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -14,10 +14,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use domain::execution::plan_state::{BackupEnd, PlanActivity, PlanState, ScheduleStanding};
-use domain::execution::skipped::{
-    SKIPS_FOR_ATTENTION, ScheduledRun, SkippedInARow, skipped_in_a_row,
-};
-use domain::execution::{OperationKind, OperationStatus, RepositoryReading};
+use domain::execution::skipped::{ScheduledRun, SkippedInARow, skipped_in_a_row};
+use domain::execution::{FailureReason, OperationKind, OperationStatus, RepositoryReading};
 use domain::fleet::{
     Attention, Coverage, CoveredMachine, CoveredPlan, LastRunOutcome, PlanCadence, ReportedSkips,
     RepositoryAttention, RepositoryCondition, coverage,
@@ -371,14 +369,17 @@ impl ReadStatus {
                     .skipped_runs(&run)
                     .await
                     .map_err(StatusError::Store)?;
-                if skips.len() < SKIPS_FOR_ATTENTION {
+                if skips.is_empty() {
                     continue;
                 }
-                let last_run = match kind {
-                    ScheduledMaintenance::Check => checks.newest,
-                    ScheduledMaintenance::Prune => self.newest_prune(alias).await?,
+                let since = match kind {
+                    ScheduledMaintenance::Check => RunsSince {
+                        last_run: checks.newest,
+                        refused: 0,
+                    },
+                    ScheduledMaintenance::Prune => self.prunes_since(alias).await?,
                 };
-                in_a_row.extend(skipped_in_a_row(&skips, 0, last_run));
+                in_a_row.extend(skipped_in_a_row(&skips, since.refused, since.last_run));
             }
             maintained.push(MaintainedRepository {
                 repository: alias.clone(),
@@ -501,24 +502,38 @@ impl ReadStatus {
         }
     }
 
-    /// When `repository`'s newest prune, whatever its end, was queued: what
-    /// its skipped scheduled prunes are counted from.
-    async fn newest_prune(
-        &self,
-        repository: &RepositoryAlias,
-    ) -> Result<Option<Timestamp>, StatusError> {
-        let page = self
-            .list(HistoryQuery {
-                plan: None,
-                runs: Some(RunsOf {
-                    repository: repository.clone(),
-                    kind: OperationKind::Prune,
-                }),
-                after: None,
-                limit: PageSize::new(1),
-            })
-            .await?;
-        Ok(page.operations.first().map(|record| record.queued_at))
+    /// When `repository`'s newest prune that wasn't refused before it ran,
+    /// whatever its end, was queued, what its skipped scheduled prunes are
+    /// counted from, and how many prunes were refused before they ran since
+    /// (#2447). Its prunes are read newest first, a page at a time, down to
+    /// that one.
+    async fn prunes_since(&self, repository: &RepositoryAlias) -> Result<RunsSince, StatusError> {
+        let mut since = RunsSince::default();
+        let mut after = None;
+        loop {
+            let page = self
+                .list(HistoryQuery {
+                    plan: None,
+                    runs: Some(RunsOf {
+                        repository: repository.clone(),
+                        kind: OperationKind::Prune,
+                    }),
+                    after,
+                    limit: PageSize::new(PAGE),
+                })
+                .await?;
+            for record in &page.operations {
+                if !refused_before_it_ran(record) {
+                    since.last_run = Some(record.queued_at);
+                    return Ok(since);
+                }
+                since.refused = since.refused.saturating_add(1);
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(since),
+            }
+        }
     }
 
     /// `plan` as it stands at `now`; `scheduled` is when it was first
@@ -892,6 +907,28 @@ impl<'a> Told<'a> {
 struct Checks {
     last: Option<LastCheck>,
     newest: Option<Timestamp>,
+}
+
+/// A repository's runs of one kind since its last that wasn't refused
+/// before it ran: when that one was queued, and how many were refused
+/// before they ran after it.
+#[derive(Default)]
+struct RunsSince {
+    last_run: Option<Timestamp>,
+    refused: usize,
+}
+
+/// Whether `record` was refused before it ran, at its turn or, for a
+/// prune while restic writes, at its assessment: nothing ran, so it is
+/// neither a run that starts the skips in a row again nor nothing
+/// (decision 184, point 6; #2447).
+fn refused_before_it_ran(record: &OperationRecord) -> bool {
+    matches!(
+        record.status,
+        OperationStatus::Failed {
+            reason: FailureReason::TurnRefused(_)
+        }
+    )
 }
 
 /// The check `record` is, when it ran to its end: what it read and found,
