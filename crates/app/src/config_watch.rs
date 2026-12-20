@@ -25,7 +25,8 @@ use crate::ports::{
 pub fn status_topics(before: &AgentConfig, after: &AgentConfig) -> Vec<Topic> {
     let mut topics = Vec::new();
     if before.plans() != after.plans() {
-        topics.push(Topic::Plans);
+        // Which plans are scheduled decides which failures no rule tells.
+        topics.extend([Topic::Plans, Topic::UntoldFailures]);
     }
     if before.repositories() != after.repositories() {
         topics.extend([
@@ -34,9 +35,47 @@ pub fn status_topics(before: &AgentConfig, after: &AgentConfig) -> Vec<Topic> {
             Topic::RepositoryAttention,
         ]);
     }
-    if before.notifications() != after.notifications() {
+    if before.notifications() != after.notifications() && !topics.contains(&Topic::UntoldFailures) {
         topics.push(Topic::UntoldFailures);
     }
+    topics
+}
+
+/// The topics of a change from `before` to `after` in which `alias`'s entry
+/// recorded `id`: what an ID changes, the attention list's and, for a
+/// repository this machine maintains, the maintained list's, with every
+/// other change found as [`status_topics`] finds it, as a hand edit read
+/// back with the ID.
+fn recorded_topics(
+    before: &AgentConfig,
+    after: &AgentConfig,
+    alias: &RepositoryAlias,
+    id: &RepositoryId,
+) -> Vec<Topic> {
+    let mut recorded = before.repositories().clone();
+    let Some(entry) = recorded.get_mut(alias) else {
+        return status_topics(before, after);
+    };
+    entry.id = Some(id.clone());
+    let maintained = entry.maintenance != domain::planning::Maintenance::None;
+    if recorded != *after.repositories() {
+        return status_topics(before, after);
+    }
+    let mut topics: Vec<Topic> = status_topics(before, after)
+        .into_iter()
+        .filter(|topic| {
+            !matches!(
+                topic,
+                Topic::UnreadableRepositories
+                    | Topic::MaintainedRepositories
+                    | Topic::RepositoryAttention
+            )
+        })
+        .collect();
+    if maintained {
+        topics.push(Topic::MaintainedRepositories);
+    }
+    topics.push(Topic::RepositoryAttention);
     topics
 }
 
@@ -45,8 +84,9 @@ pub fn status_topics(before: &AgentConfig, after: &AgentConfig) -> Vec<Topic> {
 /// announcing anything, so starting the daemon is not a change; a later
 /// `load` that reads a different configuration, as after a hand edit, and
 /// every successful `save` that changes a status fact, tells `events` once.
-/// A `record_id` remembers the configuration without a hint: recording an ID
-/// changes no fact the status shows.
+/// A `record_id` names what an ID changes, and any hand edit it reads back.
+/// A proposal's apply saves through it too ([`ConfigDrafts`]), so its change
+/// is remembered and announced here alone.
 pub struct WatchingConfig {
     inner: Arc<dyn ConfigStore>,
     drafts: Arc<dyn ConfigDrafts>,
@@ -79,6 +119,19 @@ impl WatchingConfig {
         };
         *last = Some(config.clone());
         topics
+    }
+
+    /// The configuration a write replaces: the one remembered, or the
+    /// stored one before the first load.
+    async fn before(&self) -> Option<AgentConfig> {
+        let remembered = {
+            let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            last.clone()
+        };
+        match remembered {
+            Some(before) => Some(before),
+            None => self.inner.load().await.ok(),
+        }
     }
 
     /// Remembers `config` without announcing a hint.
@@ -118,14 +171,7 @@ impl ConfigStore for WatchingConfig {
     }
 
     async fn save(&self, config: &AgentConfig) -> Result<(), ConfigError> {
-        let remembered = {
-            let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-            last.clone()
-        };
-        let before = match remembered {
-            Some(before) => Some(before),
-            None => self.inner.load().await.ok(),
-        };
+        let before = self.before().await;
         self.inner.save(config).await?;
         let topics = self.replaced(before.as_ref(), config);
         self.announce(topics).await;
@@ -138,9 +184,14 @@ impl ConfigStore for WatchingConfig {
         read: &domain::planning::RepositoryConfig,
         id: &RepositoryId,
     ) -> Result<(), RecordError> {
+        let before = self.before().await;
         self.inner.record_id(alias, read, id).await?;
         if let Ok(config) = self.inner.load().await {
+            let topics = before.map_or_else(Vec::new, |before| {
+                recorded_topics(&before, &config, alias, id)
+            });
             self.remember(&config);
+            self.announce(topics).await;
         }
         Ok(())
     }
@@ -149,8 +200,7 @@ impl ConfigStore for WatchingConfig {
 #[async_trait]
 impl ConfigDrafts for WatchingConfig {
     async fn draft(&self, config: &AgentConfig) -> Result<ConfigDraft, ConfigError> {
-        let _ = (&self.drafts, config);
-        todo!()
+        self.drafts.draft(config).await
     }
 
     async fn save_over(
@@ -159,8 +209,13 @@ impl ConfigDrafts for WatchingConfig {
         config: &AgentConfig,
         proposal: &ProposalId,
     ) -> Result<SavedOver, ConfigError> {
-        let _ = (base, config, proposal);
-        todo!()
+        let before = self.before().await;
+        let saved = self.drafts.save_over(base, config, proposal).await?;
+        if matches!(saved, SavedOver::Saved { .. }) {
+            let topics = self.replaced(before.as_ref(), config);
+            self.announce(topics).await;
+        }
+        Ok(saved)
     }
 }
 
@@ -272,7 +327,10 @@ mod tests {
 
         inner.save(&config(&["home", "docs"])).await.unwrap();
         watched.load().await.unwrap();
-        assert_eq!(hints(&mut heard).await, vec![vec![Topic::Plans]]);
+        assert_eq!(
+            hints(&mut heard).await,
+            vec![vec![Topic::Plans, Topic::UntoldFailures]]
+        );
         watched.load().await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
     }
@@ -425,7 +483,10 @@ mod tests {
         watched.save(&config(&["home"])).await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
         watched.save(&config(&["home", "docs"])).await.unwrap();
-        assert_eq!(hints(&mut heard).await, vec![vec![Topic::Plans]]);
+        assert_eq!(
+            hints(&mut heard).await,
+            vec![vec![Topic::Plans, Topic::UntoldFailures]]
+        );
     }
 
     #[tokio::test]
@@ -440,7 +501,10 @@ mod tests {
         watched.save(&config(&["home"])).await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
         watched.save(&config(&["home", "docs"])).await.unwrap();
-        assert_eq!(hints(&mut heard).await, vec![vec![Topic::Plans]]);
+        assert_eq!(
+            hints(&mut heard).await,
+            vec![vec![Topic::Plans, Topic::UntoldFailures]]
+        );
         watched.save(&config(&["home", "docs"])).await.unwrap();
         assert_eq!(hints(&mut heard).await, Vec::<Vec<Topic>>::new());
     }
