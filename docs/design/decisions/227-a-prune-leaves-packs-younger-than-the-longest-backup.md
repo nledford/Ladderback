@@ -1,5 +1,7 @@
 # Decision 227: How young a pack does a prune leave alone?
 
+**Amended by decision 257** (2026-12-20, #2185): the budget a backup runs with follows the `keep-delete` its repository is pruned with, and each prune's `keep-pack` follows the longest budget its own `keep-delete` allows, the shorter of it and 6 days, plus the margin; `every_backup_budget` is gone ([decision 257](257-a-backups-deadline-follows-the-keep-delete-its-repository-is-pruned-with.md)).
+
 **Every prune and prune preview runs with rustic's `keep-pack` at the longest budget any backup runs with, plus the prune margin's fixed hour: 23 h today** (recorded 2026-12-14; #2186). The value is decided in `domain` (`KeepPack`), derived from the same budget the plan runner gives every backup (`every_backup_budget`), and carried to the worker in the prune's job spec, which refuses a shorter one or none.
 
 ## Why
