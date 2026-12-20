@@ -395,9 +395,14 @@ Given("a prune of {string} is deleting on the daemon's machine", function (this:
 Then(
   "the page's alert says a prune of {string} is deleting, names its operation, and says to pair once it ends",
   async function (this: BrowserWorld, alias: string) {
-    const alert = this.page.getByRole("alert").filter({ hasText: "Pair it once the prune ends" });
+    // The dialog's own alert, the one it has, found by the dialog's role
+    // and name: an alert is named by no one, and a name on it would be read
+    // in place of its words by some screen readers.
+    const dialog = this.page.getByRole("dialog", { name: namePattern("Pair with this hub?") });
+    const alert = dialog.getByRole("alert");
     await expect(alert).toBeVisible();
     const said = ((await alert.textContent()) ?? "").replace(ISOLATION_MARKS, "");
     assert.ok(said.includes(`A prune of ${alias} (operation ${DELETING_PRUNE}) is deleting`), said);
+    assert.ok(said.includes("Pair it once the prune ends"), said);
   },
 );

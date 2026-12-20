@@ -563,3 +563,40 @@ async fn closing_right_after_a_write_cut_short_lets_go_of_the_file() {
     probe.close().await.expect("the probe closes");
     closing_lets_go_of_the_file(store, &scratch, hand_back, "right after a write cut short").await;
 }
+
+/// `ladderback pair`, while another Ladderback holds the data folder,
+/// opens the database without migrating it: an older daemon may be running
+/// on it. A database from before the deletion guard keeps its schema, and
+/// its markers can't be read, so the pairing is refused rather than taken
+/// as safe (I1, #2214).
+#[tokio::test]
+async fn opened_unmigrated_an_older_database_keeps_its_schema_and_its_markers_cant_be_read() {
+    use app::ports::DeletionGuard as _;
+
+    let scratch = Scratch::new();
+    scratch.open().await.close().await;
+    let path = scratch.path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::raw_sql(
+        "DROP TABLE maintenance_deleting; \
+         DELETE FROM _sqlx_migrations WHERE version = 26;",
+    )
+    .execute(&mut raw)
+    .await
+    .expect("the database goes back to before the deletion guard");
+    raw.close().await.expect("the connection closes");
+
+    let store = SqliteStore::open_unmigrated(&path)
+        .await
+        .expect("the database opens");
+    assert!(store.deleting().await.is_err(), "the markers read");
+    store.close().await;
+
+    let mut raw = raw_connection(&path).await;
+    let (applied,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM _sqlx_migrations WHERE version = 26")
+            .fetch_one(&mut raw)
+            .await
+            .expect("the migrations read");
+    assert_eq!(applied, 0, "the database was migrated");
+}

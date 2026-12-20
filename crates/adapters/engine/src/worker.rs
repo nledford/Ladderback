@@ -687,6 +687,7 @@ mod tests {
     fn fake_spec(budget: Option<SignedDuration>, steps: u32) -> JobSpec {
         JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Fake(FakeJobSpec {
@@ -839,6 +840,7 @@ mod tests {
     fn a_worker_says_it_took_its_job_before_it_opens_the_repository() {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Identify(RepositorySpec {
@@ -880,6 +882,7 @@ mod tests {
         let logs_at_debug = |job: fn(RepositorySpec) -> JobKind| {
             let spec = JobSpec {
                 op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+                deletion_hold: None,
                 cache_dir: None,
                 watchdog_interval_ms: 10,
                 job: job(RepositorySpec {
@@ -970,6 +973,7 @@ mod tests {
     fn run_job(job: JobKind, process: Process) -> (Exit, Vec<WorkerEvent>) {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job,
@@ -1331,6 +1335,7 @@ mod tests {
         };
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Backup(crate::job::BackupJobSpec {
@@ -1412,6 +1417,7 @@ mod tests {
     fn failure_text(repository: RepositorySpec) -> String {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Identify(repository),
@@ -1674,6 +1680,68 @@ mod tests {
             let _ = self.0.recv();
             Ok(0)
         }
+    }
+
+    /// A context whose prune asks, as [`asking`], holding `hold` first.
+    fn holding(
+        answers: impl BufRead + Send + 'static,
+        hold: &Path,
+    ) -> (Context, super::events::testing::Capture) {
+        let (events, capture) = capture();
+        let mut spec = fake_spec(None, 0);
+        spec.deletion_hold = Some(hold.to_owned());
+        let ctx =
+            Context::new(events, &spec, 1, Process::real(PROGRAM)).with_answers(Box::new(answers));
+        (ctx, capture)
+    }
+
+    /// Whether another open file of `path` finds it locked.
+    fn locked(path: &Path) -> bool {
+        let file = std::fs::File::open(path).unwrap();
+        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    }
+
+    /// A prune holds its deletion hold from its question to its worker's
+    /// end, which the kernel ends however the worker ends: a daemon that
+    /// starts after its own died tells by it that the prune may still be
+    /// deleting (I1, #2214). Only its owner reads or writes it.
+    #[test]
+    fn a_prune_holds_its_deletion_hold_until_its_worker_ends() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let hold = dir.path().join("hold.lock");
+        let (ctx, capture) = holding(lines("{\"answer\":\"delete\"}\n"), &hold);
+        assert_eq!(asked(&ctx), Some(DeleteAnswer::Delete));
+        assert_eq!(capture.parsed(), [WorkerEvent::ReadyToDelete]);
+        assert!(locked(&hold), "the hold is let go while the worker runs");
+        assert_eq!(
+            std::fs::metadata(&hold).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(ctx);
+        assert!(!locked(&hold), "the hold is kept past the worker's end");
+    }
+
+    /// A hold another process holds, or that is a link, is never taken:
+    /// the prune asks nothing, so it deletes nothing, and the link's target
+    /// is left alone.
+    #[test]
+    fn a_prune_that_cant_take_its_hold_asks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = dir.path().join("taken.lock");
+        let holder = std::fs::File::create(&taken).unwrap();
+        holder.try_lock().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"").unwrap();
+        let link = dir.path().join("link.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for hold in [&taken, &link] {
+            let (ctx, capture) = holding(lines("{\"answer\":\"delete\"}\n"), hold);
+            assert_eq!(asked(&ctx), None, "{hold:?}");
+            assert_eq!(capture.parsed(), [], "{hold:?}");
+        }
+        assert!(!locked(&target), "the link was followed");
     }
 
     /// A daemon that doesn't answer in time is no answer: the prune waits

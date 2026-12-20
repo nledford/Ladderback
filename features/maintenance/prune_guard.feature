@@ -59,6 +59,16 @@ Feature: A prune waits for other machines' backups and deletes only while its ma
     Then the prune deleted nothing
     And the prune failed because it couldn't mark that it deletes
 
+  # A cancel wins over a mark that can't be written: the client was told
+  # the cancel was accepted (#2214).
+  Scenario: A prune canceled just as it asks, whose mark can't be written, is canceled
+    Given this machine isn't paired with a hub
+    And the prune is canceled just as it asks whether it may delete
+    And the mark that a prune deletes can't be written
+    When this machine prunes the repository
+    Then the prune deleted nothing
+    And the prune was canceled
+
   Scenario: A prune canceled just as it asks deletes nothing
     Given this machine isn't paired with a hub
     And the prune is canceled just as it asks whether it may delete

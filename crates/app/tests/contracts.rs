@@ -1835,6 +1835,22 @@ impl contract::deletion_guard::DeletionGuardHarness for InMemoryDeletions {
     async fn reopened(&self) -> Arc<dyn app::ports::DeletionGuard> {
         self.0.lock().unwrap().clone().expect("a guard was opened")
     }
+
+    async fn worker_holds(&self, operation: domain::OperationId) -> Box<dyn Send> {
+        let guard = self.0.lock().unwrap().clone().expect("a guard was opened");
+        guard.hold(operation);
+        Box::new(Released(guard, operation))
+    }
+}
+
+/// Lets go of a prune's hold on the fake when dropped, as its worker's exit
+/// does.
+struct Released(Arc<app::fakes::InMemoryDeletionGuard>, domain::OperationId);
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        self.0.release(self.1);
+    }
 }
 
 #[tokio::test]

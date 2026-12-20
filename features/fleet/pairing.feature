@@ -209,10 +209,25 @@ Feature: Pairing an agent with its hub
     When this machine pairs with the token
     Then the hub lists the agent under its hostname as waiting for approval
 
-  Scenario: A prune's marker left by a daemon that stopped mid-deletion is swept when the daemon starts again
+  # A worker can outlive its daemon (off Linux, until its next event): the
+  # kernel lets go of its deletion hold only when it exits, so a marker is
+  # swept only once its worker has let go of it.
+  Scenario: A prune's marker left by a daemon that stopped mid-deletion is swept once its worker has ended
     Given a hub with a pairing token
     And this machine's daemon stopped while a prune of the repository was deleting
+    And the prune's worker has ended since
     When this machine's daemon starts again
     And this machine pairs with the token
     Then the prune's marker is gone
     And the hub lists the agent under its hostname as waiting for approval
+
+  Scenario: A prune's worker that outlived its daemon keeps pairing refused until it ends
+    Given a hub with a pairing token
+    And this machine's daemon stopped while a prune of the repository was deleting
+    When this machine's daemon starts again
+    And this machine pairs with the token
+    Then the pairing waits for the prune that is deleting, naming its repository and operation
+    And the hub lists no agent
+    When the prune's worker ends
+    And this machine pairs with the token
+    Then the hub lists the agent under its hostname as waiting for approval

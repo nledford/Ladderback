@@ -1,6 +1,8 @@
 //! The `DeletionGuard` contract (I1; §7.3; #2214): the marker of each
 //! prune that is deleting reads back as begun, across a reopening, until
-//! its run ends it or the markers are dropped.
+//! its run ends it, or until its worker's deletion hold is free and the
+//! markers are dropped. A marker whose hold its worker still holds, or
+//! whose hold can't be found, counts and is kept.
 
 use std::fmt;
 use std::sync::Arc;
@@ -20,6 +22,11 @@ pub trait DeletionGuardHarness: Send + Sync {
     /// The guard [`empty`](Self::empty) last gave, opened again, as after
     /// a crash of the daemon.
     async fn reopened(&self) -> Arc<dyn DeletionGuard>;
+    /// Holds the deletion hold of the prune `operation` on the guard
+    /// [`empty`](Self::empty) last gave, as its worker does from before it
+    /// asks to delete; dropped, the hold is let go, as when the worker
+    /// exits, and stays where it is.
+    async fn worker_holds(&self, operation: OperationId) -> Box<dyn Send>;
 }
 
 pub async fn run(harness: &dyn DeletionGuardHarness) {
@@ -27,7 +34,8 @@ pub async fn run(harness: &dyn DeletionGuardHarness) {
     a_marker_begun_again_keeps_the_first(harness).await;
     the_longest_deleting_reads_first(harness).await;
     ending_a_deletion_drops_its_own_marker_only(harness).await;
-    dropping_the_markers_drops_every_one(harness).await;
+    dropping_the_markers_keeps_those_whose_worker_may_still_delete(harness).await;
+    a_marker_whose_worker_ended_no_longer_counts(harness).await;
     two_prunes_beginning_at_once_are_both_marked(harness).await;
 }
 
@@ -112,15 +120,43 @@ async fn ending_a_deletion_drops_its_own_marker_only(harness: &dyn DeletionGuard
     assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(photos));
 }
 
-async fn dropping_the_markers_drops_every_one(harness: &dyn DeletionGuardHarness) {
+/// A marker is dropped only once its worker has let go of its hold: one
+/// whose worker still holds it, as one a daemon that died left running,
+/// and one whose hold can't be found, are kept and still count.
+async fn dropping_the_markers_keeps_those_whose_worker_may_still_delete(
+    harness: &dyn DeletionGuardHarness,
+) {
     let guard = harness.empty().await;
-    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    let (running, unheld) = (marker(1, "demo", 0), marker(3, "docs", 2));
+    begin(guard.as_ref(), running.as_ref()).await;
     begin(guard.as_ref(), marker(2, "photos", 1).as_ref()).await;
+    begin(guard.as_ref(), unheld.as_ref()).await;
+    let _still_running = harness.worker_holds(operation(1)).await;
+    drop(harness.worker_holds(operation(2)).await);
     let dropped = ok(guard.drop_markers().await, "the markers drop");
-    assert_eq!(dropped, Some(2), "it says how many it dropped");
-    assert_eq!(deleting(guard.as_ref()).await, Vec::new());
+    assert_eq!(dropped, Some(1), "it says how many it dropped");
+    let kept = running.into_iter().chain(unheld).collect::<Vec<_>>();
+    assert_eq!(deleting(guard.as_ref()).await, kept);
     let reopened = harness.reopened().await;
-    assert_eq!(deleting(reopened.as_ref()).await, Vec::new());
+    assert_eq!(deleting(reopened.as_ref()).await, kept);
+    assert_eq!(
+        ok(reopened.drop_markers().await, "the markers drop again"),
+        Some(0)
+    );
+}
+
+/// A marker whose worker has let go of its hold no longer counts, before
+/// any drop: the worker can't be deleting.
+async fn a_marker_whose_worker_ended_no_longer_counts(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let running = marker(2, "photos", 1);
+    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    begin(guard.as_ref(), running.as_ref()).await;
+    let held = harness.worker_holds(operation(1)).await;
+    let _still_running = harness.worker_holds(operation(2)).await;
+    assert_eq!(deleting(guard.as_ref()).await.len(), 2);
+    drop(held);
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(running));
 }
 
 async fn two_prunes_beginning_at_once_are_both_marked(harness: &dyn DeletionGuardHarness) {

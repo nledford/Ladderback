@@ -91,7 +91,9 @@ pub use outbox::{
     release_kind, released_kind, report_kind, repos_kind, starts_new_epoch, withheld_kind,
 };
 pub use own_address::HubOwnAddress;
-pub use pairing_guard::{DeletionMarker, PairBlocked, decide_pairing_start};
+pub use pairing_guard::{
+    DELETION_HOLDS, DeletionMarker, PairBlocked, decide_pairing_start, deletion_hold_file,
+};
 pub use pin::{FRESH_PAIRING, ForkId, ForkedHubs, HubPin, KeptFork, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
     LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, PlansReport,

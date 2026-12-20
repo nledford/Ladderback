@@ -623,6 +623,7 @@ mod tests {
     fn context_with(cache_dir: Option<PathBuf>, events: super::super::Events) -> Context {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(Uuid::from_u128(1)),
+            deletion_hold: None,
             cache_dir,
             watchdog_interval_ms: 10,
             job: JobKind::Identify(spec_at("/unused")),

@@ -1,5 +1,6 @@
 //! A [`DeletionGuard`] in memory.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -16,6 +17,10 @@ pub struct InMemoryDeletionGuard {
     markers: Mutex<Vec<DeletionMarker>>,
     /// What every call fails with, while it is set.
     failing: Mutex<Option<StoreError>>,
+    /// The prunes whose worker's deletion hold exists, and whether that
+    /// worker still holds it. A marker with no hold counts, as one whose
+    /// hold can't be found does on disk.
+    holds: Mutex<HashMap<OperationId, bool>>,
 }
 
 impl InMemoryDeletionGuard {
@@ -23,6 +28,17 @@ impl InMemoryDeletionGuard {
     /// can't be read or written.
     pub fn fail(&self, error: StoreError) {
         *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+    }
+
+    /// The worker of the prune `operation` holds its deletion hold.
+    pub fn hold(&self, operation: OperationId) {
+        todo!("{operation:?} {:?}", self.holds)
+    }
+
+    /// The worker of the prune `operation` let go of its deletion hold:
+    /// it exited.
+    pub fn release(&self, operation: OperationId) {
+        todo!("{operation:?}")
     }
 
     /// The markers, or the error a test set.

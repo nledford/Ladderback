@@ -90,6 +90,18 @@ async fn stopped_mid_deletion(agent: &mut Agent) {
         Either::Right((started, _dropped)) => assert!(started.is_ok(), "the prune deletes"),
         Either::Left(((), _)) => panic!("the prune ended before it deleted"),
     }
+    // Its worker, outliving the daemon, still holds its deletion hold.
+    kept_guard(agent).hold(prune_operation());
+}
+
+#[given("the prune's worker has ended since")]
+fn worker_ended_since(agent: &mut Agent) {
+    kept_guard(agent).release(prune_operation());
+}
+
+#[when("the prune's worker ends")]
+fn worker_ends(agent: &mut Agent) {
+    kept_guard(agent).release(prune_operation());
 }
 
 #[when("this machine's daemon starts again")]

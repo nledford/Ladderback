@@ -243,6 +243,16 @@ impl SqliteStore {
         })
     }
 
+    /// Opens the database at `path` without migrating it: `ladderback
+    /// pair` while another Ladderback holds the data folder, which may be
+    /// an older daemon reading the schema it knows (I1, #2214). A database
+    /// a newer version wrote, or one from before the baseline, is refused
+    /// as [`open_read_only`](Self::open_read_only) refuses it; one from an
+    /// older version opens as it is, and a table it lacks fails to read.
+    pub async fn open_unmigrated(path: &Path) -> Result<Self, OpenError> {
+        todo!("{path:?}")
+    }
+
     /// Opens the database at `path` to read alone: it is never created,
     /// migrated or written, and a write through it fails. `hub-recover`
     /// reads with it whether the hub's registry was ever used, under the
