@@ -5,8 +5,9 @@
 //! folder comes from `XDG_CACHE_HOME` or `LADDERBACK_CACHE_DIR`, apart from
 //! the data folder. Each data folder therefore claims the repository caches
 //! its workers use, with a file in the repository's folder of the cache
-//! (`<repository ID>/owners/<claim>`) that holds the data folder's agent ID
-//! and path, and tidying the cache at start removes a repository's cache
+//! (`<repository ID>/owners/<claim>`) that holds the data folder's agent ID,
+//! its identity on disk (`<device>:<inode>`) and its path, and tidying the
+//! cache at start removes a repository's cache
 //! only once no other data folder claims it: none that still exists, and
 //! none that renewed its claim in the last 30 days.
 
@@ -35,13 +36,16 @@ pub struct CacheOwner {
     folder: PathBuf,
     /// The agent ID the data folder holds.
     agent: String,
-    /// What tells the folder apart from a copy at the same path, as a
-    /// copied volume in another container: its device and inode
-    /// (`<dev>:<ino>`), which a rename keeps. Empty where they can't be
-    /// read.
+    /// The folder's device and inode, `<device>:<inode>`, as its claims
+    /// hold them. Empty where they can't be read.
     identity: String,
+    /// What tells the folder apart from a copy at the same path, as a
+    /// copied volume in another container: its inode, which a rename keeps.
+    /// The device isn't, since its number can change across a reboot or a
+    /// remount.
+    inode: String,
     /// The name of its claim in a repository's claims: the 64-bit FNV-1a
-    /// hash of its agent ID, identity and path, in 16 lowercase hex digits.
+    /// hash of its agent ID, inode and path, in 16 lowercase hex digits.
     /// Two data folders whose hashes were the same would share a claim.
     name: String,
 }
@@ -69,9 +73,10 @@ impl CacheOwner {
     pub fn of_data_folder(data_dir: &Path, agent: &str) -> Self {
         let folder = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
         let identity = identity_of(&folder);
+        let inode = inode_of(identity.as_bytes()).to_vec();
         let mut named = agent.as_bytes().to_vec();
         named.push(0);
-        named.extend_from_slice(identity.as_bytes());
+        named.extend_from_slice(&inode);
         named.push(0);
         named.extend_from_slice(folder.as_os_str().as_encoded_bytes());
         let name = format!("{:016x}", fnv1a(&named));
@@ -79,6 +84,7 @@ impl CacheOwner {
             folder,
             agent: agent.to_owned(),
             identity,
+            inode: String::from_utf8_lossy(&inode).into_owned(),
             name,
         }
     }
@@ -179,7 +185,7 @@ impl CacheOwner {
                 continue;
             };
             if agent == self.agent.as_bytes()
-                && identity == self.identity.as_bytes()
+                && inode_of(identity) == self.inode.as_bytes()
                 && fs::canonicalize(path).is_ok_and(|folder| folder == self.folder)
             {
                 // Made by this folder at a path that now leads to it, as an
@@ -216,6 +222,15 @@ impl<'a> Held<'a> {
             path: path_of(path)?,
         })
     }
+}
+
+/// The inode in an identity, `<device>:<inode>`: what follows its last
+/// colon.
+fn inode_of(identity: &[u8]) -> &[u8] {
+    identity
+        .rsplit(|byte| *byte == b':')
+        .next()
+        .unwrap_or(identity)
 }
 
 /// The bytes before the first line break in `held`, and those after it.

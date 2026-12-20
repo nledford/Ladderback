@@ -890,7 +890,7 @@ async fn state_over(
             &agent_id.as_uuid().hyphenated().to_string(),
         );
         tidy_workers_cache(&dir, owner.clone(), recorded).await;
-        drop(renew_claims_daily(
+        drop(renew_claims_hourly(
             dir.clone(),
             owner.clone(),
             Arc::clone(&config),
@@ -1533,20 +1533,34 @@ fn recorded_repositories(config: &domain::planning::AgentConfig) -> Recorded {
 /// size. Nothing here stops the daemon from starting.
 async fn tidy_workers_cache(dir: &std::path::Path, owner: engine::CacheOwner, recorded: Recorded) {
     let root = dir.to_owned();
-    let tidying = tokio::task::spawn_blocking(move || {
+    let mut tidying = tokio::task::spawn_blocking(move || {
         engine::tidy_cache(&root, &owner, &recorded, std::time::SystemTime::now())
     });
     // A claim naming a path that hangs (a dead network mount) can hold the
     // tidying up: the daemon starts all the same, and the tidying goes on
-    // beside it, touching only slots no worker holds (§16 decision 250).
-    match tokio::time::timeout(TIDYING_WAITED, tidying).await {
-        Ok(Ok(tidying)) => log_tidying(&tidying),
-        Ok(Err(ended)) => log::warn!("{}", untidied_line(dir, &ended)),
-        Err(_) => log::warn!(
-            "tidying the cache folder {} took over {} s; the daemon starts, and the tidying goes on beside it",
-            dir.display(),
-            TIDYING_WAITED.as_secs()
-        ),
+    // beside it, under the slots' locks (§16 decision 250). What it did is
+    // said in the log when it ends (decision 61).
+    match tokio::time::timeout(TIDYING_WAITED, &mut tidying).await {
+        Ok(tidied) => log_tidied(dir, tidied),
+        Err(_) => {
+            log::warn!(
+                "tidying the cache folder {} took over {} s; the daemon starts, and the tidying goes on beside it",
+                dir.display(),
+                TIDYING_WAITED.as_secs()
+            );
+            let dir = dir.to_owned();
+            drop(tokio::spawn(async move {
+                log_tidied(&dir, tidying.await);
+            }));
+        }
+    }
+}
+
+/// Says in the log how the tidying of the cache folder `dir` ended.
+fn log_tidied(dir: &std::path::Path, tidied: Result<engine::CacheTidying, tokio::task::JoinError>) {
+    match tidied {
+        Ok(tidying) => log_tidying(&tidying),
+        Err(ended) => log::warn!("{}", untidied_line(dir, &ended)),
     }
 }
 
@@ -1554,14 +1568,16 @@ async fn tidy_workers_cache(dir: &std::path::Path, owner: engine::CacheOwner, re
 const TIDYING_WAITED: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How often a running daemon renews its claims on the caches of the
-/// repositories its entries record.
-const CLAIMS_RENEWED_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// repositories its entries record: a handful of files' dates, renewed
+/// often enough that a machine that slept renews them within the hour it
+/// is awake again.
+const CLAIMS_RENEWED_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// Renews, once a day while the daemon runs, its data folder's claims on
-/// the caches in `dir` of the repositories the entries in `config` record,
-/// so that a data folder that can't see this one, as a container its host,
+/// Renews, every hour the daemon runs, its data folder's claims on the
+/// caches in `dir` of the repositories the entries in `config` record, so
+/// that a data folder that can't see this one, as a container its host,
 /// keeps them though no worker took a slot for 30 days (§16 decision 250).
-fn renew_claims_daily(
+fn renew_claims_hourly(
     dir: std::path::PathBuf,
     owner: engine::CacheOwner,
     config: Arc<dyn ConfigStore>,
@@ -1571,13 +1587,15 @@ fn renew_claims_daily(
             tokio::time::Instant::now() + CLAIMS_RENEWED_EVERY,
             CLAIMS_RENEWED_EVERY,
         );
-        // A machine that slept renews once on waking.
+        // The ticks' clock stops while the machine sleeps, so a machine
+        // that slept renews within its first hour awake; ticks a busy
+        // runtime missed are one renewal, not one each.
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticks.tick().await;
             let Ok(loaded) = config.load().await else {
                 log::warn!(
-                    "the claims on the repository caches aren't renewed today: the configuration can't be read"
+                    "the claims on the repository caches aren't renewed this hour: the configuration can't be read"
                 );
                 continue;
             };
@@ -1586,7 +1604,22 @@ fn renew_claims_daily(
             let renewed =
                 tokio::task::spawn_blocking(move || engine::renew_claims(&root, &owner, &recorded))
                     .await;
-            for failed in renewed.unwrap_or_default() {
+            let failed = match renewed {
+                Ok(failed) => failed,
+                Err(ended) => {
+                    let how = if ended.is_panic() {
+                        "panicked"
+                    } else {
+                        "was canceled"
+                    };
+                    log::warn!(
+                        "the claims on the repository caches in {} weren't renewed: the renewal {how}",
+                        dir.display()
+                    );
+                    continue;
+                }
+            };
+            for failed in failed {
                 log::warn!(
                     "couldn't renew the claim on the cache {}: {}",
                     failed.path.display(),

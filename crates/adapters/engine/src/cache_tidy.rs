@@ -101,6 +101,18 @@ pub fn tidy_cache(
     recorded: &Recorded,
     now: SystemTime,
 ) -> CacheTidying {
+    tidy_cache_between(root, owner, recorded, now, &mut |_| {})
+}
+
+/// [`tidy_cache`], with `locked` run on each repository's folder once its
+/// free slots are locked and before any is removed.
+fn tidy_cache_between(
+    root: &Path,
+    owner: &CacheOwner,
+    recorded: &Recorded,
+    now: SystemTime,
+    locked: &mut dyn FnMut(&Path),
+) -> CacheTidying {
     let mut tidying = CacheTidying::default();
     let mut repositories: Vec<(RepositoryId, PathBuf)> = entries(root, &mut tidying)
         .into_iter()
@@ -116,22 +128,9 @@ pub fn tidy_cache(
     repositories.sort();
     for (id, dir) in repositories {
         let removal = removal(&mut tidying, owner, recorded, &id, &dir, now);
-        tidy_repository(&mut tidying, id, &dir, removal, now);
+        tidy_repository(&mut tidying, id, &dir, removal, now, locked);
     }
     tidying
-}
-
-/// [`tidy_cache`], with `locked` run on each repository's folder once its
-/// free slots are locked and before any is removed.
-fn tidy_cache_between(
-    root: &Path,
-    owner: &CacheOwner,
-    recorded: &Recorded,
-    now: SystemTime,
-    locked: &mut dyn FnMut(&Path),
-) -> CacheTidying {
-    let _ = (root, owner, recorded, now, locked);
-    todo!()
 }
 
 /// The file in a repository's folder of the cache that says since when no
@@ -298,6 +297,7 @@ fn tidy_repository(
     dir: &Path,
     removal: Option<Removal>,
     now: SystemTime,
+    locked: &mut dyn FnMut(&Path),
 ) {
     let mut free = Vec::new();
     let mut held = false;
@@ -320,6 +320,11 @@ fn tidy_repository(
             }
         }
     }
+    locked(dir);
+    // A gone data folder's claim renewed since it was found keeps its data
+    // folder's word: nothing of the cache goes but its spare slots.
+    let removal =
+        removal.filter(|removal| removal.gone.iter().all(|claim| renewed_before(claim, now)));
     if let Some(Removal { why, claims, gone }) = removal {
         let to_remove = free.len();
         let (count, bytes) = remove_slots(free, tidying);
@@ -327,11 +332,7 @@ fn tidy_repository(
         // goes at the next start.
         let every_slot_gone = !held && u64::try_from(to_remove).is_ok_and(|all| all == count);
         if every_slot_gone {
-            for claim in &claims {
-                remove_file(tidying, claim);
-            }
-            // One renewed since it was found keeps its data folder's word.
-            for claim in gone.iter().filter(|claim| renewed_before(claim, now)) {
+            for claim in claims.iter().chain(&gone) {
                 remove_file(tidying, claim);
             }
             match fs::remove_dir(dir.join(CLAIMS)) {
