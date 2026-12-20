@@ -118,6 +118,23 @@ impl Log {
     /// An operation of `kind` on `plan`, or on no plan, started; its
     /// repository's alias recorded when `on` names one.
     fn started(&mut self, kind: OperationKind, plan: Option<&str>, on: Option<&str>) -> Operation {
+        let mut operation = self.queued(kind, Trigger::Schedule, plan, on);
+        let at = operation.queued_at();
+        operation
+            .start(at)
+            .unwrap_or_else(|e| panic!("a queued operation starts: {e:?}"));
+        operation
+    }
+
+    /// An operation of `kind` on `plan`, or on no plan, queued by
+    /// `trigger`; its repository's alias recorded when `on` names one.
+    fn queued(
+        &mut self,
+        kind: OperationKind,
+        trigger: Trigger,
+        plan: Option<&str>,
+        on: Option<&str>,
+    ) -> Operation {
         self.made += 1;
         let minutes = i64::try_from(self.made).unwrap_or(i64::MAX);
         let at = now() - SignedDuration::from_hours(5) + SignedDuration::from_mins(minutes);
@@ -127,14 +144,44 @@ impl Log {
             plan: plan.map(plan_id),
             repository: None,
         };
-        let mut operation = Operation::queue(id, kind, Trigger::Schedule, target, at);
+        let mut operation = Operation::queue(id, kind, trigger, target, at);
         if let Some(on) = on {
             operation = operation.with_repository_alias(alias(on));
         }
         operation
-            .start(at)
-            .unwrap_or_else(|e| panic!("a queued operation starts: {e:?}"));
-        operation
+    }
+
+    /// A scheduled prune of "nas" refused at its turn while restic writes
+    /// to it, kept in the log.
+    async fn prune_refused(&mut self) {
+        let mut prune = self.queued(OperationKind::Prune, Trigger::Schedule, None, Some("nas"));
+        let at = prune.queued_at();
+        prune
+            .fail(
+                FailureReason::TurnRefused(domain::execution::TurnRefusal::ResticActive {
+                    alias: alias("nas"),
+                }),
+                at,
+            )
+            .unwrap_or_else(|e| panic!("a queued prune is refused: {e:?}"));
+        self.keep(&prune).await;
+    }
+
+    /// A scheduled prune of "nas" skipped at `at`, kept by the scheduler.
+    async fn prune_skipped(&self, at: Timestamp) {
+        use domain::execution::skipped::{ScheduledRun, SkippedRun};
+        self.schedules
+            .record_skipped(&SkippedRun {
+                run: ScheduledRun::Maintenance {
+                    repository: alias("nas"),
+                    kind: ScheduledMaintenance::Prune,
+                },
+                due: at,
+                skipped_at: at,
+                reason: SkipReason::HeldByBackups,
+            })
+            .await
+            .unwrap_or_else(|e| panic!("the skip is kept: {e:?}"));
     }
 
     async fn keep(&self, operation: &Operation) {
@@ -663,6 +710,10 @@ struct Counted {
     pages: AtomicUsize,
     /// How many rows each page of checks asked for, in turn.
     check_rows: std::sync::Mutex<Vec<usize>>,
+    /// How many rows each page of prunes asked for, in turn.
+    prune_rows: std::sync::Mutex<Vec<usize>>,
+    /// The scheduler's store the summary reads.
+    schedules: Arc<crate::fakes::InMemoryScheduleStore>,
 }
 
 impl Counted {
@@ -671,6 +722,8 @@ impl Counted {
             log: Arc::clone(&log.store),
             pages: AtomicUsize::new(0),
             check_rows: std::sync::Mutex::new(Vec::new()),
+            prune_rows: std::sync::Mutex::new(Vec::new()),
+            schedules: Arc::clone(&log.schedules),
         })
     }
 
@@ -683,7 +736,7 @@ impl Counted {
         ReadStatus::new(
             Arc::new(store),
             Arc::clone(counted) as Arc<dyn OperationStore>,
-            Arc::new(crate::fakes::InMemoryScheduleStore::new()),
+            Arc::clone(&counted.schedules) as Arc<dyn ScheduleStore>,
             Arc::new(FakeClock::new(now())),
             TimeZone::UTC,
             Arc::new(crate::fakes::FakeKeyringPlatform::new(
@@ -697,6 +750,13 @@ impl Counted {
 
     fn check_rows(&self) -> Vec<usize> {
         self.check_rows
+            .lock()
+            .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+            .clone()
+    }
+
+    fn prune_rows(&self) -> Vec<usize> {
+        self.prune_rows
             .lock()
             .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
             .clone()
@@ -736,6 +796,16 @@ impl OperationStore for Counted {
             .is_some_and(|runs| runs.kind == OperationKind::Check)
         {
             self.check_rows
+                .lock()
+                .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
+                .push(query.limit.get());
+        }
+        if query
+            .runs
+            .as_ref()
+            .is_some_and(|runs| runs.kind == OperationKind::Prune)
+        {
+            self.prune_rows
                 .lock()
                 .unwrap_or_else(|e| panic!("the rows asked for: {e:?}"))
                 .push(query.limit.get());
@@ -795,6 +865,108 @@ async fn a_last_check_that_is_the_newest_check_costs_a_few_rows() {
     let status = Counted::read(&counted, &maintained_here()).await;
     assert!(status.maintained[0].last_check.is_some());
     let rows = counted.check_rows();
+    assert!(
+        rows.len() == 1 && rows[0] <= 4,
+        "the rows asked for: {rows:?}"
+    );
+}
+
+/// The repository "nas" alone, maintained here with a created repository's
+/// schedules, so pruned on a schedule.
+fn pruned_here() -> AgentConfig {
+    let base = config();
+    let mut nas = repository("nas");
+    nas.maintenance = Maintenance::Local;
+    nas.schedules = domain::planning::MaintenanceSchedules::for_created_repository();
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        BTreeMap::from([(alias("nas"), nas)]),
+        base.plans().to_vec(),
+    )
+    .unwrap_or_else(|e| panic!("a valid configuration: {e:?}"))
+}
+
+/// The kinds of "nas"'s scheduled runs skipped in a row, as the summary
+/// tells them.
+fn skipped_kinds(status: &Status) -> Vec<ScheduledMaintenance> {
+    status
+        .maintained
+        .iter()
+        .flat_map(|repository| &repository.skipped_in_a_row)
+        .map(|row| row.kind)
+        .collect()
+}
+
+/// A skip before the last prune that ran stays before it however many
+/// scheduled prunes were refused since: the prunes are read back past a
+/// page of refusals to that prune (#2447).
+#[tokio::test]
+async fn a_skip_before_the_last_prune_stays_before_it_behind_a_page_of_refusals() {
+    let mut log = Log::default();
+    log.prune_skipped(now() - SignedDuration::from_hours(6))
+        .await;
+    log.succeeded(OperationKind::Prune, None, Some("nas")).await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.prune_refused().await;
+    }
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
+/// A skip at the time a prune that ran was queued comes before it: the
+/// prune queued then is read, and the count starts from it (#2447).
+#[tokio::test]
+async fn a_prune_queued_at_the_oldest_skip_starts_the_count_after_it() {
+    let mut log = Log::default();
+    let mut prune = log.started(OperationKind::Prune, None, Some("nas"));
+    let at = prune.queued_at();
+    prune
+        .succeed(at)
+        .unwrap_or_else(|e| panic!("a running prune succeeds: {e:?}"));
+    log.keep(&prune).await;
+    log.prune_skipped(at).await;
+    log.prune_skipped(now() - SignedDuration::from_mins(2))
+        .await;
+    log.prune_skipped(now() - SignedDuration::from_mins(1))
+        .await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
+/// Where the newest prune ran, the count costs one small read of the
+/// prunes, not a page of them (#2447).
+#[tokio::test]
+async fn a_newest_prune_that_ran_costs_a_few_rows() {
+    let mut log = Log::default();
+    log.prune_skipped(now() - SignedDuration::from_hours(6))
+        .await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.succeeded(OperationKind::Prune, None, Some("nas")).await;
+    }
+    let counted = Counted::new(&log);
+    Counted::read(&counted, &pruned_here()).await;
+    let rows = counted.prune_rows();
+    assert!(
+        rows.len() == 1 && rows[0] <= 4,
+        "the rows asked for: {rows:?}"
+    );
+}
+
+/// Refusals older than the oldest skip kept don't count, and aren't read
+/// past it: a schedule added again starts with none (#2447).
+#[tokio::test]
+async fn refusals_before_the_oldest_skip_are_neither_counted_nor_read() {
+    let mut log = Log::default();
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.prune_refused().await;
+    }
+    log.prune_skipped(now() - SignedDuration::from_mins(1))
+        .await;
+    let counted = Counted::new(&log);
+    let status = Counted::read(&counted, &pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+    let rows = counted.prune_rows();
     assert!(
         rows.len() == 1 && rows[0] <= 4,
         "the rows asked for: {rows:?}"

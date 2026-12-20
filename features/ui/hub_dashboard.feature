@@ -367,9 +367,9 @@ Feature: The hub's dashboard of its machines
     When I open the web UI
     Then the page says "2 of 2 machines need attention:"
     And the card "demo-laptop" tells its status "Succeeded"
-    And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas were skipped at least three times in a row, the last time while backups to it ran."
+    And the card "demo-laptop" is marked as needing attention, its words starting "Scheduled prunes of nas didn't run at least three times in a row, each time skipped or refused, the last skip while backups to it ran."
     When I skip to the content
-    And I press Tab until focus is on the link "Scheduled prunes of nas on demo-laptop were skipped at least three times in a row, the last time while backups to it ran."
+    And I press Tab until focus is on the link "Scheduled prunes of nas on demo-laptop didn't run at least three times in a row, each time skipped or refused, the last skip while backups to it ran."
     And I press Enter
     Then focus is on the main heading "demo-laptop"
     And the page's address is the page of the machine "demo-laptop"

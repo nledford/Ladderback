@@ -104,16 +104,41 @@ Feature: A repository's last check, when its maintenance is next due, and the at
     Then the repository "nas" needs no attention
 
   # #2447: a scheduled prune refused before it ran, as one is while restic
-  # writes to the repository, deleted nothing: it counts toward the skips
-  # in a row and never starts the count again.
+  # writes to the repository, deleted nothing: from the oldest skip kept on,
+  # it counts toward the skips in a row and never starts the count again.
   Scenario: Scheduled prunes refused before they ran count toward the skips in a row
     Given a person pruned the repository "nas" 10 days ago
-    And the scheduled prune of the repository "nas" was refused 4 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
     And the scheduled prune of the repository "nas" was refused 3 days ago because restic was writing to it
     And the scheduled prune of the repository "nas" was refused 2 days ago because restic was writing to it
+    When an AI agent reads the status summary
+    Then the repository "nas" needs attention, its scheduled prunes skipped in a row, the last 4 days ago because "held-by-backups"
+
+  Scenario: Refusals before the oldest skip kept don't count, so a schedule added back starts with none
+    Given a person pruned the repository "nas" 60 days ago
+    And the scheduled prune of the repository "nas" was refused 50 days ago because restic was writing to it
+    And the scheduled prune of the repository "nas" was refused 45 days ago because restic was writing to it
+    And the repository "nas" is no longer pruned on a schedule
+    And the daemon forgets the planned prune of the repository "nas"
+    And the repository "nas" is pruned on its schedule again
     And the scheduled prune of the repository "nas" was skipped 1 day ago because "held-by-backups"
     When an AI agent reads the status summary
-    Then the repository "nas" needs attention, its scheduled prunes skipped in a row, the last 1 day ago because "held-by-backups"
+    Then the repository "nas" needs no attention
+
+  Scenario: A person's prune refused before it ran doesn't count toward the skips in a row
+    Given the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was skipped 2 days ago because "held-by-backups"
+    And a person's prune of the repository "nas" was refused 1 day ago because restic was writing to it
+    When an AI agent reads the status summary
+    Then the repository "nas" needs no attention
+
+  Scenario: A prune that started and then failed starts the count again
+    Given the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
+    And the scheduled prune of the repository "nas" was skipped 3 days ago because "held-by-backups"
+    And a prune of the repository "nas" failed 2 days ago
+    And the scheduled prune of the repository "nas" was skipped 1 day ago because "held-by-backups"
+    When an AI agent reads the status summary
+    Then the repository "nas" needs no attention
 
   Scenario: A prune refused before it ran between the skips doesn't start the count again
     Given the scheduled prune of the repository "nas" was skipped 4 days ago because "held-by-backups"
