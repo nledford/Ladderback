@@ -2,6 +2,8 @@
 
 **The machine that maintains a repository runs its check and its prune on the schedules `[repositories.<alias>.check]` and `[repositories.<alias>.prune]` give, through the scheduler that runs plans and the maintenance queue that runs maintenance a person starts. A scheduled prune, or a check that reads data, that the prune guard or one of this machine's own backups holds waits for it. If its next occurrence comes first, it is skipped and recorded, not forced. Three skips in a row make the repository need attention. Each check records what it read. Recorded 2026-11-29 for #974; amends [decision 166](166-the-hub-holds-a-prune-while-another-machine-backs-up.md) for scheduled runs. The design point was decided with the maintainer on 2026-11-27 ([#974, comment 7224841428](https://github.com/nledford/Ladderback/issues/974#issuecomment-7224841428)).**
 
+**Amended by [decision 252](252-a-scheduled-backup-waits-while-its-repository-is-away.md)** (2026-12-19, #1398): `skipped_runs` also holds a plan's backups skipped because their repository is away, with the reason `repository-away`.
+
 ## Context
 
 §7.3 and §6.1 designed both tables, but nothing read them: the configuration refused them as unknown keys, and forget, prune and check ran only when a person started them. A repository nobody checks can't answer "are my backups restorable" (#960), and one nobody prunes only grows. Decision 166 refuses a prune while another machine backs up to the repository (`maintenance-prune-held`). That is right for a prune a person starts, who can start it again later. A scheduled prune would lose its night whenever a long backup ran.

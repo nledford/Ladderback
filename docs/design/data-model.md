@@ -50,9 +50,14 @@ CREATE TABLE maintenance_schedule_state (alias TEXT NOT NULL, kind TEXT NOT NULL
                           next_run INTEGER NOT NULL, PRIMARY KEY (alias, kind));   -- each repository's planned check and prune (§5, decision 184)
 CREATE TABLE skipped_runs (id INTEGER PRIMARY KEY, plan_id TEXT, alias TEXT, kind TEXT CHECK (kind IN ('check', 'prune')),
                           due INTEGER NOT NULL, skipped_at INTEGER NOT NULL,
-                          reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery', 'restart')));
+                          reason TEXT NOT NULL CHECK (reason IN ('held-by-backups', 'run-going', 'on-battery', 'restart', 'repository-away')));
                           -- a plan's or a repository's scheduled run that didn't run; the newest 10 of each kept (decision 184);
                           -- a repository's go with its planned run of that kind (maintenance_schedule_state)
+CREATE TABLE away_runs (plan_id TEXT PRIMARY KEY, alias TEXT NOT NULL, due INTEGER NOT NULL,
+                          trigger TEXT NOT NULL CHECK (trigger IN ('schedule', 'catch-up', 'retry', 'owed')));
+                          -- each plan's one pending run while its repository is away; no operation (decision 252)
+CREATE TABLE overdue_told (plan_id TEXT PRIMARY KEY, overdue_at INTEGER NOT NULL);
+                          -- a plan whose backup.overdue was sent this episode; deleted at its next success (decision 252)
 
 CREATE TABLE snapshot_cache (     -- refreshed after backups/forget, and on demand
   repo_uuid TEXT, id TEXT, time INTEGER, hostname TEXT, label TEXT,
@@ -157,6 +162,8 @@ A copy that fails is `OpenError::BaselineCopy`, whose `CopyFailure` cause says w
 `0010_operations_by_repository.sql` adds the index `ops_by_repository` on `operations (repo_alias, kind, id DESC)`: each repository's operations of one kind, newest first, by the alias each recorded. The status summary finds a repository's last check, and the newest run of a kind its skipped scheduled runs are counted from, through it, so a repository never checked costs one probe rather than a read of the whole log ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), point 7).
 
 `0011_skip_reason_restart.sql` rebuilds `skipped_runs` and the hub's `sync_skipped_maintenance`, every row and index kept, so their `reason` allows `restart`: a scheduled maintenance run an orderly stop or a restart of the daemon cut off while it waited ([decision 184](decisions/184-maintenance-runs-on-its-own-schedule.md), points 5 and 6). A scheduled run skipped at its turn leaves `operations` for `skipped_runs` in one transaction, its queued row deleted only while it is still `queued`.
+
+The migration for [decision 252](decisions/252-a-scheduled-backup-waits-while-its-repository-is-away.md) (not built yet, numbered when it lands) rebuilds `skipped_runs` as `0011_skip_reason_restart.sql` did, every row and index kept, so its `reason` allows `repository-away` for a plan's backup, and adds `away_runs`, each plan's pending run while its repository is away, and `overdue_told`, each plan whose `backup.overdue` was sent in its current episode.
 
 `0012_report_failure_words.sql` adds to `sync_outbox` and the hub's `sync_reports` what a paired machine's end report says beside its code ([decision 187](decisions/187-the-hub-shows-a-machines-failure-in-the-machines-own-words.md)): `args`, the failure's arguments as the machine typed them, as a JSON object; `detail`, the engine's own words, masked on the machine and at most 1 KiB; `warnings`, the operation's warnings as a JSON array of codes with their counts, at most 16, most frequent first; and `more_warnings`, how many warnings of other codes there were, 0 by default. Each is NULL, and 0, for a report of a release before it.
 

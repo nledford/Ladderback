@@ -2,6 +2,8 @@
 
 **A backup the schedule started (on time, to catch up, or as a retry) that ends `daemon-shut-down` (an orderly stop) or `daemon-stopped` (a crash) is owed one run. The write that ends it queues the owed run, a backup of the same plan on the same repository with the trigger `owed`, and the persistent queue runs it once the agent serves again. Nothing is announced at the stop; the owed run's outcome is the backup's one report. An owed run the plan's next scheduled run comes before, or of a plan that doesn't make up for runs it missed, or no longer scheduled, is dropped as failed with `owed-run-missed` and reported `backup.missed`, as a planned run the agent finds passed on a plan that doesn't catch up is (#415). Invariant I8 states the whole rule** (recorded 2026-11-28, §0, §5, §11; #1724, #415). Amends decisions 92, 76 (point 3) and 40.
 
+**Amended by [decision 252](252-a-scheduled-backup-waits-while-its-repository-is-away.md)** (2026-12-19, #1398): an owed run whose repository is away becomes its plan's pending run and keeps the trigger `owed`; while the repository is away the plan's next scheduled run doesn't drop it, and it is reported missed only when its plan is removed, stops catching up or is no longer scheduled.
+
 ## Why
 
 An update, a service restart or a computer shutting down in the middle of the nightly backup ended it `daemon-shut-down`, announced nothing (decision 92), and retried nothing (decision 76, point 3): the night went without a backup and without a word until a person looked. A crash's `daemon-stopped` was announced (decision 91) but not run again either. The maintainer decided on #1724 that such a backup is owed once, and that every backup a plan's schedule owes ends in exactly one reported outcome.

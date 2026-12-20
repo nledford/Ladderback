@@ -2,7 +2,7 @@
 
 Configured on the hub (or on a standalone agent). Each **notification rule** is **events → channel**:
 
-- Events: `backup.started`, `backup.succeeded`, `backup.failed`, `backup.warning`, `backup.missed` (below), `backup.retrying`, `forget.failed`, `prune.failed`, `prune.refused` (`keep-delete` too small for the margin, §7.3), `check.failed`, `check.errors`, `restore.failed` (§10.4), `repo.unmanaged_groups`, `repo.claim_rejected`, `repo.maintenance_paused` (lease not renewed, repo now shared, or not configured on the hub). The fleet's events:
+- Events: `backup.started`, `backup.succeeded`, `backup.failed`, `backup.warning`, `backup.missed` (below), `backup.overdue` (once per episode, from a plan turning overdue to its next successful backup, a healthchecks channel pinging its fail URL for it, decision 252; not built yet), `backup.retrying`, `forget.failed`, `prune.failed`, `prune.refused` (`keep-delete` too small for the margin, §7.3), `check.failed`, `check.errors`, `restore.failed` (§10.4), `repo.unmanaged_groups`, `repo.claim_rejected`, `repo.maintenance_paused` (lease not renewed, repo now shared, or not configured on the hub). The fleet's events:
   - `machine.offline` and `machine.online` (decision 168);
   - `hub.unreachable` and `hub.reachable`: a paired machine, through its own rules, when it hasn't reached its hub for 15 minutes and when it reaches it again after that alert (decision 199);
   - `hub.forked`: a paired machine, through its own rules, once, when it keeps two hubs recovered from one Recovery Kit (decision 215);
