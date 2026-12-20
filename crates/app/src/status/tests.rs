@@ -1075,6 +1075,40 @@ async fn a_refusal_queued_after_the_last_run_counts_whatever_its_id() {
     assert_eq!(skipped_kinds(&status), [ScheduledMaintenance::Prune]);
 }
 
+/// A page of prunes that holds one queued at the oldest skip isn't all
+/// before it, so the next page is read: there a run with the earliest ID,
+/// queued after the skip, starts the count again (#2447).
+#[tokio::test]
+async fn a_page_with_a_prune_at_the_oldest_skip_is_read_past() {
+    let log = Log::default();
+    log.prune_as(1, 30, Trigger::Schedule, PruneEnd::Ran).await;
+    for (id, minutes) in [(2, 7), (3, 6), (4, 5)] {
+        log.prune_as(id, minutes, Trigger::Manual, PruneEnd::Refused)
+            .await;
+    }
+    log.prune_as(5, 20, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_skipped(minute(20)).await;
+    log.prune_skipped(minute(40)).await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
+/// A refusal queued at the very time the last run was queued isn't after
+/// it, and doesn't count (#2447).
+#[tokio::test]
+async fn a_refusal_queued_with_the_last_run_does_not_count() {
+    let log = Log::default();
+    log.prune_as(1, 30, Trigger::Schedule, PruneEnd::Ran).await;
+    log.prune_as(2, 30, Trigger::Schedule, PruneEnd::Refused)
+        .await;
+    log.prune_skipped(minute(25)).await;
+    log.prune_skipped(minute(40)).await;
+    log.prune_skipped(minute(50)).await;
+    let status = log.read(&pruned_here()).await;
+    assert_eq!(skipped_kinds(&status), []);
+}
+
 /// The repositories "nas" and "office", each maintained here with a created
 /// repository's schedules and recording its ID, "a…" and "b…", with a check
 /// of "office" planned in a day and a prune of "nas" in two.
