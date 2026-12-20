@@ -22,74 +22,6 @@ Feature: Backup deadline
     Then the operation ends as succeeded
     And the history shows the operation as it ended
 
-  # A backup's deadline is its keep-delete less the margin: 1 hour, as no
-  # prune's length is recorded yet (#1779). A repository this machine
-  # maintains gives the keep-delete it prunes with, its schedule's or the
-  # 6 days a prune a person starts keeps, whichever is shorter; one another
-  # machine may prune gives rustic's 23 hours, which can only make the
-  # deadline earlier (#2185).
-  Scenario: A 30-hour backup to a repository maintained here, with a 6-day keep-delete, succeeds
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
-    And the engine will complete the operation in 30 steps of 60 minutes each
-    And the operation backs up to the repository "nas", taking its deadline from it
-    When the agent runs the operation
-    Then the operation ends as succeeded
-
-  Scenario: A backup to a repository maintained here stops at its scheduled keep-delete less the margin
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "36h"
-    And the engine will complete the operation in 40 steps of 60 minutes each
-    And the operation backs up to the repository "nas", taking its deadline from it
-    When the agent runs the operation
-    Then the operation ends as failed because its deadline passed
-    And the operation took 35 hours
-
-  Scenario: A backup to a repository the hub maintains stops at rustic's 23 hours less the margin
-    Given the repository "nas" is maintained by the hub, its entry's prune keeping what it marks for "6d"
-    And the engine will complete the operation in 30 steps of 60 minutes each
-    And the operation backs up to the repository "nas", taking its deadline from it
-    When the agent runs the operation
-    Then the operation ends as failed because its deadline passed
-    And the operation took 22 hours
-
-  Scenario: A backup to a repository whose lease the hub gave this machine takes the keep-delete it prunes with
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
-    And this machine is paired with a hub and holds the lease on the repository "nas"
-    And the engine will complete the operation in 30 steps of 60 minutes each
-    And the operation backs up to the repository "nas", taking its deadline from it
-    When the agent runs the operation
-    Then the operation ends as succeeded
-
-  Scenario: A backup to a repository whose lease this machine doesn't hold stops at rustic's 23 hours less the margin
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
-    And this machine is paired with a hub and holds no lease on the repository "nas"
-    And the engine will complete the operation in 30 steps of 60 minutes each
-    And the operation backs up to the repository "nas", taking its deadline from it
-    When the agent runs the operation
-    Then the operation ends as failed because its deadline passed
-    And the operation took 22 hours
-
-  # I3 across a change of keep-delete: a scheduled prune waits while this
-  # machine backs up to its repository, and a prune a person starts keeps
-  # the 6 days no backup's deadline goes past.
-  Scenario: A lowered keep-delete holds the scheduled prune until a backup already running ends
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
-    And this machine is backing up to the repository "nas", its deadline 143 hours after it read the index
-    When the prune of the repository "nas" is set to keep what it marks for "2d"
-    And the scheduled prune of the repository "nas" comes due, its next one due in 1 day
-    And 10 minutes pass on this machine's clock
-    Then the scheduled prune of the repository "nas" waits, with nothing in the operation log
-    When this machine's backup to the repository "nas" ends
-    And 30 seconds pass on this machine's clock
-    Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
-    And the prune kept what it marked for 2 days
-
-  Scenario: A prune a person starts during a backup keeps what it marks past the backup's deadline
-    Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
-    And this machine is backing up to the repository "nas", its deadline 143 hours after it read the index
-    When the prune of the repository "nas" is set to keep what it marks for "2d"
-    And a person prunes the repository "nas"
-    Then the person's prune kept what it marked for the default 6 days
-
   @e2e
   Scenario: A worker with no time left stops before backing up anything
     Given a new repository
@@ -115,3 +47,102 @@ Feature: Backup deadline
     When the 128 GiB file is removed from the folder
     And the agent backs up the plan
     Then the backup adds less data than the folder holds
+
+  # A backup's deadline is its keep-delete less the margin: 1 hour, as no
+  # prune's length is recorded yet (#1779). It is judged as the backup takes
+  # its turn. A repository this machine maintains, and nothing else may
+  # prune, gives the keep-delete it prunes with: its schedule's or the 6
+  # days a prune a person starts keeps, whichever is shorter. Anything else
+  # gives rustic's 23 hours, which can only make the deadline earlier
+  # (#2185, decision 257).
+  Rule: A backup's deadline follows who prunes its repository
+
+    Scenario: A 30-hour backup to a repository maintained here, with a 6-day keep-delete, succeeds
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as succeeded
+
+    Scenario: A backup to a repository maintained here stops at its scheduled keep-delete less the margin
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "36h"
+      When this machine backs up to the repository "nas" for 40 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 35 hours
+
+    Scenario: A backup to a repository the hub maintains stops at rustic's 23 hours less the margin
+      Given the repository "nas" is maintained by the hub, its entry's prune keeping what it marks for "6d"
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 22 hours
+
+    Scenario: A backup whose repository moved to the hub while it waited for its turn stops at rustic's 23 hours less the margin
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And a backup to the repository "nas" for 30 hours waits for its turn
+      When the repository "nas" is now maintained by the hub
+      And the backup takes its turn
+      Then the operation ends as failed because its deadline passed
+      And the operation took 22 hours
+
+    Scenario: A backup to a repository whose listing showed another machine's snapshots stops at rustic's 23 hours less the margin
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And a listing of the repository "nas" showed another machine's snapshot from 1 day ago
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 22 hours
+
+    Scenario: A backup to a repository whose lease the hub gave this machine takes the keep-delete it prunes with
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is paired with a hub and holds the lease on the repository "nas"
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as succeeded
+
+    Scenario: A backup to a repository whose lease this machine doesn't hold stops at rustic's 23 hours less the margin
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is paired with a hub and holds no lease on the repository "nas"
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 22 hours
+
+    # Once the lease ends, the hub may grant the repository to a machine
+    # that prunes it with rustic's keep-delete.
+    Scenario: A backup whose lease ends while it runs stops rustic's 23 hours less the margin after the lease's end
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is paired with a hub and holds the lease on the repository "nas", ending in 30 hours
+      When this machine backs up to the repository "nas" for 60 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 52 hours
+
+    Scenario Outline: A backup of the hub's own takes its keep-delete only while the hub holds the lease
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine serves as the hub, and <holder> holds the lease on the repository "nas"
+      When this machine backs up to the repository "nas" for 30 hours
+      Then the operation ends as <end>
+
+      Examples:
+        | holder               | end                                |
+        | this machine         | succeeded                          |
+        | the machine "laptop" | failed because its deadline passed |
+        | nobody               | failed because its deadline passed |
+
+  # I3 across a change of keep-delete: a scheduled prune waits while this
+  # machine backs up to its repository, and a prune a person starts keeps
+  # the 6 days no backup's deadline goes past.
+  Rule: A lowered keep-delete doesn't shorten a running backup's protection
+
+    Scenario: A lowered keep-delete holds the scheduled prune until a backup already running ends
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is backing up to the repository "nas", its deadline 143 hours after it read the index
+      When the prune of the repository "nas" is set to keep what it marks for "2d"
+      And the scheduled prune of the repository "nas" comes due, its next one due in 1 day
+      And 10 minutes pass on this machine's clock
+      Then the scheduled prune of the repository "nas" waits, with nothing in the operation log
+      When this machine's backup to the repository "nas" ends
+      And 30 seconds pass on this machine's clock
+      Then the scheduled prune of the repository "nas" ran, recorded with the trigger "schedule"
+      And the prune kept what it marked for 2 days
+
+    Scenario: A prune a person starts during a backup keeps what it marks past the backup's deadline
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is backing up to the repository "nas", its deadline 143 hours after it read the index
+      When the prune of the repository "nas" is set to keep what it marks for "2d"
+      And a person prunes the repository "nas"
+      Then the person's prune kept what it marked for the default 6 days

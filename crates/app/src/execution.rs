@@ -222,6 +222,15 @@ impl RunOperation {
         self
     }
 
+    /// A backup's deadline follows who prunes its repository, judged as
+    /// it takes its turn (§7.3; decision 257). Without it, a backup keeps
+    /// the budget its job carries.
+    #[must_use]
+    pub fn with_pruners(self, pruners: Arc<crate::who_prunes::WhoPrunes>) -> Self {
+        let _ = pruners;
+        todo!()
+    }
+
     /// Runs `job`, started by `trigger`. When `cancel` completes, the
     /// operation is canceled.
     pub async fn run(

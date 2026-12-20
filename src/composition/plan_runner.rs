@@ -21,6 +21,7 @@ use app::schedule::{PlanRuns, ScheduleReport};
 use app::secrets::{KeyringWaitsFor, ResolveRepository, UnlockWait};
 use async_trait::async_trait;
 use domain::execution::FailureReason;
+use domain::execution::deadline::backup_budget;
 use domain::execution::plan_tags::PlanTags;
 use domain::execution::queue::RunWaiting;
 use domain::execution::{PlanLost, Target, Trigger};
@@ -204,13 +205,6 @@ impl PlanRunner {
                 .access
                 .hooks_redactor(config, &self.hooks.environment_secrets()),
         );
-        // The deadline follows the keep-delete of whoever prunes the
-        // repository: this machine's own when it maintains it, rustic's
-        // when another machine may (§7.3, I3; #2185).
-        let deadline_budget =
-            app::leases::pruner(repository, &self.machine, self.leases.as_deref())
-                .await
-                .backup_budget();
         let job = Job::Backup(BackupJob {
             repository: resolved.access,
             sources: plan.sources.iter().map(|s| s.as_str().to_owned()).collect(),
@@ -220,7 +214,9 @@ impl PlanRunner {
             host: plan.snapshot_host(config.agent()).cloned(),
             filter: plan.filter.clone(),
             left_out,
-            deadline_budget,
+            // Rustic's, until the backup takes its turn and its pruner
+            // is judged (`WhoPrunes`, decision 257).
+            deadline_budget: backup_budget(None, None),
         });
         // The agent, repository and plan hooks of §6.1 wrap the run.
         let setup = HookSetup {

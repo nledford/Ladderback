@@ -567,3 +567,36 @@ async fn no_repository_is_listed_while_a_maintenance_of_it_runs_here() {
     assert_eq!(due.listed(), [0, 1, 0, 0]);
     assert!(due.holds(photos()));
 }
+
+/// A backup takes a long budget only where no listing showed another
+/// agent's recent snapshots, a stale listing included: a second owner may
+/// prune with a `keep-delete` this machine doesn't know (I3, #2185).
+#[test]
+fn i3_a_listing_of_another_agents_recent_snapshots_shows_a_second_owner_however_old() {
+    let seen = OthersSnapshots::default();
+    assert!(
+        !seen.shows_others(&photos(), &machine(), now()),
+        "never listed"
+    );
+    seen.listed(
+        photos(),
+        machine(),
+        now(),
+        &[made_by(&another_machine(), now() - days(29))],
+    );
+    seen.listed(music(), machine(), now(), &[made_by(&machine(), now())]);
+    seen.listed(
+        videos(),
+        another_machine(),
+        now(),
+        &[made_by(&machine(), now())],
+    );
+    assert!(seen.shows_others(&photos(), &machine(), now()));
+    assert!(seen.shows_others(&photos(), &machine(), now() + days(1)));
+    assert!(!seen.shows_others(&photos(), &machine(), now() + days(1) + NANOSECOND));
+    assert!(!seen.shows_others(&music(), &machine(), now()));
+    assert!(
+        !seen.shows_others(&videos(), &machine(), now()),
+        "judged for another machine ID"
+    );
+}

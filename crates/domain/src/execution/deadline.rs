@@ -70,14 +70,19 @@ pub fn backup_budget(
 }
 
 /// Who prunes the repository a backup writes to, as far as this machine can
-/// tell as the backup starts (§7.3, the long-backup guard's first layer;
-/// #2185).
+/// tell as the backup takes its turn (§7.3, the long-backup guard's first
+/// layer; #2185; decision 257).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pruner {
     /// This machine: it maintains the repository and may prune it now, and
     /// its scheduled prune of it, if it has one, keeps what it marks for
-    /// `scheduled`.
-    Here { scheduled: Option<KeepDelete> },
+    /// `scheduled`. `lease_ends` is when the lease it maintains under ends,
+    /// on the clock the deadline is judged by: a hub's own, or a paired
+    /// machine's; none for a machine that needs no lease.
+    Here {
+        scheduled: Option<KeepDelete>,
+        lease_ends: Option<Timestamp>,
+    },
     /// Another machine, or none this machine knows of: its `keep-delete`
     /// isn't known here.
     Unknown,
@@ -91,7 +96,7 @@ impl Pruner {
     /// pruner is unknown, and [`backup_budget`] then assumes rustic's.
     pub fn keep_delete(self) -> Option<KeepDelete> {
         match self {
-            Self::Here { scheduled } => {
+            Self::Here { scheduled, .. } => {
                 Some(scheduled.map_or(KeepDelete::DEFAULT, |keep| keep.min(KeepDelete::DEFAULT)))
             }
             Self::Unknown => None,
@@ -102,6 +107,21 @@ impl Pruner {
     /// hour alone, as no prune's length is recorded yet (#1779).
     pub fn backup_budget(self) -> SignedDuration {
         backup_budget(self.keep_delete(), None)
+    }
+
+    /// The latest a backup may write its snapshot whatever its budget: once
+    /// the lease this machine maintains under ends, another machine may be
+    /// granted the repository and prune it with rustic's `keep-delete`, so
+    /// rustic's budget counts from the lease's end. None without a lease.
+    pub fn latest_deadline(self) -> Option<Timestamp> {
+        todo!()
+    }
+
+    /// The budget a worker that starts at `now` is given: [`Self::backup_budget`],
+    /// or less when [`Self::latest_deadline`] comes first.
+    pub fn budget_at(self, now: Timestamp) -> SignedDuration {
+        let _ = now;
+        todo!()
     }
 }
 
@@ -131,6 +151,7 @@ impl KeepPack {
     pub fn for_prune(keep_delete: KeepDelete) -> Self {
         let longest = Pruner::Here {
             scheduled: Some(keep_delete),
+            lease_ends: None,
         }
         .backup_budget();
         Self(longest.saturating_add(PRUNE_MARGIN_BASE))
@@ -194,6 +215,13 @@ impl Deadline {
                     Timestamp::MAX
                 }),
         )
+    }
+
+    /// `self`, or `latest` when it comes first.
+    #[must_use]
+    pub fn no_later_than(self, latest: Option<Timestamp>) -> Self {
+        let _ = latest;
+        todo!()
     }
 
     pub fn at(self) -> Timestamp {
@@ -279,7 +307,10 @@ mod tests {
 
     #[test]
     fn a_backup_to_a_repository_pruned_here_runs_until_its_keep_delete_less_the_margin() {
-        let here = |scheduled| Pruner::Here { scheduled };
+        let here = |scheduled| Pruner::Here {
+            scheduled,
+            lease_ends: None,
+        };
         assert_eq!(here(Some(keep(6 * 24))).backup_budget(), hours(6 * 24 - 1));
         assert_eq!(here(Some(keep(36))).backup_budget(), hours(35));
         // rustic's default, the shortest a prune keeps marks for, leaves
@@ -308,6 +339,7 @@ mod tests {
         ] {
             let pruner = Pruner::Here {
                 scheduled: Some(KeepDelete::new(longer).unwrap()),
+                lease_ends: None,
             };
             assert_eq!(
                 pruner.keep_delete(),
@@ -318,6 +350,7 @@ mod tests {
         }
         let at_the_default = Pruner::Here {
             scheduled: Some(KeepDelete::DEFAULT),
+            lease_ends: None,
         };
         assert_eq!(at_the_default.keep_delete(), Some(KeepDelete::DEFAULT));
     }
@@ -351,6 +384,7 @@ mod tests {
             let pack = KeepPack::for_prune(keep_delete).get();
             let budget = Pruner::Here {
                 scheduled: Some(keep_delete),
+                lease_ends: None,
             }
             .backup_budget();
             assert_eq!(pack, budget + PRUNE_MARGIN_BASE, "{keep_delete:?}");
@@ -381,6 +415,51 @@ mod tests {
                 "{short:?} {keep_delete:?}"
             );
         }
+    }
+
+    /// Once the lease ends, another machine may prune with rustic's
+    /// `keep-delete`: the backup stops that long, less the margin, after
+    /// it, whatever its own budget (I3, #2185).
+    #[test]
+    fn a_lease_this_machine_prunes_under_bounds_the_deadline_from_its_end() {
+        let here = |lease_ends| Pruner::Here {
+            scheduled: None,
+            lease_ends,
+        };
+        assert_eq!(here(None).latest_deadline(), None);
+        assert_eq!(Pruner::Unknown.latest_deadline(), None);
+        assert_eq!(here(Some(t(0))).latest_deadline(), Some(t(0) + hours(22)));
+        assert_eq!(
+            here(Some(Timestamp::MAX)).latest_deadline(),
+            Some(Timestamp::MAX)
+        );
+    }
+
+    #[test]
+    fn a_worker_gets_the_budget_or_less_when_the_lease_ends_first() {
+        let here = |lease_ends| Pruner::Here {
+            scheduled: None,
+            lease_ends,
+        };
+        assert_eq!(here(None).budget_at(t(0)), hours(143));
+        assert_eq!(Pruner::Unknown.budget_at(t(0)), hours(22));
+        // The lease ends in 30 h: 30 h + 22 h.
+        assert_eq!(here(Some(t(0) + hours(30))).budget_at(t(0)), hours(52));
+        // Ending in 121 h leaves 143 h exactly; later, the budget stands.
+        assert_eq!(here(Some(t(0) + hours(121))).budget_at(t(0)), hours(143));
+        assert_eq!(here(Some(t(0) + hours(500))).budget_at(t(0)), hours(143));
+        // A lease that ended 30 h ago leaves no time.
+        assert_eq!(here(Some(t(0) - hours(30))).budget_at(t(0)), hours(-8));
+        assert_eq!(here(Some(Timestamp::MAX)).budget_at(t(0)), hours(143));
+    }
+
+    #[test]
+    fn a_deadline_no_later_than_a_time_is_the_earlier_of_the_two() {
+        let deadline = Deadline::after_index_read(t(100), SignedDuration::from_secs(60));
+        assert_eq!(deadline.no_later_than(None).at(), t(160));
+        assert_eq!(deadline.no_later_than(Some(t(150))).at(), t(150));
+        assert_eq!(deadline.no_later_than(Some(t(160))).at(), t(160));
+        assert_eq!(deadline.no_later_than(Some(t(170))).at(), t(160));
     }
 
     #[test]

@@ -16,9 +16,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::UiEvent;
+use app::execution::{Finished, RunOperation};
 use app::fakes::{
     FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore, InMemoryEventBus,
     InMemoryIdentity, InMemoryLeaseCache, InMemoryOperationStore, InMemoryScheduleStore,
+};
+use app::fakes::{
+    InMemoryAgentRegistry, InMemoryDriveFlush, InMemoryOwnershipRegistry, SimulatedEngine,
 };
 use app::leases::MaintenanceLeases;
 use app::machine::{MachineStanding, Standing};
@@ -26,6 +30,9 @@ use app::maintenance::{
     DueMaintenance, MaintenanceError, MaintenanceKind, Queued, RunMaintenance, ScheduledEnd,
     ScheduledStart, ScheduledWaits,
 };
+use app::others_snapshots::OthersSnapshots;
+use app::ownership::RepositoryOwners;
+use app::ports::{BackupJob, FakeEnd, FakeJob, RepositoryAccess, SavedEntry, SnapshotSummary};
 use app::ports::{
     CheckSummary, Clock as _, ConfigError, ConfigStore, Engine, EngineError, EngineEvent,
     EngineResult, EventBus, HistoryPage, HistoryQuery, Identity as _, Job, JobControl,
@@ -35,13 +42,18 @@ use app::ports::{
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
 use app::secrets::ResolveRepository;
+use app::who_prunes::{Judged, WhoPrunes};
 use async_trait::async_trait;
 use cucumber::{given, then, when};
-use domain::execution::deadline::{KeepDelete, Pruner};
+use domain::execution::deadline::{KeepDelete, backup_budget};
+use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX, PlanTags};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{FailureReason, Operation, OperationKind, OperationStatus, Trigger};
-use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
-use domain::maintenance::{Grant, LeaseEpoch, RepoGrants};
+use domain::fleet::{
+    AgentRecord, AgentStatus, Hostname, HubAddress, HubPin, PublicKey, Signature, TokenTls,
+};
+use domain::maintenance::{Grant, LeaseEpoch, RepoGrants, RepositoryReport, RepositoryReports};
+use domain::planning::SourceFilter;
 use domain::planning::{
     AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
     MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
@@ -102,6 +114,15 @@ pub struct ScheduledWaitWorld {
     standing: Standing,
     running: Arc<RunningBackups>,
     backup: Option<BackupRunning>,
+    /// The pruner the running backup judged, and its lean on its lease.
+    judged: Option<Judged>,
+    /// The hub's registry of maintenance owners, when this machine serves
+    /// as the hub.
+    hub: Option<HubRegistry>,
+    /// What listings of the repository showed.
+    others: Arc<OthersSnapshots>,
+    /// A backup that waits for its turn, made from the entry as it stood.
+    waiting_backup: Option<Job>,
     queue: Arc<MaintenanceQueue>,
     other_run: Option<Place>,
     /// Another repository's maintenance run, which takes the one turn the
@@ -147,6 +168,10 @@ impl Default for ScheduledWaitWorld {
             running: Arc::new(RunningBackups::new()),
             restarting: Arc::new(AtomicBool::new(false)),
             backup: None,
+            judged: None,
+            hub: None,
+            others: Arc::default(),
+            waiting_backup: None,
             queue: Arc::new(MaintenanceQueue::new()),
             other_run: None,
             other_repository_run: None,
@@ -227,7 +252,7 @@ impl ScheduledWaitWorld {
 
     /// The leases of a machine paired with a hub, a lease on `nas` taken
     /// when `leased`.
-    async fn paired(&mut self, leased: bool) {
+    async fn paired(&mut self, lease: Option<SignedDuration>) {
         let key = |byte| PublicKey::from_bytes([byte; 32]).expect("a key");
         self.identity
             .write_pin(&HubPin::new(
@@ -243,7 +268,7 @@ impl ScheduledWaitWorld {
             Arc::new(InMemoryLeaseCache::default()),
             self.clock.clone(),
         ));
-        if leased {
+        if let Some(life) = lease {
             let now = self.clock.now();
             let grants = RepoGrants {
                 generation: 1,
@@ -251,9 +276,7 @@ impl ScheduledWaitWorld {
                 grants: vec![Grant {
                     repository: nas_id(),
                     epoch: LeaseEpoch::new(1).expect("an epoch"),
-                    expires_at: now
-                        .checked_add(SignedDuration::from_hours(30 * 24))
-                        .expect("a time"),
+                    expires_at: now.checked_add(life).expect("a time"),
                     signature: Signature::from_bytes([0; 64]).expect("a signature"),
                 }],
                 refused: Vec::new(),
@@ -268,16 +291,94 @@ impl ScheduledWaitWorld {
         self.leases = Some(leases);
     }
 
-    /// Who prunes `nas`, as a backup to it starts now (#2185).
-    async fn pruner(&self) -> Pruner {
+    /// Who prunes a backup's repository, judged as the backup takes its
+    /// turn (#2185): through this machine's leases, unpaired ones when the
+    /// scenario paired it with no hub, and the hub's registry when it
+    /// serves as the hub.
+    fn who_prunes(&self) -> WhoPrunes {
+        let leases = self.leases.clone().unwrap_or_else(|| {
+            Arc::new(MaintenanceLeases::new(
+                self.identity.clone(),
+                Arc::new(InMemoryLeaseCache::default()),
+                self.clock.clone(),
+            ))
+        });
+        let who = WhoPrunes::new(
+            self.config.clone(),
+            Arc::new(MachineStanding::new(self.standing)),
+            leases,
+            Arc::clone(&self.others),
+            this_machine(),
+            self.clock.clone(),
+        );
+        match &self.hub {
+            Some(hub) => who.with_hub(Arc::clone(&hub.owners)),
+            None => who,
+        }
+    }
+
+    /// A backup to `nas` made from its entry as it stands now, its budget
+    /// rustic's until it takes its turn, playing `hours` steps of an hour.
+    async fn backup_job(&self, hours: u32) -> Job {
         let config = self.config.load().await.expect("the configuration loads");
-        let entry = config.repository(&nas()).expect("nas is configured");
-        app::leases::pruner(
-            entry,
-            &MachineStanding::new(self.standing),
-            self.leases.as_deref(),
+        let entry = config
+            .repository(&nas())
+            .expect("nas is configured")
+            .clone();
+        Job::Backup(BackupJob {
+            repository: RepositoryAccess {
+                repository: entry.settings.repository.clone(),
+                repo_hot: None,
+                password: SecretValue::new("demo-password"),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+                secrets: Vec::new(),
+                id: Some(nas_id()),
+                entry: Some(SavedEntry {
+                    alias: nas(),
+                    entry,
+                }),
+            },
+            sources: vec![format!("/home/demo/{hours}h")],
+            tags: PlanTags::new(PlanId::parse("home").expect("a plan ID"), this_machine()),
+            extra_tags: Vec::new(),
+            label: None,
+            host: None,
+            filter: SourceFilter::default(),
+            left_out: Vec::new(),
+            deadline_budget: backup_budget(None, None),
+        })
+    }
+
+    /// Runs `job` as the daemon does when it takes its turn, its pruner
+    /// judged then, the clock moved on to each wait's end.
+    async fn run_backup(&self, job: Job) -> Finished {
+        let use_case = RunOperation::new(
+            Arc::new(PlaysBackups(SimulatedEngine::new(self.clock.clone()))),
+            self.clock.clone(),
+            Arc::clone(&self.store) as Arc<dyn OperationStore>,
         )
-        .await
+        .with_pruners(Arc::new(self.who_prunes()));
+        let id = OperationId::from_uuid(Uuid::from_u128(0xba));
+        let run = tokio::spawn(async move {
+            use_case
+                .run(id, Trigger::Manual, job, futures::future::pending())
+                .await
+        });
+        let clock = self.clock.clone();
+        for _ in 0..100_000 {
+            if run.is_finished() {
+                break;
+            }
+            if clock.sleepers() > 0
+                && let Some(next) = clock.until_next_sleeper()
+            {
+                clock.advance(next);
+            }
+            tokio::task::yield_now().await;
+        }
+        run.await.expect("the backup's run ends")
     }
 
     fn leases(&self) -> &MaintenanceLeases {
@@ -779,13 +880,16 @@ async fn checked_here_reading(agent: &mut Agent, name: String, read: String) {
 #[given(expr = "this machine is paired with a hub and holds the lease on the repository {string}")]
 async fn paired_and_leased(agent: &mut Agent, name: String) {
     the_repository(&name);
-    agent.scheduled_wait.paired(true).await;
+    agent
+        .scheduled_wait
+        .paired(Some(SignedDuration::from_hours(30 * 24)))
+        .await;
 }
 
 #[given(expr = "this machine is paired with a hub and holds no lease on the repository {string}")]
 async fn paired_without_lease(agent: &mut Agent, name: String) {
     the_repository(&name);
-    agent.scheduled_wait.paired(false).await;
+    agent.scheduled_wait.paired(None).await;
 }
 
 #[given(
@@ -819,25 +923,125 @@ async fn maintained_by_the_hub_keeping(agent: &mut Agent, name: String, keep: St
     world.save().await;
 }
 
-/// The operation the agent runs is a backup to the repository, with the
-/// deadline a backup to it takes as it starts now (I3, #2185).
-#[given(expr = "the operation backs up to the repository {string}, taking its deadline from it")]
-async fn backs_up_taking_its_deadline(agent: &mut Agent, name: String) {
+/// A backup to the repository, made from its entry as it stands, playing
+/// `hours` hours of work; its pruner is judged as it takes its turn, now
+/// (I3, #2185).
+#[when(expr = "this machine backs up to the repository {string} for {int} hours")]
+async fn backs_up_for(agent: &mut Agent, name: String, hours: u32) {
     the_repository(&name);
-    let budget = agent.scheduled_wait.pruner().await.backup_budget();
-    agent.job.deadline_budget = Some(budget);
+    let world = &agent.scheduled_wait;
+    let job = world.backup_job(hours).await;
+    agent.finished = Some(world.run_backup(job).await);
 }
 
+#[given(expr = "a backup to the repository {string} for {int} hours waits for its turn")]
+async fn backup_waits(agent: &mut Agent, name: String, hours: u32) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.waiting_backup = Some(world.backup_job(hours).await);
+}
+
+#[when("the backup takes its turn")]
+async fn backup_takes_its_turn(agent: &mut Agent) {
+    let world = &mut agent.scheduled_wait;
+    let job = world.waiting_backup.take().expect("a backup waits");
+    agent.finished = Some(world.run_backup(job).await);
+}
+
+#[when(expr = "the repository {string} is now maintained by the hub")]
+async fn now_maintained_by_the_hub(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.maintenance = Maintenance::Hub;
+    world.save().await;
+}
+
+#[given(
+    expr = "this machine is paired with a hub and holds the lease on the repository {string}, ending in {int} hours"
+)]
+async fn paired_and_leased_for(agent: &mut Agent, name: String, hours: i64) {
+    the_repository(&name);
+    agent
+        .scheduled_wait
+        .paired(Some(SignedDuration::from_hours(hours)))
+        .await;
+}
+
+#[given(
+    regex = r#"^this machine serves as the hub, and (the machine "laptop"|this machine|nobody) holds the lease on the repository "nas"$"#
+)]
+async fn serves_as_the_hub(agent: &mut Agent, holder: String) {
+    let world = &mut agent.scheduled_wait;
+    let hub = HubRegistry::new(world.clock.clone()).await;
+    match holder.as_str() {
+        "nobody" => {}
+        "this machine" => {
+            hub.owners
+                .claim_own(this_machine(), &nas_id())
+                .await
+                .expect("the registry answers")
+                .expect("the hub holds the lease");
+        }
+        _ => hub.laptop_holds(world.clock.now()).await,
+    }
+    world.hub = Some(hub);
+}
+
+#[given(
+    expr = "a listing of the repository {string} showed another machine's snapshot from {int} day(s) ago"
+)]
+fn listing_showed_another(agent: &mut Agent, name: String, days: i64) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    let now = world.clock.now();
+    let another = domain::AgentId::from_uuid(Uuid::from_u128(0x77));
+    let made = now - SignedDuration::from_hours(24 * days);
+    world.others.listed(
+        nas_id(),
+        this_machine(),
+        now,
+        &[SnapshotSummary {
+            id: domain::SnapshotId::parse(&"b".repeat(64)).expect("a snapshot ID"),
+            time: made,
+            offset: domain::Offset::UTC,
+            hostname: "desk".to_owned(),
+            label: String::new(),
+            program_version: String::new(),
+            tags: vec![
+                format!("{PLAN_TAG_PREFIX}home"),
+                format!("{MACHINE_TAG_PREFIX}{}", another.as_uuid().hyphenated()),
+            ],
+            paths: vec!["/home/demo".to_owned()],
+            paths_truncated: false,
+            tags_truncated: false,
+        }],
+    );
+}
+
+/// A backup that judged its pruner as it took its turn, and runs on.
 #[given(
     expr = "this machine is backing up to the repository {string}, its deadline {int} hours after it read the index"
 )]
 async fn backing_up_until(agent: &mut Agent, name: String, hours: i64) {
     the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    let job = world.backup_job(1).await;
+    let Job::Backup(backup) = &job else {
+        unreachable!("a backup job")
+    };
+    let judged = world
+        .who_prunes()
+        .judge(
+            backup.repository.entry.as_ref(),
+            backup.repository.id.as_ref(),
+        )
+        .await;
     assert_eq!(
-        agent.scheduled_wait.pruner().await.backup_budget(),
+        judged.pruner.budget_at(world.clock.now()),
         SignedDuration::from_hours(hours),
         "the backup's deadline"
     );
+    world.judged = Some(judged);
     backing_up(agent, name);
 }
 
@@ -859,6 +1063,7 @@ fn backup_ends(agent: &mut Agent, name: String) {
         agent.scheduled_wait.backup.take().is_some(),
         "this machine was backing up"
     );
+    agent.scheduled_wait.judged = None;
 }
 
 #[given(expr = "another maintenance run of the repository {string} is going")]
@@ -1642,4 +1847,85 @@ fn told_left(agent: &mut Agent) {
 #[then("live pages are told of no row leaving the operation log")]
 fn told_none_left(agent: &mut Agent) {
     assert_eq!(agent.scheduled_wait.told_removed(), Vec::<String>::new());
+}
+
+/// The hub's registry of maintenance owners, on this machine's clock.
+struct HubRegistry {
+    owners: Arc<RepositoryOwners>,
+    agents: Arc<InMemoryAgentRegistry>,
+}
+
+impl HubRegistry {
+    async fn new(clock: Arc<FakeClock>) -> Self {
+        let agents = Arc::new(InMemoryAgentRegistry::new());
+        let owners = Arc::new(RepositoryOwners::new(
+            agents.clone(),
+            Arc::new(InMemoryOwnershipRegistry::new()),
+            clock,
+            Arc::new(InMemoryDriveFlush::default()),
+        ));
+        owners.open().await.expect("the registry opens");
+        Self { owners, agents }
+    }
+
+    /// The machine `laptop` is granted the lease on `nas`.
+    async fn laptop_holds(&self, now: Timestamp) {
+        let laptop = domain::AgentId::from_uuid(Uuid::from_u128(0x1a));
+        self.agents.hold(AgentRecord {
+            agent_id: laptop,
+            key: PublicKey::from_bytes([1; 32]).expect("a key"),
+            hostname: Hostname::parse("laptop").expect("a hostname"),
+            status: AgentStatus::Approved { at: now },
+            counter: 1,
+            last_seen: now,
+            zone: None,
+            version: None,
+        });
+        self.owners
+            .grant(
+                laptop,
+                &RepositoryReports::new([RepositoryReport {
+                    repository: nas_id(),
+                    request: Maintenance::Local,
+                    holds_other_agents_snapshots: false,
+                    floor: None,
+                }]),
+                &[],
+            )
+            .await
+            .expect("the registry answers");
+    }
+}
+
+/// The engine of the scenario's backups: each plays as a fake job of an
+/// hour a step, as many as its first source names, with the budget the
+/// backup was given, as the worker's watchdog counts it.
+struct PlaysBackups(SimulatedEngine);
+
+#[async_trait]
+impl Engine for PlaysBackups {
+    async fn run(&self, op: OperationId, job: Job) -> Result<RunningJob, EngineError> {
+        let Job::Backup(backup) = job else {
+            return self.0.run(op, job).await;
+        };
+        let steps = backup
+            .sources
+            .first()
+            .and_then(|source| source.strip_prefix("/home/demo/"))
+            .and_then(|hours| hours.strip_suffix('h'))
+            .and_then(|hours| hours.parse().ok())
+            .expect("the scenario's backup names its hours");
+        self.0
+            .run(
+                op,
+                Job::Fake(FakeJob {
+                    steps,
+                    step_delay: std::time::Duration::from_secs(3600),
+                    warnings: Vec::new(),
+                    end: FakeEnd::Succeed,
+                    deadline_budget: Some(backup.deadline_budget),
+                }),
+            )
+            .await
+    }
 }

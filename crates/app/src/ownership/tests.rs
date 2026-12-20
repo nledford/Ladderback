@@ -942,3 +942,54 @@ async fn a_claim_the_hub_cant_decide_yet_is_deferred() {
 /// The hub's own maintenance while a machine that left its previous hub is
 /// held after leaving (#2078).
 mod held_after_leaving;
+
+/// The hub's backups take its own `keep-delete` only under a lease the hub
+/// holds: not while a machine holds it, nor while nobody does, as a machine
+/// may be granted it at once; and only until the lease ends (I3, #2185).
+#[tokio::test]
+async fn i3_the_hubs_own_lease_end_is_known_only_while_it_holds_the_lease() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    assert_eq!(hub.own_lease_end(the_hub(), &photos()).await.unwrap(), None);
+    hub.claim_own(the_hub(), &photos()).await.unwrap().unwrap();
+    let ends = clock.now() + domain::maintenance::LEASE_LIFE;
+    assert_eq!(
+        hub.own_lease_end(the_hub(), &photos()).await.unwrap(),
+        Some(ends)
+    );
+    // Past its expiry, in its grace, the lease still binds but no longer
+    // lets a backup count on it.
+    clock.advance(domain::maintenance::LEASE_LIFE);
+    assert_eq!(hub.own_lease_end(the_hub(), &photos()).await.unwrap(), None);
+
+    // A machine holds the lease.
+    clock.advance(domain::maintenance::LEASE_GRACE);
+    let laptop = machine(&agents, 1, clock.now());
+    hub.grant(laptop, &reports(Maintenance::Local), &[])
+        .await
+        .unwrap();
+    assert_eq!(hub.own_lease_end(the_hub(), &photos()).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn i3_a_recovering_hub_counts_on_no_lease_of_its_own() {
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    hub.claim_own(the_hub(), &photos()).await.unwrap().unwrap();
+    let recovering = hub_of(agents, registry, clock).on_another_machine(true);
+    recovering.open().await.unwrap();
+    assert!(recovering.recovering().await.unwrap());
+    assert_eq!(
+        recovering
+            .own_lease_end(the_hub(), &photos())
+            .await
+            .unwrap(),
+        None
+    );
+}
