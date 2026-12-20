@@ -18,7 +18,12 @@ use super::StoreError;
 ///   begun again for the same operation, the first is kept;
 /// - ending a deletion drops its own marker only, and ending one that has
 ///   none changes nothing;
-/// - dropping the markers drops every one, and says how many.
+/// - a marker counts while its prune's worker may still delete: while it
+///   holds its deletion hold (`domain::fleet::DELETION_HOLDS`), which the
+///   kernel lets go of when the worker exits, however it exits, or while
+///   that can't be told. One whose worker let go of it is not read;
+/// - dropping the markers drops only those whose worker let go of its
+///   hold, and says how many.
 #[async_trait]
 pub trait DeletionGuard: Send + Sync {
     /// Marks the prune `marker` names as deleting, before its first
@@ -28,11 +33,13 @@ pub trait DeletionGuard: Send + Sync {
     /// The prune `operation` no longer deletes: its run ended.
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError>;
 
-    /// The prunes marked as deleting, the longest deleting first.
+    /// The prunes marked as deleting whose worker may still delete, the
+    /// longest deleting first.
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError>;
 
-    /// Drops every marker, and returns how many it dropped: the caller
-    /// knows no prune deletes, as the daemon starting, before any runs, or
-    /// `ladderback pair` holding the data folder's lock.
+    /// Drops the markers of the prunes whose worker has let go of its
+    /// hold, which can delete no more, and returns how many it dropped. A
+    /// worker of a daemon that died may outlive it, so a marker whose
+    /// worker still holds its hold is kept.
     async fn drop_markers(&self) -> Result<u64, StoreError>;
 }

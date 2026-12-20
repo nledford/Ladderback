@@ -32,13 +32,23 @@ impl InMemoryDeletionGuard {
 
     /// The worker of the prune `operation` holds its deletion hold.
     pub fn hold(&self, operation: OperationId) {
-        todo!("{operation:?} {:?}", self.holds)
+        self.holds().insert(operation, true);
     }
 
     /// The worker of the prune `operation` let go of its deletion hold:
     /// it exited.
     pub fn release(&self, operation: OperationId) {
-        todo!("{operation:?}")
+        self.holds().insert(operation, false);
+    }
+
+    fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, bool>> {
+        self.holds.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the worker of the prune `operation` let go of its hold: it
+    /// has one, and holds it no more.
+    fn let_go(&self, operation: OperationId) -> bool {
+        self.holds().get(&operation) == Some(&false)
     }
 
     /// The markers, or the error a test set.
@@ -70,17 +80,22 @@ impl DeletionGuard for InMemoryDeletionGuard {
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
         self.markers()?.retain(|kept| kept.operation != operation);
+        self.holds().remove(&operation);
         Ok(())
     }
 
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError> {
         let mut markers = self.markers()?.clone();
+        markers.retain(|marker| !self.let_go(marker.operation));
         markers.sort_by_key(|marker| (marker.since, marker.operation));
         Ok(markers)
     }
 
     async fn drop_markers(&self) -> Result<u64, StoreError> {
-        let dropped = self.markers()?.drain(..).count();
+        let mut markers = self.markers()?;
+        let before = markers.len();
+        markers.retain(|marker| !self.let_go(marker.operation));
+        let dropped = before.saturating_sub(markers.len());
         Ok(u64::try_from(dropped).unwrap_or(u64::MAX))
     }
 }

@@ -1012,9 +1012,19 @@ async fn on_the_agent(
         Ok(id) => id,
         Err(error) => return refused(localizer, &error.to_string()),
     };
+    // Holding the data folder's lock, kept until the pairing ends, no
+    // daemon starts a prune meanwhile, and the database is brought up to
+    // date. Without it, another Ladderback, perhaps an older daemon, has
+    // the database: it is opened as it is, and markers it can't read
+    // refuse the pairing (I1, #2214).
+    let held = DataDirLock::acquire(data_dir).ok();
     // The leases and epoch floors a new hub replaces are in the database.
     let database = data_dir.join(DATABASE_FILE);
-    let store = match SqliteStore::open(&database).await {
+    let opened = match &held {
+        Some(_) => SqliteStore::open(&database).await,
+        None => SqliteStore::open_unmigrated(&database).await,
+    };
+    let store = match opened {
         Ok(store) => Arc::new(store),
         Err(error) => return log_refused(localizer, &database, &error),
     };
@@ -1028,19 +1038,14 @@ async fn on_the_agent(
         Arc::new(SystemClock),
         Arc::<SqliteStore>::clone(&store),
     );
-    // Holding the data folder's lock, kept until the pairing ends, no
-    // daemon runs, so no prune deletes: a mark one left is dropped. Without
-    // it, a daemon runs and its prunes' marks decide (I1, #2214).
-    let held = DataDirLock::acquire(data_dir).ok();
-    let dropped = match &held {
-        Some(_) => store.drop_markers().await.is_ok(),
-        None => false,
-    };
-    let pairing = if dropped {
-        pairing
-    } else {
-        pairing.with_deletion_guard(Arc::<SqliteStore>::clone(&store) as Arc<dyn DeletionGuard>)
-    };
+    // A prune's marker counts while its worker may still delete, which one
+    // may after its daemon died: the markers decide, with or without the
+    // lock. With it, the marks of the prunes whose worker has ended go.
+    if held.is_some() {
+        drop(store.drop_markers().await);
+    }
+    let pairing =
+        pairing.with_deletion_guard(Arc::<SqliteStore>::clone(&store) as Arc<dyn DeletionGuard>);
     // A hub pairs with no other hub (I10), and a machine that can't tell
     // whether it is one pairs with none either.
     let config_file = dirs::config_dir().map(|folder| folder.join("config.toml"));

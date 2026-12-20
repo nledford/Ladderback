@@ -250,7 +250,17 @@ impl SqliteStore {
     /// as [`open_read_only`](Self::open_read_only) refuses it; one from an
     /// older version opens as it is, and a table it lacks fails to read.
     pub async fn open_unmigrated(path: &Path) -> Result<Self, OpenError> {
-        todo!("{path:?}")
+        let pool = connect(path).await?;
+        if let Some(refused) = refused(&pool, path).await {
+            pool.close().await;
+            return Err(refused);
+        }
+        Ok(Self {
+            pool,
+            path: path.to_owned(),
+            calls: Arc::new(RwLock::new(())),
+            copies: Arc::new(Mutex::new(())),
+        })
     }
 
     /// Opens the database at `path` to read alone: it is never created,
@@ -274,25 +284,7 @@ impl SqliteStore {
             .map_err(|error| OpenError::Database {
                 detail: cap(error.to_string()),
             })?;
-        let refused = match old_set(&pool).await {
-            Ok(None) => newer(&pool).await.map_or_else(
-                |error| {
-                    Some(OpenError::Migration {
-                        detail: cap(error.to_string()),
-                    })
-                },
-                |newer| {
-                    newer.map(|version| OpenError::NewerSchema {
-                        version,
-                        copy: pre_update_copy::readable(path),
-                    })
-                },
-            ),
-            Ok(Some(version)) => Some(OpenError::BeforeBaseline { version }),
-            Err(error) => Some(OpenError::Migration {
-                detail: cap(error.to_string()),
-            }),
-        };
+        let refused = refused(&pool, path).await;
         if let Some(refused) = refused {
             pool.close().await;
             return Err(refused);
@@ -431,6 +423,31 @@ async fn migrate(pool: &SqlitePool, path: &Path) -> Result<(), OpenError> {
 }
 
 /// The pool on the database at `path`, created when missing.
+/// Why the database `pool` opened, at `path`, is not one this build reads
+/// unmigrated: one the migrations before the baseline left, or one a newer
+/// version wrote, which holds a migration this build doesn't ship.
+async fn refused(pool: &SqlitePool, path: &Path) -> Option<OpenError> {
+    match old_set(pool).await {
+        Ok(None) => newer(pool).await.map_or_else(
+            |error| {
+                Some(OpenError::Migration {
+                    detail: cap(error.to_string()),
+                })
+            },
+            |newer| {
+                newer.map(|version| OpenError::NewerSchema {
+                    version,
+                    copy: pre_update_copy::readable(path),
+                })
+            },
+        ),
+        Ok(Some(version)) => Some(OpenError::BeforeBaseline { version }),
+        Err(error) => Some(OpenError::Migration {
+            detail: cap(error.to_string()),
+        }),
+    }
+}
+
 async fn connect(path: &Path) -> Result<SqlitePool, OpenError> {
     let options = SqliteConnectOptions::new()
         .filename(path)

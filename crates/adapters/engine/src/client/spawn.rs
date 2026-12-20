@@ -83,7 +83,11 @@ impl Engine for WorkerEngine {
         let mut spec = serde_json::to_vec(&JobSpec {
             op_id: op,
             cache_dir: slot.as_ref().map(|slot| slot.dir.clone()),
-            deletion_hold: None,
+            deletion_hold: self
+                .deletion_holds
+                .as_ref()
+                .filter(|_| prune)
+                .map(|folder| folder.join(domain::fleet::deletion_hold_file(op))),
             watchdog_interval_ms: u64::try_from(self.watchdog_interval.as_millis())
                 .unwrap_or(u64::MAX),
             job: job_kind(job)?,

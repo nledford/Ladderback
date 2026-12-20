@@ -2,10 +2,21 @@
 //! `maintenance_deleting`): the `DeletionGuard` port on the store's own
 //! file, which the daemon and `ladderback pair` both open. Each call is one
 //! statement, so what a pairing reads is every marker a prune committed before it.
+//!
+//! A marker counts while its prune's worker may still delete: while the
+//! worker holds its deletion hold, the file in the data folder's
+//! [`DELETION_HOLDS`] it locks from before it asks until it exits, which
+//! the kernel lets go of however it exits. A hold that can't be opened
+//! can't be told free, so its marker counts too. Only a marker whose hold
+//! this process could lock is passed over, and dropped (CodeRabbit's
+//! review of #2555).
 
 use app::ports::{DeletionGuard, StoreError};
 use async_trait::async_trait;
-use domain::fleet::DeletionMarker;
+use std::fs::File;
+use std::path::PathBuf;
+
+use domain::fleet::{DELETION_HOLDS, DeletionMarker, deletion_hold_file};
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
 use sqlx::Row;
 
@@ -20,7 +31,60 @@ const END: &str = "DELETE FROM maintenance_deleting WHERE op_id = ?1";
 const DELETING: &str =
     "SELECT op_id, repo_alias, since FROM maintenance_deleting ORDER BY since, op_id";
 
-const DROP_ALL: &str = "DELETE FROM maintenance_deleting";
+/// What a prune's deletion hold says of its worker.
+enum Hold {
+    /// The worker may still delete: it holds the hold, or the hold can't
+    /// be opened to tell.
+    Kept,
+    /// The worker has exited: this process holds the hold now, at its
+    /// path, until it is dropped.
+    LetGo(File, PathBuf),
+}
+
+impl SqliteStore {
+    /// The hold of the prune `operation`, in the database's folder.
+    fn hold(&self, operation: OperationId) -> Hold {
+        let Some(folder) = self.path.parent() else {
+            return Hold::Kept;
+        };
+        let path = folder
+            .join(DELETION_HOLDS)
+            .join(deletion_hold_file(operation));
+        match File::open(&path) {
+            Ok(file) if file.try_lock().is_ok() => Hold::LetGo(file, path),
+            Ok(_) | Err(_) => Hold::Kept,
+        }
+    }
+
+    /// Lets go of the hold of the prune `operation` its worker has let go
+    /// of, removing it under the lock; one still held is left alone.
+    fn remove_hold(&self, operation: OperationId) {
+        if let Hold::LetGo(_file, path) = self.hold(operation) {
+            // One left behind is only tidied less: its marker is gone.
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    async fn markers(&self) -> Result<Vec<DeletionMarker>, StoreError> {
+        sqlx::query(DELETING)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?
+            .iter()
+            .map(|row| {
+                let operation: String = row.try_get("op_id").map_err(unavailable)?;
+                let alias: String = row.try_get("repo_alias").map_err(unavailable)?;
+                let since: i64 = row.try_get("since").map_err(unavailable)?;
+                Ok(DeletionMarker {
+                    operation: operation_id(&operation)?,
+                    repository: RepositoryAlias::parse(&alias)
+                        .map_err(|_| corrupt("repo_alias"))?,
+                    since: Timestamp::from_millisecond(since).map_err(|_| corrupt("since"))?,
+                })
+            })
+            .collect()
+    }
+}
 
 #[async_trait]
 impl DeletionGuard for SqliteStore {
@@ -43,37 +107,38 @@ impl DeletionGuard for SqliteStore {
             .execute(&self.pool)
             .await
             .map_err(unavailable)?;
+        // The run has ended, so its worker has: its hold goes too.
+        self.remove_hold(operation);
         Ok(())
     }
 
     async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError> {
         let _call = self.call().await;
-        sqlx::query(DELETING)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(unavailable)?
-            .iter()
-            .map(|row| {
-                let operation: String = row.try_get("op_id").map_err(unavailable)?;
-                let alias: String = row.try_get("repo_alias").map_err(unavailable)?;
-                let since: i64 = row.try_get("since").map_err(unavailable)?;
-                Ok(DeletionMarker {
-                    operation: operation_id(&operation)?,
-                    repository: RepositoryAlias::parse(&alias)
-                        .map_err(|_| corrupt("repo_alias"))?,
-                    since: Timestamp::from_millisecond(since).map_err(|_| corrupt("since"))?,
-                })
-            })
-            .collect()
+        let mut markers = self.markers().await?;
+        markers.retain(|marker| matches!(self.hold(marker.operation), Hold::Kept));
+        Ok(markers)
     }
 
     async fn drop_markers(&self) -> Result<u64, StoreError> {
         let _call = self.call().await;
-        Ok(sqlx::query(DROP_ALL)
-            .execute(&self.pool)
-            .await
-            .map_err(unavailable)?
-            .rows_affected())
+        let mut dropped = 0_u64;
+        for marker in self.markers().await? {
+            // Held while its marker goes, so no worker of it can be
+            // deleting meanwhile; removed under the lock.
+            let Hold::LetGo(_file, path) = self.hold(marker.operation) else {
+                continue;
+            };
+            dropped = dropped.saturating_add(
+                sqlx::query(END)
+                    .bind(marker.operation.as_uuid().to_string())
+                    .execute(&self.pool)
+                    .await
+                    .map_err(unavailable)?
+                    .rows_affected(),
+            );
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(dropped)
     }
 }
 

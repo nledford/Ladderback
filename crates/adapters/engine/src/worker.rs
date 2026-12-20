@@ -39,10 +39,11 @@ mod watchdog;
 pub(crate) use convert::backup_options;
 
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use api::{ErrorCode, MsgArg};
@@ -307,6 +308,11 @@ pub(crate) struct Context {
     /// The rest of stdin, after the job spec's line, where a prune reads its
     /// one answer: see [`Context::delete_gate`].
     answers: RefCell<Option<Box<dyn BufRead + Send>>>,
+    /// Where a prune takes its deletion hold before it asks, if anywhere.
+    deletion_hold: Option<PathBuf>,
+    /// The deletion hold, once taken: held until the worker ends, so the
+    /// kernel lets go of it however the worker ends (I1, #2214).
+    held: Arc<OnceLock<File>>,
 }
 
 impl Context {
@@ -321,6 +327,8 @@ impl Context {
             watchdog: RefCell::new(None),
             cache_lock: RefCell::new(None),
             answers: RefCell::new(None),
+            deletion_hold: spec.deletion_hold.clone(),
+            held: Arc::default(),
         }
     }
 
@@ -335,11 +343,23 @@ impl Context {
     /// [`WorkerEvent::ReadyToDelete`], whether the prune may delete, and
     /// waits at most the process's answer wait for its one line on stdin.
     /// The gate of a second call hears no answer.
+    ///
+    /// Before it asks, it takes the prune's deletion hold, when the spec
+    /// names one, and holds it until the worker ends: a prune that can't
+    /// take it asks nothing, so it deletes nothing (I1, #2214).
     pub(crate) fn delete_gate(&self) -> DeleteGate {
         let answers = self.answers.borrow_mut().take();
         let events = self.events.clone();
         let wait = self.process.answer_wait;
-        DeleteGate::new(move || ask_to_delete(&events, answers?, wait))
+        let hold = self.deletion_hold.clone();
+        let held = Arc::clone(&self.held);
+        DeleteGate::new(move || {
+            let answers = answers?;
+            if let Some(hold) = hold {
+                held.set(take_hold(&hold).ok()?).ok()?;
+            }
+            ask_to_delete(&events, answers, wait)
+        })
     }
 
     /// Takes `dir` as this worker's cache until the worker ends. Two workers
@@ -537,6 +557,23 @@ fn run_events(
         }
         Err(JobError::Events(error)) => Err(error),
     }
+}
+
+/// Creates the deletion hold at `path`, readable and writable by its owner
+/// alone and never through a link, and locks it: an error when it is a
+/// link, can't be made, or another process holds it.
+fn take_hold(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
+        .open(path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    Ok(file)
 }
 
 /// Asks the daemon, with [`WorkerEvent::ReadyToDelete`], whether the prune

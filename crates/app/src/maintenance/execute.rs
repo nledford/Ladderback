@@ -185,29 +185,36 @@ impl RunMaintenance {
                             // Marked first, a standalone machine too: no
                             // pairing starts from here to the run's end. A
                             // prune that can't be marked deletes nothing,
-                            // and says why (I1, #2214).
-                            if !self.marked_deleting(operation).await {
-                                ask.answer(Deletion::Refused);
-                                control.stop().await;
-                                note_partial(operation, done, total);
-                                let _ = operation
-                                    .fail(FailureReason::DeletionUnmarked, self.clock.now());
-                                return Played::Ended;
-                            }
+                            // and says why (I1, #2214); a cancel there, or
+                            // already, wins, and the run's end drops a mark
+                            // that was made.
+                            let marked = self.marked_deleting(operation).await;
                             let answer = if futures::poll!(cancel.as_mut()).is_ready() {
-                                None
+                                Err(None)
+                            } else if !marked {
+                                Err(Some(FailureReason::DeletionUnmarked))
                             } else {
                                 let answer = self.deletion(operation, repository, lease).await;
-                                futures::poll!(cancel.as_mut()).is_pending().then_some(answer)
+                                if futures::poll!(cancel.as_mut()).is_ready() {
+                                    Err(None)
+                                } else {
+                                    Ok(answer)
+                                }
                             };
-                            let Some(answer) = answer else {
-                                ask.answer(Deletion::Refused);
-                                control.stop().await;
-                                note_partial(operation, done, total);
-                                let _ = operation.cancel(self.clock.now());
-                                return Played::Ended;
-                            };
-                            ask.answer(answer);
+                            match answer {
+                                Ok(answer) => ask.answer(answer),
+                                Err(failure) => {
+                                    ask.answer(Deletion::Refused);
+                                    control.stop().await;
+                                    note_partial(operation, done, total);
+                                    let now = self.clock.now();
+                                    let _ = match failure {
+                                        Some(reason) => operation.fail(reason, now),
+                                        None => operation.cancel(now),
+                                    };
+                                    return Played::Ended;
+                                }
+                            }
                         }
                         EngineEvent::Progress(_) => {
                             let _ = operation.report_progress();

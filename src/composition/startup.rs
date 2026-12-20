@@ -900,6 +900,25 @@ async fn state_over(
         ));
         workers = workers.with_cache_root(dir, owner);
     }
+    // Each prune's worker holds a file here from before it asks to delete
+    // until it exits, so a later start, or `pair`, tells a prune of a
+    // daemon that died that may still delete from one that has ended (I1,
+    // #2214). A folder that can't be made leaves each prune unable to take
+    // its hold, so it deletes nothing.
+    let holds = data_dir.join(domain::fleet::DELETION_HOLDS);
+    if let Err(error) = {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&holds)
+    } {
+        log::warn!(
+            "the folder of the prunes' deletion holds can't be made, so no prune will delete: \
+             {error}"
+        );
+    }
+    workers = workers.with_deletion_holds(holds);
     let stopping = workers.workers();
     // One lock for every write of the configuration the daemon makes: a
     // connection, a creation, the record of an opened repository's ID and a

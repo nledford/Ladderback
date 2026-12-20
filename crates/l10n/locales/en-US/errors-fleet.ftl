@@ -168,8 +168,9 @@ error-hub-paired-with-a-hub = A { -hub } can't be paired with another { -hub }, 
 error-pair-maintenance-deleting = A prune of { $repository } (operation { $operation }) is deleting, so this { -machine } wasn't paired and nothing was sent. Pair it once the prune ends.
 
 # This machine couldn't read from its database whether a prune is deleting,
-# so it can't tell whether pairing now is safe. Nothing was sent.
-error-pair-maintenance-unreadable = This { -machine } couldn't read whether a prune is deleting, so it wasn't paired and nothing was sent. Try again in a moment; if it keeps happening, restart the daemon.
+# so it can't tell whether pairing now is safe. Nothing was sent. A daemon
+# from before the upgrade, still running, keeps the database as it was.
+error-pair-maintenance-unreadable = This { -machine } couldn't read whether a prune is deleting, so it wasn't paired and nothing was sent. If you have just upgraded Ladderback, restart its daemon, then pair again; otherwise, try again in a moment.
 
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.

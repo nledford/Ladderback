@@ -139,9 +139,10 @@ pub struct RunMaintenance {
 }
 
 /// Drops, as the daemon starts, the marker of every prune that was
-/// deleting when it stopped: none runs yet, so none deletes (#2214). A
-/// marker that can't be dropped is logged, and keeps pairing refused until
-/// a start drops it or `ladderback pair` runs with the daemon stopped.
+/// deleting when it stopped and whose worker has exited since (#2214). One
+/// whose worker still runs, as one may after its daemon died, is kept and
+/// logged: it refuses a pairing until the worker exits, and counts no more
+/// from then on, dropped or not.
 pub async fn sweep_deletions(guard: &dyn DeletionGuard) {
     match guard.drop_markers().await {
         Ok(0) => {}
@@ -150,9 +151,21 @@ pub async fn sweep_deletions(guard: &dyn DeletionGuard) {
         ),
         Err(error) => log::warn!(
             "couldn't drop the marks of the prunes that were deleting when the daemon stopped \
-             ({}): pairing stays refused until they are dropped",
+             ({})",
             error.code()
         ),
+    }
+    // A worker of the daemon that stopped may still be deleting: its mark
+    // stays, and refuses a pairing until the worker exits (I1, #2214).
+    if let Ok(kept) = guard.deleting().await {
+        for marker in kept {
+            log::warn!(
+                "a prune of {} (operation {}) may still be deleting after the daemon that \
+                 started it stopped: pairing waits until its worker ends",
+                marker.repository.as_str(),
+                marker.operation.as_uuid().hyphenated()
+            );
+        }
     }
 }
 
