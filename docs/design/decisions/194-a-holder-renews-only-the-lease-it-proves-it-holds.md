@@ -4,6 +4,8 @@
 
 **Amended by [decision 256](256-a-hub-resends-a-new-grant-its-run-made.md)** (2026-12-19, #2448): a grant whose answer was lost is sent again, unrenewed, when its holder claims during the same run of the hub that made it, so the holder regains its lease at its next report rather than after 7 days and an hour (its first consequence). A hub after any start, a restored one included, resends nothing, and this decision's proof alone decides.
 
+**Amended by [decision 253](253-a-hub-keeps-the-public-halves-of-its-keys-where-backups-keep-them.md)** (2026-12-19, #2005): the hub keeps the public half of each hub key it uses in `hub-public-keys`, which backups keep, and a first recovery takes the replaced key from its newest line when `hub-key` doesn't exist; a damaged or exposed `hub-key` still keeps no replaced key. "A first recovery whose `hub-key` was lost keeps no replaced key" now holds only when that file names no key either, as on a hub that lost its disk before a release that writes it. A backup older than a later key keeps the older key, whose holders' floors were signed by the newer one.
+
 ## Why
 
 A hub restored from a backup trusts the lease the backup records as its holder's, though its holder may have released it after the backup and another machine been granted the repository since:
