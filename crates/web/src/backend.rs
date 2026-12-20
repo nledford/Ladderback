@@ -113,15 +113,19 @@ impl OperationsState {
         }
     }
 
-    /// Whether `event` tells of a run starting that the state doesn't hold,
-    /// as a scheduled run or one started elsewhere: the page reads the
-    /// history again to show it, since `apply` invents no row, and so a
-    /// plan's start button says what a press does now (#1518). A run the
-    /// history has let go of stays gone.
+    /// Whether `event` tells of a run starting or queued that the state
+    /// doesn't hold, as a scheduled run or one started elsewhere: the page
+    /// reads the history again to show it whole, and so a plan's start
+    /// button says what a press does now (#1518). `apply` invents no row
+    /// for a start, and the row it builds for `OperationQueued` lacks what
+    /// only the history has, a restore's entry and target among them, which
+    /// the read's merge brings in. A run the history has let go of stays
+    /// gone.
     pub(crate) fn misses_a_start(&self, event: &UiEvent) -> bool {
         matches!(
             event,
             UiEvent::OperationStarted { operation, .. }
+            | UiEvent::OperationQueued { operation, .. }
                 if !self.removed.contains(operation)
                     && !self.rows.iter().any(|row| row.summary.id == *operation)
         )
@@ -360,7 +364,10 @@ impl OperationsState {
             rows.push(match live {
                 // The held row is further along than the page says, or as
                 // far along and still going: what the events said wins,
-                // progress included, with what the page has besides.
+                // progress included, with what the page has besides. What
+                // no event carries and never changes, a restore's entry and
+                // target among them, is the page's: a row built from
+                // `OperationQueued` has none of it.
                 Some(mut row) if keeps(&row.summary.status, &summary.status) => {
                     if rank(&row.summary.status) < TERMINAL {
                         row.summary.warning_codes = add_missing(
@@ -368,6 +375,9 @@ impl OperationsState {
                             std::mem::take(&mut row.summary.warning_codes),
                         );
                     }
+                    row.summary.entry = summary.entry;
+                    row.summary.restored_to = summary.restored_to;
+                    row.summary.locations = summary.locations;
                     row
                 }
                 // The page's row: a row it moves on, which has not ended,
@@ -649,8 +659,9 @@ pub(crate) fn succeeded(status: u16) -> bool {
 /// shows without a reload. A run canceled elsewhere, a waiting one above all,
 /// so ends on the page too, and its plan's start button with it (#1518). A
 /// run started elsewhere, which the page did not hold, comes in with it.
-/// `OperationQueued` and a status hint need no history read: the former
-/// inserts its row, and the latter asks the status story, not this history.
+/// A status hint needs no history read: it asks the status story, not this
+/// history. `OperationQueued` inserts its row, and asks for a read only for
+/// a row the page didn't hold ([`OperationsState::misses_a_start`]).
 pub(crate) fn asks_for_a_reread(event: &UiEvent) -> bool {
     matches!(
         event,
