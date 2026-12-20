@@ -202,6 +202,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
                 },
             },
             deadline_budget,
+            latest_deadline: None,
         }),
         Job::Identify(access) => JobKind::Identify(repository_spec(access)),
         Job::Probe(access) => JobKind::Probe(repository_spec(access)),
@@ -244,6 +245,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
             host: job.host.map(|host| host.as_str().to_owned()),
             filter: filter_spec(job.filter, job.left_out),
             deadline_budget: job.deadline_budget,
+            latest_deadline: None,
         }),
         Job::Forget(job) => JobKind::Forget(ForgetJobSpec {
             repo: repository_spec(job.repository),
@@ -313,6 +315,7 @@ mod tests {
             filter: SourceFilter::default(),
             left_out: Vec::new(),
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         });
         assert_eq!(background_work(&backup), Some(BackgroundWork::Backup));
         let maintenance = [
@@ -381,6 +384,39 @@ mod tests {
                 assert_eq!(spec.keep_pack, keep_pack, "{keep_delete:?}");
                 assert_eq!(spec.keep_delete, keep_delete.get());
             }
+        }
+    }
+
+    /// The worker's watchdog enforces the latest a backup's deadline comes as
+    /// the daemon does, so the spec carries it (I3, decision 257).
+    #[test]
+    fn a_backups_latest_deadline_goes_to_the_worker() {
+        use app::ports::BackupJob;
+        use domain::execution::plan_tags::PlanTags;
+        use domain::planning::SourceFilter;
+        use domain::{AgentId, PlanId, SignedDuration, Timestamp};
+
+        let latest = Timestamp::from_second(1_800_000_000).unwrap();
+        for sent in [None, Some(latest)] {
+            let job = Job::Backup(BackupJob {
+                repository: access(),
+                sources: vec!["/home/demo".to_owned()],
+                tags: PlanTags::new(
+                    PlanId::parse("home").unwrap(),
+                    AgentId::from_uuid(Uuid::from_u128(1)),
+                ),
+                extra_tags: Vec::new(),
+                label: None,
+                host: None,
+                filter: SourceFilter::default(),
+                left_out: Vec::new(),
+                deadline_budget: SignedDuration::from_hours(6),
+                latest_deadline: sent,
+            });
+            let JobKind::Backup(spec) = job_kind(job).unwrap() else {
+                panic!("not a backup");
+            };
+            assert_eq!(spec.latest_deadline, sent);
         }
     }
 

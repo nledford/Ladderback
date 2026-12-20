@@ -105,10 +105,15 @@ impl Machine {
     }
 
     async fn asks(&self, maintenance: Maintenance) {
+        self.keeps(entry(maintenance)).await;
+    }
+
+    /// The configuration now names `entry` as `photos`.
+    async fn keeps(&self, entry: RepositoryConfig) {
         let config = AgentConfig::new(
             AgentSettings::default(),
             Hooks::default(),
-            BTreeMap::from([(alias(), entry(maintenance))]),
+            BTreeMap::from([(alias(), entry)]),
             Vec::new(),
         )
         .unwrap();
@@ -385,4 +390,72 @@ async fn i3_the_hub_prunes_only_under_its_own_lease() {
         .unwrap();
     let ends = machine.clock.now() + LEASE_LIFE;
     assert_eq!(judge().await.pruner, here(Some(ends)));
+}
+
+/// The alias re-pointed at another repository while the backup waited: the
+/// entry at the turn says nothing of the repository the backup writes to
+/// (I3, #2185).
+#[tokio::test]
+async fn i3_an_entry_that_names_another_repository_at_the_turn_says_nothing_of_who_prunes() {
+    let machine = Machine::new(Maintenance::Local).await;
+    let other = RepositoryId::parse(&"c".repeat(64)).unwrap();
+    // Another ID, the same address.
+    machine
+        .keeps(RepositoryConfig {
+            id: Some(other.clone()),
+            ..entry(Maintenance::Local)
+        })
+        .await;
+    let judged = machine
+        .who()
+        .judge(Some(&saved(Maintenance::Local)), Some(&photos()))
+        .await;
+    assert_eq!(judged.pruner, Pruner::Unknown);
+    // Another address, no ID recorded at the turn or when it was built.
+    let moved = |path: &str| RepositoryConfig {
+        id: None,
+        settings: RepositorySettings {
+            repository: path.to_owned(),
+            ..entry(Maintenance::Local).settings
+        },
+        ..entry(Maintenance::Local)
+    };
+    machine.keeps(moved("/srv/other")).await;
+    let built = SavedEntry {
+        alias: alias(),
+        entry: moved("/srv/photos"),
+    };
+    assert_eq!(
+        machine.who().judge(Some(&built), None).await.pruner,
+        Pruner::Unknown
+    );
+    // The same entry, as it was built.
+    machine.keeps(moved("/srv/photos")).await;
+    assert_eq!(
+        machine.who().judge(Some(&built), None).await.pruner,
+        here(None)
+    );
+    // The ID recorded since, which the backup now knows too.
+    machine.keeps(entry(Maintenance::Local)).await;
+    assert_eq!(
+        machine
+            .who()
+            .judge(Some(&built), Some(&photos()))
+            .await
+            .pruner,
+        here(None)
+    );
+}
+
+/// A hub's backups count only on the hub's own lease, which only its
+/// registry knows: a hub judged without one counts on nothing (I1, I3).
+#[tokio::test]
+async fn i3_a_hub_judged_without_its_registry_counts_on_nothing() {
+    let machine = Machine::new(Maintenance::Local).await;
+    machine.standing.serve_as_hub();
+    let judged = machine
+        .who()
+        .judge(Some(&saved(Maintenance::Local)), Some(&photos()))
+        .await;
+    assert_eq!(judged.pruner, Pruner::Unknown);
 }

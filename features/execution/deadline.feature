@@ -82,6 +82,14 @@ Feature: Backup deadline
       Then the operation ends as failed because its deadline passed
       And the operation took 22 hours
 
+    Scenario: A backup whose repository's name was given to another repository while it waited stops at rustic's 23 hours less the margin
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And a backup to the repository "nas" for 30 hours waits for its turn
+      When the repository "nas" now names another repository, maintained here
+      And the backup takes its turn
+      Then the operation ends as failed because its deadline passed
+      And the operation took 22 hours
+
     Scenario: A backup to a repository whose listing showed another machine's snapshots stops at rustic's 23 hours less the margin
       Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
       And a listing of the repository "nas" showed another machine's snapshot from 1 day ago
@@ -110,6 +118,17 @@ Feature: Backup deadline
       When this machine backs up to the repository "nas" for 60 hours
       Then the operation ends as failed because its deadline passed
       And the operation took 52 hours
+      And the backup's worker was told to stop no later than 52 hours after its turn
+
+    # The operation's time counts from its index read, 10 hours after its
+    # turn: 52 hours after the turn is 42 after the read.
+    Scenario: A backup that reads the index hours after its turn still stops rustic's 23 hours less the margin after its lease's end
+      Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"
+      And this machine is paired with a hub and holds the lease on the repository "nas", ending in 30 hours
+      And the backup reads the repository's index 10 hours after it takes its turn
+      When this machine backs up to the repository "nas" for 60 hours
+      Then the operation ends as failed because its deadline passed
+      And the operation took 42 hours
 
     Scenario Outline: A backup of the hub's own takes its keep-delete only while the hub holds the lease
       Given the repository "nas" is maintained here, pruned on its schedule keeping what it marks for "6d"

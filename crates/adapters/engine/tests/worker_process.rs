@@ -33,6 +33,7 @@ fn fake_job(spec_file: &Path, steps: u32) {
             warnings: Vec::new(),
             end: FakeEndSpec::Succeed,
             deadline_budget: None,
+            latest_deadline: None,
         }),
     };
     std::fs::write(spec_file, serde_json::to_vec(&spec).unwrap()).unwrap();

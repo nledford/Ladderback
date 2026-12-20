@@ -123,6 +123,7 @@ async fn backs_up(agent: &mut Agent, plan: String) {
         filter: SourceFilter::default(),
         left_out: Vec::new(),
         deadline_budget: SignedDuration::from_hours(1),
+        latest_deadline: None,
     });
     let id = OperationId::from_uuid(Uuid::from_u128(0x0192));
     let finished = RunOperation::new(engine, agent.clock.clone(), agent.store.clone())

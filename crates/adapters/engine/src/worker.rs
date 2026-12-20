@@ -757,6 +757,7 @@ mod tests {
                 warnings: Vec::new(),
                 end: FakeEndSpec::Succeed,
                 deadline_budget: budget,
+                latest_deadline: None,
             }),
         }
     }
@@ -1027,6 +1028,7 @@ mod tests {
             host: None,
             filter: Default::default(),
             deadline_budget: SignedDuration::from_hours(1),
+            latest_deadline: None,
         }
     }
 
@@ -1102,6 +1104,37 @@ mod tests {
             .map(|snapshot| snapshot.program_version.as_str())
             .collect();
         assert_eq!(programs, [program]);
+    }
+
+    /// A job whose latest deadline has passed stops, however long its
+    /// budget from the index read (I3, decision 257).
+    #[test]
+    fn a_job_is_stopped_at_its_latest_deadline_before_its_budget_runs_out() {
+        let at = Timestamp::from_second(1_800_000_000).unwrap();
+        let (tx, terminated) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let process = Process {
+            program: PROGRAM,
+            clock: Arc::new(move || at),
+            terminate: Arc::new(move |code| {
+                let _ = tx.lock().unwrap().send(code);
+            }),
+            cancel: Cancel::default(),
+            wind_down_limit: WIND_DOWN_LIMIT,
+            answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
+        };
+        let (events, _capture) = capture();
+        let mut spec = fake_spec(Some(SignedDuration::from_hours(6)), 3);
+        if let JobKind::Fake(fake) = &mut spec.job {
+            fake.latest_deadline = Some(at);
+        }
+        let input = serde_json::to_vec(&spec).unwrap();
+        run_events(io::Cursor::new(input), events, 1, process).unwrap();
+        assert_eq!(
+            terminated.try_recv(),
+            Ok(crate::job::exit_code::DEADLINE_PASSED)
+        );
     }
 
     #[test]
@@ -1412,6 +1445,7 @@ mod tests {
                 host: None,
                 filter: Default::default(),
                 deadline_budget: SignedDuration::from_secs(60),
+                latest_deadline: None,
             }),
         };
         let (events, capture) = capture();

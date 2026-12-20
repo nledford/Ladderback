@@ -221,6 +221,7 @@ impl PlanRunner {
             // Rustic's, until the backup takes its turn and its pruner
             // is judged (`WhoPrunes`, decision 257).
             deadline_budget: backup_budget(None, None),
+            latest_deadline: None,
         });
         // The agent, repository and plan hooks of §6.1 wrap the run.
         let setup = HookSetup {

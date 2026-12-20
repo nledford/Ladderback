@@ -1976,6 +1976,7 @@ fn first_backup_job() -> Job {
         filter: SourceFilter::default(),
         left_out: Vec::new(),
         deadline_budget: SignedDuration::from_hours(1),
+        latest_deadline: None,
     })
 }
 

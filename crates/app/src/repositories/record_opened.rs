@@ -577,6 +577,7 @@ mod tests {
                 filter: Default::default(),
                 left_out: Vec::new(),
                 deadline_budget: SignedDuration::from_hours(1),
+                latest_deadline: None,
             }),
             Job::Check(CheckJob {
                 repository: access.clone(),

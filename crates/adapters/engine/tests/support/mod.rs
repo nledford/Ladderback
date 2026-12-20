@@ -259,6 +259,7 @@ pub fn backup_job(location: &Location, source: &Path, plan: &str, budget: Signed
         filter: SourceFilter::default(),
         left_out: Vec::new(),
         deadline_budget: budget,
+        latest_deadline: None,
     })
 }
 

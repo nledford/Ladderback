@@ -105,6 +105,13 @@ pub struct ScheduledWaitWorld {
     config: Arc<InMemoryConfigStore>,
     /// Who maintains `nas`: here, unless a step moved it.
     maintenance: Maintenance,
+    /// The repository `nas` names: its own, unless a step re-pointed it.
+    points_elsewhere: bool,
+    /// How long after its turn a backup reads the repository's index.
+    index_read_after: SignedDuration,
+    /// When the scenario's backup reached its engine, and the latest
+    /// deadline its worker was told.
+    worker_told: WorkerTold,
     schedules: MaintenanceSchedules,
     store: Arc<InMemoryOperationStore>,
     skips: Arc<InMemoryScheduleStore>,
@@ -158,6 +165,9 @@ impl Default for ScheduledWaitWorld {
             clock: Arc::new(FakeClock::new(due_at())),
             config: Arc::new(InMemoryConfigStore::new()),
             maintenance: Maintenance::Local,
+            points_elsewhere: false,
+            index_read_after: SignedDuration::ZERO,
+            worker_told: Arc::default(),
             schedules: MaintenanceSchedules::default(),
             store: Arc::clone(&store),
             skips: Arc::new(InMemoryScheduleStore::with_operations(store)),
@@ -191,11 +201,19 @@ impl Default for ScheduledWaitWorld {
 
 impl ScheduledWaitWorld {
     async fn save(&self) {
+        let (id, address) = if self.points_elsewhere {
+            (
+                RepositoryId::parse(&"08".repeat(32)).expect("a repository ID"),
+                "/srv/other/repo",
+            )
+        } else {
+            (nas_id(), "/srv/nas/repo")
+        };
         let entry = RepositoryConfig {
             locations: Default::default(),
-            id: Some(nas_id()),
+            id: Some(id),
             settings: RepositorySettings {
-                repository: "/srv/nas/repo".to_owned(),
+                repository: address.to_owned(),
                 repo_hot: None,
                 password: SecretRef::Inline(SecretValue::new("demo-password")),
                 options: BTreeMap::new(),
@@ -348,6 +366,7 @@ impl ScheduledWaitWorld {
             filter: SourceFilter::default(),
             left_out: Vec::new(),
             deadline_budget: backup_budget(None, None),
+            latest_deadline: None,
         })
     }
 
@@ -355,7 +374,12 @@ impl ScheduledWaitWorld {
     /// judged then, the clock moved on to each wait's end.
     async fn run_backup(&self, job: Job) -> Finished {
         let use_case = RunOperation::new(
-            Arc::new(PlaysBackups(SimulatedEngine::new(self.clock.clone()))),
+            Arc::new(PlaysBackups {
+                engine: SimulatedEngine::new(self.clock.clone()),
+                clock: self.clock.clone(),
+                index_read_after: self.index_read_after,
+                told: Arc::clone(&self.worker_told),
+            }),
             self.clock.clone(),
             Arc::clone(&self.store) as Arc<dyn OperationStore>,
         )
@@ -946,6 +970,30 @@ async fn backup_takes_its_turn(agent: &mut Agent) {
     let world = &mut agent.scheduled_wait;
     let job = world.waiting_backup.take().expect("a backup waits");
     agent.finished = Some(world.run_backup(job).await);
+}
+
+#[when(expr = "the repository {string} now names another repository, maintained here")]
+async fn now_names_another(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &mut agent.scheduled_wait;
+    world.points_elsewhere = true;
+    world.save().await;
+}
+
+#[given(expr = "the backup reads the repository's index {int} hours after it takes its turn")]
+fn index_read_after(agent: &mut Agent, hours: i64) {
+    agent.scheduled_wait.index_read_after = SignedDuration::from_hours(hours);
+}
+
+#[then(expr = "the backup's worker was told to stop no later than {int} hours after its turn")]
+fn worker_told(agent: &mut Agent, hours: i64) {
+    let told = *agent
+        .scheduled_wait
+        .worker_told
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let (turn, latest) = told.expect("the backup reached its engine");
+    assert_eq!(latest, Some(turn + SignedDuration::from_hours(hours)));
 }
 
 #[when(expr = "the repository {string} is now maintained by the hub")]
@@ -1897,17 +1945,34 @@ impl HubRegistry {
     }
 }
 
+/// When a backup reached its engine, and the latest deadline its worker was
+/// told.
+type WorkerTold = Arc<Mutex<Option<(Timestamp, Option<Timestamp>)>>>;
+
 /// The engine of the scenario's backups: each plays as a fake job of an
 /// hour a step, as many as its first source names, with the budget the
-/// backup was given, as the worker's watchdog counts it.
-struct PlaysBackups(SimulatedEngine);
+/// backup was given, as the worker's watchdog counts it. It
+/// reads the index `index_read_after` its turn, and keeps when the backup
+/// reached it and the latest deadline it was told in `told`; like a worker
+/// that doesn't take that deadline, it plays on to its budget alone.
+struct PlaysBackups {
+    engine: SimulatedEngine,
+    clock: Arc<FakeClock>,
+    index_read_after: SignedDuration,
+    told: WorkerTold,
+}
 
 #[async_trait]
 impl Engine for PlaysBackups {
     async fn run(&self, op: OperationId, job: Job) -> Result<RunningJob, EngineError> {
         let Job::Backup(backup) = job else {
-            return self.0.run(op, job).await;
+            return self.engine.run(op, job).await;
         };
+        *self.told.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((self.clock.now(), backup.latest_deadline));
+        if self.index_read_after > SignedDuration::ZERO {
+            self.clock.sleep(self.index_read_after).await;
+        }
         let steps = backup
             .sources
             .first()
@@ -1915,7 +1980,7 @@ impl Engine for PlaysBackups {
             .and_then(|hours| hours.strip_suffix('h'))
             .and_then(|hours| hours.parse().ok())
             .expect("the scenario's backup names its hours");
-        self.0
+        self.engine
             .run(
                 op,
                 Job::Fake(FakeJob {

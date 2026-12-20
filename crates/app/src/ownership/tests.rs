@@ -993,3 +993,35 @@ async fn i3_a_recovering_hub_counts_on_no_lease_of_its_own() {
         None
     );
 }
+
+/// Under the recovery hold the hub maintains nothing, so its backups count
+/// on no lease of its own, even one it holds (I1, I3; decision 185).
+#[tokio::test]
+async fn i3_a_held_hub_counts_on_no_lease_of_its_own() {
+    use crate::fakes::InMemoryIdentity;
+    use crate::ports::Identity as _;
+
+    let clock = clock();
+    let agents = Arc::new(InMemoryAgentRegistry::new());
+    let registry = Arc::new(InMemoryOwnershipRegistry::new());
+    let hub = hub_of(agents.clone(), registry.clone(), clock.clone());
+    hub.open().await.unwrap();
+    hub.claim_own(the_hub(), &photos()).await.unwrap().unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    identity
+        .write_recovery_hold(&domain::fleet::RecoveryHold::new(clock.now()))
+        .await
+        .unwrap();
+    let hold = Arc::new(CountedHold::read(identity, clock.clone()).await);
+    let held = hub_of(agents, registry, clock).with_hold(hold);
+    held.open().await.unwrap();
+    assert_eq!(
+        held.own_lease(the_hub(), &photos()).await.unwrap(),
+        Ok(Some(LeaseEpoch::FIRST)),
+        "the hub holds its lease"
+    );
+    assert_eq!(
+        held.own_lease_end(the_hub(), &photos()).await.unwrap(),
+        None
+    );
+}

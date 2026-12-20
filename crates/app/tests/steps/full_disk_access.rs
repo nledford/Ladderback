@@ -141,6 +141,7 @@ async fn the_plan_backs_up(agent: &mut Agent, plan: String) {
         filter: SourceFilter::default(),
         left_out: Vec::new(),
         deadline_budget: SignedDuration::from_hours(1),
+        latest_deadline: None,
     });
     let engine = Arc::new(Refusing {
         refused: world.refused.clone(),
