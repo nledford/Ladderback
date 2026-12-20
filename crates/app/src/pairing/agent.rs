@@ -446,7 +446,35 @@ impl AgentPairing {
         &self,
         handshake: &AgentHandshake,
     ) -> Result<Option<Box<dyn PinHold>>, AgentPairingError> {
-        todo!("{handshake:?}")
+        let (Some(guard), Some(holder)) = (&self.deletions, handshake.attempt) else {
+            return Ok(None);
+        };
+        let attempt = PairingAttempt {
+            holder,
+            renewed: self.clock.now(),
+        };
+        match guard.hold_for_pin(&attempt).await {
+            Ok(Ok(hold)) => Ok(Some(hold)),
+            Ok(Err(blocked)) => {
+                log::warn!(
+                    "this pairing stopped after its request reached the hub, as {}: the hub \
+                     may list this machine already",
+                    match blocked {
+                        PairBlocked::Deleting { .. } => "a prune began deleting",
+                        PairBlocked::Underway => "another pairing took its place",
+                    }
+                );
+                Err(AgentPairingError::StoppedAfterPair)
+            }
+            Err(error) => {
+                log::warn!(
+                    "this pairing stopped after its request reached the hub, as whether a prune \
+                     is deleting couldn't be read ({}): the hub may list this machine already",
+                    error.code()
+                );
+                Err(AgentPairingError::StoppedAfterPair)
+            }
+        }
     }
 
     /// Ends the attempt `attempt`, however its pairing ended. One that

@@ -174,12 +174,12 @@ error-pair-maintenance-unreadable = This { -machine } couldn't read whether a pr
 
 # Another pairing of this machine is under way, from its page or from a
 # terminal: one pairs at a time. Nothing was sent.
-error-pair-underway = Another pairing of this { -machine } is under way, so this one didn't start and nothing was sent. Wait for it to end, then pair again.
+error-pair-underway = Another pairing of this { -machine } is under way, so this one didn't start and nothing was sent. Pair again once it ends; a pairing that was stopped before it ended blocks the next for ten minutes at most.
 
 # After this machine sent its request to the hub, a prune of it began
 # deleting, another pairing took this one's place, or its database couldn't
 # be read, so it didn't finish pairing. The hub may list it already.
-error-pair-stopped-after-sending = This { -machine } stopped pairing.
+error-pair-stopped-after-sending = This { -machine } stopped pairing after the { -hub } received its request: a prune began deleting, or another pairing started, before it could finish. The { -hub } may list this { -machine } already: remove it there, then pair again with a new token once the prune or the other pairing ends.
 
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.

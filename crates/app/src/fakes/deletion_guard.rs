@@ -198,6 +198,21 @@ impl DeletionGuard for InMemoryDeletionGuard {
         &self,
         attempt: &PairingAttempt,
     ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
-        todo!("{attempt:?}")
+        let markers = self.markers()?;
+        let counting: Vec<DeletionMarker> = markers
+            .iter()
+            .filter(|marker| !self.let_go(marker.operation))
+            .cloned()
+            .collect();
+        if let Err(blocked) = decide_pairing_start(
+            &counting,
+            self.attempt().as_ref(),
+            attempt.holder,
+            attempt.renewed,
+        ) {
+            return Ok(Err(blocked));
+        }
+        self.pinning.store(true, Ordering::SeqCst);
+        Ok(Ok(Box::new(FakePinHold(Arc::clone(&self.pinning)))))
     }
 }

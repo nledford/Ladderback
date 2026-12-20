@@ -24,6 +24,7 @@ use app::ports::{DeletionGuard, PinHold, StoreError};
 use async_trait::async_trait;
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use domain::fleet::{
     DELETION_HOLDS, DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
@@ -301,9 +302,23 @@ impl DeletionGuard for SqliteStore {
 
     async fn hold_for_pin(
         &self,
-        attempt: &PairingAttempt,
+        begun: &PairingAttempt,
     ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
-        todo!("{attempt:?}")
+        let call = Arc::clone(&self.calls).read_owned().await;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let deleting = self.counting(&mut tx).await?;
+        let kept = attempt(&mut tx).await?;
+        if let Err(blocked) =
+            decide_pairing_start(&deleting, kept.as_ref(), begun.holder, begun.renewed)
+        {
+            tx.rollback().await.map_err(unavailable)?;
+            return Ok(Err(blocked));
+        }
+        Ok(Ok(Box::new(SqlitePinHold { tx, _call: call })))
     }
 }
 
@@ -311,6 +326,25 @@ fn operation_id(text: &str) -> Result<OperationId, StoreError> {
     Uuid::parse_str(text)
         .map(OperationId::from_uuid)
         .map_err(|_| corrupt("op_id"))
+}
+
+/// The write lock a pairing holds while it writes its pin: an open
+/// `BEGIN IMMEDIATE` transaction, which writes nothing, so a prune's mark
+/// waits for it, and fails once `BUSY_TIMEOUT` has passed. The kernel lets
+/// go of it with the process, however it ends.
+struct SqlitePinHold {
+    tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    /// Keeps the store from closing under the lock.
+    _call: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+#[async_trait]
+impl PinHold for SqlitePinHold {
+    async fn release(self: Box<Self>) {
+        // Nothing was written. A rollback that fails leaves the lock to the
+        // connection's end, which a failed connection meets.
+        let _ = self.tx.rollback().await;
+    }
 }
 
 fn attempt_corrupt(name: &str) -> StoreError {
