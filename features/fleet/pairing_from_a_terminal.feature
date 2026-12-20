@@ -182,6 +182,34 @@ Feature: Pairing a machine from a terminal
     Then the machine is paired and waits for approval
     And the machine's database holds no prune's marker
 
+  # A worker can outlive its daemon (off Linux, until its next event): its
+  # deletion hold, which the kernel lets go of only when it exits, keeps its
+  # marker counting even for `pair` holding the data folder's lock.
+  @e2e
+  Scenario: A machine whose prune's worker outlived its daemon isn't paired from its terminal until the worker ends
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    And the prune's worker still holds its deletion hold
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation
+    When the prune's worker ends
+    And a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine is paired and waits for approval
+    And the machine's database holds no prune's marker
+
+  # A newer `pair` beside an older daemon leaves the database as the daemon
+  # knows it, and pairs only once the daemon has the deletion guard.
+  @e2e
+  Scenario: A machine whose data folder a daemon from before the deletion guard holds isn't paired, and its database is left as it was
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database is from before the deletion guard
+    And another Ladderback holds the machine's data folder
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as it can't read whether a prune is deleting, and is told to restart its daemon
+    And the machine's database is still from before the deletion guard
+
   @e2e
   Scenario: A machine whose data folder another Ladderback holds isn't paired while a prune's marker is kept
     Given a hub with a pairing token made at its terminal
