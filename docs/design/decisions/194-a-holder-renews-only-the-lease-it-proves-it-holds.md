@@ -2,6 +2,8 @@
 
 **The hub renews a lease only when the claimant's report of the repository proves that it still holds the lease at that epoch: the epoch floor it already reports with each repository (`ReposSnapshot`, `floor`), whose hub signature the hub checks, is at the binding lease's epoch and says `held`. A claim from the holder that proves less is refused, at any time, not only during the start window, and the hub sends it nothing for that repository. The wire doesn't change: every release since 0.6.0 sends that floor. The start window goes back to decisions 157 and 178: only a claim with no lease binding waits** (2026-11-30, #1709, the maintainer's choice of option C in #1867, replacing option B; §7.2, §7.3, I1).
 
+**Amended by [decision 256](256-a-hub-resends-a-new-grant-its-run-made.md)** (2026-12-19, #2448): a grant whose answer was lost is sent again, unrenewed, when its holder claims during the same run of the hub that made it, so the holder regains its lease at its next report rather than after 7 days and an hour (its first consequence). A hub after any start, a restored one included, resends nothing, and this decision's proof alone decides.
+
 ## Why
 
 A hub restored from a backup trusts the lease the backup records as its holder's, though its holder may have released it after the backup and another machine been granted the repository since:
