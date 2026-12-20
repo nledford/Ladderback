@@ -1313,7 +1313,7 @@ mod marked_deleting {
 
     use super::*;
     use crate::fakes::InMemoryDeletionGuard;
-    use crate::ports::{Deletion, DeletionGuard, StoreError};
+    use crate::ports::{DeletionGuard, StoreError};
 
     /// A guard whose database can't be written.
     struct Unwritable;
@@ -1372,10 +1372,7 @@ mod marked_deleting {
         let guard = Arc::new(InMemoryDeletionGuard::default());
         let use_case = standalone(guard.clone(), Arc::new(FakeClock::new(now())));
         let operation = use_case.queued(&assessed());
-        assert_eq!(
-            use_case.deletion(&operation, None, None).await,
-            Deletion::Permitted
-        );
+        assert!(use_case.marked_deleting(&operation).await);
         assert_eq!(
             guard.deleting().await.expect("the markers read"),
             vec![DeletionMarker {
@@ -1390,10 +1387,7 @@ mod marked_deleting {
     async fn a_prune_that_cant_be_marked_deletes_nothing() {
         let use_case = standalone(Arc::new(Unwritable), Arc::new(FakeClock::new(now())));
         let operation = use_case.queued(&assessed());
-        assert_eq!(
-            use_case.deletion(&operation, None, None).await,
-            Deletion::Refused
-        );
+        assert!(!use_case.marked_deleting(&operation).await);
     }
 
     #[tokio::test]
@@ -1408,10 +1402,7 @@ mod marked_deleting {
             assessed.job.target(),
             now(),
         );
-        assert_eq!(
-            use_case.deletion(&operation, None, None).await,
-            Deletion::Refused
-        );
+        assert!(!use_case.marked_deleting(&operation).await);
         assert_eq!(
             guard.deleting().await.expect("the markers read"),
             Vec::new()

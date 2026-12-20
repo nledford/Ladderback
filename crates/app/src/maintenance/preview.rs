@@ -595,7 +595,7 @@ impl RunMaintenance {
     /// guard, when one is set, so no pairing starts until its run ends
     /// (I1, #2214). Whether it may go on: one that can't be marked deletes
     /// nothing, and the refusal is logged with why.
-    async fn marked_deleting(&self, operation: &Operation) -> bool {
+    pub(super) async fn marked_deleting(&self, operation: &Operation) -> bool {
         let Some(guard) = &self.deletions else {
             return true;
         };
@@ -640,11 +640,6 @@ impl RunMaintenance {
         repository: Option<&RepositoryId>,
         started: Option<LeaseEpoch>,
     ) -> Deletion {
-        // Marked first, a standalone machine too: a pairing that starts
-        // from now to the run's end is refused (I1, #2214).
-        if !self.marked_deleting(operation).await {
-            return Deletion::Refused;
-        }
         if self.leases.is_none() && self.owners.is_none() {
             return Deletion::Permitted;
         }

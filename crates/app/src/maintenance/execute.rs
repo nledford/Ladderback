@@ -182,6 +182,18 @@ impl RunMaintenance {
                         // client was told it was accepted, so the prune is
                         // told no and stopped.
                         EngineEvent::DeletionAsked(ask) => {
+                            // Marked first, a standalone machine too: no
+                            // pairing starts from here to the run's end. A
+                            // prune that can't be marked deletes nothing,
+                            // and says why (I1, #2214).
+                            if !self.marked_deleting(operation).await {
+                                ask.answer(Deletion::Refused);
+                                control.stop().await;
+                                note_partial(operation, done, total);
+                                let _ = operation
+                                    .fail(FailureReason::DeletionUnmarked, self.clock.now());
+                                return Played::Ended;
+                            }
                             let answer = if futures::poll!(cancel.as_mut()).is_ready() {
                                 None
                             } else {

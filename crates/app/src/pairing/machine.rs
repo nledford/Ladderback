@@ -366,6 +366,9 @@ impl PairFailure {
                 ],
                 detail: None,
             },
+            Self::Pairing(AgentPairingError::Deletions(_)) => {
+                Refusal::of(ErrorCode::PairMaintenanceUnreadable)
+            }
             Self::Pairing(AgentPairingError::HubKeyMismatch) => {
                 Refusal::of(ErrorCode::HubKeyMismatch)
             }
