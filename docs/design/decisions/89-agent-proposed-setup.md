@@ -201,3 +201,5 @@ The feature guards against a confused or prompt-injected AI agent using its MCP 
 - **D: the AI agent fills a wizard through MCP elicitation.** The AI agent's host draws the form and may approve it automatically, so it is no human confirmation (decision 20).
 
 **Amended by decision 127** (2026-11-20, #962): the `propose` scope is the permission Configuration, and a token without it is refused `api-token-permission` naming `configuration`. With sign-in off, an AI agent's request without Configuration in the `[without-token]` table is refused `without-token-permission`.
+
+**Amended by [decision 254](254-the-recommended-plan-and-its-automatic-forget.md)** (2026-12-01, #1395; once built): a change that turns a plan's `auto-forget` on, or changes the keep policy or repository of a plan that has it, could delete snapshots, and is approved only from its forget preview. Approving it confirms no policy: the plan's first automatic forget that would remove a snapshot is held and asks for a review.
