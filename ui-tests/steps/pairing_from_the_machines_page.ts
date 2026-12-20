@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -390,6 +391,13 @@ Given("a prune of {string} is deleting on the daemon's machine", function (this:
   } finally {
     database.close();
   }
+  // Its worker's deletion hold, which keeps the mark counting while the
+  // worker may delete. The store can't open a read-only one to lock it,
+  // and counts its mark as it does one the worker holds; Node can't take
+  // the lock itself (#2214).
+  const holds = path.join(this.ownServer.scratch, "data", "deleting");
+  mkdirSync(holds, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(holds, `${DELETING_PRUNE}.lock`), "", { mode: 0o400 });
 });
 
 Then(

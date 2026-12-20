@@ -643,3 +643,46 @@ async fn dropping_the_markers_removes_the_free_holds_no_marker_names() {
     assert!(other.exists(), "a file that is no hold was removed");
     store.close().await;
 }
+
+/// A run's end removes its prune's hold once the worker has let go of it,
+/// and leaves one the worker still holds (#2214).
+#[tokio::test]
+async fn ending_a_deletion_removes_its_free_hold_only() {
+    use app::ports::DeletionGuard as _;
+    use domain::fleet::{DELETION_HOLDS, deletion_hold_file};
+    use domain::{OperationId, Uuid};
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let holds = scratch
+        .path()
+        .parent()
+        .expect("the database is in a folder")
+        .join(DELETION_HOLDS);
+    fs::create_dir_all(&holds).expect("the holds' folder");
+    let (ended, running) = (
+        OperationId::from_uuid(Uuid::from_u128(1)),
+        OperationId::from_uuid(Uuid::from_u128(2)),
+    );
+    for operation in [ended, running] {
+        fs::write(holds.join(deletion_hold_file(operation)), b"").expect("a hold is made");
+    }
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .open(holds.join(deletion_hold_file(running)))
+        .expect("the running worker's hold opens");
+    held.try_lock().expect("the worker holds its hold");
+
+    for operation in [ended, running] {
+        assert!(store.end_deletion(operation).await.is_ok());
+    }
+    assert!(
+        !holds.join(deletion_hold_file(ended)).exists(),
+        "the free hold is left"
+    );
+    assert!(
+        holds.join(deletion_hold_file(running)).exists(),
+        "a held hold was removed"
+    );
+    store.close().await;
+}

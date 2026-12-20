@@ -1370,7 +1370,7 @@ mod marked_deleting {
         let operation = use_case.queued(&assessed());
         assert!(use_case.marked_deleting(&operation).await);
         assert_eq!(
-            guard.deleting().await.expect("the markers read"),
+            guard.kept(),
             vec![DeletionMarker {
                 operation: operation.id(),
                 repository: alias(),
