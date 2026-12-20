@@ -97,7 +97,14 @@ impl WhoPrunes {
         let Some(standing) = config.repository(&entry.alias) else {
             return unknown;
         };
-        if standing.maintenance != Maintenance::Local || !self.machine.maintains() {
+        // The entry at the turn speaks for the job's repository only while
+        // it still names it: an alias given to another repository since
+        // says nothing of who prunes the one the job writes to.
+        let renamed = match (standing.id.as_ref(), repository) {
+            (Some(now), Some(built)) => now != built,
+            _ => false,
+        } || standing.settings.repository != entry.entry.settings.repository;
+        if renamed || standing.maintenance != Maintenance::Local || !self.machine.maintains() {
             return unknown;
         }
         let repository = standing.id.as_ref().or(repository);
@@ -108,6 +115,11 @@ impl WhoPrunes {
             .map(|prune| prune.keep_delete);
         if repository.is_some_and(|id| self.others.shows_others(id, &self.agent, self.clock.now()))
         {
+            return unknown;
+        }
+        // A hub's backups count only on its own lease, which only its
+        // registry knows: without it, they count on nothing.
+        if self.hub.is_none() && self.machine.is_hub() {
             return unknown;
         }
         if let Some(owners) = &self.hub {

@@ -245,7 +245,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
             host: job.host.map(|host| host.as_str().to_owned()),
             filter: filter_spec(job.filter, job.left_out),
             deadline_budget: job.deadline_budget,
-            latest_deadline: None,
+            latest_deadline: job.latest_deadline,
         }),
         Job::Forget(job) => JobKind::Forget(ForgetJobSpec {
             repo: repository_spec(job.repository),

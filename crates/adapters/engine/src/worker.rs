@@ -398,6 +398,17 @@ impl Context {
         budget: Option<SignedDuration>,
         repository: Option<&RepositoryId>,
     ) -> io::Result<()> {
+        self.start_until(budget, None, repository)
+    }
+
+    /// [`Self::start`], the deadline coming no later than `latest` however
+    /// late the index read (I3, decision 257).
+    pub(crate) fn start_until(
+        &self,
+        budget: Option<SignedDuration>,
+        latest: Option<Timestamp>,
+        repository: Option<&RepositoryId>,
+    ) -> io::Result<()> {
         let index_read_at = (self.process.clock)();
         self.events.emit(&WorkerEvent::Started {
             op_id: self.op_id,
@@ -415,7 +426,7 @@ impl Context {
         }
         if let Some(budget) = budget {
             let watchdog = Watchdog::start(
-                Deadline::after_index_read(index_read_at, budget),
+                Deadline::after_index_read(index_read_at, budget).no_later_than(latest),
                 self.watchdog_interval,
                 self.events.clone(),
                 &self.process,

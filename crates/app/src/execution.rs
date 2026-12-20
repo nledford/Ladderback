@@ -645,12 +645,12 @@ impl RunOperation {
                         backup.repository.id.as_ref(),
                     )
                     .await;
+                let latest = judged.pruner.latest_deadline();
                 backup.deadline_budget = judged.pruner.budget_at(self.clock.now());
-                (
-                    Job::Backup(backup),
-                    judged.pruner.latest_deadline(),
-                    judged.leaning,
-                )
+                // The worker's watchdog holds to it too, wherever its index
+                // read comes (decision 257).
+                backup.latest_deadline = latest;
+                (Job::Backup(backup), latest, judged.leaning)
             }
             other => (other, None, None),
         }

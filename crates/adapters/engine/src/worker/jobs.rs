@@ -465,7 +465,7 @@ pub(crate) fn backup(ctx: &Context, job: &BackupJobSpec) -> Result<Done, JobErro
     );
 
     // The deadline counts from here: the index read is what comes next.
-    ctx.start(Some(job.deadline_budget), Some(&id))?;
+    ctx.start_until(Some(job.deadline_budget), job.latest_deadline, Some(&id))?;
     // The index files rustic may read, listed before it reads them: the
     // parent trees it can't load are judged against these alone, never the
     // backup's own, and only when one of these is still there (#2165).
