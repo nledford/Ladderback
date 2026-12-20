@@ -77,10 +77,11 @@ impl SqliteStore {
         self.path.parent().map(|folder| folder.join(DELETION_HOLDS))
     }
 
-    /// Removes the holds no marker names whose worker has exited, as the
-    /// holds of runs that ended before their worker did. Only a file named
-    /// as a hold is touched.
-    fn tidy_holds(&self, marked: &[DeletionMarker]) {
+    /// Removes the holds whose worker has exited, as the holds of runs that
+    /// ended before their worker did. A marker whose hold goes counts no
+    /// more, as its worker can't be deleting. Only a file named as a hold
+    /// is touched.
+    fn tidy_holds(&self) {
         let Some(folder) = self.holds() else {
             return;
         };
@@ -97,9 +98,7 @@ impl SqliteStore {
             else {
                 continue;
             };
-            if deletion_hold_file(operation) != name.to_string_lossy()
-                || marked.iter().any(|marker| marker.operation == operation)
-            {
+            if deletion_hold_file(operation) != name.to_string_lossy() {
                 continue;
             }
             if let Hold::LetGo(_file, path) = hold_at(entry.path()) {
@@ -174,13 +173,11 @@ impl DeletionGuard for SqliteStore {
     async fn drop_markers(&self) -> Result<u64, StoreError> {
         let _call = self.call().await;
         let mut dropped = 0_u64;
-        let mut kept = Vec::new();
         for marker in self.markers().await? {
             // Held while its marker goes, so no worker of it can be
             // deleting meanwhile; removed under the lock.
             let hold = self.hold(marker.operation);
             if hold.kept() {
-                kept.push(marker);
                 continue;
             }
             dropped = dropped.saturating_add(
@@ -195,7 +192,7 @@ impl DeletionGuard for SqliteStore {
                 let _ = std::fs::remove_file(path);
             }
         }
-        self.tidy_holds(&kept);
+        self.tidy_holds();
         Ok(dropped)
     }
 }
