@@ -170,7 +170,8 @@ async fn a_refusal_for_a_held_machine_names_its_hostname_its_tombstones_or_none(
     )
     .await;
 
-    let unknown = AgentId::from_uuid(Uuid::from_u128(0x77));
+    // A machine the registry no longer knows and holds no tombstone for.
+    let unknown = machine(&agents, 0x77, clock.now());
     let other = RepositoryId::parse(&"b".repeat(64)).unwrap();
     let names_other = RepositoryReports::new([RepositoryReport {
         repository: other.clone(),
@@ -191,6 +192,9 @@ async fn a_refusal_for_a_held_machine_names_its_hostname_its_tombstones_or_none(
         .report(unknown, &names_other, &[], clock.now(), &window, false)
         .await
         .unwrap();
+    agents.hold_pending(unknown, Timestamp::UNIX_EPOCH);
+    let lapsed = agents.drop_lapsed(clock.now()).await.unwrap();
+    assert_eq!(lapsed.len(), 1, "the machine's request lapsed");
     all_refused(
         &hub,
         &registry,
@@ -326,7 +330,7 @@ impl OwnershipRegistry for PowerCut {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.live()
             .report(agent, reports, proven, now, window, elsewhere)
             .await
@@ -611,7 +615,7 @@ impl OwnershipRegistry for SyncBeforeLastRead {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
             .await

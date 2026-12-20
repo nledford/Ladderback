@@ -23,7 +23,8 @@ use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp};
 
 use crate::ports::{
-    AgentRegistry, ClaimDecision, Clock, DriveFlush, KeptRefusal, OwnershipRegistry, StoreError,
+    AgentRegistry, ClaimDecision, Clock, DriveFlush, KeptRefusal, OwnershipRegistry, ReportKept,
+    ReportReceipt, StoreError,
 };
 use crate::recovery_hold::{CountedHold, HoldStanding};
 
@@ -353,12 +354,20 @@ impl RepositoryOwners {
                     return Ok(Some(refused_while_held(reports)));
                 }
                 let window = self.window(agent).await?;
-                let decided = self
+                match self
                     .owners
                     .report(agent, reports, proven, now, &window, self.elsewhere)
-                    .await?;
-                self.heard(agent);
-                Ok(Some(decided))
+                    .await?
+                {
+                    ReportKept::Stored(receipt, decided) => {
+                        self.heard(agent, &receipt);
+                        Ok(Some(decided))
+                    }
+                    // Removed since it was read: nothing was stored, so the
+                    // window still waits for it, and it is answered as a
+                    // machine the hub doesn't approve (#1710).
+                    ReportKept::MachineGone => Ok(None),
+                }
             }
             _ => Ok(None),
         }
@@ -415,8 +424,9 @@ impl RepositoryOwners {
         ))
     }
 
-    /// `agent`'s report is stored: the kept window waits for it no more.
-    fn heard(&self, agent: AgentId) {
+    /// `agent`'s report is stored, as its receipt proves: the kept window
+    /// waits for it no more (#1710).
+    fn heard(&self, agent: AgentId, _stored: &ReportReceipt) {
         if let Some(window) = self.kept_window().as_mut() {
             window.heard(agent);
         }

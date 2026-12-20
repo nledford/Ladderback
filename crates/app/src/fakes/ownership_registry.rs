@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use domain::fleet::AgentStatus;
+use domain::fleet::{AgentStatus, Leaving};
 use domain::maintenance::{
     ClaimRefused, Heard, HeardHoldAfterLeaving, HubRecovery, Lease, LeaseEpoch, Others,
     ProvenFloor, RefusedFor, ReleaseRefused, RepositoryOwnership, RepositoryReport,
@@ -10,7 +11,10 @@ use domain::maintenance::{
 };
 use domain::{AgentId, RepositoryId, Timestamp};
 
-use crate::ports::{AgentRegistry, ClaimDecision, KeptRefusal, OwnershipRegistry, StoreError};
+use crate::ports::{
+    AgentRegistry, ClaimDecision, KeptRefusal, OwnershipRegistry, ReportKept, ReportReceipt,
+    StoreError,
+};
 
 /// The hub's registry of maintenance owners in memory, for use-case tests
 /// and acceptance scenarios: one instance stands for one database. One lock
@@ -20,6 +24,8 @@ use crate::ports::{AgentRegistry, ClaimDecision, KeptRefusal, OwnershipRegistry,
 pub struct InMemoryOwnershipRegistry {
     kept: Mutex<Kept>,
     agents: Agents,
+    /// Whether the next report's machine is removed as the report starts.
+    remove_next: AtomicBool,
 }
 
 /// The registry of machines a hub's own registry reads whether a machine
@@ -121,7 +127,34 @@ impl InMemoryOwnershipRegistry {
         Self {
             kept: Mutex::new(self.kept().clone()),
             agents: self.agents.clone(),
+            remove_next: AtomicBool::new(false),
         }
+    }
+
+    /// Removes the machine whose report comes next from the agent
+    /// registry, and forgets its last report, as that report starts: a
+    /// person removing it after the hub read it as approved (#1710).
+    pub fn removes_at_next_report(&self) {
+        self.remove_next.store(true, Ordering::SeqCst);
+    }
+
+    /// Removes `agent` as a person does, when told to at its report.
+    async fn remove_if_told(&self, agent: AgentId, now: Timestamp) -> Result<(), StoreError> {
+        if !self.remove_next.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Some(agents) = &self.agents.0
+            && let Some(record) = agents.agent(agent).await?
+        {
+            agents
+                .remove(agent, record.key, Leaving::Removed, now)
+                .await?
+                .map_err(|refused| StoreError::Corrupt {
+                    detail: format!("the removal was refused: {refused:?}"),
+                })?;
+        }
+        self.forget(agent);
+        Ok(())
     }
 
     /// Forgets `agent`'s last report and its refusals, as the store does
@@ -145,7 +178,15 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<ReportKept, StoreError> {
+        self.remove_if_told(agent, now).await?;
+        // A machine the agent registry no longer knows was removed since the
+        // hub read it: nothing is kept, as the store's foreign key refuses it.
+        if let Some(agents) = &self.agents.0
+            && agents.agent(agent).await?.is_none()
+        {
+            return Ok(ReportKept::MachineGone);
+        }
         // The approved machines are read first, as `claim_own` reads them;
         // the holds after leaving and the reporters under the one lock.
         let approved = self.agents.approved().await?;
@@ -253,7 +294,7 @@ impl OwnershipRegistry for InMemoryOwnershipRegistry {
             };
             refusals.insert(key, kept);
         }
-        Ok(decided)
+        Ok(ReportKept::Stored(ReportReceipt::committed(), decided))
     }
 
     async fn claim_own(

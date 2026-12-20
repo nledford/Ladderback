@@ -793,6 +793,9 @@ async fn i1_a_report_fails_while_a_hold_after_leavings_end_cant_be_read() {
         )
         .await
         .unwrap();
+    let app::ports::ReportKept::Stored(_, refused) = refused else {
+        panic!("the report is stored: {refused:?}");
+    };
     assert_eq!(
         refused
             .into_iter()

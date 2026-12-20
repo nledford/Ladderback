@@ -27,9 +27,7 @@ use crate::fakes::{
 use crate::notifications::Notify;
 use crate::ownership::RepositoryOwners;
 use crate::pairing::{HubPairing, WatchMachines};
-use crate::ports::{
-    ClaimDecision, Clock as _, ConfigStore, KeptRefusal, OwnershipRegistry, StoreError,
-};
+use crate::ports::{Clock as _, ConfigStore, KeptRefusal, OwnershipRegistry, StoreError};
 
 mod shown;
 
@@ -375,7 +373,7 @@ impl OwnershipRegistry for MarkingFailsOnce {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
             .await

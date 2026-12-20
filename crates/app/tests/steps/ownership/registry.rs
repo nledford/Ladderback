@@ -610,6 +610,14 @@ async fn removed_from_the_hub(world: &mut Agent, machine: String) {
     world.ownership.owners.forget(agent_id);
 }
 
+/// A person removes `machine` on the hub's Machines tab after the hub read
+/// it as approved and before its claim's step in the registry (#1710).
+#[when(expr = "{string} is removed from the hub while the hub decides its claim of {string}")]
+async fn removed_during_its_claim(world: &mut Agent, machine: String, repository: String) {
+    world.ownership.owners.removes_at_next_report();
+    world.ownership.claim(&machine, &repository, false).await;
+}
+
 /// The hub, as its daemon builds it at a start, over the world's registries.
 fn hub_pairing(world: &Agent) -> HubPairing {
     let ownership = &world.ownership;

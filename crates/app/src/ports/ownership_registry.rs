@@ -16,6 +16,34 @@ pub struct ClaimDecision {
     pub outcome: ClaimOutcome,
 }
 
+/// What became of an agent's report in the registry (#1710).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReportKept {
+    /// The report's step committed: what was decided of each repository,
+    /// and the receipt that says the report is stored.
+    Stored(ReportReceipt, Vec<ClaimDecision>),
+    /// The machine was removed since the hub read it: nothing was kept or
+    /// decided, its floors included.
+    MachineGone,
+}
+
+/// Proof that a report's step committed. By convention only an adapter
+/// builds one, right after its commit, so the hub's mirror of what is
+/// stored (the start window's wait) changes only once the store holds the
+/// report; the compiler doesn't enforce it, the `OwnershipRegistry`
+/// contract and `a_machine_removed_during_its_own_report_is_still_waited_for`
+/// do.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReportReceipt(());
+
+impl ReportReceipt {
+    /// The receipt of a step that has just committed.
+    #[must_use]
+    pub const fn committed() -> Self {
+        Self(())
+    }
+}
+
 /// A claim refused in a machine's last report, as the hub keeps it
 /// (decision 210): why, whether the hub's notification rules were told of
 /// it, and its number, given when the claim entered the refusal and never
@@ -74,8 +102,9 @@ pub trait OwnershipRegistry: Send + Sync {
     /// claimant's own lease left binding, and while an approved held
     /// machine hasn't reported, a claim with no lease binding is put off.
     ///
-    /// Of an agent removed since the hub read it, it keeps nothing and
-    /// decides nothing: an empty list, no ownership changed.
+    /// Of an agent removed since the hub read it, it keeps nothing, its
+    /// floors included, and decides nothing: [`ReportKept::MachineGone`],
+    /// never a stored report, whatever the report names (#1710).
     async fn report(
         &self,
         agent: AgentId,
@@ -84,7 +113,7 @@ pub trait OwnershipRegistry: Send + Sync {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError>;
+    ) -> Result<ReportKept, StoreError>;
 
     /// Decides the hub's own claim on `repository`, `hub` being its own
     /// machine ID, at `now` in `window`, with

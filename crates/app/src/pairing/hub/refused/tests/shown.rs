@@ -357,7 +357,7 @@ impl OwnershipRegistry for RemovedBetweenReads {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
             .await
@@ -575,7 +575,7 @@ impl OwnershipRegistry for CountedOwnership {
         now: Timestamp,
         window: &StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<ClaimDecision>, StoreError> {
+    ) -> Result<crate::ports::ReportKept, StoreError> {
         self.registry
             .report(agent, reports, proven, now, window, elsewhere)
             .await

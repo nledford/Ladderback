@@ -727,7 +727,7 @@ impl crate::ports::OwnershipRegistry for Unreadable {
         now: Timestamp,
         window: &domain::maintenance::StartWindow,
         elsewhere: bool,
-    ) -> Result<Vec<crate::ports::ClaimDecision>, crate::ports::StoreError> {
+    ) -> Result<crate::ports::ReportKept, crate::ports::StoreError> {
         self.0
             .report(agent, reports, proven, now, window, elsewhere)
             .await

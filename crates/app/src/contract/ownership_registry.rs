@@ -17,7 +17,7 @@ use domain::maintenance::{
 use domain::planning::Maintenance;
 use domain::{AgentId, RepositoryId, SignedDuration, Timestamp, Uuid};
 
-use crate::ports::{ClaimDecision, OwnershipRegistry};
+use crate::ports::{ClaimDecision, OwnershipRegistry, ReportKept, StoreError};
 
 /// Opens a registry: a new, empty one, or the one before opened again on
 /// the same place.
@@ -52,7 +52,7 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     a_release_ends_the_lease_and_epochs_keep_rising(harness).await;
     leases_and_reports_outlive_the_hub(harness).await;
     the_reported_uses_are_each_agents_last_report(harness).await;
-    a_removed_machines_report_is_forgotten(harness).await;
+    the_removed_machines(harness).await;
     the_start_window_grants_no_new_owner(harness).await;
     a_floor_above_the_counter_starts_recovery_mode(harness).await;
     a_floor_at_the_counter_changes_nothing(harness).await;
@@ -62,6 +62,12 @@ pub async fn run(harness: &dyn OwnershipRegistryHarness) {
     the_hubs_own_claims(harness).await;
     the_refusals_kept(harness).await;
     the_holds_after_leaving(harness).await;
+}
+
+/// What becomes of a removed machine's reports.
+async fn the_removed_machines(harness: &dyn OwnershipRegistryHarness) {
+    a_removed_machines_report_is_forgotten(harness).await;
+    a_report_from_a_machine_removed_since_is_machine_gone(harness).await;
 }
 
 /// The refusals the machines' last reports were given, and whether the
@@ -95,6 +101,20 @@ fn ok<T, E: fmt::Debug>(result: Result<T, E>, what: &str) -> Option<T> {
     let error = result.as_ref().err();
     assert!(error.is_none(), "{what}: {error:?}");
     result.ok()
+}
+
+/// What a report `result` decided, after a failed assertion if it
+/// errs or wasn't stored.
+fn stored(result: Result<ReportKept, StoreError>, what: &str) -> Option<Vec<ClaimDecision>> {
+    let kept = ok(result, what)?;
+    assert!(
+        !matches!(kept, ReportKept::MachineGone),
+        "{what}: the machine was taken as gone"
+    );
+    match kept {
+        ReportKept::Stored(_, decided) => Some(decided),
+        ReportKept::MachineGone => None,
+    }
 }
 
 fn agent(n: u128) -> AgentId {
@@ -192,7 +212,7 @@ async fn report_in(
             });
         }
     }
-    ok(
+    stored(
         registry
             .report(agent, &reports, &proven, now, window, elsewhere)
             .await,
@@ -409,7 +429,7 @@ async fn a_holder_that_proves_nothing_isnt_renewed(harness: &dyn OwnershipRegist
     let (Some(reports), Some(now)) = (reports(&[entry('a', Maintenance::Local)]), at(100)) else {
         return;
     };
-    let decided = ok(
+    let decided = stored(
         registry
             .report(agent(1), &reports, &[], now, &StartWindow::default(), false)
             .await,
@@ -690,7 +710,7 @@ async fn report_proving(
     ) else {
         return None;
     };
-    ok(
+    stored(
         registry
             .report(
                 agent,
@@ -708,6 +728,56 @@ async fn report_proving(
 async fn floors(registry: &dyn OwnershipRegistry) -> Option<Vec<ProvenFloor>> {
     ok(registry.recovery().await, "the recovery")
         .map(|recovery| recovery.floors().cloned().collect())
+}
+
+/// A machine removed since the hub read it as approved is answered as
+/// gone, never as a stored report: nothing it names is decided, and the
+/// floor it proved isn't kept, whatever it names, an empty report
+/// included (#1710).
+async fn a_report_from_a_machine_removed_since_is_machine_gone(
+    harness: &dyn OwnershipRegistryHarness,
+) {
+    let registry = harness.empty().await;
+    claim(registry.as_ref(), agent(1), 'a', at(0)).await;
+    harness.remove(agent(1)).await;
+    for entries in [vec![entry('a', Maintenance::Local)], vec![]] {
+        let (Some(reports), Some(floor), Some(now)) =
+            (reports(&entries), proven(agent(1), 'a', 3, true), at(10))
+        else {
+            return;
+        };
+        let kept = ok(
+            registry
+                .report(
+                    agent(1),
+                    &reports,
+                    &[floor],
+                    now,
+                    &StartWindow::default(),
+                    false,
+                )
+                .await,
+            "a report",
+        );
+        assert_eq!(
+            kept,
+            Some(ReportKept::MachineGone),
+            "a report naming {} repositories",
+            entries.len()
+        );
+    }
+    assert_eq!(
+        floors(registry.as_ref()).await,
+        Some(vec![]),
+        "the removed machine's floor isn't kept"
+    );
+    assert_eq!(
+        ownership(registry.as_ref(), 'a')
+            .await
+            .and_then(|kept| kept.lease),
+        lease(agent(1), 1, at(0)),
+        "its lease is kept as it was"
+    );
 }
 
 async fn a_floor_above_the_counter_starts_recovery_mode(harness: &dyn OwnershipRegistryHarness) {
@@ -880,7 +950,7 @@ async fn a_hub_on_another_machine_keeps_no_floor_it_hears(harness: &dyn Ownershi
     ) else {
         return;
     };
-    let decided = ok(
+    let decided = stored(
         registry
             .report(
                 agent(1),
