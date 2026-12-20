@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use domain::fleet::{
     DELETION_HOLDS, DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
-    decide_deletion, decide_pairing_start, deletion_hold_file,
+    decide_deletion, decide_pairing_start, decide_pin, deletion_hold_file,
 };
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
 use sqlx::{Connection as _, Row, SqliteConnection};
@@ -312,9 +312,7 @@ impl DeletionGuard for SqliteStore {
             .map_err(unavailable)?;
         let deleting = self.counting(&mut tx).await?;
         let kept = attempt(&mut tx).await?;
-        if let Err(blocked) =
-            decide_pairing_start(&deleting, kept.as_ref(), begun.holder, begun.renewed)
-        {
+        if let Err(blocked) = decide_pin(&deleting, kept.as_ref(), begun.holder, begun.renewed) {
             tx.rollback().await.map_err(unavailable)?;
             return Ok(Err(blocked));
         }

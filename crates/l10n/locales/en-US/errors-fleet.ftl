@@ -177,14 +177,15 @@ error-pair-maintenance-unreadable = This { -machine } couldn't read whether a pr
 error-pair-underway = Another pairing of this { -machine } is under way, so this one didn't start and nothing was sent. Pair again once it ends; a pairing that was stopped before it ended blocks the next for ten minutes at most.
 
 # After this machine sent its request to the hub, a prune of it began
-# deleting, another pairing took this one's place, or its database couldn't
-# be read, so it didn't finish pairing. The hub may list it already.
-error-pair-stopped-after-sending = This { -machine } stopped pairing after the { -hub } received its request: a prune began deleting, or another pairing started, before it could finish. The { -hub } may list this { -machine } already: remove it there, then pair again with a new token once the prune or the other pairing ends.
+# deleting, another pairing took this one's place, or the pairing waited
+# longer than its attempt lasts (as when the machine slept), so it didn't
+# finish pairing. The hub may list it already.
+error-pair-stopped-after-sending = This { -machine } stopped pairing after the { -hub } received its request: a prune began deleting, another pairing started, or it waited too long, as when the { -machine } slept, before it could finish. The { -hub } may list this { -machine } already: remove it there, then pair again with a new token once any prune or other pairing ends.
 
 # After this machine sent its request to the hub, it couldn't read from its
 # database whether a prune is deleting, so it didn't finish pairing. The hub
 # may list it already.
-error-pair-stopped-unreadable = This { -machine } stopped pairing.
+error-pair-stopped-unreadable = This { -machine } stopped pairing after the { -hub } received its request: it couldn't read whether a prune is deleting from its database. The { -hub } may list this { -machine } already: remove it there, then pair again with a new token. If you have just upgraded Ladderback, restart its daemon first.
 
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.

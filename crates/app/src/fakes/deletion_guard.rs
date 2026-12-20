@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use domain::OperationId;
 use domain::fleet::{
     DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
-    decide_deletion, decide_pairing_start,
+    decide_deletion, decide_pairing_start, decide_pin,
 };
 
 use crate::ports::{DeletionGuard, PinHold, StoreError};
@@ -204,7 +204,7 @@ impl DeletionGuard for InMemoryDeletionGuard {
             .filter(|marker| !self.let_go(marker.operation))
             .cloned()
             .collect();
-        if let Err(blocked) = decide_pairing_start(
+        if let Err(blocked) = decide_pin(
             &counting,
             self.attempt().as_ref(),
             attempt.holder,

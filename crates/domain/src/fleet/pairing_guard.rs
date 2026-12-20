@@ -140,5 +140,15 @@ pub fn decide_pin(
     holder: PairingAttemptId,
     now: Timestamp,
 ) -> Result<(), PairBlocked> {
-    todo!("{deleting:?} {attempt:?} {holder:?} {now}")
+    if let Some(marker) = deleting.iter().min_by_key(|marker| marker.since) {
+        return Err(PairBlocked::Deleting {
+            operation: marker.operation,
+            repository: marker.repository.clone(),
+        });
+    }
+    match attempt {
+        Some(kept) if kept.live_at(now) && kept.holder == holder => Ok(()),
+        Some(kept) if kept.live_at(now) => Err(PairBlocked::Underway),
+        _ => Err(PairBlocked::Lapsed),
+    }
 }
