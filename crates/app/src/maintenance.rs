@@ -48,10 +48,10 @@ use crate::announce::{announce_end, announce_start};
 use crate::execution::Finished;
 use crate::log_write::save_within_bound;
 use crate::ports::{
-    CheckJob, Clock, ConfigError, ConfigStore, Deletion, Engine, EngineError, EngineEvent,
-    EngineResult, EventBus, ForgetJob, Job, MAX_JOB_IDS, NormalizeSources, OperationStore,
-    PruneJob, RepositoryAccess, Retention, RetentionError, RewriteJob, RunningJob, SnapshotSummary,
-    SourcesError, Start, StoreError,
+    CheckJob, Clock, ConfigError, ConfigStore, Deletion, DeletionGuard, Engine, EngineError,
+    EngineEvent, EngineResult, EventBus, ForgetJob, Job, MAX_JOB_IDS, NormalizeSources,
+    OperationStore, PruneJob, RepositoryAccess, Retention, RetentionError, RewriteJob, RunningJob,
+    SnapshotSummary, SourcesError, Start, StoreError,
 };
 use crate::queue::{MaintenanceQueue, NoPlace, Place};
 use crate::reads::ReadTurns;
@@ -133,6 +133,17 @@ pub struct RunMaintenance {
     /// The daemon's turns to list a repository, which a prune's listing at
     /// its start takes as its other listings do (#710, #2173).
     listings: Arc<ReadTurns>,
+    /// Where each prune marks that it deletes, from its first delete to
+    /// its run's end, so no pairing starts meanwhile (I1, #2214).
+    deletions: Option<Arc<dyn DeletionGuard>>,
+}
+
+/// Drops, as the daemon starts, the marker of every prune that was
+/// deleting when it stopped: none runs yet, so none deletes (#2214). A
+/// marker that can't be dropped is logged, and keeps pairing refused until
+/// a start drops it or `ladderback pair` runs with the daemon stopped.
+pub async fn sweep_deletions(guard: &dyn DeletionGuard) {
+    todo!("{:?}", guard.deleting().await.is_ok())
 }
 
 impl RunMaintenance {
@@ -173,6 +184,17 @@ impl RunMaintenance {
             running: Arc::default(),
             waits: Arc::default(),
             listings: Arc::default(),
+            deletions: None,
+        }
+    }
+
+    /// Marks each prune as deleting on `guard` before its first delete, and
+    /// drops the mark at its run's end; a prune that can't be marked
+    /// deletes nothing (I1, #2214).
+    pub fn with_deletion_guard(self, guard: Arc<dyn DeletionGuard>) -> Self {
+        Self {
+            deletions: Some(guard),
+            ..self
         }
     }
 

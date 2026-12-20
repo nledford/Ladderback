@@ -18,6 +18,7 @@ mod codec;
 mod commands;
 mod copy;
 mod daily_copy;
+mod deletion_guard;
 mod drive_flush;
 mod error_args;
 mod leases;

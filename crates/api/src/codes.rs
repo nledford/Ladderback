@@ -1650,6 +1650,23 @@ pub enum ErrorCode {
     /// leaves its hub with `ladderback unpair` first (decision 169). The
     /// system's words for a pin that can't be read are its detail.
     HubPairedWithAHub => &[],
+    /// A prune of the repository whose alias is the argument `repository`,
+    /// the operation whose ID is the argument `operation`, is deleting on
+    /// this machine: a pairing waits for it to end, since the new hub may
+    /// grant the repository to another machine meanwhile (I1, #2214).
+    /// Nothing was sent.
+    PairMaintenanceDeleting => &[
+        ArgSpec {
+            name: "repository",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "operation",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The certificate at the CA-checked argument `address` isn't one this
     /// machine's trust store accepts for its name. Nothing was sent.
     HubUntrusted => &[ArgSpec {

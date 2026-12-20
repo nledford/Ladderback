@@ -274,6 +274,7 @@ code_messages!(ERRORS, error_message, ErrorCode {
     HubTakesNoNewId => msg::ERROR_HUB_TAKES_NO_NEW_ID,
     HubMachineIdentifierUnreadable => msg::ERROR_HUB_MACHINE_IDENTIFIER_UNREADABLE,
     HubPairedWithAHub => msg::ERROR_HUB_PAIRED_WITH_A_HUB,
+    PairMaintenanceDeleting => msg::ERROR_PAIR_MAINTENANCE_DELETING,
     RepositoryReadTimedOut => msg::ERROR_REPOSITORY_READ_TIMED_OUT,
     NoLocationUsable => msg::ERROR_NO_LOCATION_USABLE,
     NoLocationRuleHolds => msg::ERROR_NO_LOCATION_RULE_HOLDS,

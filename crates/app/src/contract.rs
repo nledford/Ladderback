@@ -12,6 +12,7 @@ pub mod config_store;
 pub mod daemon_feed;
 pub mod daily_copy;
 pub mod data_folder_holder;
+pub mod deletion_guard;
 pub mod drive_flush;
 pub mod engine;
 pub mod event_bus;

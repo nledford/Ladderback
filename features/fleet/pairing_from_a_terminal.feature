@@ -169,3 +169,23 @@ Feature: Pairing a machine from a terminal
     When the person asks the hub's terminal for a pairing token for "https://127.0.0.1:9"
     Then the terminal refuses because no machine pairs until the hub starts with its TLS key restored from a backup
     And the terminal shows no token
+  # A daemon that stopped while a prune deleted leaves the prune's marker
+  # behind. `pair` with the data folder's lock knows no prune runs, and
+  # drops it; without the lock, the markers decide (#2214).
+  @e2e
+  Scenario: A machine whose daemon stopped mid-deletion pairs from its terminal
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine is paired and waits for approval
+    And the machine's database holds no prune's marker
+
+  @e2e
+  Scenario: A machine whose data folder another Ladderback holds isn't paired while a prune's marker is kept
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    And another Ladderback holds the machine's data folder
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation

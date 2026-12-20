@@ -189,3 +189,30 @@ Feature: Pairing an agent with its hub
     When the hub is recovered from its latest kit with the recovery number typed as 3
     And the agent connects to its hub
     Then the agent trusts the hub's new key and recovery key, under recovery 4
+
+  # A prune deletes only while its machine may still maintain the
+  # repository (I1). A hub paired with while a prune deletes could grant the
+  # repository to another machine before the deletion ends, so a pairing
+  # waits for every prune on the machine that is deleting (#2214).
+  Scenario: Pairing is refused while a prune is deleting, naming the repository and the operation
+    Given a hub with a pairing token
+    When this machine pairs with the token while a prune of the repository deletes
+    Then the pairing waits for the prune that is deleting, naming its repository and operation
+    And the agent pins no hub
+    And the hub lists no agent
+    And the prune deleted what it planned
+    And the prune's marker is gone
+
+  Scenario: Pairing goes ahead once the prune has ended
+    Given a hub with a pairing token
+    And this machine pruned the repository
+    When this machine pairs with the token
+    Then the hub lists the agent under its hostname as waiting for approval
+
+  Scenario: A prune's marker left by a daemon that stopped mid-deletion is swept when the daemon starts again
+    Given a hub with a pairing token
+    And this machine's daemon stopped while a prune of the repository was deleting
+    When this machine's daemon starts again
+    And this machine pairs with the token
+    Then the prune's marker is gone
+    And the hub lists the agent under its hostname as waiting for approval

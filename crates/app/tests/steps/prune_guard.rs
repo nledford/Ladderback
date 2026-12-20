@@ -40,8 +40,9 @@ use app::leases::MaintenanceLeases;
 use app::maintenance::{MaintenanceError, MaintenanceKind, RunMaintenance};
 use app::pairing::HubPairing;
 use app::ports::{
-    Clock, ConfigStore, Deletion, DeletionAsk, Engine, EngineError, EngineEvent, EngineResult,
-    Identity, Job, JobControl, LeaseCache, OperationStore, PruneSummary, RunningJob, StoreError,
+    Clock, ConfigStore, Deletion, DeletionAsk, DeletionGuard, Engine, EngineError, EngineEvent,
+    EngineResult, Identity, Job, JobControl, LeaseCache, OperationStore, PruneSummary, RunningJob,
+    StoreError,
 };
 use app::secrets::ResolveRepository;
 
@@ -128,6 +129,10 @@ pub struct PruneGuardWorld {
     /// What the run stored.
     operations: Arc<InMemoryOperationStore>,
     operation: Option<OperationId>,
+    /// Where the prune marks that it deletes, when a scenario keeps one.
+    pub(crate) guard: Option<Arc<app::fakes::InMemoryDeletionGuard>>,
+    /// The scenario's hold on the prune while it deletes, if any.
+    pub(crate) while_deleting: Option<WhileDeleting>,
 }
 
 impl PruneGuardWorld {
@@ -266,7 +271,11 @@ async fn hub_with(other: Option<Other>, clock: Arc<FakeClock>) -> Arc<HubPairing
 
 #[when("this machine prunes the repository")]
 async fn prune(agent: &mut Agent) {
-    let world = &mut agent.prune_guard;
+    run_prune(&mut agent.prune_guard).await;
+}
+
+/// This machine prunes the repository as `world` sets it up.
+pub(crate) async fn run_prune(world: &mut PruneGuardWorld) {
     let clock = Arc::new(FakeClock::new(start()));
     let configs = Arc::new(InMemoryConfigStore::new());
     configs
@@ -358,6 +367,7 @@ async fn prune(agent: &mut Agent) {
             cancel_as_it_asks: Mutex::new(fire_as_it_asks),
             asked,
             during_repack: Mutex::new(during_repack),
+            while_deleting: Mutex::new(world.while_deleting.take()),
         }),
         clock,
         Arc::clone(&world.operations) as Arc<dyn OperationStore>,
@@ -370,6 +380,10 @@ async fn prune(agent: &mut Agent) {
         Arc::new(FakeSources),
     )
     .with_leases(leases);
+    let use_case = match &world.guard {
+        Some(guard) => use_case.with_deletion_guard(Arc::clone(guard) as Arc<dyn DeletionGuard>),
+        None => use_case,
+    };
     let operation = OperationId::from_uuid(Uuid::from_u128(0xcc));
     world.operation = Some(operation);
     let assessed = match use_case
@@ -525,6 +539,17 @@ struct Pruning {
     asked: Arc<AtomicBool>,
     /// What happens on the hub's side while the prune repacks.
     during_repack: Mutex<Option<BoxFuture<'static, ()>>>,
+    /// Told once the prune deletes, and waited on before it ends.
+    while_deleting: Mutex<Option<WhileDeleting>>,
+}
+
+/// A scenario's hold on a prune that deletes: the prune tells `deleting`
+/// once it deletes, then goes on deleting until `ends` fires or is
+/// dropped. With `ends` never firing, the prune is still deleting when its
+/// run's future is dropped, as when the daemon stops.
+pub(crate) struct WhileDeleting {
+    pub(crate) deleting: oneshot::Sender<()>,
+    pub(crate) ends: oneshot::Receiver<()>,
 }
 
 /// A lease cache that fires the run's cancel when it is read once the
@@ -628,6 +653,11 @@ impl Engine for Pruning {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .take();
+                let while_deleting = self
+                    .while_deleting
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
                 futures::stream::once(async move {
                     // The plan and the repack take their time; then the
                     // prune asks.
@@ -646,6 +676,10 @@ impl Engine for Pruning {
                         match answer.await {
                             Deletion::Permitted => {
                                 deleted.store(true, Ordering::SeqCst);
+                                if let Some(WhileDeleting { deleting, ends }) = while_deleting {
+                                    let _ = deleting.send(());
+                                    let _ = ends.await;
+                                }
                                 EngineEvent::Succeeded(EngineResult::Prune(PruneSummary {
                                     repository: repository(),
                                     packs_marked: 1,

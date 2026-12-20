@@ -219,6 +219,28 @@ fn a_hub_pairing_with_a_hub_is_told_its_own_code() {
     );
 }
 
+/// A pairing refused while a prune deletes names the prune's repository
+/// and operation, so the person knows what to wait for (#2214).
+#[test]
+fn a_pairing_refused_while_a_prune_deletes_names_the_prune() {
+    let operation = domain::OperationId::from_uuid(Uuid::from_u128(0xcc));
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::MaintenanceDeleting {
+            operation,
+            repository: domain::RepositoryAlias::parse("demo").unwrap(),
+        })
+        .refusal(ADDRESS),
+        Refusal {
+            code: ErrorCode::PairMaintenanceDeleting,
+            args: vec![
+                ("repository", text("demo")),
+                ("operation", text(operation.as_uuid().to_string())),
+            ],
+            detail: None,
+        }
+    );
+}
+
 /// A failure no code names is said as unknown, with what went wrong as its
 /// detail, so the person can report it.
 #[test]

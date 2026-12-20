@@ -577,6 +577,27 @@ async fn sqlite_store_meets_the_drive_flush_contract() {
     .await;
 }
 
+#[async_trait]
+impl contract::deletion_guard::DeletionGuardHarness for SqliteFiles {
+    async fn empty(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        Arc::new(self.new_store().await)
+    }
+
+    async fn reopened(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        Arc::new(self.last_store().await)
+    }
+}
+
+#[tokio::test]
+async fn sqlite_store_meets_the_deletion_guard_contract() {
+    within(
+        120,
+        "the deletion guard contract suite",
+        contract::deletion_guard::run(&SqliteFiles::default()),
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_store_meets_the_command_ledger_contract() {
     within(

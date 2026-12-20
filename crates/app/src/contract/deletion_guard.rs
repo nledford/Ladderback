@@ -1,0 +1,155 @@
+//! The `DeletionGuard` contract (I1; §7.3; #2214): the marker of each
+//! prune that is deleting reads back as begun, across a reopening, until
+//! its run ends it, a sweep finds it running no more, or the markers are
+//! dropped.
+
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use domain::fleet::DeletionMarker;
+use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
+
+use crate::ports::DeletionGuard;
+
+/// Opens a guard: a new, empty one, or the one before opened again on the
+/// same place.
+#[async_trait]
+pub trait DeletionGuardHarness: Send + Sync {
+    /// A guard that holds no marker yet.
+    async fn empty(&self) -> Arc<dyn DeletionGuard>;
+    /// The guard [`empty`](Self::empty) last gave, opened again, as after
+    /// a crash of the daemon.
+    async fn reopened(&self) -> Arc<dyn DeletionGuard>;
+}
+
+pub async fn run(harness: &dyn DeletionGuardHarness) {
+    a_marker_reads_back_as_begun_after_a_reopening(harness).await;
+    a_marker_begun_again_keeps_the_first(harness).await;
+    the_longest_deleting_reads_first(harness).await;
+    ending_a_deletion_drops_its_own_marker_only(harness).await;
+    a_sweep_keeps_only_the_running_prunes_markers(harness).await;
+    dropping_the_markers_drops_every_one(harness).await;
+    two_prunes_beginning_at_once_are_both_marked(harness).await;
+}
+
+/// The value of `result`, after a failed assertion if it is an error.
+fn ok<T, E: fmt::Debug>(result: Result<T, E>, what: &str) -> Option<T> {
+    let error = result.as_ref().err();
+    assert!(error.is_none(), "{what}: {error:?}");
+    result.ok()
+}
+
+fn operation(number: u128) -> OperationId {
+    OperationId::from_uuid(Uuid::from_u128((0x0190_u128 << 112) | number))
+}
+
+fn marker(number: u128, alias: &str, second: i64) -> Option<DeletionMarker> {
+    Some(DeletionMarker {
+        operation: operation(number),
+        repository: ok(RepositoryAlias::parse(alias), "an alias")?,
+        since: Timestamp::from_millisecond(1_800_000_000_000 + second * 1_000 + 7).ok()?,
+    })
+}
+
+async fn begin(guard: &dyn DeletionGuard, marker: Option<&DeletionMarker>) {
+    assert!(marker.is_some(), "a marker");
+    let Some(marker) = marker else {
+        return;
+    };
+    ok(guard.begin_deletion(marker).await, "a deletion begins");
+}
+
+async fn deleting(guard: &dyn DeletionGuard) -> Vec<DeletionMarker> {
+    ok(guard.deleting().await, "the markers read").unwrap_or_default()
+}
+
+async fn a_marker_reads_back_as_begun_after_a_reopening(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    assert_eq!(deleting(guard.as_ref()).await, Vec::new(), "none at first");
+    let demo = marker(1, "demo", 0);
+    begin(guard.as_ref(), demo.as_ref()).await;
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(demo.clone()));
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        deleting(reopened.as_ref()).await,
+        Vec::from_iter(demo),
+        "a crash keeps the marker"
+    );
+}
+
+async fn a_marker_begun_again_keeps_the_first(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let first = marker(1, "demo", 0);
+    begin(guard.as_ref(), first.as_ref()).await;
+    begin(guard.as_ref(), marker(1, "demo", 60).as_ref()).await;
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(first));
+}
+
+async fn the_longest_deleting_reads_first(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let (later, earlier) = (marker(1, "demo", 60), marker(2, "photos", 0));
+    begin(guard.as_ref(), later.as_ref()).await;
+    begin(guard.as_ref(), earlier.as_ref()).await;
+    assert_eq!(
+        deleting(guard.as_ref()).await,
+        earlier.into_iter().chain(later).collect::<Vec<_>>()
+    );
+}
+
+async fn ending_a_deletion_drops_its_own_marker_only(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let (demo, photos) = (marker(1, "demo", 0), marker(2, "photos", 1));
+    begin(guard.as_ref(), demo.as_ref()).await;
+    begin(guard.as_ref(), photos.as_ref()).await;
+    ok(guard.end_deletion(operation(1)).await, "the deletion ends");
+    assert_eq!(
+        deleting(guard.as_ref()).await,
+        Vec::from_iter(photos.clone())
+    );
+    ok(
+        guard.end_deletion(operation(9)).await,
+        "a deletion with no marker ends",
+    );
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(photos));
+}
+
+async fn a_sweep_keeps_only_the_running_prunes_markers(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let running = marker(2, "photos", 1);
+    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    begin(guard.as_ref(), running.as_ref()).await;
+    begin(guard.as_ref(), marker(3, "docs", 2).as_ref()).await;
+    let swept = ok(guard.sweep(&[operation(2), operation(8)]).await, "a sweep");
+    assert_eq!(swept, Some(2));
+    assert_eq!(deleting(guard.as_ref()).await, Vec::from_iter(running));
+    let swept = ok(guard.sweep(&[]).await, "a sweep with none running");
+    assert_eq!(swept, Some(1));
+    assert_eq!(deleting(guard.as_ref()).await, Vec::new());
+}
+
+async fn dropping_the_markers_drops_every_one(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    begin(guard.as_ref(), marker(1, "demo", 0).as_ref()).await;
+    begin(guard.as_ref(), marker(2, "photos", 1).as_ref()).await;
+    ok(guard.drop_markers().await, "the markers drop");
+    assert_eq!(deleting(guard.as_ref()).await, Vec::new());
+    let reopened = harness.reopened().await;
+    assert_eq!(deleting(reopened.as_ref()).await, Vec::new());
+}
+
+async fn two_prunes_beginning_at_once_are_both_marked(harness: &dyn DeletionGuardHarness) {
+    let guard = harness.empty().await;
+    let (demo, photos) = (marker(1, "demo", 0), marker(2, "photos", 1));
+    assert!(demo.is_some() && photos.is_some(), "two markers");
+    let (Some(first), Some(second)) = (demo.as_ref(), photos.as_ref()) else {
+        return;
+    };
+    let (one, other) = futures::join!(guard.begin_deletion(first), guard.begin_deletion(second));
+    ok(one, "the first deletion begins");
+    ok(other, "the second deletion begins");
+    assert_eq!(
+        deleting(guard.as_ref()).await,
+        demo.into_iter().chain(photos).collect::<Vec<_>>()
+    );
+}

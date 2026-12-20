@@ -1819,6 +1819,29 @@ async fn in_memory_command_ledger_meets_the_command_ledger_contract() {
     contract::command_ledger::run(&InMemoryCommands::default()).await;
 }
 
+/// The markers of the prunes that are deleting, in memory, kept for
+/// `reopened` as with the command ledger.
+#[derive(Default)]
+struct InMemoryDeletions(Mutex<Option<Arc<app::fakes::InMemoryDeletionGuard>>>);
+
+#[async_trait]
+impl contract::deletion_guard::DeletionGuardHarness for InMemoryDeletions {
+    async fn empty(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        let guard = Arc::new(app::fakes::InMemoryDeletionGuard::default());
+        *self.0.lock().unwrap() = Some(Arc::clone(&guard));
+        guard
+    }
+
+    async fn reopened(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        self.0.lock().unwrap().clone().expect("a guard was opened")
+    }
+}
+
+#[tokio::test]
+async fn in_memory_deletion_guard_meets_the_deletion_guard_contract() {
+    contract::deletion_guard::run(&InMemoryDeletions::default()).await;
+}
+
 /// The fake priority port, with process 1 alive and process 2 gone: any
 /// number names a process to the fake.
 struct FakePriorities(app::fakes::FakeProcessPriority);

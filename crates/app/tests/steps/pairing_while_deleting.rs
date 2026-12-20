@@ -1,0 +1,132 @@
+//! Steps for the scenarios of `features/fleet/pairing.feature` in which a
+//! prune deletes (I1; §7.3; #2214): this machine's prune runs as
+//! `prune_guard.feature`'s does, marking its deletion on the machine's
+//! guard, and the machine pairs while it deletes, after it ended, or after
+//! a daemon that stopped mid-deletion starts again.
+
+use std::sync::Arc;
+
+use app::fakes::InMemoryDeletionGuard;
+use app::pairing::AgentPairingError;
+use app::ports::DeletionGuard;
+use cucumber::{given, then, when};
+use domain::fleet::DeletionMarker;
+use domain::{OperationId, RepositoryAlias, Uuid};
+use futures::channel::oneshot;
+use futures::future::{self, Either};
+
+use super::{Agent, Machine};
+use crate::prune_guard_steps::{WhileDeleting, run_prune};
+
+/// The operation the prune scenarios run, and the repository they prune.
+fn prune_operation() -> OperationId {
+    OperationId::from_uuid(Uuid::from_u128(0xcc))
+}
+
+fn pruned() -> RepositoryAlias {
+    RepositoryAlias::parse("demo").expect("an alias")
+}
+
+/// The machine that pairs, keeping its prunes' markers on `guard`.
+fn machine(guard: &Arc<InMemoryDeletionGuard>) -> Machine {
+    let mut machine = Machine::new(1, "laptop");
+    machine.guard = Some(Arc::clone(guard) as Arc<dyn DeletionGuard>);
+    machine
+}
+
+/// The guard this machine's prunes and pairings share, kept on the prune
+/// world so a later step finds the same one.
+fn guard(agent: &mut Agent) -> Arc<InMemoryDeletionGuard> {
+    let guard = Arc::new(InMemoryDeletionGuard::default());
+    agent.prune_guard.guard = Some(Arc::clone(&guard));
+    guard
+}
+
+fn kept_guard(agent: &Agent) -> Arc<InMemoryDeletionGuard> {
+    Arc::clone(
+        agent
+            .prune_guard
+            .guard
+            .as_ref()
+            .expect("a Given set up the guard"),
+    )
+}
+
+#[when("this machine pairs with the token while a prune of the repository deletes")]
+async fn pairs_while_deleting(agent: &mut Agent) {
+    let guard = guard(agent);
+    let (deleting, deletes) = oneshot::channel();
+    let (end, ends) = oneshot::channel();
+    agent.prune_guard.while_deleting = Some(WhileDeleting { deleting, ends });
+    let machine = machine(&guard);
+    let (prune_world, pairing_world) = (&mut agent.prune_guard, &mut agent.pairing);
+    let pairs = async {
+        let started = deletes.await.is_ok();
+        assert!(started, "the prune deletes");
+        let outcome = pairing_world.pair(&machine, None, false).await;
+        let _ = end.send(());
+        outcome
+    };
+    let ((), outcome) = futures::join!(run_prune(prune_world), pairs);
+    pairing_world.outcome = outcome;
+    pairing_world.first = Some(machine);
+}
+
+#[given("this machine pruned the repository")]
+async fn pruned_before(agent: &mut Agent) {
+    guard(agent);
+    run_prune(&mut agent.prune_guard).await;
+}
+
+#[given("this machine's daemon stopped while a prune of the repository was deleting")]
+async fn stopped_mid_deletion(agent: &mut Agent) {
+    guard(agent);
+    let (deleting, deletes) = oneshot::channel();
+    // The deletion never ends: the run's future is dropped as it deletes.
+    let (_end, ends) = oneshot::channel::<()>();
+    agent.prune_guard.while_deleting = Some(WhileDeleting { deleting, ends });
+    let run = Box::pin(run_prune(&mut agent.prune_guard));
+    match future::select(run, deletes).await {
+        Either::Right((started, _dropped)) => assert!(started.is_ok(), "the prune deletes"),
+        Either::Left(((), _)) => panic!("the prune ended before it deleted"),
+    }
+}
+
+#[when("this machine's daemon starts again")]
+async fn daemon_starts(agent: &mut Agent) {
+    let guard = kept_guard(agent);
+    app::maintenance::sweep_deletions(guard.as_ref()).await;
+}
+
+#[when("this machine pairs with the token")]
+async fn machine_pairs(agent: &mut Agent) {
+    let machine = machine(&kept_guard(agent));
+    let world = &mut agent.pairing;
+    world.pair_and_keep(&machine).await;
+    world.first = Some(machine);
+}
+
+#[then(
+    "the pairing waits for the prune that is deleting, naming its repository and operation"
+)]
+fn refused_while_deleting(agent: &mut Agent) {
+    match agent.pairing.outcome.as_ref() {
+        Some(Err(AgentPairingError::MaintenanceDeleting {
+            operation,
+            repository,
+        })) => {
+            assert_eq!(*operation, prune_operation());
+            assert_eq!(*repository, pruned());
+        }
+        other => panic!("the pairing wasn't refused for the prune: {other:?}"),
+    }
+}
+
+#[then("the prune's marker is gone")]
+async fn marker_gone(agent: &mut Agent) {
+    let markers: Vec<DeletionMarker> = kept_guard(agent)
+        .deleting()
+        .await
+        .expect("the markers read");
+    assert_eq!(markers, Vec::new());
+}
