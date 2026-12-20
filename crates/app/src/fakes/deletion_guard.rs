@@ -17,9 +17,8 @@ pub struct InMemoryDeletionGuard {
     markers: Mutex<Vec<DeletionMarker>>,
     /// What every call fails with, while it is set.
     failing: Mutex<Option<StoreError>>,
-    /// The prunes whose worker's deletion hold exists, and whether that
-    /// worker still holds it. A marker with no hold counts, as one whose
-    /// hold can't be found does on disk.
+    /// The prunes whose worker let go of its deletion hold. A marker whose
+    /// worker didn't, or that has no hold, counts.
     holds: Mutex<HashMap<OperationId, bool>>,
 }
 
@@ -30,9 +29,13 @@ impl InMemoryDeletionGuard {
         *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
     }
 
-    /// The worker of the prune `operation` holds its deletion hold.
-    pub fn hold(&self, operation: OperationId) {
-        self.holds().insert(operation, true);
+    /// Every marker kept, those whose worker let go of its hold too: what
+    /// a drop has left.
+    pub fn kept(&self) -> Vec<DeletionMarker> {
+        self.markers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The worker of the prune `operation` let go of its deletion hold:

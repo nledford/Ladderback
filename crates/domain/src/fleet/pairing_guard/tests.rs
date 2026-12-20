@@ -42,3 +42,16 @@ fn of_several_prunes_the_one_deleting_longest_is_named() {
         })
     );
 }
+
+/// Each prune's hold is a file of its own in the holds' folder, named by
+/// the operation alone, which the worker and the store both work out.
+#[test]
+fn each_prune_has_a_hold_of_its_own_named_by_its_operation() {
+    let first = OperationId::from_uuid(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_00cc));
+    let other = OperationId::from_uuid(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_00cd));
+    assert_eq!(
+        deletion_hold_file(first),
+        "01900000-0000-7000-8000-0000000000cc.lock"
+    );
+    assert_ne!(deletion_hold_file(first), deletion_hold_file(other));
+}

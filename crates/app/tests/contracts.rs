@@ -1837,8 +1837,8 @@ impl contract::deletion_guard::DeletionGuardHarness for InMemoryDeletions {
     }
 
     async fn worker_holds(&self, operation: domain::OperationId) -> Box<dyn Send> {
+        // A marker counts on the fake until its worker lets go.
         let guard = self.0.lock().unwrap().clone().expect("a guard was opened");
-        guard.hold(operation);
         Box::new(Released(guard, operation))
     }
 }

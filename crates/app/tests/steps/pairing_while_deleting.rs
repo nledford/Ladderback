@@ -90,8 +90,6 @@ async fn stopped_mid_deletion(agent: &mut Agent) {
         Either::Right((started, _dropped)) => assert!(started.is_ok(), "the prune deletes"),
         Either::Left(((), _)) => panic!("the prune ended before it deleted"),
     }
-    // Its worker, outliving the daemon, still holds its deletion hold.
-    kept_guard(agent).hold(prune_operation());
 }
 
 #[given("the prune's worker has ended since")]
@@ -134,9 +132,12 @@ fn refused_while_deleting(agent: &mut Agent) {
 
 #[then("the prune's marker is gone")]
 async fn marker_gone(agent: &mut Agent) {
-    let markers: Vec<DeletionMarker> = kept_guard(agent)
-        .deleting()
-        .await
-        .expect("the markers read");
+    let guard = kept_guard(agent);
+    let markers: Vec<DeletionMarker> = guard.deleting().await.expect("the markers read");
     assert_eq!(markers, Vec::new());
+    assert_eq!(
+        guard.kept(),
+        Vec::new(),
+        "the marker is kept, if not counted"
+    );
 }

@@ -215,6 +215,7 @@ Feature: Pairing a machine from a terminal
     Given a hub with a pairing token made at its terminal
     And the hub is serving on loopback
     And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    And the prune's worker still holds its deletion hold
     And another Ladderback holds the machine's data folder
     When a machine named "e2e-laptop" pairs with the token from its terminal
     Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation
