@@ -467,6 +467,7 @@ async fn an_event_read_announcing_a_plan_change_logs_no_warning() {
     tray.daemon.change(status(PlanState::Failed));
     let state = tray.follow.next().now_or_never().expect("the event read");
     assert!(matches!(state.outcome, Outcome::Failed { .. }));
+    no_hint_within_its_wait(&mut tray);
     let logged = crate::test_log::logged_by("app::tray");
     assert!(
         logged.iter().all(|(level, _)| *level != log::Level::Warn),
