@@ -75,7 +75,7 @@ async fn adding_a_plan_announces_the_plans_hint() {
     assert_eq!(
         event,
         api::UiEvent::Changed {
-            topics: vec![api::Topic::Plans],
+            topics: vec![api::Topic::Plans, api::Topic::UntoldFailures],
         }
     );
 }
