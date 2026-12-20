@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use domain::execution::deadline::KeepDelete;
 use domain::fleet::{HubAddress, HubPin, KeyFile, PublicKey, TokenTls};
 use domain::maintenance::{EpochFloor, Grant, HeldLeases, Pause};
 use domain::{SignedDuration, Timestamp};
@@ -2152,4 +2153,111 @@ fn the_report_plan_names_the_machines_own_repositories_first() {
     );
     assert!(plan.leaves_out(&numbered(12)));
     assert!(plan.leaves_out(&numbered(0)));
+}
+
+/// An entry of `photos` asking for `maintenance`, its scheduled prune
+/// keeping what it marks for `scheduled`, if it has one.
+fn photos_entry(
+    maintenance: domain::planning::Maintenance,
+    scheduled: Option<KeepDelete>,
+) -> RepositoryConfig {
+    use domain::planning::{
+        CronExpression, GroupBy, Hooks, RepositorySettings, Schedule, ScheduledPrune,
+    };
+    use domain::secrets::{SecretRef, SecretValue};
+    RepositoryConfig {
+        locations: Default::default(),
+        id: Some(repository('a')),
+        settings: RepositorySettings {
+            repository: "/srv/photos".to_owned(),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: domain::planning::MaintenanceSchedules {
+            prune: scheduled.map(|keep_delete| ScheduledPrune {
+                schedule: Schedule::new(CronExpression::parse("0 4 * * 0").unwrap()),
+                keep_delete,
+            }),
+            ..Default::default()
+        },
+    }
+}
+
+fn hours(n: i64) -> SignedDuration {
+    SignedDuration::from_hours(n)
+}
+
+/// A backup to a repository this machine maintains takes its deadline from
+/// the `keep-delete` it prunes with; one to a repository another machine,
+/// or nobody known, prunes keeps rustic's (I3, #2185).
+#[tokio::test]
+async fn i3_a_backup_takes_its_deadline_from_who_prunes_its_repository() {
+    use crate::machine::Standing;
+    use domain::planning::Maintenance;
+    let same = MachineStanding::new(Standing::Same);
+    let unpaired = machine(Arc::new(InMemoryIdentity::default()));
+    let keep = |n| KeepDelete::new(hours(n)).unwrap();
+    for (maintenance, scheduled, expected) in [
+        (
+            Maintenance::Local,
+            Some(keep(36)),
+            Pruner::Here {
+                scheduled: Some(keep(36)),
+            },
+        ),
+        (Maintenance::Local, None, Pruner::Here { scheduled: None }),
+        (Maintenance::Hub, Some(keep(36)), Pruner::Unknown),
+        (Maintenance::None, None, Pruner::Unknown),
+    ] {
+        let entry = photos_entry(maintenance, scheduled);
+        assert_eq!(
+            pruner(&entry, &same, None).await,
+            expected,
+            "{maintenance:?}"
+        );
+        assert_eq!(
+            pruner(&entry, &same, Some(&unpaired.leases)).await,
+            expected,
+            "{maintenance:?}, unpaired"
+        );
+    }
+    // A copied data folder runs no prune: the original machine may.
+    let entry = photos_entry(Maintenance::Local, Some(keep(36)));
+    assert_eq!(
+        pruner(&entry, &MachineStanding::new(Standing::Copied), None).await,
+        Pruner::Unknown
+    );
+}
+
+/// A paired machine maintains only under its hub's lease: without one,
+/// another machine may prune with a `keep-delete` this one doesn't know.
+#[tokio::test]
+async fn i3_a_paired_machine_takes_its_own_keep_delete_only_while_it_holds_the_lease() {
+    use crate::machine::Standing;
+    use domain::planning::Maintenance;
+    let same = MachineStanding::new(Standing::Same);
+    let keep = KeepDelete::new(hours(48)).unwrap();
+    let entry = photos_entry(Maintenance::Local, Some(keep));
+    let machine = machine(paired().await);
+    assert_eq!(
+        pruner(&entry, &same, Some(&machine.leases)).await,
+        Pruner::Unknown
+    );
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    assert_eq!(
+        pruner(&entry, &same, Some(&machine.leases)).await,
+        Pruner::Here {
+            scheduled: Some(keep)
+        }
+    );
 }

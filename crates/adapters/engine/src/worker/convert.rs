@@ -462,34 +462,44 @@ mod tests {
 
     #[test]
     fn prune_never_deletes_instantly_and_keeps_what_the_job_says() {
-        let options = prune_options(SignedDuration::from_hours(144), KEEP_PACK).unwrap();
+        let options = prune_options(SIX_DAYS, SIX_DAYS).unwrap();
         assert!(!options.instant_delete);
         assert!(!options.early_delete_index);
         assert_eq!(options.keep_marked.get_seconds(), 144 * 3600);
         // The seconds are the whole span: no calendar units to bend it.
         assert_eq!(options.keep_marked.get_days(), 0);
-        assert_eq!(options.keep_pack.get_seconds(), 23 * 3600);
+        assert_eq!(options.keep_pack.get_seconds(), 144 * 3600);
         assert_eq!(options.keep_pack.get_days(), 0);
     }
 
-    const KEEP_PACK: SignedDuration = SignedDuration::from_hours(23);
+    const SIX_DAYS: SignedDuration = SignedDuration::from_hours(144);
 
+    /// A `keep-pack` shorter than the longest budget a backup may run with
+    /// under the prune's `keep-delete`, and its margin, is refused (#2185).
     #[test]
-    fn a_keep_pack_shorter_than_the_longest_backup_budget_is_refused() {
-        for short in [
-            KEEP_PACK - SignedDuration::from_secs(1),
-            SignedDuration::ZERO,
-            SignedDuration::from_hours(-1),
+    fn a_keep_pack_shorter_than_the_longest_backup_its_keep_delete_allows_is_refused() {
+        let a_second = SignedDuration::from_secs(1);
+        let hours = SignedDuration::from_hours;
+        for (keep_delete, short) in [
+            (hours(23), hours(23) - a_second),
+            (hours(23), SignedDuration::ZERO),
+            (hours(23), hours(-1)),
+            (hours(36), hours(36) - a_second),
+            (SIX_DAYS, SIX_DAYS - a_second),
+            (SIX_DAYS, hours(23)),
+            (hours(10 * 24), SIX_DAYS - a_second),
         ] {
             assert_matches!(
-                prune_options(SignedDuration::from_hours(144), short),
+                prune_options(keep_delete, short),
                 Err(JobError::Failed {
                     code: ErrorCode::InvalidJobSpec,
                     ..
                 }),
-                "{short:?}"
+                "{keep_delete:?} {short:?}"
             );
         }
+        assert!(prune_options(hours(36), hours(36)).is_ok());
+        assert!(prune_options(hours(10 * 24), SIX_DAYS).is_ok());
     }
 
     /// A duration past what rustic's span holds fails the job, naming which.
@@ -497,8 +507,8 @@ mod tests {
     fn a_keep_pack_or_keep_delete_beyond_rustics_span_fails_the_job() {
         let beyond = SignedDuration::MAX;
         for (keep_delete, keep_pack, named) in [
-            (beyond, KEEP_PACK, "keep_delete"),
-            (SignedDuration::from_hours(144), beyond, "keep_pack"),
+            (beyond, SIX_DAYS, "keep_delete"),
+            (SIX_DAYS, beyond, "keep_pack"),
         ] {
             let Err(JobError::Failed { code, detail }) = prune_options(keep_delete, keep_pack)
             else {
@@ -511,14 +521,20 @@ mod tests {
 
     #[test]
     fn a_keep_delete_shorter_than_rustics_default_is_refused() {
-        assert!(prune_options(SignedDuration::from_hours(23), KEEP_PACK).is_ok());
+        assert!(
+            prune_options(
+                SignedDuration::from_hours(23),
+                SignedDuration::from_hours(23)
+            )
+            .is_ok()
+        );
         for short in [
             SignedDuration::from_hours(23) - SignedDuration::from_secs(1),
             SignedDuration::ZERO,
             SignedDuration::from_hours(-1),
         ] {
             assert_matches!(
-                prune_options(short, KEEP_PACK),
+                prune_options(short, SIX_DAYS),
                 Err(JobError::Failed {
                     code: ErrorCode::InvalidJobSpec,
                     ..

@@ -16,18 +16,36 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use domain::execution::deadline::Pruner;
 use domain::maintenance::{
     EpochLower, HOLD_AFTER_LEAVING, HeldLeases, LeaseEpoch, MAX_REPORT_PAGES, MaintenanceNeeds,
     MaintenanceStanding, NoLease, OldHubGone, Ownership, PinnedHub, PruneHolds, RepoGrants,
     ReportPlan, ReportedHold, RepositoryReport, StandingFacts, maintenance_needs,
 };
-use domain::planning::AgentConfig;
+use domain::planning::{AgentConfig, RepositoryConfig};
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
 use futures::future::join_all;
 
+use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
+
+/// Who prunes the repository of `entry`, which a backup to it takes its
+/// deadline from (§7.3, the long-backup guard's first layer; #2185): this
+/// machine when the entry asks it to maintain the repository, the machine
+/// runs the maintenance its configuration asks for (decision 144), and,
+/// paired with a hub, `leases` permit it to maintain the repository now
+/// (decision 151); otherwise a pruner whose `keep-delete` isn't known here.
+pub async fn pruner(
+    entry: &RepositoryConfig,
+    machine: &MachineStanding,
+    leases: Option<&MaintenanceLeases>,
+) -> Pruner {
+    let _ = (entry, machine, leases);
+    todo!()
+}
+
 /// Which repositories `config` uses that a report to the hub names, page
 /// by page, and which it leaves out: the sync's report and the pause each
 /// repository's standing shows come from this one plan (#2046). To a hub

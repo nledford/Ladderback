@@ -7,7 +7,9 @@
 //! `RunningBackups`, another maintenance run through a place in the
 //! maintenance queue, the skips through the schedule store, and a stop of
 //! the daemon as its stop does it: the run's task dropped where it stands,
-//! then the runs it cut off recorded through `ScheduledWaits`.
+//! then the runs it cut off recorded through `ScheduledWaits`. The same
+//! repository gives a backup in `features/execution/deadline.feature` the
+//! deadline it takes from who prunes it (#2185).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -35,7 +37,7 @@ use app::running::{BackupRunning, RunningBackups};
 use app::secrets::ResolveRepository;
 use async_trait::async_trait;
 use cucumber::{given, then, when};
-use domain::execution::deadline::KeepDelete;
+use domain::execution::deadline::{KeepDelete, Pruner};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{FailureReason, Operation, OperationKind, OperationStatus, Trigger};
 use domain::fleet::{HubAddress, HubPin, PublicKey, Signature, TokenTls};
@@ -264,6 +266,18 @@ impl ScheduledWaitWorld {
         }
         leases.heard_holds(Some(Vec::new()));
         self.leases = Some(leases);
+    }
+
+    /// Who prunes `nas`, as a backup to it starts now (#2185).
+    async fn pruner(&self) -> Pruner {
+        let config = self.config.load().await.expect("the configuration loads");
+        let entry = config.repository(&nas()).expect("nas is configured");
+        app::leases::pruner(
+            entry,
+            &MachineStanding::new(self.standing),
+            self.leases.as_deref(),
+        )
+        .await
     }
 
     fn leases(&self) -> &MaintenanceLeases {
@@ -717,6 +731,7 @@ async fn maintained_by_the_hub_now(agent: &mut Agent, name: String) {
 #[when(
     expr = "the prune of the repository {string} is set to keep what it marks for {string} while its run waits"
 )]
+#[when(expr = "the prune of the repository {string} is set to keep what it marks for {string}")]
 async fn keep_delete_set(agent: &mut Agent, name: String, keep: String) {
     the_repository(&name);
     let world = &mut agent.scheduled_wait;
@@ -791,6 +806,39 @@ fn hub_holds(agent: &mut Agent, name: String) {
 fn hub_stops_holding(agent: &mut Agent, name: String) {
     the_repository(&name);
     agent.scheduled_wait.leases().heard_holds(Some(Vec::new()));
+}
+
+#[given(
+    expr = "the repository {string} is maintained by the hub, its entry's prune keeping what it marks for {string}"
+)]
+async fn maintained_by_the_hub_keeping(agent: &mut Agent, name: String, keep: String) {
+    let keep_delete = parse_keep_delete(&keep).expect("the scenario's keep-delete is valid");
+    pruned_keeping(agent, &name, keep_delete).await;
+    let world = &mut agent.scheduled_wait;
+    world.maintenance = Maintenance::Hub;
+    world.save().await;
+}
+
+/// The operation the agent runs is a backup to the repository, with the
+/// deadline a backup to it takes as it starts now (I3, #2185).
+#[given(expr = "the operation backs up to the repository {string}, taking its deadline from it")]
+async fn backs_up_taking_its_deadline(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let budget = agent.scheduled_wait.pruner().await.backup_budget();
+    agent.job.deadline_budget = Some(budget);
+}
+
+#[given(
+    expr = "this machine is backing up to the repository {string}, its deadline {int} hours after it read the index"
+)]
+async fn backing_up_until(agent: &mut Agent, name: String, hours: i64) {
+    the_repository(&name);
+    assert_eq!(
+        agent.scheduled_wait.pruner().await.backup_budget(),
+        SignedDuration::from_hours(hours),
+        "the backup's deadline"
+    );
+    backing_up(agent, name);
 }
 
 #[given(expr = "this machine is backing up to the repository {string}")]

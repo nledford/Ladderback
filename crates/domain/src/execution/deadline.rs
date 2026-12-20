@@ -69,6 +69,37 @@ pub fn backup_budget(
         .saturating_sub(margin)
 }
 
+/// Who prunes the repository a backup writes to, as far as this machine can
+/// tell as the backup starts (§7.3, the long-backup guard's first layer;
+/// #2185).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pruner {
+    /// This machine: it maintains the repository and may prune it now, and
+    /// its scheduled prune of it, if it has one, keeps what it marks for
+    /// `scheduled`.
+    Here { scheduled: Option<KeepDelete> },
+    /// Another machine, or none this machine knows of: its `keep-delete`
+    /// isn't known here.
+    Unknown,
+}
+
+impl Pruner {
+    /// The `keep-delete` a backup's deadline is computed from: on a
+    /// repository pruned here, the shortest a prune here keeps its marks
+    /// for, its scheduled prune's or the default a prune a person starts
+    /// keeps them for (decision 184), whichever is shorter; none when the
+    /// pruner is unknown, and [`backup_budget`] then assumes rustic's.
+    pub fn keep_delete(self) -> Option<KeepDelete> {
+        todo!()
+    }
+
+    /// [`backup_budget`] at [`Self::keep_delete`], with the margin's fixed
+    /// hour alone, as no prune's length is recorded yet (#1779).
+    pub fn backup_budget(self) -> SignedDuration {
+        todo!()
+    }
+}
+
 /// The budget every backup runs with today: [`backup_budget`] at rustic's
 /// default `keep-delete`, whatever the repository's own. The plan runner
 /// gives it to each backup, and [`KeepPack`] derives from it, so a change to
@@ -86,6 +117,26 @@ pub fn every_backup_budget() -> SignedDuration {
 /// #2186; decision 227).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeepPack(SignedDuration);
+
+impl KeepPack {
+    /// The `keep-pack` of a prune that keeps what it marks for
+    /// `keep_delete`: the longest budget a backup to its repository may
+    /// run with while it runs, plus [`PRUNE_MARGIN_BASE`] (#2185).
+    pub fn for_prune(keep_delete: KeepDelete) -> Self {
+        let _ = keep_delete;
+        todo!()
+    }
+
+    /// `value`, unless it is shorter than [`Self::for_prune`] at
+    /// `keep_delete`.
+    pub fn checked(
+        value: SignedDuration,
+        keep_delete: KeepDelete,
+    ) -> Result<Self, KeepPackTooShort> {
+        let _ = (value, keep_delete);
+        todo!()
+    }
+}
 
 impl KeepPack {
     /// The longest budget a backup runs with, [`every_backup_budget`], plus
@@ -251,6 +302,112 @@ mod tests {
             KeepPackTooShort { value: hours(1) }.to_string(),
             format!("KeepPackTooShort {{ value: {:?} }}", hours(1))
         );
+    }
+
+    #[test]
+    fn a_backup_to_a_repository_pruned_here_runs_until_its_keep_delete_less_the_margin() {
+        let here = |scheduled| Pruner::Here { scheduled };
+        assert_eq!(here(Some(keep(6 * 24))).backup_budget(), hours(6 * 24 - 1));
+        assert_eq!(here(Some(keep(36))).backup_budget(), hours(35));
+        // rustic's default, the shortest a prune keeps marks for, leaves
+        // the budget every backup had before.
+        assert_eq!(here(Some(KeepDelete::MIN)).backup_budget(), hours(22));
+        let a_second = SignedDuration::from_secs(1);
+        assert_eq!(
+            here(Some(KeepDelete::new(hours(23) + a_second).unwrap())).backup_budget(),
+            hours(22) + a_second
+        );
+        // No scheduled prune: a prune a person starts keeps the default.
+        assert_eq!(here(None).backup_budget(), hours(6 * 24 - 1));
+        assert_eq!(here(None).keep_delete(), Some(KeepDelete::DEFAULT));
+    }
+
+    /// A prune a person starts keeps the default whatever the schedule
+    /// says, so a longer scheduled `keep-delete` can't lengthen a backup
+    /// past it (I3).
+    #[test]
+    fn a_scheduled_keep_delete_longer_than_the_default_gives_the_default() {
+        let a_second = SignedDuration::from_secs(1);
+        for longer in [
+            KeepDelete::DEFAULT.get() + a_second,
+            hours(366 * 24),
+            SignedDuration::MAX,
+        ] {
+            let pruner = Pruner::Here {
+                scheduled: Some(KeepDelete::new(longer).unwrap()),
+            };
+            assert_eq!(
+                pruner.keep_delete(),
+                Some(KeepDelete::DEFAULT),
+                "{longer:?}"
+            );
+            assert_eq!(pruner.backup_budget(), hours(6 * 24 - 1), "{longer:?}");
+        }
+        let at_the_default = Pruner::Here {
+            scheduled: Some(KeepDelete::DEFAULT),
+        };
+        assert_eq!(at_the_default.keep_delete(), Some(KeepDelete::DEFAULT));
+    }
+
+    #[test]
+    fn a_backup_whose_pruner_is_unknown_assumes_rustics_keep_delete() {
+        assert_eq!(Pruner::Unknown.keep_delete(), None);
+        assert_eq!(Pruner::Unknown.backup_budget(), hours(22));
+    }
+
+    #[test]
+    fn a_prune_keeps_every_pack_younger_than_the_longest_budget_its_keep_delete_allows() {
+        assert_eq!(KeepPack::for_prune(KeepDelete::MIN).get(), hours(23));
+        assert_eq!(KeepPack::for_prune(keep(36)).get(), hours(36));
+        assert_eq!(
+            KeepPack::for_prune(KeepDelete::DEFAULT).get(),
+            hours(6 * 24)
+        );
+        // A longer keep-delete: backups still stop at the default's budget.
+        assert_eq!(KeepPack::for_prune(keep(10 * 24)).get(), hours(6 * 24));
+        assert_eq!(
+            KeepPack::for_prune(KeepDelete::new(SignedDuration::MAX).unwrap()).get(),
+            hours(6 * 24)
+        );
+        for keep_delete in [
+            KeepDelete::MIN,
+            keep(36),
+            KeepDelete::DEFAULT,
+            keep(10 * 24),
+        ] {
+            let pack = KeepPack::for_prune(keep_delete).get();
+            let budget = Pruner::Here {
+                scheduled: Some(keep_delete),
+            }
+            .backup_budget();
+            assert_eq!(pack, budget + PRUNE_MARGIN_BASE, "{keep_delete:?}");
+        }
+    }
+
+    #[test]
+    fn a_keep_pack_shorter_than_its_prunes_longest_backup_is_refused() {
+        let a_second = SignedDuration::from_secs(1);
+        assert_eq!(
+            KeepPack::checked(hours(36), keep(36)),
+            Ok(KeepPack::for_prune(keep(36)))
+        );
+        assert_eq!(
+            KeepPack::checked(hours(48), keep(36)).map(KeepPack::get),
+            Ok(hours(48))
+        );
+        for (short, keep_delete) in [
+            (hours(36) - a_second, keep(36)),
+            (hours(6 * 24) - a_second, KeepDelete::DEFAULT),
+            (hours(6 * 24) - a_second, keep(10 * 24)),
+            (hours(23) - a_second, KeepDelete::MIN),
+            (SignedDuration::ZERO, KeepDelete::MIN),
+        ] {
+            assert_eq!(
+                KeepPack::checked(short, keep_delete),
+                Err(KeepPackTooShort { value: short }),
+                "{short:?} {keep_delete:?}"
+            );
+        }
     }
 
     #[test]
