@@ -77,7 +77,7 @@ pub enum MachineStandingDto {
 /// that couldn't be read at their last attempt, in the order of their
 /// aliases; what the Full Disk Access probe found; and each repository
 /// maintained here, in the order of their aliases, with its last check and
-/// its scheduled runs skipped three times in a row. Plans and
+/// its scheduled runs that didn't run three times in a row. Plans and
 /// repositories are named by their IDs and aliases, never by an address or
 /// anything else a secret could be in (I4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,7 +229,8 @@ pub struct UnreadableRepositoryDto {
 /// A repository whose entry asks this agent to maintain it, by its alias
 /// (decision 184, points 3, 6 and 7): its last check that ran to the end,
 /// left out when the log holds none; each kind of its scheduled runs
-/// skipped three times in a row with no run of that kind between them,
+/// that didn't run three times in a row, skipped or refused, with no run
+/// of that kind between them,
 /// the check before the prune, left out when there is none, each of which
 /// makes the repository need attention; and when each of its scheduled
 /// runs is next due, the check before the prune, left out when the
@@ -272,8 +273,10 @@ pub struct LastCheckDto {
     pub warnings: u64,
 }
 
-/// A kind of a repository's scheduled runs skipped three times or more in a
-/// row: which kind, why the newest of them was skipped, and when.
+/// A kind of a repository's scheduled runs that didn't run three times or
+/// more in a row, each skipped or, for a prune, refused before it ran, at
+/// least one skipped: which kind, why the newest skip was skipped, and
+/// when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]

@@ -4,9 +4,10 @@
 //! backups hold waits for them, looking again every [`WAIT_LOOK_EVERY`],
 //! and is skipped once its next occurrence comes first; so is a scheduled
 //! run that waits for another maintenance run of its repository. Three
-//! skips of one repository's runs of one kind with no run of that kind
-//! between them make the repository need attention
-//! ([`skipped_in_a_row`]).
+//! scheduled runs of one repository of one kind that didn't run, with no
+//! run of that kind between them, make the repository need attention:
+//! each skipped or, for a prune, refused before it ran, at least one
+//! skipped ([`skipped_in_a_row`]; decision 184, point 3).
 
 use crate::planning::ScheduledMaintenance;
 use crate::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
@@ -101,27 +102,28 @@ pub fn next_look(now: Timestamp, until: Option<Timestamp>) -> Timestamp {
 /// make the repository need attention (decision 184, point 6).
 pub const SKIPS_FOR_ATTENTION: usize = 3;
 
-/// A repository whose scheduled runs of one kind were skipped at least
-/// [`SKIPS_FOR_ATTENTION`] times with no run of that kind between them: it
-/// needs attention, for the reason the newest of them was skipped.
+/// A repository whose scheduled runs of one kind didn't run at least
+/// [`SKIPS_FOR_ATTENTION`] times with no run of that kind between them,
+/// each skipped or, for a prune, refused before it ran, at least one
+/// skipped: it needs attention, for why the newest of its skips was skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedInARow {
     pub repository: RepositoryAlias,
     pub kind: ScheduledMaintenance,
-    /// Why the newest of them was skipped.
+    /// Why the newest skip among them was skipped.
     pub reason: SkipReason,
-    /// When the newest of them was skipped.
+    /// When the newest skip among them was skipped.
     pub skipped_at: Timestamp,
 }
 
 /// Whether the skipped runs of one repository's scheduled runs of one
 /// kind, `skipped`, the newest first, make it need attention: they and
-/// `refused`, how many runs of that kind were refused before they ran
-/// since `last_run`, come to at least [`SKIPS_FOR_ATTENTION`], with at
-/// least one skip among them. `last_run` is when the newest run of that
+/// `refused`, how many scheduled runs of that kind were refused before
+/// they ran since `last_run` and the oldest skip kept, come to at least
+/// [`SKIPS_FOR_ATTENTION`], with at least one skip among them. `last_run` is when the newest run of that
 /// kind on the repository that wasn't refused before it ran was queued,
 /// whoever started it. A refusal neither starts the count again nor needs
-/// attention alone: refusals while restic writes are a repository
+/// attention alone: refusals while restic writes will be a repository
 /// condition of their own (decision 255, #2446). A skip at the very time
 /// a run was queued doesn't count: the run came between. A plan's skips
 /// name no repository, and make none need it.
