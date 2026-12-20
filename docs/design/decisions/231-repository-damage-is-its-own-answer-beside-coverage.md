@@ -2,6 +2,8 @@
 
 **Beside it, as its own answer: the status summary lists each configured repository that needs attention for what it holds, with its condition and whether this machine runs the check that ends it, and a machine needs attention when its coverage says so or that list isn't empty. Neither ranks over the other, and nothing dismisses a condition. The first condition is an incomplete index: from the first operation that noticed it until a check that began after that operation ended, ran to its end, walked every snapshot's tree and found nothing no index file lists. Amends [decision 198](198-a-machine-needs-attention-when-it-isnt-covered.md), point 5** (recorded 2026-12-15, the maintainer's call on #2232's review; the rule [decision 223](223-damage-is-never-shown-as-healthy.md) names for I11).
 
+**Amended by [decision 255](255-a-recorded-loss-ends-when-a-person-acknowledges-it.md)** (2026-12-19, #2181, #2446): a condition of the repository's current state still ends only on evidence, but a recorded loss ends when a person acknowledges it, so "nothing dismisses a condition" (point 1) no longer holds for that kind. Two conditions join the list: `snapshots-removed-elsewhere`, which the maintenance owner raises and stores (point 5), and `restic-writing`, which stands while the newest stored judgment of a scheduled prune found restic active and a later one that finds it quiet ends (point 5 again).
+
 ## Why
 
 - **Damage is never shown as healthy (I11).** A backup, a check, a restore, a download or a refused prune that met the damage said so in its own row of the log, where nobody looks. Each of them left the machine covered, so the status summary, the dashboard and MCP said all was well.
