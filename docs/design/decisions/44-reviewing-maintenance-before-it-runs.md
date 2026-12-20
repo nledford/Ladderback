@@ -2,6 +2,8 @@
 
 **A forget, an adoption, a prune and a check each have a preview, and a forget or an adoption started with its preview's selection runs only if it would act on exactly that selection** (recorded 2026-11-10, §4.2, §4.4, §7.3 step 4, I6).
 
+**Amended by [decision 254](254-the-recommended-plan-and-its-automatic-forget.md)** (2026-12-01 and 2026-12-19, #1395, #1909; once built): every forget is confirmed by a person who saw its preview, except a Recommended or opted-in plan's automatic forget after its backup, under a policy a person confirmed against a preview, or under one a shipped Recommended preset confirms, for the plan's snapshots taken since the daemon first saw it with automatic forget on and that preset's values. A forget a person starts keeps this decision's rule.
+
 `POST /api/v1/repositories/{alias}/maintenance/preview` takes the body of a start and answers what the run would do: per plan the snapshots a forget would remove and what it leaves alone, the snapshots an adoption would rewrite, a prune's dry run (the packs it would mark, delete and bring back, the bytes, and the `keep-delete` wait of I2), whether a check reads data.
 
 It is a read like the snapshot listing: it takes no I7 slot, writes nothing to the operation log, and gives up on a repository that does not answer after `READ_TIMEOUT` (`repository-read-timed-out`, HTTP 504).

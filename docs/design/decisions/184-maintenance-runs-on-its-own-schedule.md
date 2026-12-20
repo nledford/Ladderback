@@ -4,6 +4,8 @@
 
 **Amended by [decision 252](252-a-scheduled-backup-waits-while-its-repository-is-away.md)** (2026-12-19, #1398): `skipped_runs` also holds a plan's backups skipped because their repository is away, with the reason `repository-away`.
 
+**Amended by [decision 254](254-the-recommended-plan-and-its-automatic-forget.md)** (2026-12-01, #1395; once built): point 10 still holds for the repository's schedule, but a plan with `auto-forget = true` is forgotten from after its successful backup, at most once in 24 hours, under a confirmed policy.
+
 ## Context
 
 §7.3 and §6.1 designed both tables, but nothing read them: the configuration refused them as unknown keys, and forget, prune and check ran only when a person started them. A repository nobody checks can't answer "are my backups restorable" (#960), and one nobody prunes only grows. Decision 166 refuses a prune while another machine backs up to the repository (`maintenance-prune-held`). That is right for a prune a person starts, who can start it again later. A scheduled prune would lose its night whenever a long backup ran.
