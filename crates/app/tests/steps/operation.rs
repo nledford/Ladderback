@@ -180,6 +180,14 @@ fn took(agent: &mut Agent, minutes: i64) {
     );
 }
 
+#[then(expr = "the operation took {int} hours")]
+fn took_hours(agent: &mut Agent, hours: i64) {
+    assert_eq!(
+        agent.operation().duration(),
+        Some(SignedDuration::from_hours(hours))
+    );
+}
+
 #[then(expr = "the operation lists {int} warning(s)")]
 fn lists_warnings(agent: &mut Agent, count: usize) {
     assert_eq!(agent.operation().warnings().len(), count);

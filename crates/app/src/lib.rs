@@ -65,6 +65,7 @@ pub mod sync;
 pub mod tray;
 pub mod updates;
 pub mod watchdog;
+pub mod who_prunes;
 pub mod without_token;
 
 #[cfg(feature = "fakes")]

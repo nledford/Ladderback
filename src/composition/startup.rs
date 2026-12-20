@@ -1023,6 +1023,7 @@ async fn state_over(
         full_disk_access,
         machine: standing,
         leases: leases.clone(),
+        others: Arc::clone(&others),
         owners: std::sync::OnceLock::new(),
         running: Arc::new(app::running::RunningBackups::new()),
         schedules: Arc::clone(&schedules),

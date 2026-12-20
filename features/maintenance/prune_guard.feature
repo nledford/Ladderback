@@ -152,3 +152,20 @@ Feature: A prune waits for other machines' backups and deletes only while its ma
     When the other machine's backup finishes
     And each machine's next heartbeat reaches the hub
     Then this machine's prune of the repository isn't held
+
+  # A backup that took a long budget from this machine's lease leans on it:
+  # a sync doesn't release it while the backup runs, so the hub can't grant
+  # the repository to a machine that prunes it sooner (I3, #2185). As with a
+  # maintenance run, the lease then runs out at the hub on its own, and the
+  # backup's deadline comes no later than rustic's 23 hours, less the
+  # margin, after it.
+  Scenario: A lease a long backup leans on isn't released while the backup runs
+    Given this machine and another one are approved by their hub and keep syncing with it
+    And this machine's sync took the hub's leases on the repository and on another repository
+    And this machine is backing up to the repository, its deadline taken from its lease
+    When this machine's configuration asks the hub to maintain the repository
+    And this machine's sync next asks the hub for its leases
+    Then the hub still counts this machine's lease on the repository
+    When this machine's backup ends
+    And this machine's sync next asks the hub for its leases
+    Then the hub still counts this machine's lease on the repository

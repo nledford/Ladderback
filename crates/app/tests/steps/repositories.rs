@@ -1184,6 +1184,7 @@ async fn job_of(agent: &super::Agent, kind: &str, name: &str) -> Job {
             filter: Default::default(),
             left_out: Vec::new(),
             deadline_budget: domain::SignedDuration::from_hours(1),
+            latest_deadline: None,
         }),
         "check" => Job::Check(CheckJob {
             repository,

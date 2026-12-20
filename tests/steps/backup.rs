@@ -819,6 +819,7 @@ impl Agent {
                 .backup
                 .deadline_budget
                 .unwrap_or_else(|| backup_budget(None, None)),
+            latest_deadline: None,
         })
     }
 }

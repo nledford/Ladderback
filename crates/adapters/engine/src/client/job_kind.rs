@@ -202,6 +202,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
                 },
             },
             deadline_budget,
+            latest_deadline: None,
         }),
         Job::Identify(access) => JobKind::Identify(repository_spec(access)),
         Job::Probe(access) => JobKind::Probe(repository_spec(access)),
@@ -244,6 +245,7 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
             host: job.host.map(|host| host.as_str().to_owned()),
             filter: filter_spec(job.filter, job.left_out),
             deadline_budget: job.deadline_budget,
+            latest_deadline: job.latest_deadline,
         }),
         Job::Forget(job) => JobKind::Forget(ForgetJobSpec {
             repo: repository_spec(job.repository),
@@ -257,12 +259,12 @@ pub(super) fn job_kind(job: Job) -> Result<JobKind, EngineError> {
         Job::Prune(job) => JobKind::Prune(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
-            keep_pack: KeepPack::longest_backup().get(),
+            keep_pack: KeepPack::for_prune(job.keep_delete).get(),
         }),
         Job::PrunePlan(job) => JobKind::PrunePlan(PruneJobSpec {
             repo: repository_spec(job.repository),
             keep_delete: job.keep_delete.get(),
-            keep_pack: KeepPack::longest_backup().get(),
+            keep_pack: KeepPack::for_prune(job.keep_delete).get(),
         }),
         Job::Check(job) => JobKind::Check(CheckJobSpec {
             repo: repository_spec(job.repository),
@@ -313,6 +315,7 @@ mod tests {
             filter: SourceFilter::default(),
             left_out: Vec::new(),
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         });
         assert_eq!(background_work(&backup), Some(BackgroundWork::Backup));
         let maintenance = [
@@ -352,24 +355,68 @@ mod tests {
         }
     }
 
-    /// Every prune and prune preview leaves the packs of the longest backup:
-    /// 23 h today, the budget every backup runs with and its margin (#2186).
+    /// Every prune and prune preview leaves the packs of the longest backup
+    /// its `keep-delete` lets run, and that backup's margin: the default's
+    /// for a longer one, as a prune a person starts keeps the default
+    /// (#2186, #2185).
     #[test]
     fn a_prune_and_its_preview_keep_packs_younger_than_the_longest_backup() {
         use app::ports::PruneJob;
         use domain::SignedDuration;
         use domain::execution::deadline::KeepDelete;
 
-        let prune = || PruneJob {
-            repository: access(),
-            keep_delete: KeepDelete::DEFAULT,
-        };
-        for job in [Job::Prune(prune()), Job::PrunePlan(prune())] {
-            let (JobKind::Prune(spec) | JobKind::PrunePlan(spec)) = job_kind(job).unwrap() else {
-                panic!("not a prune");
+        let hours = SignedDuration::from_hours;
+        for (keep_delete, keep_pack) in [
+            (KeepDelete::MIN, hours(23)),
+            (KeepDelete::new(hours(36)).unwrap(), hours(36)),
+            (KeepDelete::DEFAULT, hours(144)),
+            (KeepDelete::new(hours(240)).unwrap(), hours(144)),
+        ] {
+            let prune = || PruneJob {
+                repository: access(),
+                keep_delete,
             };
-            assert_eq!(spec.keep_pack, SignedDuration::from_hours(23));
-            assert_eq!(spec.keep_delete, KeepDelete::DEFAULT.get());
+            for job in [Job::Prune(prune()), Job::PrunePlan(prune())] {
+                let (JobKind::Prune(spec) | JobKind::PrunePlan(spec)) = job_kind(job).unwrap()
+                else {
+                    panic!("not a prune");
+                };
+                assert_eq!(spec.keep_pack, keep_pack, "{keep_delete:?}");
+                assert_eq!(spec.keep_delete, keep_delete.get());
+            }
+        }
+    }
+
+    /// The worker's watchdog enforces the latest a backup's deadline comes as
+    /// the daemon does, so the spec carries it (I3, decision 257).
+    #[test]
+    fn a_backups_latest_deadline_goes_to_the_worker() {
+        use app::ports::BackupJob;
+        use domain::execution::plan_tags::PlanTags;
+        use domain::planning::SourceFilter;
+        use domain::{AgentId, PlanId, SignedDuration, Timestamp};
+
+        let latest = Timestamp::from_second(1_800_000_000).unwrap();
+        for sent in [None, Some(latest)] {
+            let job = Job::Backup(BackupJob {
+                repository: access(),
+                sources: vec!["/home/demo".to_owned()],
+                tags: PlanTags::new(
+                    PlanId::parse("home").unwrap(),
+                    AgentId::from_uuid(Uuid::from_u128(1)),
+                ),
+                extra_tags: Vec::new(),
+                label: None,
+                host: None,
+                filter: SourceFilter::default(),
+                left_out: Vec::new(),
+                deadline_budget: SignedDuration::from_hours(6),
+                latest_deadline: sent,
+            });
+            let JobKind::Backup(spec) = job_kind(job).unwrap() else {
+                panic!("not a backup");
+            };
+            assert_eq!(spec.latest_deadline, sent);
         }
     }
 

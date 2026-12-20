@@ -2153,3 +2153,65 @@ fn the_report_plan_names_the_machines_own_repositories_first() {
     assert!(plan.leaves_out(&numbered(12)));
     assert!(plan.leaves_out(&numbered(0)));
 }
+
+/// A backup leans on its lease and a sync releases it, never both at once,
+/// so a lease a long backup took its budget from isn't released while the
+/// backup runs, and none is taken from a lease being released (I3, #2185).
+#[test]
+fn i3_a_lease_a_backup_leans_on_isnt_released_until_the_backup_ends() {
+    let machine = machine(Arc::new(InMemoryIdentity::default()));
+    let (a, b) = (repository('a'), repository('b'));
+    let first = machine.leases.lean(&a).expect("nothing releases it");
+    let second = machine.leases.lean(&a).expect("two backups may lean");
+    assert!(machine.leases.begin_release(&a).is_none());
+    let other = machine
+        .leases
+        .begin_release(&b)
+        .expect("nothing leans on it");
+    assert!(machine.leases.lean(&b).is_none());
+    drop(first);
+    assert!(
+        machine.leases.begin_release(&a).is_none(),
+        "one still leans"
+    );
+    drop(second);
+    let releasing = machine.leases.begin_release(&a).expect("nothing leans now");
+    assert!(machine.leases.lean(&a).is_none());
+    drop(releasing);
+    drop(other);
+    assert!(machine.leases.lean(&a).is_some());
+    assert!(machine.leases.lean(&b).is_some());
+}
+
+#[tokio::test]
+async fn i3_a_lease_permits_until_it_ends_on_the_machines_clock() {
+    let unpaired = machine(Arc::new(InMemoryIdentity::default()));
+    assert_eq!(
+        unpaired.leases.permits_until(Some(&repository('a'))).await,
+        Ok(None)
+    );
+    let machine = machine(paired().await);
+    assert_eq!(
+        machine.leases.permits_until(Some(&repository('a'))).await,
+        Err(NoLease::NoneHeld)
+    );
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    let ends = start()
+        .checked_add(SignedDuration::from_hours(7 * 24))
+        .unwrap();
+    assert_eq!(
+        machine.leases.permits_until(Some(&repository('a'))).await,
+        Ok(Some(ends))
+    );
+    // A wall clock set back a day ends the lease a day earlier on it.
+    machine.clock.advance(SignedDuration::from_hours(2));
+    machine.clock.set_back(SignedDuration::from_hours(24));
+    assert_eq!(
+        machine.leases.permits_until(Some(&repository('a'))).await,
+        Ok(Some(ends - SignedDuration::from_hours(24)))
+    );
+}

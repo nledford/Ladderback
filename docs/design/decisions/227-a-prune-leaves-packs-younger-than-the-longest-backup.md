@@ -1,5 +1,7 @@
 # Decision 227: How young a pack does a prune leave alone?
 
+**Amended by decision 257** (2026-12-20, #2185): the budget a backup runs with follows the `keep-delete` its repository is pruned with, and each prune's `keep-pack` follows the longest budget its own `keep-delete` allows, the shorter of it and 6 days, plus the margin; `every_backup_budget` is gone ([decision 257](257-a-backups-deadline-follows-the-keep-delete-its-repository-is-pruned-with.md)).
+
 **Every prune and prune preview runs with rustic's `keep-pack` at the longest budget any backup runs with, plus the prune margin's fixed hour: 23 h today** (recorded 2026-12-14; #2186). The value is decided in `domain` (`KeepPack`), derived from the same budget the plan runner gives every backup (`every_backup_budget`), and carried to the worker in the prune's job spec, which refuses a shorter one or none.
 
 ## Why
@@ -13,7 +15,7 @@
 
 - **Space comes back later.** A prune leaves an unused pack younger than 23 h for the next prune to mark, a week later on a weekly schedule, and a prune `keep-delete` after that mark deletes it: about one prune interval later than before.
 - **A prune reads the index files once more** after planning, to look for a pack written in planning's gap; from rustic's cache when it has one. **Many prunes plan twice:** the gap is as long as planning, so any pack written in the span of planning's length one `keep-pack` before it sends the prune back to plan again; on a busy, large repository with a long planning that is most prunes. A planning that grows longer than twice the one before it, with a pack in each gap, fails the prune with `operation-failed`.
-- **#2185 raises it.** When a backup's budget follows its repository's `keep-delete`, `keep-pack` follows the same budget in the same change.
+- **#2185 raises it.** When a backup's budget follows its repository's `keep-delete`, `keep-pack` follows the same budget in the same change. [Decision 257](257-a-backups-deadline-follows-the-keep-delete-its-repository-is-pruned-with.md) made it the shorter of the prune's `keep-delete` and 6 days.
 - **The review counts only what is marked now.** Young unused packs a prune leaves aren't counted as marked; slice 2 of #2186 says that they are left for the next prune.
 - **A spec from an older daemon is refused.** It names no `keep-pack`; the prune fails with `invalid-job-spec` and deletes nothing, and the next one, from the restarted daemon, runs.
 

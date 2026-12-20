@@ -398,6 +398,17 @@ impl Context {
         budget: Option<SignedDuration>,
         repository: Option<&RepositoryId>,
     ) -> io::Result<()> {
+        self.start_until(budget, None, repository)
+    }
+
+    /// [`Self::start`], the deadline coming no later than `latest` however
+    /// late the index read (I3, decision 257).
+    pub(crate) fn start_until(
+        &self,
+        budget: Option<SignedDuration>,
+        latest: Option<Timestamp>,
+        repository: Option<&RepositoryId>,
+    ) -> io::Result<()> {
         let index_read_at = (self.process.clock)();
         self.events.emit(&WorkerEvent::Started {
             op_id: self.op_id,
@@ -415,7 +426,7 @@ impl Context {
         }
         if let Some(budget) = budget {
             let watchdog = Watchdog::start(
-                Deadline::after_index_read(index_read_at, budget),
+                Deadline::after_index_read(index_read_at, budget).no_later_than(latest),
                 self.watchdog_interval,
                 self.events.clone(),
                 &self.process,
@@ -757,6 +768,7 @@ mod tests {
                 warnings: Vec::new(),
                 end: FakeEndSpec::Succeed,
                 deadline_budget: budget,
+                latest_deadline: None,
             }),
         }
     }
@@ -1027,6 +1039,7 @@ mod tests {
             host: None,
             filter: Default::default(),
             deadline_budget: SignedDuration::from_hours(1),
+            latest_deadline: None,
         }
     }
 
@@ -1102,6 +1115,37 @@ mod tests {
             .map(|snapshot| snapshot.program_version.as_str())
             .collect();
         assert_eq!(programs, [program]);
+    }
+
+    /// A job whose latest deadline has passed stops, however long its
+    /// budget from the index read (I3, decision 257).
+    #[test]
+    fn a_job_is_stopped_at_its_latest_deadline_before_its_budget_runs_out() {
+        let at = Timestamp::from_second(1_800_000_000).unwrap();
+        let (tx, terminated) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let process = Process {
+            program: PROGRAM,
+            clock: Arc::new(move || at),
+            terminate: Arc::new(move |code| {
+                let _ = tx.lock().unwrap().send(code);
+            }),
+            cancel: Cancel::default(),
+            wind_down_limit: WIND_DOWN_LIMIT,
+            answer_wait: ANSWER_WAIT,
+            priority_refused: Vec::new(),
+        };
+        let (events, _capture) = capture();
+        let mut spec = fake_spec(Some(SignedDuration::from_hours(6)), 3);
+        if let JobKind::Fake(fake) = &mut spec.job {
+            fake.latest_deadline = Some(at);
+        }
+        let input = serde_json::to_vec(&spec).unwrap();
+        run_events(io::Cursor::new(input), events, 1, process).unwrap();
+        assert_eq!(
+            terminated.try_recv(),
+            Ok(crate::job::exit_code::DEADLINE_PASSED)
+        );
     }
 
     #[test]
@@ -1412,6 +1456,7 @@ mod tests {
                 host: None,
                 filter: Default::default(),
                 deadline_budget: SignedDuration::from_secs(60),
+                latest_deadline: None,
             }),
         };
         let (events, capture) = capture();
@@ -1910,7 +1955,10 @@ mod tests {
         let prune = crate::job::PruneJobSpec {
             repo,
             keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-            keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+            keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                domain::execution::deadline::KeepDelete::MIN,
+            )
+            .get(),
         };
         let (exit, events) = run_job(JobKind::Prune(prune), Process::real(PROGRAM));
         assert_eq!(exit.code(), 1, "{events:?}");
@@ -1992,7 +2040,10 @@ mod tests {
                 job(crate::job::PruneJobSpec {
                     repo: repo.clone(),
                     keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                    keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                    keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                        domain::execution::deadline::KeepDelete::MIN,
+                    )
+                    .get(),
                 }),
                 Process::real(PROGRAM),
             );
@@ -2030,7 +2081,10 @@ mod tests {
             JobKind::Prune(crate::job::PruneJobSpec {
                 repo,
                 keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                    domain::execution::deadline::KeepDelete::MIN,
+                )
+                .get(),
             }),
             Process::real(PROGRAM),
         );
@@ -2118,7 +2172,10 @@ mod tests {
             JobKind::PrunePlan(crate::job::PruneJobSpec {
                 repo,
                 keep_delete: domain::execution::deadline::KeepDelete::MIN.get(),
-                keep_pack: domain::execution::deadline::KeepPack::longest_backup().get(),
+                keep_pack: domain::execution::deadline::KeepPack::for_prune(
+                    domain::execution::deadline::KeepDelete::MIN,
+                )
+                .get(),
             }),
             Process::real(PROGRAM),
         );

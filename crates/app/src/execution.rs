@@ -11,7 +11,7 @@ use domain::execution::{
     Target, Trigger, Warning, WarningKind,
 };
 use domain::planning::{HookEntry, OnFailure, Source};
-use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId};
+use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, SnapshotId, Timestamp};
 use futures::future::{BoxFuture, Fuse, FusedFuture};
 use futures::{FutureExt, StreamExt, select_biased};
 
@@ -62,6 +62,9 @@ pub struct RunOperation {
     database_copy: Option<Arc<CopyBeforeBackup>>,
     /// The backups the machine runs, which its heartbeat names.
     running: Option<Arc<RunningBackups>>,
+    /// Who prunes a backup's repository, which its deadline follows
+    /// (decision 257).
+    pruners: Option<Arc<crate::who_prunes::WhoPrunes>>,
 }
 
 /// The runner and the three levels of hooks one run wraps (§6.1).
@@ -175,6 +178,7 @@ impl RunOperation {
             full_disk_access: None,
             database_copy: None,
             running: None,
+            pruners: None,
         }
     }
 
@@ -219,6 +223,15 @@ impl RunOperation {
     /// decision 166).
     pub fn with_running(mut self, running: Arc<RunningBackups>) -> Self {
         self.running = Some(running);
+        self
+    }
+
+    /// A backup's deadline follows who prunes its repository, judged as
+    /// it takes its turn (§7.3; decision 257). Without it, a backup keeps
+    /// the budget its job carries.
+    #[must_use]
+    pub fn with_pruners(mut self, pruners: Arc<crate::who_prunes::WhoPrunes>) -> Self {
+        self.pruners = Some(pruners);
         self
     }
 
@@ -481,6 +494,10 @@ impl RunOperation {
 
     /// Plays the engine's events into the operation until it finishes.
     async fn drive(&self, run: &mut Run, job: Job, cancel: impl Future<Output = ()> + Send) {
+        // Judged as the backup takes its turn, which is now, and held until
+        // it ends: its lean keeps the lease it counts on from a release
+        // (§7.3, I3; decision 257).
+        let (job, latest, _leaning) = self.judge_pruner(job).await;
         let budget = job.deadline_budget();
         let ruled = crate::locations::ruled_positions(&job);
         // Run just before the backup, so a grant given since the last probe
@@ -562,7 +579,7 @@ impl RunOperation {
                     if let (Some(backing_up), Some(opened)) = (&backing_up, &opened) {
                         backing_up.opened(opened.clone());
                     }
-                    self.arm_deadline(&event, budget, &mut deadline, &mut timer);
+                    self.arm_deadline(&event, budget, latest, &mut deadline, &mut timer);
                     self.keep_result(run, &event).await;
                     self.apply(run, event, &ruled, found);
                     if run.operation.status().is_finished() {
@@ -609,6 +626,36 @@ impl RunOperation {
         }
     }
 
+    /// A backup's pruner, judged now: the job with the budget it gives the
+    /// worker from now, the latest its deadline may come whatever the index
+    /// read, and its lean on the lease it counts on. Any other job, or any
+    /// job without [`Self::with_pruners`], is as it came.
+    async fn judge_pruner(
+        &self,
+        job: Job,
+    ) -> (Job, Option<Timestamp>, Option<crate::leases::Leaning>) {
+        let Some(pruners) = &self.pruners else {
+            return (job, None, None);
+        };
+        match job {
+            Job::Backup(mut backup) => {
+                let judged = pruners
+                    .judge(
+                        backup.repository.entry.as_ref(),
+                        backup.repository.id.as_ref(),
+                    )
+                    .await;
+                let latest = judged.pruner.latest_deadline();
+                backup.deadline_budget = judged.pruner.budget_at(self.clock.now());
+                // The worker's watchdog holds to it too, wherever its index
+                // read comes (decision 257).
+                backup.latest_deadline = latest;
+                (Job::Backup(backup), latest, judged.leaning)
+            }
+            other => (other, None, None),
+        }
+    }
+
     /// Why a run whose engine's events ended before it finished failed: its
     /// deadline, if that has passed, or else the engine's exit.
     fn reason_events_ended(&self, deadline: Option<Deadline>) -> FailureReason {
@@ -625,6 +672,7 @@ impl RunOperation {
         &'a self,
         event: &EngineEvent,
         budget: Option<SignedDuration>,
+        latest: Option<Timestamp>,
         deadline: &mut Option<Deadline>,
         timer: &mut Fuse<BoxFuture<'a, ()>>,
     ) {
@@ -632,7 +680,7 @@ impl RunOperation {
             && let Some(budget) = budget
             && timer.is_terminated()
         {
-            let d = Deadline::after_index_read(*index_read_at, budget);
+            let d = Deadline::after_index_read(*index_read_at, budget).no_later_than(latest);
             *deadline = Some(d);
             *timer = self.clock.sleep_until(d.at()).fuse();
         }

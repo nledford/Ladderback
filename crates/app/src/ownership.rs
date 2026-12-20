@@ -596,6 +596,30 @@ impl RepositoryOwners {
         })
     }
 
+    /// When the hub's own lease on `repository` ends, `hub` being its own
+    /// machine ID, while the hub holds one that binds now and its own
+    /// maintenance may run under it ([`Self::own_lease`]): a backup of the
+    /// hub's then takes its deadline from the hub's `keep-delete`, until
+    /// then (#2185). None when it holds none, nobody holding it included,
+    /// as a machine may be granted it at any time.
+    pub async fn own_lease_end(
+        &self,
+        hub: AgentId,
+        repository: &RepositoryId,
+    ) -> Result<Option<Timestamp>, StoreError> {
+        if self.held() || !matches!(self.own_lease(hub, repository).await?, Ok(Some(_))) {
+            return Ok(None);
+        }
+        let now = self.clock.now();
+        Ok(self
+            .owners
+            .ownership(repository)
+            .await?
+            .binding(now)
+            .filter(|lease| lease.holder == hub && now < lease.expires_at)
+            .map(|lease| lease.expires_at))
+    }
+
     /// Why the hub's own maintenance waits for `holder`'s lease: named by
     /// its hostname, or as a removed machine when the hub has no record of
     /// it, whose lease binds until it runs out (I1).

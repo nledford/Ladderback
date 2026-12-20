@@ -17,23 +17,28 @@ use app::fakes::{
     InMemoryOperationStore, InMemoryOutbox, LoopbackHubConnector,
 };
 use app::leases::MaintenanceLeases;
+use app::machine::{MachineStanding, Standing};
 use app::maintenance::{MaintenanceError, MaintenanceKind, RunMaintenance};
 use app::others_snapshots::OthersSnapshots;
 use app::ports::{
     AgentRegistry as _, Clock as _, ConfigStore as _, Engine, EngineError, EngineEvent,
     EngineResult, Job, JobControl, RunningJob,
 };
+use app::ports::{OwnershipRegistry as _, SavedEntry};
 use app::running::{BackupRunning, RunningBackups};
 use app::secrets::ResolveRepository;
+use app::sync::GRANTS_EVERY;
 use app::sync::SyncWithHub;
+use app::who_prunes::{Judged, WhoPrunes};
 use async_trait::async_trait;
 use cucumber::{given, then, when};
+use domain::execution::deadline::Pruner;
 use domain::fleet::OutboxEpoch;
 use domain::planning::{
     AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
-use domain::{OperationId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
+use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
 use futures::StreamExt as _;
 
 use super::sync_replay::Running;
@@ -74,6 +79,9 @@ pub(super) struct HeldWorld {
     running: Arc<RunningBackups>,
     /// The other machine's backup, until it finishes.
     backup: Option<BackupRunning>,
+    /// This machine's backup's pruner and its lean on its lease, until it
+    /// ends.
+    judged: Option<Judged>,
 }
 
 /// One machine's sync loop and the connector it reaches the hub through.
@@ -122,6 +130,12 @@ impl Syncing {
 
 /// This machine's configuration: both repositories, maintained here.
 pub(super) fn config() -> AgentConfig {
+    config_asking(Maintenance::Local)
+}
+
+/// This machine's configuration: the repository asking `demo` of its
+/// maintenance, the other one maintained here.
+fn config_asking(demo: Maintenance) -> AgentConfig {
     let repositories = REPOSITORIES.map(|(name, path, _)| {
         (
             alias(name),
@@ -136,7 +150,11 @@ pub(super) fn config() -> AgentConfig {
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
                 },
-                maintenance: Maintenance::Local,
+                maintenance: if name == "demo" {
+                    demo
+                } else {
+                    Maintenance::Local
+                },
                 group_by: GroupBy::default(),
                 hooks: Hooks::default(),
                 schedules: Default::default(),
@@ -305,6 +323,119 @@ async fn next_heartbeats(agent: &mut Agent) {
         .expect("this machine syncs")
         .next_heartbeat()
         .await;
+}
+
+#[given("this machine is backing up to the repository, its deadline taken from its lease")]
+async fn backing_up_under_lease(agent: &mut Agent) {
+    let held = &mut agent.pairing.held;
+    let this = held.this.as_ref().expect("this machine syncs");
+    let config = held.config.clone().expect("this machine's configuration");
+    let entry = config
+        .load()
+        .await
+        .expect("the configuration loads")
+        .repository(&alias("demo"))
+        .expect("the repository is configured")
+        .clone();
+    let judged = WhoPrunes::new(
+        config,
+        Arc::new(MachineStanding::new(Standing::Same)),
+        held.leases.clone().expect("this machine's leases"),
+        Arc::default(),
+        this.machine.agent_id,
+        this.running.clock.clone(),
+    )
+    .judge(
+        Some(&SavedEntry {
+            alias: alias("demo"),
+            entry,
+        }),
+        Some(&repository("demo")),
+    )
+    .await;
+    assert!(
+        matches!(
+            judged.pruner,
+            Pruner::Here {
+                lease_ends: Some(_),
+                ..
+            }
+        ),
+        "the backup took its deadline from the lease: {judged:?}"
+    );
+    held.judged = Some(judged);
+}
+
+#[when("this machine's configuration asks the hub to maintain the repository")]
+async fn asks_the_hub(agent: &mut Agent) {
+    agent
+        .pairing
+        .held
+        .config
+        .as_ref()
+        .expect("this machine's configuration")
+        .save(&config_asking(Maintenance::Hub))
+        .await
+        .expect("the configuration saves");
+}
+
+#[when("this machine's backup ends")]
+fn this_backup_ends(agent: &mut Agent) {
+    assert!(
+        agent.pairing.held.judged.take().is_some(),
+        "this machine was backing up"
+    );
+}
+
+/// Moves this machine's loop on past the time its next ask for leases is
+/// due, and until it has taken the hub's answer.
+#[when("this machine's sync next asks the hub for its leases")]
+async fn next_ask_for_leases(agent: &mut Agent) {
+    let this = agent
+        .pairing
+        .held
+        .this
+        .as_ref()
+        .expect("this machine syncs");
+    let clock = &this.running.clock;
+    let until = clock
+        .now()
+        .checked_add(GRANTS_EVERY + SignedDuration::from_mins(1))
+        .expect("a time");
+    while clock.now() < until {
+        this.running.settle().await;
+        assert!(this.running.wake().await, "this machine's loop stopped");
+    }
+    this.running.settle().await;
+}
+
+/// Who the hub's registry counts as holding the repository's lease now.
+async fn holder(agent: &Agent) -> Option<domain::AgentId> {
+    let hub = agent.pairing.hub();
+    let owners = hub.owners.as_ref().expect("the hub keeps owners");
+    owners
+        .registry
+        .ownership(&repository("demo"))
+        .await
+        .expect("the registry answers")
+        .binding(hub.clock.now())
+        .map(|lease| lease.holder)
+}
+
+#[then("the hub still counts this machine's lease on the repository")]
+async fn still_counts(agent: &mut Agent) {
+    let this = agent
+        .pairing
+        .held
+        .this
+        .as_ref()
+        .expect("this machine syncs");
+    assert_eq!(holder(agent).await, Some(this.machine.agent_id));
+}
+
+#[then("the hub counts no lease on the repository")]
+async fn counts_none(agent: &mut Agent) {
+    assert_eq!(holder(agent).await, None);
 }
 
 /// This machine's prune of the repository `name` assessed, as a person

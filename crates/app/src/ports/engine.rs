@@ -466,6 +466,10 @@ pub struct BackupJob {
     pub left_out: Vec<String>,
     /// See [`Job::deadline_budget`].
     pub deadline_budget: SignedDuration,
+    /// The latest the backup's deadline comes, whatever its index read: the
+    /// end of the lease its budget counts on plus rustic's budget, which the
+    /// worker's watchdog enforces too (I3; decision 257). None without one.
+    pub latest_deadline: Option<Timestamp>,
 }
 
 /// Prune unreferenced data. Packs are only marked, and deleted by a later
@@ -1179,6 +1183,7 @@ mod tests {
             filter: SourceFilter::default(),
             left_out: Vec::new(),
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         });
         assert_eq!(backup.kind(), OperationKind::Backup);
         let on_plan = Target {
@@ -1371,6 +1376,7 @@ mod tests {
                 filter: SourceFilter::default(),
                 left_out: Vec::new(),
                 deadline_budget: SignedDuration::from_hours(6),
+                latest_deadline: None,
             })
         };
         assert_eq!(

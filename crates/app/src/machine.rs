@@ -127,7 +127,7 @@ impl MachineStanding {
         self.1.store(true, Ordering::Relaxed);
     }
 
-    fn is_hub(&self) -> bool {
+    pub(crate) fn is_hub(&self) -> bool {
         self.1.load(Ordering::Relaxed)
     }
 

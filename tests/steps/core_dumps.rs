@@ -48,6 +48,7 @@ fn start_worker(spec: &Path) -> (Owned, BufReader<ChildStdout>) {
             warnings: Vec::new(),
             end: FakeEndSpec::Succeed,
             deadline_budget: None,
+            latest_deadline: None,
         }),
     };
     let json = serde_json::to_vec(&job).expect("the job as JSON");

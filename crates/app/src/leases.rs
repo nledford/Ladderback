@@ -12,7 +12,7 @@
 //! §16, decision 166), in memory only: a paired machine starts no prune the
 //! answer holds, nor one when it heard no answer in the last 90 seconds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -28,6 +28,7 @@ use futures::future::join_all;
 use crate::notifications::{Notify, Report};
 use crate::ports::{Clock, ConfigStore, Identity, LeaseCache, StoreError};
 use crate::recovery_hold::{CountedHold, HoldStanding};
+
 /// Which repositories `config` uses that a report to the hub names, page
 /// by page, and which it leaves out: the sync's report and the pause each
 /// repository's standing shows come from this one plan (#2046). To a hub
@@ -70,6 +71,58 @@ pub struct MaintenanceLeases {
     /// pages; until a session says, it is taken not to, so the standings
     /// err toward warning of a repository left out (#2213).
     hub_reads_pages: AtomicBool,
+    /// The repositories whose lease a running backup took a long budget
+    /// from, and those whose lease a sync is releasing now: one excludes
+    /// the other (§7.3, the long-backup guard's first layer; #2185).
+    leans: Arc<Mutex<Leans>>,
+}
+
+/// The backups that lean on a lease, by repository, and the releases under
+/// way.
+#[derive(Debug, Default)]
+struct Leans {
+    backups: BTreeMap<RepositoryId, usize>,
+    releasing: BTreeSet<RepositoryId>,
+}
+
+/// A running backup's lean on the lease of its repository, which no sync
+/// releases until this is dropped, as the backup ends.
+#[must_use = "a lean dropped at once lets the lease be released"]
+#[derive(Debug)]
+pub struct Leaning {
+    repository: RepositoryId,
+    leans: Arc<Mutex<Leans>>,
+}
+
+/// A sync's release of the lease of a repository under way, which no
+/// backup leans on until this is dropped.
+#[must_use = "a release dropped at once lets a backup lean on the lease"]
+#[derive(Debug)]
+pub struct Releasing {
+    repository: RepositoryId,
+    leans: Arc<Mutex<Leans>>,
+}
+
+impl Drop for Leaning {
+    fn drop(&mut self) {
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = leans.backups.get_mut(&self.repository) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                leans.backups.remove(&self.repository);
+            }
+        }
+    }
+}
+
+impl Drop for Releasing {
+    fn drop(&mut self) {
+        self.leans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .releasing
+            .remove(&self.repository);
+    }
 }
 
 impl MaintenanceLeases {
@@ -86,7 +139,62 @@ impl MaintenanceLeases {
             holds: Mutex::new(None),
             hold: None,
             hub_reads_pages: AtomicBool::new(false),
+            leans: Arc::default(),
         }
+    }
+
+    /// A backup's lean on the lease of `repository`, which keeps a sync
+    /// from releasing it while the backup runs, as a running maintenance
+    /// does; none while a sync releases it, as the backup then mustn't
+    /// take a long budget from it (§7.3; #2185).
+    pub fn lean(&self, repository: &RepositoryId) -> Option<Leaning> {
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if leans.releasing.contains(repository) {
+            return None;
+        }
+        let count = leans.backups.entry(repository.clone()).or_default();
+        *count = count.saturating_add(1);
+        Some(Leaning {
+            repository: repository.clone(),
+            leans: Arc::clone(&self.leans),
+        })
+    }
+
+    /// A sync's release of the lease of `repository` under way; none
+    /// while a backup leans on it, and the lease is then kept until it
+    /// ends or runs out.
+    pub fn begin_release(&self, repository: &RepositoryId) -> Option<Releasing> {
+        let mut leans = self.leans.lock().unwrap_or_else(PoisonError::into_inner);
+        if leans.backups.contains_key(repository) {
+            return None;
+        }
+        leans.releasing.insert(repository.clone());
+        Some(Releasing {
+            repository: repository.clone(),
+            leans: Arc::clone(&self.leans),
+        })
+    }
+
+    /// [`Self::permits`], with when the lease it permits under ends on the
+    /// machine's wall clock: `None` when the machine needs no lease. A wall
+    /// clock set back since the lease was taken moves the end back with it
+    /// (the machine's own count of time), so the end is never later than the hub's (I1).
+    pub async fn permits_until(
+        &self,
+        repository: Option<&RepositoryId>,
+    ) -> Result<Option<Timestamp>, NoLease> {
+        if self.permits(repository).await?.is_none() {
+            return Ok(None);
+        }
+        let repository = repository.ok_or(NoLease::NoneHeld)?;
+        let held = self.cache.load().await.map_err(|_| NoLease::NoneHeld)?;
+        let lease = held.lease(repository).ok_or(NoLease::NoneHeld)?;
+        // The lease is judged on the machine's own count of time, never
+        // behind its wall clock: the wall clock's end is earlier by as much.
+        let ahead = self.now().duration_since(self.clock.now());
+        Ok(Some(
+            lease.ends_at.checked_sub(ahead).unwrap_or(Timestamp::MIN),
+        ))
     }
 
     /// The leases of the machine that runs the hub, whose maintenance of

@@ -602,6 +602,7 @@ async fn backup_job(agent: &Agent, repository: &str) -> Job {
         filter: SourceFilter::default(),
         left_out: Vec::new(),
         deadline_budget: SignedDuration::from_hours(1),
+        latest_deadline: None,
     })
 }
 

@@ -325,6 +325,11 @@ pub struct BackupJobSpec {
     /// Counted from the start of the index read; once it passes, the worker
     /// stops (I3).
     pub deadline_budget: SignedDuration,
+    /// The latest the deadline comes, whatever the index read: the end of
+    /// the lease the budget counts on plus rustic's budget (decision 257).
+    /// A spec from a daemon that sends none has none.
+    #[serde(default)]
+    pub latest_deadline: Option<Timestamp>,
 }
 
 /// A plan's source filter as the worker takes it: the fields of rustic's
@@ -476,6 +481,9 @@ pub struct FakeJobSpec {
     pub end: FakeEndSpec,
     /// Counted from the start of the job.
     pub deadline_budget: Option<SignedDuration>,
+    /// As a backup's [`BackupJobSpec::latest_deadline`].
+    #[serde(default)]
+    pub latest_deadline: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -999,6 +1007,7 @@ mod tests {
                 left_out: vec!["!/home/demo/.ladderback/hub-key*".to_owned()],
             },
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         };
         for job in [
             JobKind::Identify(repository()),
@@ -1089,6 +1098,7 @@ mod tests {
             host: Some("demo-laptop".to_owned()),
             filter: SourceFilterSpec::default(),
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         };
         let json = serde_json::to_value(spec(JobKind::Backup(backup))).unwrap();
         let without = |field: &str| {
@@ -1118,6 +1128,7 @@ mod tests {
                 warnings: Vec::new(),
                 end: FakeEndSpec::Succeed,
                 deadline_budget: Some(budget),
+                latest_deadline: None,
             };
             let spec = spec(JobKind::Fake(job));
             assert_eq!(round_trip(&spec), spec, "budget {budget:?}");
@@ -1156,6 +1167,7 @@ mod tests {
             host: None,
             filter: SourceFilterSpec::default(),
             deadline_budget: SignedDuration::from_hours(6),
+            latest_deadline: None,
         }));
         let text = format!("{spec:?}");
         for secret in ["hunter2", "s3cr3t", "AKIAEXAMPLEKEY"] {

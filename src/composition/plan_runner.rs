@@ -21,7 +21,7 @@ use app::schedule::{PlanRuns, ScheduleReport};
 use app::secrets::{KeyringWaitsFor, ResolveRepository, UnlockWait};
 use async_trait::async_trait;
 use domain::execution::FailureReason;
-use domain::execution::deadline::every_backup_budget;
+use domain::execution::deadline::backup_budget;
 use domain::execution::plan_tags::PlanTags;
 use domain::execution::queue::RunWaiting;
 use domain::execution::{PlanLost, Target, Trigger};
@@ -108,6 +108,10 @@ pub(super) struct PlanRunner {
     /// The hub's leases a paired machine maintains under (§7.3, I1): the
     /// daemon always gives them; `None` only in a test's runner.
     pub(super) leases: Option<Arc<app::leases::MaintenanceLeases>>,
+    /// What the daemon's listings showed of other agents' snapshots, which
+    /// keeps a backup to a repository another owner may prune at rustic's
+    /// budget (decision 257).
+    pub(super) others: Arc<app::others_snapshots::OthersSnapshots>,
     /// On a daemon serving as the hub, its registry of maintenance owners,
     /// the one its pairing decides machines' claims through, which the
     /// hub's own maintenance claims its repositories in (I1; decision 207).
@@ -214,7 +218,10 @@ impl PlanRunner {
             host: plan.snapshot_host(config.agent()).cloned(),
             filter: plan.filter.clone(),
             left_out,
-            deadline_budget: every_backup_budget(),
+            // Rustic's, until the backup takes its turn and its pruner
+            // is judged (`WhoPrunes`, decision 257).
+            deadline_budget: backup_budget(None, None),
+            latest_deadline: None,
         });
         // The agent, repository and plan hooks of §6.1 wrap the run.
         let setup = HookSetup {
@@ -246,6 +253,27 @@ impl PlanRunner {
         .with_hooks(Arc::clone(&self.hooks), setup)
         .with_events(Arc::clone(&self.events))
         .with_running(Arc::clone(&self.running));
+        // A backup's deadline follows who prunes its repository, judged as
+        // it takes its turn (§7.3, I3; decision 257); with no leases to
+        // judge by, it keeps rustic's budget.
+        let use_case = match &self.leases {
+            Some(leases) => {
+                let pruners = app::who_prunes::WhoPrunes::new(
+                    Arc::clone(&self.config),
+                    Arc::clone(&self.machine),
+                    Arc::clone(leases),
+                    Arc::clone(&self.others),
+                    self.agent_id,
+                    Arc::new(SystemClock),
+                );
+                let pruners = match self.owners.get() {
+                    Some(owners) => pruners.with_hub(Arc::clone(owners)),
+                    None => pruners,
+                };
+                use_case.with_pruners(Arc::new(pruners))
+            }
+            None => use_case,
+        };
         let use_case = match &self.database_copy {
             Some(copy) => use_case.with_database_copy(Arc::clone(copy)),
             None => use_case,
