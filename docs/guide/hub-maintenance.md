@@ -36,6 +36,8 @@ Upgrade the hub before its machines: a machine refuses the leases of a hub of La
 
 `maintenance = "hub"` in a repository's entry leaves it to the hub, and the Repositories page says **Left to the hub to maintain.**
 
+A machine gives its lease back to the hub at its next sync after you leave a repository to the hub or turn its maintenance off, unless a long backup to that repository is running then. A backup that runs longer than 22 hours counts on the lease while it runs, so the machine keeps it, and the hub can give the repository to nobody else, the hub included, until that lease runs out: at most 7 days and an hour later, even if the backup ends sooner. To move maintenance sooner, change it while no backup to the repository is running.
+
 A machine paired with a hub names its repositories in up to 8 pages of a report, the ones it maintains itself first: up to 72 of those, and more of the `hub` and `none` ones, which take less room (9 repositories in all to a hub of an older release, which reads one page). So on a machine with more, a `hub` or `none` row the report leaves out adds a note: **Not in the report to the hub, so the hub doesn't know this machine uses it.** The hub doesn't maintain repositories itself yet, so nothing maintains such a repository. Since it is left to Ladderback, its **Snapshots** page still warns not to run `forget`, `prune`, `rewrite` or `repair` on it with restic or the rustic command line ([Getting started](getting-started.md#5-restore-a-file)).
 
 ## When a prune waits for another machine's backup

@@ -2,7 +2,7 @@
 
 Without a hub, `local` runs directly, and a second standalone owner can't be detected. The agent warns instead when a repository it maintains holds snapshots from **other hosts** (§3.1): the history's groups, the preview of a forget, an adoption or a prune, and the run of one carry the warning `maintenance-other-hosts`, which counts the other hosts and names the first five, sorted, each once; the run keeps no more of them than that. The Snapshots page says it before its buttons and in the review, and the daemon's log records it with the run, each host name escaped, since a repository's host names are anyone's to write. A check doesn't warn: it changes nothing.
 
-A backup to a repository whose last listing found another agent's recent snapshots keeps rustic's 23-hour budget, as a second owner may prune it sooner; one whose second owner no listing has seen doesn't, and the warning is then all that tells of it ([decision 257](../decisions/257-a-backups-deadline-follows-the-keep-delete-its-repository-is-pruned-with.md)).
+A backup to a repository whose last listing since the daemon last started found another agent's recent snapshots keeps rustic's 23-hour budget, as a second owner may prune it sooner; one not listed since then, or whose second owner no listing has seen, doesn't, and the warning is then all that tells of it ([decision 257](../decisions/257-a-backups-deadline-follows-the-keep-delete-its-repository-is-pruned-with.md)).
 
 Which host a snapshot is from:
 
