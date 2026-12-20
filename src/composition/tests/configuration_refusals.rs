@@ -94,6 +94,7 @@ async fn a_listing_and_a_backup_refuse_a_configuration_that_cannot_be_used_as_a_
             )),
         };
         let runner = PlanRunner {
+            deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
             secrets: Arc::new(crate::composition::system_secrets()),
             config,
             resolve: Arc::new(ResolveRepository::new(Arc::new(
@@ -158,6 +159,7 @@ async fn a_scheduled_run_over_a_configuration_that_cannot_be_used_queues_nothing
         let scripted = engine();
         let store = Arc::new(app::fakes::InMemoryOperationStore::new());
         let runner = PlanRunner {
+            deletions: Arc::new(app::fakes::InMemoryDeletionGuard::default()),
             secrets: Arc::new(crate::composition::system_secrets()),
             config: Arc::new(Broken(error.clone())),
             resolve: Arc::new(ResolveRepository::new(Arc::new(

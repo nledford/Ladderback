@@ -64,6 +64,8 @@ struct Daemon {
     access: Option<Arc<Access>>,
     /// What the machine's sync tells the page of its hub.
     heard: Arc<app::pairing::HeardFromHub>,
+    /// The marks of the prunes on the machine that are deleting.
+    deletions: Arc<app::fakes::InMemoryDeletionGuard>,
 }
 
 /// The machine named "laptop", with a machine ID.
@@ -109,6 +111,7 @@ impl Daemon {
         });
         let (hub, registry) = hub(5);
         let connector = Arc::new(LoopbackHubConnector::to(Arc::clone(&hub)));
+        let deletions = Arc::new(app::fakes::InMemoryDeletionGuard::default());
         let agent = AgentPairing::new(
             Arc::clone(&identity) as _,
             Arc::new(FakeSigning),
@@ -119,7 +122,8 @@ impl Daemon {
             )),
             clock(),
             Arc::new(app::fakes::InMemoryDriveFlush::default()),
-        );
+        )
+        .with_deletion_guard(Arc::clone(&deletions) as _);
         let heard = Arc::new(app::pairing::HeardFromHub::default());
         let page = PairFromPage::new(
             PairWithHub::new(agent, Arc::clone(&connector) as _),
@@ -141,6 +145,7 @@ impl Daemon {
             identity,
             access,
             heard,
+            deletions,
         }
     }
 
@@ -838,4 +843,33 @@ async fn the_page_reads_the_pinned_hub_refusing_the_machines_build() {
         assert_eq!(read.status(), StatusCode::OK);
         assert_eq!(json(read).await["refused"], refused);
     }
+}
+
+/// A pairing refused while a prune of the machine deletes is the machine's
+/// own conflict, not a failure at the hub: nothing was sent (#2214).
+#[tokio::test]
+async fn a_pairing_while_a_prune_deletes_is_a_conflict_naming_the_prune() {
+    use app::ports::DeletionGuard as _;
+
+    let daemon = Daemon::machine(false);
+    let operation = domain::OperationId::from_uuid(Uuid::from_u128(0xcc));
+    // Its worker holds its deletion hold while it may delete.
+    daemon.deletions.hold(operation);
+    daemon
+        .deletions
+        .begin_deletion(&domain::fleet::DeletionMarker {
+            operation,
+            repository: domain::RepositoryAlias::parse("demo").unwrap(),
+            since: domain::Timestamp::UNIX_EPOCH,
+        })
+        .await
+        .unwrap();
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = json(response).await;
+    assert_eq!(body["code"], "pair-maintenance-deleting");
+    assert!(daemon.registry.agents().await.unwrap().is_empty());
 }

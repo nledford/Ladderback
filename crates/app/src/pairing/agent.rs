@@ -4,14 +4,15 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::fleet::{
     Approval, Binding, BindingKind, Challenge, Connect, HANDSHAKES, Hostname, HubPin, KEY_BYTES,
-    MachineZone, Nonce, Pair, PairAnswer, PairingToken, PinPresence, PublicKey, Recovery, Refused,
-    SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
+    MachineZone, Nonce, Pair, PairAnswer, PairBlocked, PairingToken, PinPresence, PublicKey,
+    Recovery, Refused, SeedFile, ShapesRead, SignedMessage, SigningSeed, decide_one_hub,
+    decide_pairing_start,
 };
 use domain::maintenance::{HeldLeases, HoldAfterLeaving};
 
 use super::machine::AskedName;
 use crate::ports::{
-    Attempt, Clock, DriveFlush, Identity, IdentityError, LeaseCache, Outbox, Random,
+    Attempt, Clock, DeletionGuard, DriveFlush, Identity, IdentityError, LeaseCache, Outbox, Random,
     RandomUnavailable, Signing, SigningError, StoreError,
 };
 
@@ -31,6 +32,9 @@ pub struct AgentPairing {
     /// that depends on what they dropped.
     drive: Arc<dyn DriveFlush>,
     serving_as_hub: bool,
+    /// The markers of the prunes on this machine that are deleting: a
+    /// pairing starts only while none is (I1, #2214).
+    deletions: Option<Arc<dyn DeletionGuard>>,
 }
 
 /// Why this machine may not serve as a hub: it is paired with one, or its
@@ -143,6 +147,17 @@ pub enum AgentPairingError {
     /// An answer the hub didn't sign: treated as a dropped connection, and
     /// nothing in it is acted on.
     Unsigned,
+    /// A prune of `repository`, the operation `operation`, is deleting on
+    /// this machine: the pairing waits for it to end, since the new hub
+    /// may grant the repository to another machine meanwhile (I1, #2214).
+    /// Nothing was sent.
+    MaintenanceDeleting {
+        operation: domain::OperationId,
+        repository: domain::RepositoryAlias,
+    },
+    /// The markers of the prunes that are deleting couldn't be read, so
+    /// the machine can't tell whether one is: nothing was sent.
+    Deletions(StoreError),
     /// The hub refused the pairing, signed.
     Refused(Refused),
     Identity(IdentityError),
@@ -302,6 +317,17 @@ impl AgentPairing {
             clock,
             drive,
             serving_as_hub: false,
+            deletions: None,
+        }
+    }
+
+    /// This pairing on a machine whose prunes mark on `guard` that they
+    /// delete: it starts only while none is deleting (I1, #2214).
+    #[must_use]
+    pub fn with_deletion_guard(self, guard: Arc<dyn DeletionGuard>) -> Self {
+        Self {
+            deletions: Some(guard),
+            ..self
         }
     }
 
@@ -327,6 +353,7 @@ impl AgentPairing {
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
         self.pins_no_other(&token).await?;
+        self.none_deleting().await?;
         let asked = hostname.into();
         let handshake = AgentHandshake {
             kind: BindingKind::of_token(token.tls()),
@@ -339,6 +366,27 @@ impl AgentPairing {
         };
         let connect = handshake.connect();
         Ok((connect, handshake))
+    }
+
+    /// Whether a pairing may start: only while no prune on this machine is
+    /// deleting (I1, #2214).
+    async fn none_deleting(&self) -> Result<(), AgentPairingError> {
+        let Some(guard) = &self.deletions else {
+            return Ok(());
+        };
+        let deleting = guard
+            .deleting()
+            .await
+            .map_err(AgentPairingError::Deletions)?;
+        decide_pairing_start(&deleting).map_err(|blocked| match blocked {
+            PairBlocked::Deleting {
+                operation,
+                repository,
+            } => AgentPairingError::MaintenanceDeleting {
+                operation,
+                repository,
+            },
+        })
     }
 
     /// Whether this machine may pair with `token`'s hub: it pins none, or

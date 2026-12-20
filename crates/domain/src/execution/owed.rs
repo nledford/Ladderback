@@ -68,6 +68,8 @@ impl FailureReason {
             | Self::PasswordNotAccepted
             | Self::SecretRefused { .. }
             | Self::LeaseLapsed
+            | Self::DeletionUnmarked
+            | Self::DeletionUnheld { .. }
             | Self::HubLeaseLapsed
             | Self::DeletionUnanswered
             | Self::TurnRefused(_) => FailureReport::Failed,

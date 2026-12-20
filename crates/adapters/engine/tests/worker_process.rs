@@ -24,6 +24,7 @@ fn parent_death_signal_exists() -> bool {
 fn fake_job(spec_file: &Path, steps: u32) {
     let spec = JobSpec {
         op_id: OperationId::from_uuid(Uuid::from_u128(1)),
+        deletion_hold: None,
         cache_dir: None,
         watchdog_interval_ms: 50,
         job: JobKind::Fake(FakeJobSpec {

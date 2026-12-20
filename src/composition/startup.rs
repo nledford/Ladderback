@@ -812,6 +812,9 @@ async fn state_over(
     );
     let held = maintenance_leases(data_dir, &log.store, Arc::clone(&hold));
     log_old_hub_gone(log.store.as_ref()).await;
+    // No prune runs yet, so none deletes: a mark left by a run that
+    // never ended would keep pairing refused (#2214).
+    app::maintenance::sweep_deletions(log.store.as_ref()).await;
     let leases = Some(Arc::clone(&held));
     let notify = notify_over(
         bus.as_ref(),
@@ -897,6 +900,12 @@ async fn state_over(
         ));
         workers = workers.with_cache_root(dir, owner);
     }
+    // Each prune's worker holds a file here from before it asks to delete
+    // until it exits, so a later start, or `pair`, tells a prune of a
+    // daemon that died that may still delete from one that has ended (I1,
+    // #2214). A folder that can't be made leaves each prune unable to take
+    // its hold, so it deletes nothing.
+    workers = workers.with_deletion_holds(deletion_holds(data_dir));
     let stopping = workers.workers();
     // One lock for every write of the configuration the daemon makes: a
     // connection, a creation, the record of an opened repository's ID and a
@@ -994,6 +1003,7 @@ async fn state_over(
         engine: Arc::clone(&engine),
         locations: Some(locations),
         store: Arc::clone(&store),
+        deletions: Arc::<SqliteStore>::clone(&log.store),
         retention: Arc::new(engine::RusticRetention::new(guard.clone())),
         registry: Arc::new(CancelRegistry::new()),
         // The hooks around a backup step aside as its worker does.
@@ -1692,7 +1702,27 @@ pub(super) const DATA_DIR_IN_USE: [MessageId; 2] =
 
 /// A data folder another process holds, or a lock that couldn't be taken, as
 /// the message for whoever started the daemon.
-pub(super) fn lock_refused(data_dir: &std::path::Path, error: LockError) -> Refused {
+/// The folder of the prunes' deletion holds in `data_dir`, made owner-only
+/// if it isn't there. One that can't be made is logged: each prune then
+/// can't take its hold, and deletes nothing.
+fn deletion_holds(data_dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let holds = data_dir.join(domain::fleet::DELETION_HOLDS);
+    if let Err(error) = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&holds)
+    {
+        log::warn!(
+            "the folder of the prunes' deletion holds can't be made, so no prune will delete: \
+             {error}"
+        );
+    }
+    holds
+}
+
+pub(crate) fn lock_refused(data_dir: &std::path::Path, error: LockError) -> Refused {
     let [named, unnamed] = DATA_DIR_IN_USE;
     match error {
         LockError::InUse { holder: Some(pid) } => Refused {

@@ -174,6 +174,13 @@ pub struct JobSpec {
     /// wall clock. A machine that was suspended notices a passed deadline
     /// within this time of waking.
     pub watchdog_interval_ms: u64,
+    /// A prune's deletion hold (I1, #2214): the file the worker creates and
+    /// holds locked from before it asks to delete until it exits, so the
+    /// daemon can tell a prune that may still delete, after the daemon that
+    /// started it is gone, from one that has ended. A prune that can't take
+    /// it asks nothing and deletes nothing. `None` for every other job.
+    #[serde(default)]
+    pub deletion_hold: Option<PathBuf>,
     pub job: JobKind,
 }
 
@@ -957,6 +964,7 @@ mod tests {
     fn spec(job: JobKind) -> JobSpec {
         JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(7)),
+            deletion_hold: None,
             cache_dir: Some(PathBuf::from("/cache/ladderback/abc/0")),
             watchdog_interval_ms: 5_000,
             job,

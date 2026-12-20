@@ -71,6 +71,24 @@ impl SqliteFiles {
         store
     }
 
+    /// Where the prune `operation`'s worker takes its hold, beside the last
+    /// database, its folder made.
+    fn hold_path(&self, operation: domain::OperationId) -> std::path::PathBuf {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let holds = path
+            .parent()
+            .expect("the database is in a folder")
+            .join(domain::fleet::DELETION_HOLDS);
+        std::fs::create_dir_all(&holds).expect("the holds' folder");
+        holds.join(domain::fleet::deletion_hold_file(operation))
+    }
+
     async fn last_store(&self) -> store::SqliteStore {
         let path = self
             .0
@@ -573,6 +591,52 @@ async fn sqlite_store_meets_the_drive_flush_contract() {
         120,
         "the drive flush contract suite",
         contract::drive_flush::run(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[async_trait]
+impl contract::deletion_guard::DeletionGuardHarness for SqliteFiles {
+    async fn empty(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        Arc::new(self.new_store().await)
+    }
+
+    async fn reopened(&self) -> Arc<dyn app::ports::DeletionGuard> {
+        Arc::new(self.last_store().await)
+    }
+
+    /// Creates the prune's hold beside the last database, as its worker
+    /// does, and locks it through a file of its own: a lock on another
+    /// open file of the same file conflicts, as another process's does.
+    async fn worker_holds(&self, operation: domain::OperationId) -> Box<dyn Send> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.hold_path(operation))
+            .expect("the hold opens");
+        file.try_lock().expect("the hold is free");
+        Box::new(file)
+    }
+
+    /// Leaves the hold readable but not writable: the store opens it for
+    /// writing, as `flock` on some network file systems needs, so it can't
+    /// lock it.
+    async fn unopenable_hold(&self, operation: domain::OperationId) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = self.hold_path(operation);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400))
+            .expect("the hold's permissions change");
+    }
+}
+
+#[tokio::test]
+async fn sqlite_store_meets_the_deletion_guard_contract() {
+    within(
+        120,
+        "the deletion guard contract suite",
+        contract::deletion_guard::run(&SqliteFiles::default()),
     )
     .await;
 }

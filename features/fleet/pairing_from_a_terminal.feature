@@ -169,3 +169,64 @@ Feature: Pairing a machine from a terminal
     When the person asks the hub's terminal for a pairing token for "https://127.0.0.1:9"
     Then the terminal refuses because no machine pairs until the hub starts with its TLS key restored from a backup
     And the terminal shows no token
+
+  # A daemon that stopped while a prune deleted leaves the prune's marker
+  # behind. `pair` with the data folder's lock knows no prune runs, and
+  # drops it; without the lock, the markers decide (#2214).
+  @e2e
+  Scenario: A machine whose daemon stopped mid-deletion pairs from its terminal
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine is paired and waits for approval
+    And the machine's database holds no prune's marker
+
+  # A worker can outlive its daemon (off Linux, until its next event): its
+  # deletion hold, which the kernel lets go of only when it exits, keeps its
+  # marker counting even for `pair` holding the data folder's lock.
+  @e2e
+  Scenario: A machine whose prune's worker outlived its daemon isn't paired from its terminal until the worker ends
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    And the prune's worker still holds its deletion hold
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation
+    When the prune's worker ends
+    And a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine is paired and waits for approval
+    And the machine's database holds no prune's marker
+
+  # A newer `pair` beside an older daemon leaves the database as the daemon
+  # knows it, and pairs only once the daemon has the deletion guard.
+  @e2e
+  Scenario: A machine whose data folder a daemon from before the deletion guard holds isn't paired, and its database is left as it was
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database is from before the deletion guard
+    And another Ladderback holds the machine's data folder
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as it can't read whether a prune is deleting, and is told to restart its daemon
+    And the machine's database is still from before the deletion guard
+
+  # Only a lock another process holds says another Ladderback has the data
+  # folder; a lock that can't be taken at all is said as itself.
+  @e2e
+  Scenario: A machine whose data folder's lock can't be taken isn't paired, and is told why
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's data folder's lock file can't be opened
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, and is told the data folder can't be locked
+    And the machine's data folder holds no database
+
+  @e2e
+  Scenario: A machine whose data folder another Ladderback holds isn't paired while a prune's marker is kept
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the marker of a prune of "demo" that was deleting when its daemon stopped
+    And the prune's worker still holds its deletion hold
+    And another Ladderback holds the machine's data folder
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation

@@ -1058,6 +1058,15 @@ pub enum ErrorCode {
     /// lease on the repository lapsed while the prune ran (§7.3; §16,
     /// decision 161). Nothing was deleted.
     MaintenanceLeaseLapsed => &[],
+    /// A prune came to its first delete and couldn't mark, in this
+    /// machine's database, that it deletes, which keeps a pairing from
+    /// starting meanwhile (I1, #2214). Nothing was deleted.
+    MaintenanceDeletionUnmarked => &[],
+    /// A prune came to its first delete and its worker couldn't take its
+    /// deletion hold, the file in the data folder it locks until it exits
+    /// (I1, #2214). It asked nothing, and nothing was deleted. The detail is
+    /// the operating system's own message.
+    MaintenanceDeletionUnheld => &[],
     /// A prune the hub ran for itself came to its first delete and was
     /// told that the hub may no longer maintain the repository: its own
     /// lease on it lapsed while the prune ran, or a machine was granted the
@@ -1650,6 +1659,27 @@ pub enum ErrorCode {
     /// leaves its hub with `ladderback unpair` first (decision 169). The
     /// system's words for a pin that can't be read are its detail.
     HubPairedWithAHub => &[],
+    /// A prune of the repository whose alias is the argument `repository`,
+    /// the operation whose ID is the argument `operation`, is deleting on
+    /// this machine: a pairing waits for it to end, since the new hub may
+    /// grant the repository to another machine meanwhile (I1, #2214).
+    /// Nothing was sent.
+    /// Whether a prune of this machine is deleting couldn't be read from
+    /// its database, so the machine can't tell whether a pairing is safe
+    /// (I1, #2214). Nothing was sent.
+    PairMaintenanceUnreadable => &[],
+    PairMaintenanceDeleting => &[
+        ArgSpec {
+            name: "repository",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+        ArgSpec {
+            name: "operation",
+            kind: ArgKind::Text,
+            optional: false,
+        },
+    ],
     /// The certificate at the CA-checked argument `address` isn't one this
     /// machine's trust store accepts for its name. Nothing was sent.
     HubUntrusted => &[ArgSpec {

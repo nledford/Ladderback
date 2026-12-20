@@ -91,6 +91,8 @@ mod sync_replay;
 mod waiting_after_a_recovery;
 #[path = "waiting_for_approval.rs"]
 mod waiting_for_approval;
+#[path = "pairing_while_deleting.rs"]
+mod while_deleting;
 
 const EXPORTER: [u8; 32] = [0xee; 32];
 
@@ -298,6 +300,8 @@ struct Machine {
     outbox: Arc<app::fakes::InMemoryOutbox>,
     /// Its own clock, as it pairs, leaves its hub and judges its leases.
     clock: Arc<FakeClock>,
+    /// Where its prunes mark that they delete, when a scenario keeps one.
+    guard: Option<Arc<dyn app::ports::DeletionGuard>>,
 }
 
 impl Machine {
@@ -315,11 +319,12 @@ impl Machine {
                 domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe0 + u128::from(n))),
             )),
             clock: Arc::new(FakeClock::new(paired_at())),
+            guard: None,
         }
     }
 
     fn pairing(&self) -> AgentPairing {
-        AgentPairing::new(
+        let pairing = AgentPairing::new(
             self.identity.clone(),
             Arc::new(FakeSigning),
             Arc::new(SeededRandom::new(self.seed)),
@@ -327,7 +332,11 @@ impl Machine {
             self.outbox.clone(),
             self.clock.clone(),
             Arc::new(app::fakes::InMemoryDriveFlush::default()),
-        )
+        );
+        match &self.guard {
+            Some(guard) => pairing.with_deletion_guard(Arc::clone(guard)),
+            None => pairing,
+        }
     }
 
     /// This machine's connection to its hub through `connector`.

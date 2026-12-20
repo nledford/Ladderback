@@ -563,3 +563,126 @@ async fn closing_right_after_a_write_cut_short_lets_go_of_the_file() {
     probe.close().await.expect("the probe closes");
     closing_lets_go_of_the_file(store, &scratch, hand_back, "right after a write cut short").await;
 }
+
+/// `ladderback pair`, while another Ladderback holds the data folder,
+/// opens the database without migrating it: an older daemon may be running
+/// on it. A database from before the deletion guard keeps its schema, and
+/// its markers can't be read, so the pairing is refused rather than taken
+/// as safe (I1, #2214).
+#[tokio::test]
+async fn opened_unmigrated_an_older_database_keeps_its_schema_and_its_markers_cant_be_read() {
+    use app::ports::DeletionGuard as _;
+
+    let scratch = Scratch::new();
+    scratch.open().await.close().await;
+    let path = scratch.path();
+    let mut raw = raw_connection(&path).await;
+    sqlx::raw_sql(
+        "DROP TABLE maintenance_deleting; \
+         DELETE FROM _sqlx_migrations WHERE version = 26;",
+    )
+    .execute(&mut raw)
+    .await
+    .expect("the database goes back to before the deletion guard");
+    raw.close().await.expect("the connection closes");
+
+    let store = SqliteStore::open_unmigrated(&path)
+        .await
+        .expect("the database opens");
+    assert!(store.deleting().await.is_err(), "the markers read");
+    store.close().await;
+
+    let mut raw = raw_connection(&path).await;
+    let (applied,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM _sqlx_migrations WHERE version = 26")
+            .fetch_one(&mut raw)
+            .await
+            .expect("the migrations read");
+    assert_eq!(applied, 0, "the database was migrated");
+}
+
+/// Dropping the markers tidies the holds no marker names whose worker has
+/// ended, as ones whose run ended before its worker did leave; a hold its
+/// worker still holds, and a file that is no hold, stay (#2214).
+#[tokio::test]
+async fn dropping_the_markers_removes_the_free_holds_no_marker_names() {
+    use app::ports::DeletionGuard as _;
+    use domain::fleet::{DELETION_HOLDS, deletion_hold_file};
+    use domain::{OperationId, Uuid};
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let holds = scratch
+        .path()
+        .parent()
+        .expect("the database is in a folder")
+        .join(DELETION_HOLDS);
+    fs::create_dir_all(&holds).expect("the holds' folder");
+    let hold = |number: u128| {
+        holds.join(deletion_hold_file(OperationId::from_uuid(Uuid::from_u128(
+            number,
+        ))))
+    };
+    let (ended, running, other) = (hold(1), hold(2), holds.join("notes.txt"));
+    for file in [&ended, &running, &other] {
+        fs::write(file, b"").expect("a file is made");
+    }
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .open(&running)
+        .expect("the running worker's hold opens");
+    held.try_lock().expect("the worker holds its hold");
+
+    assert_eq!(
+        store.drop_markers().await.ok(),
+        Some(0),
+        "no marker to drop"
+    );
+    assert!(!ended.exists(), "the ended worker's hold is left");
+    assert!(running.exists(), "a held hold was removed");
+    assert!(other.exists(), "a file that is no hold was removed");
+    store.close().await;
+}
+
+/// A run's end removes its prune's hold once the worker has let go of it,
+/// and leaves one the worker still holds (#2214).
+#[tokio::test]
+async fn ending_a_deletion_removes_its_free_hold_only() {
+    use app::ports::DeletionGuard as _;
+    use domain::fleet::{DELETION_HOLDS, deletion_hold_file};
+    use domain::{OperationId, Uuid};
+
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let holds = scratch
+        .path()
+        .parent()
+        .expect("the database is in a folder")
+        .join(DELETION_HOLDS);
+    fs::create_dir_all(&holds).expect("the holds' folder");
+    let (ended, running) = (
+        OperationId::from_uuid(Uuid::from_u128(1)),
+        OperationId::from_uuid(Uuid::from_u128(2)),
+    );
+    for operation in [ended, running] {
+        fs::write(holds.join(deletion_hold_file(operation)), b"").expect("a hold is made");
+    }
+    let held = fs::OpenOptions::new()
+        .write(true)
+        .open(holds.join(deletion_hold_file(running)))
+        .expect("the running worker's hold opens");
+    held.try_lock().expect("the worker holds its hold");
+
+    for operation in [ended, running] {
+        assert!(store.end_deletion(operation).await.is_ok());
+    }
+    assert!(
+        !holds.join(deletion_hold_file(ended)).exists(),
+        "the free hold is left"
+    );
+    assert!(
+        holds.join(deletion_hold_file(running)).exists(),
+        "a held hold was removed"
+    );
+    store.close().await;
+}

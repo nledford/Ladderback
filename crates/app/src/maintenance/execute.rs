@@ -106,6 +106,7 @@ impl RunMaintenance {
             }
             _ => None,
         };
+        self.end_deletion(&operation).await;
         self.record(&operation, &result, &mut recording_errors)
             .await;
         announce_end(self.events.as_deref(), &operation).await;
@@ -181,20 +182,39 @@ impl RunMaintenance {
                         // client was told it was accepted, so the prune is
                         // told no and stopped.
                         EngineEvent::DeletionAsked(ask) => {
+                            // Marked first, a standalone machine too: no
+                            // pairing starts from here to the run's end. A
+                            // prune that can't be marked deletes nothing,
+                            // and says why (I1, #2214); a cancel there, or
+                            // already, wins, and the run's end drops a mark
+                            // that was made.
+                            let marked = self.marked_deleting(operation).await;
                             let answer = if futures::poll!(cancel.as_mut()).is_ready() {
-                                None
+                                Err(None)
+                            } else if !marked {
+                                Err(Some(FailureReason::DeletionUnmarked))
                             } else {
                                 let answer = self.deletion(operation, repository, lease).await;
-                                futures::poll!(cancel.as_mut()).is_pending().then_some(answer)
+                                if futures::poll!(cancel.as_mut()).is_ready() {
+                                    Err(None)
+                                } else {
+                                    Ok(answer)
+                                }
                             };
-                            let Some(answer) = answer else {
-                                ask.answer(Deletion::Refused);
-                                control.stop().await;
-                                note_partial(operation, done, total);
-                                let _ = operation.cancel(self.clock.now());
-                                return Played::Ended;
-                            };
-                            ask.answer(answer);
+                            match answer {
+                                Ok(answer) => ask.answer(answer),
+                                Err(failure) => {
+                                    ask.answer(Deletion::Refused);
+                                    control.stop().await;
+                                    note_partial(operation, done, total);
+                                    let now = self.clock.now();
+                                    let _ = match failure {
+                                        Some(reason) => operation.fail(reason, now),
+                                        None => operation.cancel(now),
+                                    };
+                                    return Played::Ended;
+                                }
+                            }
                         }
                         EngineEvent::Progress(_) => {
                             let _ = operation.report_progress();
@@ -234,6 +254,28 @@ impl RunMaintenance {
                     return Played::Ended;
                 }
             }
+        }
+    }
+}
+
+impl RunMaintenance {
+    /// Drops a prune's mark that it deletes as its run ends, however it
+    /// ends, so a pairing may start again (#2214). One that can't be
+    /// dropped is logged; it stops counting once the run's worker has
+    /// exited, and the next start drops it.
+    async fn end_deletion(&self, operation: &Operation) {
+        let Some(guard) = &self.deletions else {
+            return;
+        };
+        if operation.kind() != OperationKind::Prune {
+            return;
+        }
+        if let Err(error) = guard.end_deletion(operation.id()).await {
+            log::warn!(
+                "couldn't drop the mark that a prune is deleting ({}): pairing waits until the \
+                 prune's worker has exited, and the daemon's next start drops it",
+                error.code()
+            );
         }
     }
 }

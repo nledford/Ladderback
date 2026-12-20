@@ -160,6 +160,18 @@ error-hub-forked = This { -machine } found that two { -hub(form: "other") } were
 error-hub-paired-with-a-hub = A { -hub } can't be paired with another { -hub }, so nothing changed. A { -machine } leaves its { -hub } with { "ladderback unpair" }, run while its daemon is stopped, before it serves as a { -hub }, and a { -machine } serving as a { -hub } turns hub mode off, and removes the { -machine(form: "other") } paired with it, before it pairs.
     .with-detail = A { -hub } can't be paired with another { -hub }, and this { -machine } couldn't read which { -hub } it's paired with ({ $detail }), so it didn't start as a { -hub }. Stop its daemon and run { "ladderback unpair" } to leave any { -hub } it's paired with, then start it as a { -hub } again.
 
+# A prune on this machine is deleting, and a pairing waits for it to end:
+# the new hub could otherwise let another machine maintain the repository
+# while the prune still deletes. Nothing was sent.
+# $repository (text): the alias of the repository the prune runs on.
+# $operation (text): the prune's operation ID.
+error-pair-maintenance-deleting = A prune of { $repository } (operation { $operation }) is deleting, so this { -machine } wasn't paired and nothing was sent. Pair it once the prune ends.
+
+# This machine couldn't read from its database whether a prune is deleting,
+# so it can't tell whether pairing now is safe. Nothing was sent. A daemon
+# from before the upgrade, still running, keeps the database as it was.
+error-pair-maintenance-unreadable = This { -machine } couldn't read whether a prune is deleting, so it wasn't paired and nothing was sent. If you have just upgraded Ladderback, restart its daemon, then pair again; otherwise, try again in a moment.
+
 # The hub's certificate at an https address isn't one this machine's trust
 # store accepts for the address's name. Nothing was sent.
 # $address (text): the hub's address.

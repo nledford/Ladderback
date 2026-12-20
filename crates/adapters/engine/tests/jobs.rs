@@ -692,6 +692,87 @@ async fn i1_a_prune_asks_at_its_first_delete_and_told_no_deletes_nothing() {
     succeeded(&events);
 }
 
+/// Whether another open file of `path` finds it locked, as the store's
+/// check does.
+fn hold_locked(path: &std::path::Path) -> bool {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+/// A prune's worker, started as the daemon starts it, holds its deletion
+/// hold where the store looks for it, named by its operation, from before
+/// it asks to delete until it exits, and lets go of it then: a pairing
+/// waits for it while it may delete, even after its daemon is gone, and
+/// not once it has ended (I1, #2214).
+#[tokio::test]
+async fn i1_a_prune_worker_holds_its_deletion_hold_from_its_ask_until_it_exits() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let scratch = Scratch::new();
+    let location = scratch.local();
+    location.init();
+    let holds = tempfile::tempdir().unwrap();
+    let engine = engine().with_deletion_holds(holds.path());
+    write_file(scratch.source().join("a.txt"), b"the first contents");
+    let first = run_to_end(
+        &engine,
+        backup_job(&location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
+    let first = backed_up(&first).snapshot.clone();
+    write_file(
+        scratch.source().join("a.txt"),
+        b"contents the first never held",
+    );
+    run_to_end(
+        &engine,
+        backup_job(&location, &scratch.source(), "daily", HOUR),
+    )
+    .await;
+    run_to_end(
+        &engine,
+        Job::Forget(ForgetJob {
+            repository: location.access(PASSWORD),
+            ids: vec![first],
+        }),
+    )
+    .await;
+    assert_eq!(
+        fs::read_dir(holds.path()).unwrap().count(),
+        0,
+        "a backup or a forget took a hold"
+    );
+
+    let hold = holds.path().join(domain::fleet::deletion_hold_file(op()));
+    let RunningJob {
+        mut events,
+        control,
+    } = engine.run(op(), prune_job(&location)).await.unwrap();
+    let (mut seen, mut held_at_the_ask) = (Vec::new(), None);
+    while let Some(event) = events.next().await {
+        if let EngineEvent::DeletionAsked(ask) = &event {
+            held_at_the_ask = Some(hold.exists() && hold_locked(&hold));
+            ask.answer(Deletion::Permitted);
+        }
+        seen.push(event);
+    }
+    drop(control);
+    assert_eq!(held_at_the_ask, Some(true), "{seen:?}");
+    assert_matches!(succeeded(&seen), EngineResult::Prune(_));
+    assert_eq!(
+        fs::metadata(&hold).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while hold_locked(&hold) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the hold is kept past the worker's end"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn only_old_temporary_files_are_removed_by_a_job_that_writes() {
     let scratch = Scratch::new();

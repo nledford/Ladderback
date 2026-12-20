@@ -1303,3 +1303,105 @@ async fn i1_on_the_hub_a_registry_that_cant_be_read_refuses_its_own_maintenance(
         "nothing was stored"
     );
 }
+
+/// A prune at its first delete marks that it deletes before anything else
+/// is judged, on a standalone machine too, so no pairing starts until its
+/// run ends; one that can't be marked deletes nothing (I1, #2214).
+mod marked_deleting {
+    use async_trait::async_trait;
+    use domain::fleet::DeletionMarker;
+
+    use super::*;
+    use crate::fakes::InMemoryDeletionGuard;
+    use crate::ports::{DeletionGuard, StoreError};
+
+    /// A guard whose database can't be written.
+    struct Unwritable;
+
+    fn unwritable() -> StoreError {
+        StoreError::Unavailable {
+            detail: "the database is closed".to_owned(),
+        }
+    }
+
+    #[async_trait]
+    impl DeletionGuard for Unwritable {
+        async fn begin_deletion(&self, _: &DeletionMarker) -> Result<(), StoreError> {
+            Err(unwritable())
+        }
+
+        async fn end_deletion(&self, _: OperationId) -> Result<(), StoreError> {
+            Err(unwritable())
+        }
+
+        async fn deleting(&self) -> Result<Vec<DeletionMarker>, StoreError> {
+            Err(unwritable())
+        }
+
+        async fn drop_markers(&self) -> Result<u64, StoreError> {
+            Err(unwritable())
+        }
+    }
+
+    fn standalone(guard: Arc<dyn DeletionGuard>, clock: Arc<FakeClock>) -> RunMaintenance {
+        RunMaintenance::new(
+            Arc::new(crate::fakes::SimulatedEngine::new(clock.clone())),
+            clock,
+            Arc::new(InMemoryOperationStore::new()),
+            ResolveRepository::new(Arc::new(FakeSecrets::default())),
+            Arc::new(FakeRetention),
+            Arc::new(InMemoryConfigStore::new()),
+            Arc::default(),
+            AgentId::from_uuid(Uuid::from_u128(1)),
+            "demo-host".to_owned(),
+            Arc::new(FakeSources),
+        )
+        .with_deletion_guard(guard)
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::from_second(1_800_000_000).expect("a time")
+    }
+
+    #[tokio::test]
+    async fn a_standalone_prune_marks_that_it_deletes_then_deletes() {
+        let guard = Arc::new(InMemoryDeletionGuard::default());
+        let use_case = standalone(guard.clone(), Arc::new(FakeClock::new(now())));
+        let operation = use_case.queued(&assessed());
+        assert!(use_case.marked_deleting(&operation).await);
+        assert_eq!(
+            guard.kept(),
+            vec![DeletionMarker {
+                operation: operation.id(),
+                repository: alias(),
+                since: now(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_prune_that_cant_be_marked_deletes_nothing() {
+        let use_case = standalone(Arc::new(Unwritable), Arc::new(FakeClock::new(now())));
+        let operation = use_case.queued(&assessed());
+        assert!(!use_case.marked_deleting(&operation).await);
+    }
+
+    #[tokio::test]
+    async fn a_prune_that_names_no_repository_deletes_nothing() {
+        let guard = Arc::new(InMemoryDeletionGuard::default());
+        let use_case = standalone(guard.clone(), Arc::new(FakeClock::new(now())));
+        let assessed = assessed();
+        let operation = Operation::queue(
+            assessed.operation,
+            assessed.job.kind(),
+            assessed.trigger.clone(),
+            assessed.job.target(),
+            now(),
+        );
+        assert!(!use_case.marked_deleting(&operation).await);
+        assert_eq!(
+            guard.deleting().await.expect("the markers read"),
+            Vec::new()
+        );
+    }
+}

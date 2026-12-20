@@ -142,6 +142,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "machine verdict refused at",
         "3b7dc68cc2610c14caa0c02be4a9d83b75c01a7d65002e84545f56e786309c784d7f7ac8126c6f0b880c08893032d5ce",
     ),
+    (
+        26,
+        "deletion guard",
+        "e2c8bd95e301da524e20387cb1819680ba8fa4dde17aab8edf8e0d2b14ba62b06b1c354ce79bfa3ff253be89c41fb271",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

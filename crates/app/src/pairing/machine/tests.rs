@@ -219,6 +219,28 @@ fn a_hub_pairing_with_a_hub_is_told_its_own_code() {
     );
 }
 
+/// A pairing refused while a prune deletes names the prune's repository
+/// and operation, so the person knows what to wait for (#2214).
+#[test]
+fn a_pairing_refused_while_a_prune_deletes_names_the_prune() {
+    let operation = domain::OperationId::from_uuid(Uuid::from_u128(0xcc));
+    assert_eq!(
+        PairFailure::Pairing(AgentPairingError::MaintenanceDeleting {
+            operation,
+            repository: domain::RepositoryAlias::parse("demo").unwrap(),
+        })
+        .refusal(ADDRESS),
+        Refusal {
+            code: ErrorCode::PairMaintenanceDeleting,
+            args: vec![
+                ("repository", text("demo")),
+                ("operation", text(operation.as_uuid().to_string())),
+            ],
+            detail: None,
+        }
+    );
+}
+
 /// A failure no code names is said as unknown, with what went wrong as its
 /// detail, so the person can report it.
 #[test]
@@ -992,4 +1014,17 @@ fn builds_that_dont_read_each_other_say_which_side_to_upgrade() {
 fn a_follow_refused_for_its_build_doesnt_pair_again() {
     let failure = ConnectFailure::VersionMismatch(mismatch(named("0.7.0"), "0.6.0"));
     assert_eq!(followed(Err(failure.clone())), Followed::NotKept(failure));
+}
+
+/// A pairing refused because the prunes' marks can't be read says so, not
+/// that the failure is unknown (#2214).
+#[test]
+fn a_pairing_refused_as_the_prunes_marks_cant_be_read_says_so() {
+    let refusal = PairFailure::Pairing(AgentPairingError::Deletions(
+        crate::ports::StoreError::Unavailable {
+            detail: "the database is busy".to_owned(),
+        },
+    ))
+    .refusal(ADDRESS);
+    assert_eq!(refusal.code, ErrorCode::PairMaintenanceUnreadable);
 }

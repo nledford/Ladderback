@@ -39,10 +39,11 @@ mod watchdog;
 pub(crate) use convert::backup_options;
 
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use api::{ErrorCode, MsgArg};
@@ -307,6 +308,14 @@ pub(crate) struct Context {
     /// The rest of stdin, after the job spec's line, where a prune reads its
     /// one answer: see [`Context::delete_gate`].
     answers: RefCell<Option<Box<dyn BufRead + Send>>>,
+    /// Where a prune takes its deletion hold before it asks, if anywhere.
+    deletion_hold: Option<PathBuf>,
+    /// The deletion hold, once taken: held until the worker ends, so the
+    /// kernel lets go of it however the worker ends (I1, #2214).
+    held: Arc<OnceLock<File>>,
+    /// Why the deletion hold couldn't be taken, if it couldn't: the
+    /// operating system's own message.
+    unheld: Arc<OnceLock<String>>,
 }
 
 impl Context {
@@ -321,6 +330,9 @@ impl Context {
             watchdog: RefCell::new(None),
             cache_lock: RefCell::new(None),
             answers: RefCell::new(None),
+            deletion_hold: spec.deletion_hold.clone(),
+            held: Arc::default(),
+            unheld: Arc::default(),
         }
     }
 
@@ -335,11 +347,36 @@ impl Context {
     /// [`WorkerEvent::ReadyToDelete`], whether the prune may delete, and
     /// waits at most the process's answer wait for its one line on stdin.
     /// The gate of a second call hears no answer.
+    ///
+    /// Before it asks, it takes the prune's deletion hold, when the spec
+    /// names one, and holds it until the worker ends: a prune that can't
+    /// take it asks nothing, so it deletes nothing (I1, #2214).
     pub(crate) fn delete_gate(&self) -> DeleteGate {
         let answers = self.answers.borrow_mut().take();
         let events = self.events.clone();
         let wait = self.process.answer_wait;
-        DeleteGate::new(move || ask_to_delete(&events, answers?, wait))
+        let hold = self.deletion_hold.clone();
+        let held = Arc::clone(&self.held);
+        let unheld = Arc::clone(&self.unheld);
+        DeleteGate::new(move || {
+            let answers = answers?;
+            if let Some(hold) = hold {
+                match take_hold(&hold) {
+                    Ok(file) => held.set(file).ok()?,
+                    Err(error) => {
+                        let _ = unheld.set(error.to_string());
+                        return None;
+                    }
+                }
+            }
+            ask_to_delete(&events, answers, wait)
+        })
+    }
+
+    /// Why the prune's deletion hold couldn't be taken, if it was tried and
+    /// couldn't be.
+    pub(crate) fn unheld(&self) -> Option<&str> {
+        self.unheld.get().map(String::as_str)
     }
 
     /// Takes `dir` as this worker's cache until the worker ends. Two workers
@@ -539,6 +576,30 @@ fn run_events(
     }
 }
 
+/// Creates the deletion hold at `path`, readable and writable by its owner
+/// alone and never through a link, and locks it: an error when it is a
+/// link, can't be made, or another process holds it.
+fn take_hold(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
+        .open(path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    // Kept across a power cut, the file and its folder's entry for it, so
+    // that a worker that outlives its daemon is still told by its hold
+    // (Rereview2214).
+    file.sync_all()?;
+    if let Some(folder) = path.parent() {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(file)
+}
+
 /// Asks the daemon, with [`WorkerEvent::ReadyToDelete`], whether the prune
 /// may delete, and waits at most `wait` for its answer on `answers` (§16,
 /// decision 161). No answer in time, a closed stdin, a line that is no
@@ -687,6 +748,7 @@ mod tests {
     fn fake_spec(budget: Option<SignedDuration>, steps: u32) -> JobSpec {
         JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Fake(FakeJobSpec {
@@ -839,6 +901,7 @@ mod tests {
     fn a_worker_says_it_took_its_job_before_it_opens_the_repository() {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Identify(RepositorySpec {
@@ -880,6 +943,7 @@ mod tests {
         let logs_at_debug = |job: fn(RepositorySpec) -> JobKind| {
             let spec = JobSpec {
                 op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+                deletion_hold: None,
                 cache_dir: None,
                 watchdog_interval_ms: 10,
                 job: job(RepositorySpec {
@@ -970,6 +1034,7 @@ mod tests {
     fn run_job(job: JobKind, process: Process) -> (Exit, Vec<WorkerEvent>) {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job,
@@ -1331,6 +1396,7 @@ mod tests {
         };
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Backup(crate::job::BackupJobSpec {
@@ -1412,6 +1478,7 @@ mod tests {
     fn failure_text(repository: RepositorySpec) -> String {
         let spec = JobSpec {
             op_id: OperationId::from_uuid(domain::Uuid::from_u128(9)),
+            deletion_hold: None,
             cache_dir: None,
             watchdog_interval_ms: 10,
             job: JobKind::Identify(repository),
@@ -1674,6 +1741,102 @@ mod tests {
             let _ = self.0.recv();
             Ok(0)
         }
+    }
+
+    /// A context whose prune asks, as [`asking`], holding `hold` first.
+    fn holding(
+        answers: impl BufRead + Send + 'static,
+        hold: &Path,
+    ) -> (Context, super::events::testing::Capture) {
+        let (events, capture) = capture();
+        let mut spec = fake_spec(None, 0);
+        spec.deletion_hold = Some(hold.to_owned());
+        let ctx =
+            Context::new(events, &spec, 1, Process::real(PROGRAM)).with_answers(Box::new(answers));
+        (ctx, capture)
+    }
+
+    /// Whether another open file of `path` finds it locked.
+    fn locked(path: &Path) -> bool {
+        let file = std::fs::File::open(path).unwrap();
+        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    }
+
+    /// A prune holds its deletion hold from its question to its worker's
+    /// end, which the kernel ends however the worker ends: a daemon that
+    /// starts after its own died tells by it that the prune may still be
+    /// deleting (I1, #2214). Only its owner reads or writes it.
+    #[test]
+    fn a_prune_holds_its_deletion_hold_until_its_worker_ends() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let hold = dir.path().join("hold.lock");
+        let (ctx, capture) = holding(lines("{\"answer\":\"delete\"}\n"), &hold);
+        assert_eq!(asked(&ctx), Some(DeleteAnswer::Delete));
+        assert_eq!(capture.parsed(), [WorkerEvent::ReadyToDelete]);
+        assert!(locked(&hold), "the hold is let go while the worker runs");
+        assert_eq!(
+            std::fs::metadata(&hold).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        drop(ctx);
+        assert!(!locked(&hold), "the hold is kept past the worker's end");
+    }
+
+    /// A hold another process holds, or that is a link, is never taken:
+    /// the prune asks nothing, so it deletes nothing, and the link's target
+    /// is left alone.
+    #[test]
+    fn a_prune_that_cant_take_its_hold_asks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = dir.path().join("taken.lock");
+        let holder = std::fs::File::create(&taken).unwrap();
+        holder.try_lock().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"").unwrap();
+        let link = dir.path().join("link.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        for hold in [&taken, &link] {
+            let (ctx, capture) = holding(lines("{\"answer\":\"delete\"}\n"), hold);
+            assert_eq!(asked(&ctx), None, "{hold:?}");
+            assert_eq!(capture.parsed(), [], "{hold:?}");
+        }
+        assert!(!locked(&target), "the link was followed");
+    }
+
+    /// A prune that couldn't take its hold fails saying so, with the
+    /// operating system's words, never that the daemon didn't answer: it
+    /// asked nothing (#2214).
+    #[test]
+    fn a_prune_that_cant_take_its_hold_fails_saying_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let hold = dir.path().join("no-such-folder").join("hold.lock");
+        let (ctx, _capture) = holding(lines("{\"answer\":\"delete\"}\n"), &hold);
+        assert_eq!(asked(&ctx), None);
+        let Some(JobError::Failed { code, detail }) =
+            jobs::stopped_at_first_delete(&ctx, Some(None))
+        else {
+            panic!("the prune didn't fail");
+        };
+        assert_eq!(code, ErrorCode::MaintenanceDeletionUnheld);
+        assert!(detail.contains("No such file or directory"), "{detail}");
+    }
+
+    /// A prune that took its hold and had no answer says the daemon didn't
+    /// answer.
+    #[test]
+    fn a_prune_that_held_and_heard_nothing_fails_unanswered() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _capture) = holding(lines(""), &dir.path().join("hold.lock"));
+        assert_eq!(asked(&ctx), None);
+        assert!(matches!(
+            jobs::stopped_at_first_delete(&ctx, Some(None)),
+            Some(JobError::Failed {
+                code: ErrorCode::MaintenanceDeletionUnanswered,
+                ..
+            })
+        ));
     }
 
     /// A daemon that doesn't answer in time is no answer: the prune waits

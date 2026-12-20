@@ -217,6 +217,9 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 ErrorCode::RepositoryDataAwaitingRecovery => {
                     FailureReason::DataAwaitingRecovery { detail }
                 }
+                // A prune whose worker couldn't take its deletion hold
+                // asked nothing and deleted nothing (#2214).
+                ErrorCode::MaintenanceDeletionUnheld => FailureReason::DeletionUnheld { detail },
                 // A prune refused before it wrote anything (#2230).
                 ErrorCode::PruneRefusedRepositoryDamaged => {
                     FailureReason::PruneRefusedDamaged { detail }
@@ -475,6 +478,9 @@ pub(super) fn translate(event: WorkerEvent, redactor: &Redactor) -> Option<Engin
                 | ErrorCode::PinnedToAnotherHub
                 | ErrorCode::HubForked
                 | ErrorCode::HubPairedWithAHub
+                | ErrorCode::PairMaintenanceDeleting
+                | ErrorCode::PairMaintenanceUnreadable
+                | ErrorCode::MaintenanceDeletionUnmarked
                 | ErrorCode::HubUntrusted
                 | ErrorCode::HubTlsRefused
                 | ErrorCode::PlainAddress
@@ -943,6 +949,25 @@ mod tests {
                 Some(EngineEvent::Failed(reason))
             );
         }
+    }
+
+    /// A prune whose worker couldn't take its deletion hold keeps the
+    /// operating system's words, and says nothing of the daemon's answer
+    /// (#2214).
+    #[test]
+    fn a_prune_that_couldnt_take_its_hold_keeps_why() {
+        assert_eq!(
+            translate(
+                failed_saying(
+                    ErrorCode::MaintenanceDeletionUnheld,
+                    "Permission denied (os error 13)"
+                ),
+                &Redactor::default()
+            ),
+            Some(EngineEvent::Failed(FailureReason::DeletionUnheld {
+                detail: "Permission denied (os error 13)".to_owned()
+            }))
+        );
     }
 
     /// No repository config found keeps the engine's words, masked of the

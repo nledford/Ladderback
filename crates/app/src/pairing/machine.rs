@@ -355,6 +355,20 @@ impl PairFailure {
             Self::Pairing(AgentPairingError::ServingAsHub) => {
                 Refusal::of(ErrorCode::HubPairedWithAHub)
             }
+            Self::Pairing(AgentPairingError::MaintenanceDeleting {
+                operation,
+                repository,
+            }) => Refusal {
+                code: ErrorCode::PairMaintenanceDeleting,
+                args: vec![
+                    ("repository", text(repository.as_str())),
+                    ("operation", text(operation.as_uuid().to_string())),
+                ],
+                detail: None,
+            },
+            Self::Pairing(AgentPairingError::Deletions(_)) => {
+                Refusal::of(ErrorCode::PairMaintenanceUnreadable)
+            }
             Self::Pairing(AgentPairingError::HubKeyMismatch) => {
                 Refusal::of(ErrorCode::HubKeyMismatch)
             }

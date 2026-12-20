@@ -39,6 +39,7 @@ async fn a_worker_running_its_job(agent: &mut Agent) {
 fn start_worker(spec: &Path) -> (Owned, BufReader<ChildStdout>) {
     let job = JobSpec {
         op_id: OperationId::from_uuid(Uuid::from_u128(0xc0de_d0e5)),
+        deletion_hold: None,
         cache_dir: None,
         watchdog_interval_ms: 1_000,
         job: JobKind::Fake(FakeJobSpec {

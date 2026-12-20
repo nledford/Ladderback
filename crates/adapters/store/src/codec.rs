@@ -279,6 +279,10 @@ pub(crate) fn encode_failure(
         FailureReason::NoLocationRuleHolds => ("no-location-rule-holds", Vec::new(), None),
         FailureReason::PasswordNotAccepted => ("password-not-accepted", Vec::new(), None),
         FailureReason::LeaseLapsed => ("maintenance-lease-lapsed", Vec::new(), None),
+        FailureReason::DeletionUnmarked => ("maintenance-deletion-unmarked", Vec::new(), None),
+        FailureReason::DeletionUnheld { detail } => {
+            ("maintenance-deletion-unheld", Vec::new(), Some(detail))
+        }
         FailureReason::HubLeaseLapsed => ("maintenance-hub-lease-lapsed", Vec::new(), None),
         FailureReason::DeletionUnanswered => ("maintenance-deletion-unanswered", Vec::new(), None),
         FailureReason::TurnRefused(refusal) => (refusal.code(), turn_refusal_args(refusal), None),
@@ -427,6 +431,8 @@ pub(crate) fn decode_failure(
         "no-location-rule-holds" => Ok(FailureReason::NoLocationRuleHolds),
         "password-not-accepted" => Ok(FailureReason::PasswordNotAccepted),
         "maintenance-lease-lapsed" => Ok(FailureReason::LeaseLapsed),
+        "maintenance-deletion-unmarked" => Ok(FailureReason::DeletionUnmarked),
+        "maintenance-deletion-unheld" => Ok(FailureReason::DeletionUnheld { detail: detail()? }),
         "maintenance-hub-lease-lapsed" => Ok(FailureReason::HubLeaseLapsed),
         "maintenance-deletion-unanswered" => Ok(FailureReason::DeletionUnanswered),
         "repository-unknown" => Ok(FailureReason::TurnRefused(TurnRefusal::RepositoryUnknown {
@@ -1083,6 +1089,23 @@ mod tests {
         assert_eq!(back, FailureReason::RepositoryReplaced);
     }
 
+    /// A persisted prune whose worker couldn't take its deletion hold reads
+    /// back with the operating system's words (#2214).
+    #[test]
+    fn a_prune_that_couldnt_take_its_hold_round_trips() {
+        let reason = FailureReason::DeletionUnheld {
+            detail: "Permission denied (os error 13)".to_owned(),
+        };
+        let columns = encode_failure(&reason).expect("the failure encodes");
+        assert_eq!(columns.code, "maintenance-deletion-unheld");
+        assert_eq!(columns.detail, Some("Permission denied (os error 13)"));
+        let back = match decode_failure(Some(columns.code), Some(&columns.args), columns.detail) {
+            Ok(reason) => reason,
+            Err(bad) => panic!("the written columns decode: {} {}", bad.column, bad.why),
+        };
+        assert_eq!(back, reason);
+    }
+
     /// A persisted prune refused for a damaged repository reads back with
     /// rustic's words (#2230).
     #[test]
@@ -1189,6 +1212,10 @@ mod tests {
     fn a_prune_stopped_at_its_first_delete_round_trips() {
         for (reason, code) in [
             (FailureReason::LeaseLapsed, "maintenance-lease-lapsed"),
+            (
+                FailureReason::DeletionUnmarked,
+                "maintenance-deletion-unmarked",
+            ),
             (
                 FailureReason::HubLeaseLapsed,
                 "maintenance-hub-lease-lapsed",

@@ -48,10 +48,10 @@ use crate::announce::{announce_end, announce_start};
 use crate::execution::Finished;
 use crate::log_write::save_within_bound;
 use crate::ports::{
-    CheckJob, Clock, ConfigError, ConfigStore, Deletion, Engine, EngineError, EngineEvent,
-    EngineResult, EventBus, ForgetJob, Job, MAX_JOB_IDS, NormalizeSources, OperationStore,
-    PruneJob, RepositoryAccess, Retention, RetentionError, RewriteJob, RunningJob, SnapshotSummary,
-    SourcesError, Start, StoreError,
+    CheckJob, Clock, ConfigError, ConfigStore, Deletion, DeletionGuard, Engine, EngineError,
+    EngineEvent, EngineResult, EventBus, ForgetJob, Job, MAX_JOB_IDS, NormalizeSources,
+    OperationStore, PruneJob, RepositoryAccess, Retention, RetentionError, RewriteJob, RunningJob,
+    SnapshotSummary, SourcesError, Start, StoreError,
 };
 use crate::queue::{MaintenanceQueue, NoPlace, Place};
 use crate::reads::ReadTurns;
@@ -133,6 +133,40 @@ pub struct RunMaintenance {
     /// The daemon's turns to list a repository, which a prune's listing at
     /// its start takes as its other listings do (#710, #2173).
     listings: Arc<ReadTurns>,
+    /// Where each prune marks that it deletes, from its first delete to
+    /// its run's end, so no pairing starts meanwhile (I1, #2214).
+    deletions: Option<Arc<dyn DeletionGuard>>,
+}
+
+/// Drops, as the daemon starts, the marker of every prune that was
+/// deleting when it stopped and whose worker has exited since (#2214). One
+/// whose worker still runs, as one may after its daemon died, is kept and
+/// logged: it refuses a pairing until the worker exits, and counts no more
+/// from then on, dropped or not.
+pub async fn sweep_deletions(guard: &dyn DeletionGuard) {
+    match guard.drop_markers().await {
+        Ok(0) => {}
+        Ok(swept) => log::info!(
+            "dropped the marks of {swept} prune(s) that were deleting when the daemon stopped"
+        ),
+        Err(error) => log::warn!(
+            "couldn't drop the marks of the prunes that were deleting when the daemon stopped \
+             ({})",
+            error.code()
+        ),
+    }
+    // A worker of the daemon that stopped may still be deleting: its mark
+    // stays, and refuses a pairing until the worker exits (I1, #2214).
+    if let Ok(kept) = guard.deleting().await {
+        for marker in kept {
+            log::warn!(
+                "a prune of {} (operation {}) may still be deleting after the daemon that \
+                 started it stopped: pairing waits until its worker ends",
+                marker.repository.as_str(),
+                marker.operation.as_uuid().hyphenated()
+            );
+        }
+    }
 }
 
 impl RunMaintenance {
@@ -173,6 +207,17 @@ impl RunMaintenance {
             running: Arc::default(),
             waits: Arc::default(),
             listings: Arc::default(),
+            deletions: None,
+        }
+    }
+
+    /// Marks each prune as deleting on `guard` before its first delete, and
+    /// drops the mark at its run's end; a prune that can't be marked
+    /// deletes nothing (I1, #2214).
+    pub fn with_deletion_guard(self, guard: Arc<dyn DeletionGuard>) -> Self {
+        Self {
+            deletions: Some(guard),
+            ..self
         }
     }
 

@@ -822,6 +822,14 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         // Only a maintenance run's prune fails this way, and it is told as
         // the run tells it.
         F::LeaseLapsed => unavailable(ErrorCode::MaintenanceLeaseLapsed, Vec::new(), None),
+        F::DeletionUnmarked => {
+            unavailable(ErrorCode::MaintenanceDeletionUnmarked, Vec::new(), None)
+        }
+        F::DeletionUnheld { detail } => unavailable(
+            ErrorCode::MaintenanceDeletionUnheld,
+            Vec::new(),
+            Some(detail),
+        ),
         F::HubLeaseLapsed => unavailable(ErrorCode::MaintenanceHubLeaseLapsed, Vec::new(), None),
         F::DeletionUnanswered => {
             unavailable(ErrorCode::MaintenanceDeletionUnanswered, Vec::new(), None)

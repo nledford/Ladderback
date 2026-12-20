@@ -87,6 +87,9 @@ pub struct WorkerEngine {
     args: Vec<OsString>,
     environment: Option<Vec<(OsString, OsString)>>,
     cache_root: Option<PathBuf>,
+    /// Where each prune's worker takes its deletion hold: see
+    /// [`WorkerEngine::with_deletion_holds`].
+    deletion_holds: Option<PathBuf>,
     stop_grace: Duration,
     watchdog_interval: Duration,
     start_timeout: Duration,
@@ -116,6 +119,7 @@ impl WorkerEngine {
             args: args.into_iter().map(Into::into).collect(),
             environment: None,
             cache_root: None,
+            deletion_holds: None,
             stop_grace: STOP_GRACE,
             watchdog_interval: Duration::from_secs(5),
             start_timeout: START_TIMEOUT,
@@ -136,6 +140,17 @@ impl WorkerEngine {
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>, owner: CacheOwner) -> Self {
         self.cache_root = Some(root.into());
         self.slots = Arc::new(CacheSlots::claiming_for(owner));
+        self
+    }
+
+    /// Has each prune's worker take its deletion hold in `folder`, the data
+    /// folder's [`domain::fleet::DELETION_HOLDS`], before it asks to
+    /// delete, and hold it until it exits: the store tells by it whether a
+    /// prune of a daemon that died may still be deleting (I1, #2214).
+    /// Without one, a prune's worker takes none.
+    #[must_use]
+    pub fn with_deletion_holds(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.deletion_holds = Some(folder.into());
         self
     }
 

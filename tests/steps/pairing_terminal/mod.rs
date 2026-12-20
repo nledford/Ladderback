@@ -30,6 +30,7 @@ use super::{Agent, LADDERBACK, blocking};
 
 mod build_refused;
 mod claim_rejected;
+mod deleting;
 mod forked_recovery;
 mod hub;
 mod hub_commands;
@@ -127,6 +128,11 @@ pub struct PairingTerminal {
     /// The stand-in at the hub's old address that relays the machine's
     /// connections to the hub.
     stand_in: Option<build_refused::StandIn>,
+    /// The machine's data folder, held as another Ladderback would hold it.
+    folder_held: Option<platform::data_dir_lock::DataDirLock>,
+    /// The deletion hold the runner holds for a prune's worker that
+    /// outlived its daemon, let go of when the worker ends.
+    worker_hold: Option<std::fs::File>,
 }
 
 /// What a command said, and whether it succeeded.

@@ -7,7 +7,9 @@
 
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -371,3 +373,44 @@ Then("the page's warning says {string} and {string}", async function (this: Brow
     assert.ok(said.includes(words), `the warning doesn't say ${words}: ${said}`);
   }
 });
+
+/** The operation of the prune a scenario marks as deleting. */
+const DELETING_PRUNE = "01900000-0000-7000-8000-0000000000cc";
+
+// A prune on the machine is past its first delete: its mark is in the
+// machine's database, written once the daemon started, as a running prune
+// writes it (#2214).
+Given("a prune of {string} is deleting on the daemon's machine", function (this: BrowserWorld, alias: string) {
+  assert.ok(this.ownServer, "no Given started a daemon of the scenario's own");
+  const database = new DatabaseSync(path.join(this.ownServer.scratch, "data", "ladderback.db"));
+  try {
+    database.exec("PRAGMA busy_timeout = 5000");
+    database
+      .prepare("INSERT INTO maintenance_deleting (op_id, repo_alias, since) VALUES (?, ?, ?)")
+      .run(DELETING_PRUNE, alias, Date.now());
+  } finally {
+    database.close();
+  }
+  // Its worker's deletion hold, which keeps the mark counting while the
+  // worker may delete. The store can't open a read-only one to lock it,
+  // and counts its mark as it does one the worker holds; Node can't take
+  // the lock itself (#2214).
+  const holds = path.join(this.ownServer.scratch, "data", "deleting");
+  mkdirSync(holds, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(holds, `${DELETING_PRUNE}.lock`), "", { mode: 0o400 });
+});
+
+Then(
+  "the page's alert says a prune of {string} is deleting, names its operation, and says to pair once it ends",
+  async function (this: BrowserWorld, alias: string) {
+    // The dialog's own alert, the one it has, found by the dialog's role
+    // and name: an alert is named by no one, and a name on it would be read
+    // in place of its words by some screen readers.
+    const dialog = this.page.getByRole("dialog", { name: namePattern("Pair with this hub?") });
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toBeVisible();
+    const said = ((await alert.textContent()) ?? "").replace(ISOLATION_MARKS, "");
+    assert.ok(said.includes(`A prune of ${alias} (operation ${DELETING_PRUNE}) is deleting`), said);
+    assert.ok(said.includes("Pair it once the prune ends"), said);
+  },
+);

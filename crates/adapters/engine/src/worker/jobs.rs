@@ -527,22 +527,39 @@ pub(crate) fn prune(ctx: &Context, job: &PruneJobSpec) -> Result<Done, JobError>
     let (options, plan) = plan_prune(ctx, &repository, job, &start)?;
     let result = prune_result(id, &plan.stats);
     if let Err(error) = repository.prune(&options, plan) {
-        return Err(match gate.heard() {
-            Some(Some(DeleteAnswer::DeleteNothing)) => JobError::Failed {
-                code: api::ErrorCode::MaintenanceLeaseLapsed,
-                detail: "the daemon answered that this machine may no longer maintain the \
-                         repository"
-                    .to_owned(),
-            },
-            Some(None) => JobError::Failed {
-                code: api::ErrorCode::MaintenanceDeletionUnanswered,
-                detail: "the daemon didn't answer in time, or its answer wasn't one".to_owned(),
-            },
-            Some(Some(DeleteAnswer::Delete)) | None => error.into(),
-        });
+        return Err(stopped_at_first_delete(ctx, gate.heard()).unwrap_or_else(|| error.into()));
     }
     remove_leftovers_of(ctx, &job.repo)?;
     Ok(Done::Result(OpResult::Prune(result)))
+}
+
+/// Why a prune whose `repository.prune` failed stopped at its first
+/// delete, from what its gate `heard`: told no, never answered, or unable
+/// to take its deletion hold, so it asked nothing (#2214). `None` when it
+/// was told yes or never came to a delete: rustic's own error says why.
+pub(crate) fn stopped_at_first_delete(
+    ctx: &Context,
+    heard: Option<Option<DeleteAnswer>>,
+) -> Option<JobError> {
+    match heard? {
+        Some(DeleteAnswer::DeleteNothing) => Some(JobError::Failed {
+            code: api::ErrorCode::MaintenanceLeaseLapsed,
+            detail: "the daemon answered that this machine may no longer maintain the \
+                     repository"
+                .to_owned(),
+        }),
+        None => Some(match ctx.unheld() {
+            Some(why) => JobError::Failed {
+                code: api::ErrorCode::MaintenanceDeletionUnheld,
+                detail: why.to_owned(),
+            },
+            None => JobError::Failed {
+                code: api::ErrorCode::MaintenanceDeletionUnanswered,
+                detail: "the daemon didn't answer in time, or its answer wasn't one".to_owned(),
+            },
+        }),
+        Some(DeleteAnswer::Delete) => None,
+    }
 }
 
 /// What [`prune`] would do, worked out and not done: the plan's figures, and
