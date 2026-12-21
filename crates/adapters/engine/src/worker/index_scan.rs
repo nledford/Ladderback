@@ -228,7 +228,7 @@ impl IndexScan {
     /// earliest, all mark it for deletion. A pack no index file lists, or
     /// only one that couldn't be read, is not one prune deletes.
     pub(crate) fn deletes(&self, pack: &Id) -> bool {
-        todo!("{pack:?}")
+        self.deleted.binary_search(pack).is_ok()
     }
 
     /// The marked packs prune keeps that list the blob `id`.

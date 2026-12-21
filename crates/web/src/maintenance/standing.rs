@@ -162,7 +162,16 @@ pub(crate) fn condition_alert(
             check: maintained,
             guide: true,
         },
-        RepositoryConditionDto::PacksMissing => todo!(),
+        RepositoryConditionDto::PacksMissing => ConditionAlert {
+            said: msg::UI_PACKS_MISSING,
+            next: Some(if maintained {
+                msg::UI_PACKS_MISSING_CHECK
+            } else {
+                msg::UI_PACKS_MISSING_MAINTAIN
+            }),
+            check: maintained,
+            guide: true,
+        },
         RepositoryConditionDto::Unknown => ConditionAlert {
             said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
             next: None,

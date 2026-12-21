@@ -268,8 +268,9 @@ pub(crate) struct CheckReport {
     /// stops it at its first `ErrorCheckingTrees`, leaving the trees after
     /// it unread, so a check whose walk stopped may have missed data.
     pub(crate) trees_walked: bool,
-    /// The cold half's packs the storage doesn't hold as the index lists
-    /// them, each counted once, but those prune deletes (#2234).
+    /// The cold half's packs the index lists as live or marked for recovery
+    /// that the storage doesn't hold as it lists them, each counted once
+    /// (#2234).
     pub(crate) packs_missing: u64,
 }
 
@@ -376,8 +377,9 @@ fn summaries(incomplete: &Tally, awaiting: &Tally) -> Vec<(WarningCode, String)>
 /// Data a snapshot uses that the index doesn't list is folded into one
 /// warning for each kind, sent before everything else: `scan`, run only
 /// when there is such data or a pack gone, tells data no index file lists
-/// from data only marked packs hold (#2165), and a pack gone that prune
-/// needs from one it deletes, which isn't counted missing (#2234). The
+/// from data only marked packs hold (#2165), and a pack gone that the
+/// index lists as live or marked for recovery from one every earliest
+/// listing marks for deletion, which isn't counted missing (#2234). The
 /// findings are read twice: first for the packs gone from storage and
 /// whether any data is missing, then to send them. The error that stopped
 /// the walk through the trees is sent as well, in rustic's words, since it
