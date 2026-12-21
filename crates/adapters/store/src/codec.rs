@@ -283,6 +283,7 @@ pub(crate) fn encode_failure(
         FailureReason::DeletionUnheld { detail } => {
             ("maintenance-deletion-unheld", Vec::new(), Some(detail))
         }
+        FailureReason::PairingUnderway => ("maintenance-pairing-underway", Vec::new(), None),
         FailureReason::HubLeaseLapsed => ("maintenance-hub-lease-lapsed", Vec::new(), None),
         FailureReason::DeletionUnanswered => ("maintenance-deletion-unanswered", Vec::new(), None),
         FailureReason::TurnRefused(refusal) => (refusal.code(), turn_refusal_args(refusal), None),
@@ -433,6 +434,7 @@ pub(crate) fn decode_failure(
         "maintenance-lease-lapsed" => Ok(FailureReason::LeaseLapsed),
         "maintenance-deletion-unmarked" => Ok(FailureReason::DeletionUnmarked),
         "maintenance-deletion-unheld" => Ok(FailureReason::DeletionUnheld { detail: detail()? }),
+        "maintenance-pairing-underway" => Ok(FailureReason::PairingUnderway),
         "maintenance-hub-lease-lapsed" => Ok(FailureReason::HubLeaseLapsed),
         "maintenance-deletion-unanswered" => Ok(FailureReason::DeletionUnanswered),
         "repository-unknown" => Ok(FailureReason::TurnRefused(TurnRefusal::RepositoryUnknown {
@@ -1215,6 +1217,10 @@ mod tests {
             (
                 FailureReason::DeletionUnmarked,
                 "maintenance-deletion-unmarked",
+            ),
+            (
+                FailureReason::PairingUnderway,
+                "maintenance-pairing-underway",
             ),
             (
                 FailureReason::HubLeaseLapsed,

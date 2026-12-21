@@ -55,6 +55,14 @@ struct Kept {
     hold_refused: Option<IdentityError>,
     /// What writing the pin fails with, while it does.
     pin_write_refused: Option<IdentityError>,
+    /// What happens as the pin is written, before it is kept: time passing,
+    /// as on a drive that stalls, and what runs meanwhile.
+    before_pin_write: Option<Arc<dyn BeforePinWrite>>,
+}
+
+/// What runs as the pin is written, before it is kept.
+pub trait BeforePinWrite: Send + Sync + std::fmt::Debug {
+    fn run(&self);
 }
 
 /// The counter's lock, let go when the attempt that holds it is dropped.
@@ -118,6 +126,12 @@ impl InMemoryIdentity {
     /// `None`, succeed again.
     pub fn refuse_hold(&self, error: Option<IdentityError>) {
         self.kept().hold_refused = error;
+    }
+
+    /// Runs `hook` as each pin is written, before it is kept, the identity's
+    /// own lock not held.
+    pub fn before_pin_write(&self, hook: Arc<dyn BeforePinWrite>) {
+        self.kept().before_pin_write = Some(hook);
     }
 
     /// Writing the pin fails with `error` from now on, or, with `None`,
@@ -209,6 +223,10 @@ impl Identity for InMemoryIdentity {
     }
 
     async fn write_pin(&self, pin: &HubPin) -> Result<(), IdentityError> {
+        let hook = self.kept().before_pin_write.clone();
+        if let Some(hook) = hook {
+            hook.run();
+        }
         let mut kept = self.kept();
         if let Some(error) = &kept.pin_write_refused {
             return Err(error.clone());

@@ -1309,7 +1309,9 @@ async fn i1_on_the_hub_a_registry_that_cant_be_read_refuses_its_own_maintenance(
 /// run ends; one that can't be marked deletes nothing (I1, #2214).
 mod marked_deleting {
     use async_trait::async_trait;
-    use domain::fleet::DeletionMarker;
+    use domain::fleet::{
+        DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+    };
 
     use super::*;
     use crate::fakes::InMemoryDeletionGuard;
@@ -1326,7 +1328,10 @@ mod marked_deleting {
 
     #[async_trait]
     impl DeletionGuard for Unwritable {
-        async fn begin_deletion(&self, _: &DeletionMarker) -> Result<(), StoreError> {
+        async fn begin_deletion(
+            &self,
+            _: &DeletionMarker,
+        ) -> Result<Result<(), PairingUnderway>, StoreError> {
             Err(unwritable())
         }
 
@@ -1339,6 +1344,24 @@ mod marked_deleting {
         }
 
         async fn drop_markers(&self) -> Result<u64, StoreError> {
+            Err(unwritable())
+        }
+
+        async fn begin_pairing(
+            &self,
+            _: &PairingAttempt,
+        ) -> Result<Result<(), PairBlocked>, StoreError> {
+            Err(unwritable())
+        }
+
+        async fn end_pairing(&self, _: PairingAttemptId) -> Result<(), StoreError> {
+            Err(unwritable())
+        }
+
+        async fn hold_for_pin(
+            &self,
+            _: &PairingAttempt,
+        ) -> Result<Result<Box<dyn crate::ports::PinHold>, PairBlocked>, StoreError> {
             Err(unwritable())
         }
     }
@@ -1363,12 +1386,31 @@ mod marked_deleting {
         Timestamp::from_second(1_800_000_000).expect("a time")
     }
 
+    /// A prune at its first delete while a pairing is under way isn't
+    /// marked, and fails saying so: nothing is deleted (I1, #2215).
+    #[tokio::test]
+    async fn a_prune_meeting_a_pairing_under_way_isnt_marked_and_fails_saying_so() {
+        let guard = Arc::new(InMemoryDeletionGuard::default());
+        let pairing = PairingAttempt {
+            holder: PairingAttemptId::from_uuid(Uuid::from_u128(7)),
+            renewed: now(),
+        };
+        assert_eq!(guard.begin_pairing(&pairing).await, Ok(Ok(())));
+        let use_case = standalone(guard.clone(), Arc::new(FakeClock::new(now())));
+        let operation = use_case.queued(&assessed());
+        assert_eq!(
+            use_case.marked_deleting(&operation).await,
+            Err(FailureReason::PairingUnderway)
+        );
+        assert_eq!(guard.kept(), Vec::new());
+    }
+
     #[tokio::test]
     async fn a_standalone_prune_marks_that_it_deletes_then_deletes() {
         let guard = Arc::new(InMemoryDeletionGuard::default());
         let use_case = standalone(guard.clone(), Arc::new(FakeClock::new(now())));
         let operation = use_case.queued(&assessed());
-        assert!(use_case.marked_deleting(&operation).await);
+        assert_eq!(use_case.marked_deleting(&operation).await, Ok(()));
         assert_eq!(
             guard.kept(),
             vec![DeletionMarker {
@@ -1383,7 +1425,10 @@ mod marked_deleting {
     async fn a_prune_that_cant_be_marked_deletes_nothing() {
         let use_case = standalone(Arc::new(Unwritable), Arc::new(FakeClock::new(now())));
         let operation = use_case.queued(&assessed());
-        assert!(!use_case.marked_deleting(&operation).await);
+        assert_eq!(
+            use_case.marked_deleting(&operation).await,
+            Err(FailureReason::DeletionUnmarked)
+        );
     }
 
     #[tokio::test]
@@ -1398,7 +1443,10 @@ mod marked_deleting {
             assessed.job.target(),
             now(),
         );
-        assert!(!use_case.marked_deleting(&operation).await);
+        assert_eq!(
+            use_case.marked_deleting(&operation).await,
+            Err(FailureReason::DeletionUnmarked)
+        );
         assert_eq!(
             guard.deleting().await.expect("the markers read"),
             Vec::new()

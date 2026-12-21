@@ -1220,7 +1220,8 @@ async fn unheld_mark_counts_no_more(agent: &mut Agent) {
             since: domain::Timestamp::from_second(1_800_000_000).expect("a time"),
         })
         .await
-        .expect("the mark is written");
+        .expect("the mark is written")
+        .expect("no pairing is under way");
     let counted = store.deleting().await.expect("the marks read");
     let dropped = store.drop_markers().await.expect("the marks drop");
     store.close().await;

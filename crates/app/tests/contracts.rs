@@ -1863,6 +1863,11 @@ async fn in_memory_deletion_guard_meets_the_deletion_guard_contract() {
     contract::deletion_guard::run(&InMemoryDeletions::default()).await;
 }
 
+#[tokio::test]
+async fn in_memory_deletion_guard_meets_the_pairing_attempt_contract() {
+    contract::deletion_guard::run_attempts(&InMemoryDeletions::default()).await;
+}
+
 /// The fake priority port, with process 1 alive and process 2 gone: any
 /// number names a process to the fake.
 struct FakePriorities(app::fakes::FakeProcessPriority);

@@ -184,15 +184,16 @@ impl RunMaintenance {
                         EngineEvent::DeletionAsked(ask) => {
                             // Marked first, a standalone machine too: no
                             // pairing starts from here to the run's end. A
-                            // prune that can't be marked deletes nothing,
-                            // and says why (I1, #2214); a cancel there, or
+                            // prune that can't be marked, or meets a pairing
+                            // under way, deletes nothing, and says why (I1,
+                            // #2214, #2215); a cancel there, or
                             // already, wins, and the run's end drops a mark
                             // that was made.
                             let marked = self.marked_deleting(operation).await;
                             let answer = if futures::poll!(cancel.as_mut()).is_ready() {
                                 Err(None)
-                            } else if !marked {
-                                Err(Some(FailureReason::DeletionUnmarked))
+                            } else if let Err(reason) = marked {
+                                Err(Some(reason))
                             } else {
                                 let answer = self.deletion(operation, repository, lease).await;
                                 if futures::poll!(cancel.as_mut()).is_ready() {

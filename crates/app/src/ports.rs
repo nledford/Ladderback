@@ -60,7 +60,7 @@ pub use config_store::{
 pub use daemon_feed::{DaemonEvent, DaemonFeed, FeedError, progress_unit};
 pub use daily_copy::{DailyCopy, DailyCopyError};
 pub use data_folder_holder::DataFolderHolder;
-pub use deletion_guard::DeletionGuard;
+pub use deletion_guard::{DeletionGuard, PinHold};
 pub use drive_flush::DriveFlush;
 pub use engine::{
     BackupJob, BackupSummary, BrowseJob, CheckJob, CheckSummary, Deletion, DeletionAnswer,

@@ -1951,3 +1951,94 @@ async fn a_machine_that_cant_drop_old_reports_pins_no_new_hub() {
     );
     assert_eq!(identity.pin().await.unwrap(), None);
 }
+
+/// A pairing refused at its last check, its `Pair` sent, changes nothing
+/// it would have changed in pinning: the machine keeps the forked pin it
+/// had, the pauses and epoch floors of the hub it pins, and its reports
+/// (I1, #2215; decision 212).
+#[tokio::test]
+async fn a_pairing_refused_after_its_pair_keeps_the_pin_leases_and_reports_it_had() {
+    let left = Hub::new(1);
+    let other = Hub::new(2);
+    let left_keys = left.pairing.keys().await.unwrap();
+    let other_keys = other.pairing.keys().await.unwrap();
+    let identity = Arc::new(InMemoryIdentity::default());
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    pair(
+        &left,
+        &agent_keeping(identity.clone(), cache.clone()),
+        left.token(pinned()).await,
+    )
+    .await
+    .unwrap();
+    let mut forked = identity.pin().await.unwrap().unwrap();
+    let blank = Signature::from_bytes([0; 64]).unwrap();
+    let fork = domain::fleet::Recovery {
+        number: 1,
+        made_at: domain::fleet::EpochSeconds::from_seconds(1_800_000_100),
+        old_recovery_key: *left_keys.recovery_key(),
+        new_recovery_key: *other_keys.recovery_key(),
+        new_hub_key: *other_keys.key(),
+        handover_signature: blank,
+        rotation_signature: blank,
+    };
+    assert_eq!(forked.keep_fork(fork, paired_at()), Ok(true));
+    identity.write_pin(&forked).await.unwrap();
+    let paused = HeldLeases::default().with_pauses([(
+        RepositoryId::parse(&"a".repeat(64)).unwrap(),
+        domain::maintenance::Pause {
+            since: Timestamp::from_second(1_800_000_000).unwrap(),
+            alerted: true,
+        },
+    )]);
+    cache.save_pauses(&paused).await.unwrap();
+    let kept = Arc::new(outbox());
+    kept.append(&a_report()).await.unwrap();
+    let clock = Arc::new(FakeClock::new(paired_at()));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let agent = AgentPairing::new(
+        identity.clone(),
+        Arc::new(FakeSigning),
+        Arc::new(SeededRandom::new(9_000)),
+        cache.clone(),
+        kept.clone(),
+        clock.clone(),
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    )
+    .with_deletion_guard(guard.clone());
+    let before_leases = cache.load().await.unwrap();
+    let outcome = pair_answered(
+        &other,
+        &agent,
+        other.token(pinned()).await,
+        laptop(),
+        |_| {
+            // The machine sleeps past its attempt once its `Pair` is sent, and
+            // a prune begins deleting meanwhile.
+            clock.advance(SignedDuration::from_mins(11));
+            let prune = domain::OperationId::from_uuid(Uuid::from_u128(0xcc));
+            guard.hold(prune);
+            let begun = futures::executor::block_on(crate::ports::DeletionGuard::begin_deletion(
+                &*guard,
+                &domain::fleet::DeletionMarker {
+                    operation: prune,
+                    repository: domain::RepositoryAlias::parse("demo").unwrap(),
+                    since: clock.now(),
+                },
+            ));
+            assert_eq!(begun, Ok(Ok(())));
+        },
+    )
+    .await;
+    assert!(
+        matches!(outcome, Err(AgentPairingError::StoppedAfterPair)),
+        "{outcome:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), Some(forked));
+    assert_eq!(cache.load().await.unwrap(), before_leases);
+    assert_eq!(cache.load().await.unwrap().pauses().count(), 1);
+    assert_eq!(
+        kept.unacknowledged(None, usize::MAX).await.unwrap().len(),
+        1
+    );
+}

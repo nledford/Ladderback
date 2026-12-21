@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use domain::AgentId;
-use domain::fleet::{HubRoute, MachineVersion, MachineZone, PairingToken, RouteRefused};
+use domain::fleet::{
+    Connect, HubRoute, MachineVersion, MachineZone, PairingToken, PublicKey, RouteRefused,
+};
 
-use super::agent::{AgentPairing, AgentPairingError, PairedHub};
+use super::agent::{AgentHandshake, AgentPairing, AgentPairingError, PairedHub};
 use super::machine::AskedName;
 use super::proven::{BuildMismatch, ProvenBuilds};
 use super::wire::{HubMessage, connect_frame, hub_message, hub_version, pair_frame};
@@ -78,7 +80,9 @@ impl PairWithHub {
     /// Pairs this machine, as `agent_id` under `hostname` in the machine
     /// zone `zone`, with the hub `token` names. The pin, the route and the
     /// hub's proof are checked before anything of the token leaves the
-    /// machine.
+    /// machine. The pairing keeps its attempt from before it connects to
+    /// its end, however it ends, renewed before each wait, so no prune
+    /// starts deleting meanwhile (I1, #2215).
     pub async fn pair(
         &self,
         token: PairingToken,
@@ -92,8 +96,27 @@ impl PairWithHub {
             .pairing
             .connect(token, agent_id, hostname, zone)
             .await?;
+        let attempt = handshake.attempt();
+        let paired = self.paired(route, hub_key, &connect, handshake).await;
+        if paired.is_err() {
+            // Taking the answer ended it already, if it came that far;
+            // ending it again changes nothing.
+            self.pairing.end_attempt(attempt).await;
+        }
+        paired
+    }
+
+    async fn paired(
+        &self,
+        route: HubRoute,
+        hub_key: PublicKey,
+        connect: &Connect,
+        handshake: AgentHandshake,
+    ) -> Result<PairedHub, PairFailure> {
         let mut link = self.connector.connect(&route).await?;
-        link.send(&connect_frame(&connect, self.version.as_ref()))
+        // The `Connect` goes out, and the hub's `Challenge` is waited for.
+        self.pairing.renew_attempt(&handshake).await?;
+        link.send(&connect_frame(connect, self.version.as_ref()))
             .await?;
         let frame = link.receive().await?;
         let builds = ProvenBuilds {

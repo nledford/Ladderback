@@ -642,6 +642,16 @@ async fn sqlite_store_meets_the_deletion_guard_contract() {
 }
 
 #[tokio::test]
+async fn sqlite_store_meets_the_pairing_attempt_contract() {
+    within(
+        120,
+        "the pairing attempt contract suite",
+        contract::deletion_guard::run_attempts(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_meets_the_command_ledger_contract() {
     within(
         120,

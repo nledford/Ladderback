@@ -1450,3 +1450,39 @@ async fn a_proposal_this_version_did_not_write_is_reported() {
         }
     }
 }
+
+/// A pairing attempt this version didn't write is reported as corrupt,
+/// naming its column, and a prune deletes nothing past it, failing closed
+/// (I1, #2215).
+#[tokio::test]
+async fn a_pairing_attempt_this_version_did_not_write_is_reported() {
+    use app::ports::DeletionGuard as _;
+    for (column, holder, renewed) in [
+        ("holder", "not-an-id", 0_i64),
+        (
+            "renewed_at",
+            "00000000-0000-0000-0000-000000000001",
+            i64::MAX,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let store = scratch.open().await;
+        let mut raw = scratch.unchecked().await;
+        sqlx::query("INSERT INTO pairing_attempt (slot, holder, renewed_at) VALUES (1, ?1, ?2)")
+            .bind(holder)
+            .bind(renewed)
+            .execute(&mut raw)
+            .await
+            .expect("the attempt is written");
+        let marker = domain::fleet::DeletionMarker {
+            operation: domain::OperationId::from_uuid(domain::Uuid::from_u128(1)),
+            repository: domain::RepositoryAlias::parse("demo").expect("an alias"),
+            since: Timestamp::from_second(1_800_000_000).expect("a time"),
+        };
+        let report = corrupt(store.begin_deletion(&marker).await, column);
+        assert!(
+            report.contains("pairing attempt") && report.contains(column),
+            "{column}: {report}"
+        );
+    }
+}

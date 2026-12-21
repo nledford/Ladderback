@@ -863,6 +863,7 @@ async fn a_pairing_while_a_prune_deletes_is_a_conflict_naming_the_prune() {
             since: domain::Timestamp::UNIX_EPOCH,
         })
         .await
+        .unwrap()
         .unwrap();
     let token = daemon.token().await;
     let response = daemon
@@ -872,4 +873,55 @@ async fn a_pairing_while_a_prune_deletes_is_a_conflict_naming_the_prune() {
     let body = json(response).await;
     assert_eq!(body["code"], "pair-maintenance-deleting");
     assert!(daemon.registry.agents().await.unwrap().is_empty());
+}
+
+/// A pairing refused while another of the machine is under way is the
+/// machine's own conflict too: nothing was sent (#2215).
+#[tokio::test]
+async fn a_pairing_while_another_is_under_way_is_a_conflict() {
+    use app::ports::{Clock as _, DeletionGuard as _};
+
+    let daemon = Daemon::machine(false);
+    daemon
+        .deletions
+        .begin_pairing(&domain::fleet::PairingAttempt {
+            holder: domain::fleet::PairingAttemptId::from_uuid(Uuid::from_u128(0xa77e)),
+            renewed: clock().now(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let token = daemon.token().await;
+    let response = daemon
+        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = json(response).await;
+    assert_eq!(body["code"], "pair-underway");
+    assert!(daemon.registry.agents().await.unwrap().is_empty());
+}
+
+/// A pairing stopped after its request reached the hub is the machine's
+/// own conflict, 409, and one stopped as its database couldn't be read
+/// is 503, as `pair-maintenance-unreadable` is (#2215).
+#[test]
+fn a_pairing_stopped_after_its_request_is_the_machines_own_refusal() {
+    for (code, status) in [
+        (
+            api::ErrorCode::PairStoppedAfterSending,
+            StatusCode::CONFLICT,
+        ),
+        (
+            api::ErrorCode::PairStoppedUnreadable,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        let response =
+            super::unpaired_refusal(app::pairing::Unpaired::Refused(app::pairing::Refusal {
+                code,
+                args: Vec::new(),
+                detail: None,
+            }));
+        assert_eq!(response.status(), status, "{code:?}");
+    }
 }

@@ -838,3 +838,44 @@ fn a_version_mismatch_says_which_side_to_upgrade_by_older_alone() {
         );
     }
 }
+
+/// A pairing stopped after its request reached the hub says the hub may
+/// list the machine, and to remove it there before pairing again; one
+/// refused as another is under way says when the block ends at the latest
+/// (#2215).
+#[test]
+fn a_pairing_stopped_after_its_request_says_to_remove_the_machine_on_the_hub() {
+    let localizer = english();
+    let stopped = localizer.error(ErrorCode::PairStoppedAfterSending, &[], None);
+    assert!(stopped.problems().is_empty(), "{:?}", stopped.problems());
+    for said in [
+        "may list this machine already",
+        "remove it there",
+        "new token",
+    ] {
+        assert!(stopped.text().contains(said), "{said}: {stopped}");
+    }
+    let underway = localizer.error(ErrorCode::PairUnderway, &[], None);
+    assert!(
+        underway.text().contains("ten minutes at most"),
+        "{underway}"
+    );
+    assert!(
+        stopped.text().contains("waited too long"),
+        "a lapsed attempt is one of its causes: {stopped}"
+    );
+    let unreadable = localizer.error(ErrorCode::PairStoppedUnreadable, &[], None);
+    assert!(
+        unreadable.problems().is_empty(),
+        "{:?}",
+        unreadable.problems()
+    );
+    for said in [
+        "couldn't read whether a prune is deleting",
+        "may list this machine already",
+        "remove it there",
+        "restart its daemon",
+    ] {
+        assert!(unreadable.text().contains(said), "{said}: {unreadable}");
+    }
+}

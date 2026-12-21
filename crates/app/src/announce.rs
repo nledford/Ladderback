@@ -386,6 +386,7 @@ pub fn failure(reason: &FailureReason) -> ErrorDto {
         F::DeletionUnheld { detail } => {
             ErrorDto::new(ErrorCode::MaintenanceDeletionUnheld, [], said(detail))
         }
+        F::PairingUnderway => ErrorDto::new(ErrorCode::MaintenancePairingUnderway, [], None),
         F::HubLeaseLapsed => ErrorDto::new(ErrorCode::MaintenanceHubLeaseLapsed, [], None),
         F::DeletionUnanswered => ErrorDto::new(ErrorCode::MaintenanceDeletionUnanswered, [], None),
         F::TurnRefused(refusal) => {
@@ -1506,6 +1507,10 @@ mod tests {
             (
                 F::DeletionUnmarked,
                 ErrorDto::new(C::MaintenanceDeletionUnmarked, [], None),
+            ),
+            (
+                F::PairingUnderway,
+                ErrorDto::new(C::MaintenancePairingUnderway, [], None),
             ),
             (
                 F::DeletionUnheld {

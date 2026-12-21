@@ -825,6 +825,7 @@ fn failure_refusal(reason: FailureReason) -> FailureRefusal {
         F::DeletionUnmarked => {
             unavailable(ErrorCode::MaintenanceDeletionUnmarked, Vec::new(), None)
         }
+        F::PairingUnderway => unavailable(ErrorCode::MaintenancePairingUnderway, Vec::new(), None),
         F::DeletionUnheld { detail } => unavailable(
             ErrorCode::MaintenanceDeletionUnheld,
             Vec::new(),

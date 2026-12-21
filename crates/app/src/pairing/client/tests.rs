@@ -14,7 +14,7 @@ use super::*;
 use crate::fakes::InMemoryIdentity;
 use crate::pairing::session::{BINDING_UNAVAILABLE, HubStep};
 use crate::pairing::tests::{EXPORTER, Hub, agent, agent_id, laptop, pinned};
-use crate::ports::{AgentRegistry, HubLink, Identity};
+use crate::ports::{AgentRegistry, Clock as _, DeletionGuard as _, HubLink, Identity};
 
 /// What the agent sent, and the routes it connected to.
 #[derive(Default)]
@@ -376,4 +376,549 @@ async fn a_machine_that_cant_read_its_prunes_marks_never_connects() {
         "{failure:?}"
     );
     assert!(tap.routes.lock().unwrap().is_empty());
+}
+
+/// What a prune that came to its first delete met, each time the pairing
+/// waited on its link.
+type Met = Arc<Mutex<Vec<Result<(), domain::fleet::PairingUnderway>>>>;
+
+/// A connector whose connection takes eleven minutes to open, longer than
+/// an attempt lives unrenewed, and whose link answers nothing: each time
+/// the pairing waits on it, a prune comes to its first delete.
+struct SlowSilent {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Met,
+}
+
+struct SilentLink {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Met,
+}
+
+#[async_trait]
+impl HubConnector for SlowSilent {
+    async fn connect_any_key(
+        &self,
+        _: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
+    async fn connect(&self, _: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        self.clock.advance(domain::SignedDuration::from_mins(11));
+        Ok(Box::new(SilentLink {
+            clock: self.clock.clone(),
+            guard: self.guard.clone(),
+            met: self.met.clone(),
+        }))
+    }
+}
+
+#[async_trait]
+impl HubLink for SilentLink {
+    fn exporter(&self) -> Option<[u8; KEY_BYTES]> {
+        None
+    }
+
+    async fn send(&mut self, _: &AgentFrame) -> Result<(), LinkError> {
+        Ok(())
+    }
+
+    async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        let met = self
+            .guard
+            .begin_deletion(&prune_at(1, self.clock.now()))
+            .await
+            .unwrap();
+        self.met.lock().unwrap().push(met);
+        Err(LinkError::Closed { reason: None })
+    }
+
+    async fn close(&mut self, _: &str) -> Result<(), LinkError> {
+        Ok(())
+    }
+}
+
+fn prune_at(n: u128, since: domain::Timestamp) -> domain::fleet::DeletionMarker {
+    domain::fleet::DeletionMarker {
+        operation: domain::OperationId::from_uuid(domain::Uuid::from_u128(n)),
+        repository: domain::RepositoryAlias::parse("demo").unwrap(),
+        since,
+    }
+}
+
+/// A pairing renews its attempt once its connection opens, however long
+/// that took, so a prune that comes to its first delete while it waits for
+/// the hub deletes nothing; and a pairing that fails ends its attempt, so
+/// the next prune deletes (I1, #2215).
+#[tokio::test]
+async fn a_pairing_keeps_its_attempt_renewed_while_it_waits_and_ends_it_when_it_fails() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let met = Met::default();
+    let pairing = agent_on(&clock, &guard, Arc::new(InMemoryIdentity::default()));
+    let client = PairWithHub::new(
+        pairing,
+        Arc::new(SlowSilent {
+            clock: clock.clone(),
+            guard: guard.clone(),
+            met: met.clone(),
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(matches!(failure, Err(PairFailure::Link(_))), "{failure:?}");
+    assert_eq!(
+        *met.lock().unwrap(),
+        [Err(domain::fleet::PairingUnderway)],
+        "the prune met the pairing"
+    );
+    assert_eq!(guard.kept(), Vec::new(), "the prune marked nothing");
+    assert_eq!(
+        guard.begin_deletion(&prune_at(2, clock.now())).await,
+        Ok(Ok(())),
+        "the failed pairing ended its attempt"
+    );
+}
+
+/// A pairing that pairs ends its attempt (#2215).
+#[tokio::test]
+async fn a_pairing_that_pairs_ends_its_attempt() {
+    let hub = Arc::new(Hub::new(1));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let client = PairWithHub::new(
+        agent(Arc::new(InMemoryIdentity::default())).with_deletion_guard(guard.clone()),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: Arc::new(Wiretap::default()),
+        }),
+    );
+    client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        guard
+            .begin_deletion(&prune_at(1, crate::pairing::tests::paired_at()))
+            .await,
+        Ok(Ok(()))
+    );
+}
+
+/// An agent on `clock`, keeping its pairing attempt on `guard` and its key
+/// files in `identity`.
+fn agent_on(
+    clock: &Arc<crate::fakes::FakeClock>,
+    guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
+    identity: Arc<InMemoryIdentity>,
+) -> AgentPairing {
+    agent_flushing(
+        clock,
+        guard,
+        identity,
+        Arc::new(crate::fakes::InMemoryDriveFlush::default()),
+    )
+}
+
+/// An agent as [`agent_on`]'s, flushing its drive through `drive`.
+fn agent_flushing(
+    clock: &Arc<crate::fakes::FakeClock>,
+    guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
+    identity: Arc<InMemoryIdentity>,
+    drive: Arc<dyn crate::ports::DriveFlush>,
+) -> AgentPairing {
+    AgentPairing::new(
+        identity,
+        Arc::new(crate::fakes::FakeSigning),
+        Arc::new(crate::fakes::SeededRandom::new(9_000)),
+        Arc::new(crate::fakes::InMemoryLeaseCache::default()),
+        Arc::new(crate::pairing::tests::outbox()),
+        clock.clone(),
+        drive,
+    )
+    .with_deletion_guard(guard.clone())
+}
+
+/// A connector to the hub in this process whose answer to the `Pair`
+/// arrives eleven minutes late, as to a machine that slept meanwhile, by
+/// when the attempt has lapsed and a prune of the machine has begun
+/// deleting.
+struct LateAnswer {
+    hub: Loopback,
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    /// Whether the prune ends, its deletion done, before the answer comes.
+    ends: bool,
+}
+
+struct LateAnswerLink {
+    link: Box<dyn HubLink>,
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    ends: bool,
+    received: usize,
+}
+
+#[async_trait]
+impl HubConnector for LateAnswer {
+    async fn connect_any_key(
+        &self,
+        _: &HubRoute,
+    ) -> Result<(Box<dyn HubLink>, domain::fleet::Fingerprint), LinkError> {
+        panic!("this double never meets another TLS key")
+    }
+
+    async fn connect(&self, route: &HubRoute) -> Result<Box<dyn HubLink>, LinkError> {
+        Ok(Box::new(LateAnswerLink {
+            link: self.hub.connect(route).await?,
+            clock: self.clock.clone(),
+            guard: self.guard.clone(),
+            ends: self.ends,
+            received: 0,
+        }))
+    }
+}
+
+#[async_trait]
+impl HubLink for LateAnswerLink {
+    fn exporter(&self) -> Option<[u8; KEY_BYTES]> {
+        self.link.exporter()
+    }
+
+    async fn send(&mut self, frame: &AgentFrame) -> Result<(), LinkError> {
+        self.link.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<HubFrame, LinkError> {
+        let frame = self.link.receive().await;
+        self.received += 1;
+        if self.received == 2 {
+            self.clock.advance(domain::SignedDuration::from_mins(11));
+            let prune = prune_at(1, self.clock.now());
+            self.guard.hold(prune.operation);
+            assert_eq!(
+                self.guard.begin_deletion(&prune).await,
+                Ok(Ok(())),
+                "the lapsed attempt stops no prune"
+            );
+            if self.ends {
+                self.guard.end_deletion(prune.operation).await.unwrap();
+                self.guard.release(prune.operation);
+            }
+        }
+        frame
+    }
+
+    async fn close(&mut self, reason: &str) -> Result<(), LinkError> {
+        self.link.close(reason).await
+    }
+}
+
+/// A pairing whose attempt lapsed during its last wait, while a prune began
+/// deleting, pins no hub: it checks its attempt once more before it pins,
+/// so the new hub's pin never meets a deletion under way (I1, #2215).
+#[tokio::test]
+async fn a_pairing_whose_attempt_lapsed_while_a_prune_began_deleting_pins_no_hub() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let client = PairWithHub::new(
+        agent_on(&clock, &guard, identity.clone()),
+        Arc::new(LateAnswer {
+            hub: Loopback {
+                hub: hub.clone(),
+                exporter: None,
+                tap: Arc::new(Wiretap::default()),
+            },
+            clock: clock.clone(),
+            guard: guard.clone(),
+            ends: false,
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(
+        matches!(
+            failure,
+            Err(PairFailure::Pairing(AgentPairingError::StoppedAfterPair))
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None);
+}
+
+/// A drive whose flush, as the pin is written, takes eleven minutes, as
+/// one that stalls or a machine that sleeps meanwhile, while a prune of the
+/// machine comes to its first delete.
+struct StallingDrive {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl crate::ports::DriveFlush for StallingDrive {
+    async fn flush(&self) -> Result<(), crate::ports::StoreError> {
+        self.clock.advance(domain::SignedDuration::from_mins(11));
+        let prune = prune_at(1, self.clock.now());
+        self.guard.hold(prune.operation);
+        let met = self.guard.begin_deletion(&prune).await;
+        self.met.lock().unwrap().push(format!("{met:?}"));
+        Ok(())
+    }
+}
+
+/// A drive flush before the pin that takes longer than the attempt lasts,
+/// a prune marking meanwhile: the pairing pins nothing and says so (I1,
+/// #2215).
+#[tokio::test]
+async fn a_pairing_whose_flush_outlasts_its_attempt_while_a_prune_marks_pins_nothing() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let met = Arc::new(Mutex::new(Vec::new()));
+    let drive = Arc::new(StallingDrive {
+        clock: clock.clone(),
+        guard: guard.clone(),
+        met: met.clone(),
+    });
+    let client = PairWithHub::new(
+        agent_flushing(&clock, &guard, identity.clone(), drive),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: Arc::new(Wiretap::default()),
+        }),
+    );
+    let paired = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(
+        matches!(
+            paired,
+            Err(PairFailure::Pairing(AgentPairingError::StoppedAfterPair))
+        ),
+        "{paired:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None, "no pin");
+    assert_eq!(
+        *met.lock().unwrap(),
+        ["Ok(Ok(()))"],
+        "the prune marked, its attempt lapsed"
+    );
+}
+
+/// An identity whose pin write takes eleven minutes, as a drive that stalls
+/// or a machine that sleeps as it writes, while a prune of the machine
+/// comes to its first delete.
+fn stalling_pin_write(
+    identity: &InMemoryIdentity,
+    clock: &Arc<crate::fakes::FakeClock>,
+    guard: &Arc<crate::fakes::InMemoryDeletionGuard>,
+) -> Arc<Mutex<Vec<String>>> {
+    let met = Arc::new(Mutex::new(Vec::new()));
+    identity.before_pin_write(Arc::new(StallingPinWrite {
+        clock: clock.clone(),
+        guard: guard.clone(),
+        met: met.clone(),
+    }));
+    met
+}
+
+/// The stall [`stalling_pin_write`] puts in the pin's write.
+struct StallingPinWrite {
+    clock: Arc<crate::fakes::FakeClock>,
+    guard: Arc<crate::fakes::InMemoryDeletionGuard>,
+    met: Arc<Mutex<Vec<String>>>,
+}
+
+impl std::fmt::Debug for StallingPinWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StallingPinWrite")
+    }
+}
+
+impl crate::fakes::BeforePinWrite for StallingPinWrite {
+    fn run(&self) {
+        self.clock.advance(domain::SignedDuration::from_mins(11));
+        let prune = prune_at(1, self.clock.now());
+        self.guard.hold(prune.operation);
+        let begun = futures::executor::block_on(self.guard.begin_deletion(&prune));
+        self.met.lock().unwrap().push(format!("{begun:?}"));
+    }
+}
+
+/// A pin write that outlasts the attempt, a prune coming to delete as it is
+/// written: the pairing holds the guard as a lock from its last check to
+/// the pin on disk, not as a lease, so the prune is refused, marking
+/// nothing, and the pairing pins (I1, #2215).
+#[tokio::test]
+async fn a_prune_meeting_a_pin_written_over_ten_minutes_is_refused() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let met = stalling_pin_write(&identity, &clock, &guard);
+    let client = PairWithHub::new(
+        agent_on(&clock, &guard, identity.clone()),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: Arc::new(Wiretap::default()),
+        }),
+    );
+    client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await
+        .unwrap();
+    assert!(identity.pin().await.unwrap().is_some(), "pinned");
+    let met = met.lock().unwrap().clone();
+    assert_eq!(
+        met.len(),
+        1,
+        "a prune came to delete as the pin was written"
+    );
+    assert!(met[0].starts_with("Err("), "the prune was marked: {met:?}");
+    assert_eq!(guard.kept(), Vec::new(), "nothing marked");
+}
+
+/// The machine sleeps once its `Pair` is sent, longer than its attempt
+/// lasts, and a prune deletes and ends meanwhile: when the answer comes, the
+/// pairing pins nothing and says so, as its attempt lapsed (I1, #2215).
+#[tokio::test]
+async fn a_pairing_whose_attempt_lapsed_while_a_prune_deleted_and_ended_pins_no_hub() {
+    let hub = Arc::new(Hub::new(1));
+    let clock = Arc::new(crate::fakes::FakeClock::new(
+        domain::Timestamp::from_second(1_800_000_000).unwrap(),
+    ));
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let identity = Arc::new(InMemoryIdentity::default());
+    let client = PairWithHub::new(
+        agent_on(&clock, &guard, identity.clone()),
+        Arc::new(LateAnswer {
+            hub: Loopback {
+                hub: hub.clone(),
+                exporter: None,
+                tap: Arc::new(Wiretap::default()),
+            },
+            clock: clock.clone(),
+            guard: guard.clone(),
+            ends: true,
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(
+        matches!(
+            failure,
+            Err(PairFailure::Pairing(AgentPairingError::StoppedAfterPair))
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None);
+}
+
+/// A guard whose pin hold can't be read, as a database another process
+/// keeps locked past the busy timeout.
+struct UnreadableHold(Arc<crate::fakes::InMemoryDeletionGuard>);
+
+#[async_trait]
+impl crate::ports::DeletionGuard for UnreadableHold {
+    async fn begin_deletion(
+        &self,
+        marker: &domain::fleet::DeletionMarker,
+    ) -> Result<Result<(), domain::fleet::PairingUnderway>, crate::ports::StoreError> {
+        self.0.begin_deletion(marker).await
+    }
+
+    async fn end_deletion(
+        &self,
+        operation: domain::OperationId,
+    ) -> Result<(), crate::ports::StoreError> {
+        self.0.end_deletion(operation).await
+    }
+
+    async fn deleting(
+        &self,
+    ) -> Result<Vec<domain::fleet::DeletionMarker>, crate::ports::StoreError> {
+        self.0.deleting().await
+    }
+
+    async fn drop_markers(&self) -> Result<u64, crate::ports::StoreError> {
+        self.0.drop_markers().await
+    }
+
+    async fn begin_pairing(
+        &self,
+        attempt: &domain::fleet::PairingAttempt,
+    ) -> Result<Result<(), domain::fleet::PairBlocked>, crate::ports::StoreError> {
+        self.0.begin_pairing(attempt).await
+    }
+
+    async fn end_pairing(
+        &self,
+        holder: domain::fleet::PairingAttemptId,
+    ) -> Result<(), crate::ports::StoreError> {
+        self.0.end_pairing(holder).await
+    }
+
+    async fn hold_for_pin(
+        &self,
+        _: &domain::fleet::PairingAttempt,
+    ) -> Result<
+        Result<Box<dyn crate::ports::PinHold>, domain::fleet::PairBlocked>,
+        crate::ports::StoreError,
+    > {
+        Err(crate::ports::StoreError::Unavailable {
+            detail: "database is locked".to_owned(),
+        })
+    }
+}
+
+/// A pin hold that can't be read stops the pairing, its `Pair` sent,
+/// writing no pin, and says the database couldn't be read: not a prune nor
+/// another pairing (#2215).
+#[tokio::test]
+async fn a_pairing_whose_pin_hold_cant_be_read_pins_nothing_and_says_so() {
+    let hub = Arc::new(Hub::new(1));
+    let identity = Arc::new(InMemoryIdentity::default());
+    let guard = Arc::new(crate::fakes::InMemoryDeletionGuard::default());
+    let client = PairWithHub::new(
+        agent(identity.clone()).with_deletion_guard(Arc::new(UnreadableHold(guard))),
+        Arc::new(Loopback {
+            hub: hub.clone(),
+            exporter: None,
+            tap: Arc::new(Wiretap::default()),
+        }),
+    );
+    let failure = client
+        .pair(hub.token(TokenTls::Ca).await, agent_id(), laptop(), None)
+        .await;
+    assert!(
+        matches!(
+            failure,
+            Err(PairFailure::Pairing(
+                AgentPairingError::StoppedAfterPairUnreadable
+            ))
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(identity.pin().await.unwrap(), None);
 }

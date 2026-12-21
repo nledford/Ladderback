@@ -467,6 +467,16 @@ fn failed_unmarked(agent: &mut Agent) {
     );
 }
 
+#[then("the prune failed because a pairing of this machine was under way")]
+fn failed_pairing_underway(agent: &mut Agent) {
+    assert_eq!(
+        agent.prune_guard.finished().operation.status(),
+        &OperationStatus::Failed {
+            reason: FailureReason::PairingUnderway
+        }
+    );
+}
+
 #[then("the prune was canceled")]
 fn was_canceled(agent: &mut Agent) {
     assert_eq!(

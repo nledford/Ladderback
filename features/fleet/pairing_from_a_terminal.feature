@@ -230,3 +230,26 @@ Feature: Pairing a machine from a terminal
     And another Ladderback holds the machine's data folder
     When a machine named "e2e-laptop" pairs with the token from its terminal
     Then the machine isn't paired, as a prune of "demo" is deleting, naming its operation
+
+  # One pairing at a time, from the page or the terminal, with the daemon
+  # running or not: a pairing keeps its attempt in the machine's database
+  # until it ends, and a prune deletes nothing meanwhile (I1, #2215).
+  @e2e
+  Scenario: A machine with a pairing under way isn't paired again from its terminal
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the attempt of a pairing renewed a moment ago
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine isn't paired, as another pairing of it is under way
+    And a prune of the machine that comes to its first delete deletes nothing
+
+  # A pairing whose process died never ends its attempt: ten minutes after
+  # its last renewal, it stops nothing.
+  @e2e
+  Scenario: A machine whose pairing stopped without ending pairs from its terminal ten minutes later, and keeps no attempt
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's database holds the attempt of a pairing renewed 11 minutes ago
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine is paired and waits for approval
+    And a prune of the machine that comes to its first delete may delete

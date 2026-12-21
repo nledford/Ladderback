@@ -13,15 +13,25 @@
 //! asks, so no worker deletes under a hold that is gone, as after a power
 //! cut took the folder's entry for it (CodeRabbit's review of #2555;
 //! Rereview2214).
+//!
+//! The pairing attempt (#2215; table `pairing_attempt`, one row): a prune's
+//! marker and a pairing's attempt are each written in a `BEGIN IMMEDIATE`
+//! transaction that first reads the other, so of a prune and a pairing
+//! beginning at once, on the daemon and `ladderback pair` alike, the second
+//! to take the write lock sees the first and is refused.
 
-use app::ports::{DeletionGuard, StoreError};
+use app::ports::{DeletionGuard, PinHold, StoreError};
 use async_trait::async_trait;
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use domain::fleet::{DELETION_HOLDS, DeletionMarker, deletion_hold_file};
+use domain::fleet::{
+    DELETION_HOLDS, DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+    decide_deletion, decide_pairing_start, decide_pin, deletion_hold_file,
+};
 use domain::{OperationId, RepositoryAlias, Timestamp, Uuid};
-use sqlx::Row;
+use sqlx::{Connection as _, Row, SqliteConnection};
 
 use crate::{SqliteStore, unavailable};
 
@@ -33,6 +43,15 @@ const END: &str = "DELETE FROM maintenance_deleting WHERE op_id = ?1";
 
 const DELETING: &str =
     "SELECT op_id, repo_alias, since FROM maintenance_deleting ORDER BY since, op_id";
+
+const ATTEMPT: &str = "SELECT holder, renewed_at FROM pairing_attempt WHERE slot = 1";
+
+/// The one slot: a pairing begun takes it, and its holder renews it.
+const KEEP_ATTEMPT: &str = "INSERT INTO pairing_attempt (slot, holder, renewed_at) \
+                            VALUES (1, ?1, ?2) ON CONFLICT (slot) DO UPDATE \
+                            SET holder = excluded.holder, renewed_at = excluded.renewed_at";
+
+const END_ATTEMPT: &str = "DELETE FROM pairing_attempt WHERE slot = 1 AND holder = ?1";
 
 /// What a prune's deletion hold says of its worker.
 enum Hold {
@@ -117,38 +136,85 @@ impl SqliteStore {
     }
 
     async fn markers(&self) -> Result<Vec<DeletionMarker>, StoreError> {
-        sqlx::query(DELETING)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(unavailable)?
-            .iter()
-            .map(|row| {
-                let operation: String = row.try_get("op_id").map_err(unavailable)?;
-                let alias: String = row.try_get("repo_alias").map_err(unavailable)?;
-                let since: i64 = row.try_get("since").map_err(unavailable)?;
-                Ok(DeletionMarker {
-                    operation: operation_id(&operation)?,
-                    repository: RepositoryAlias::parse(&alias)
-                        .map_err(|_| corrupt("repo_alias"))?,
-                    since: Timestamp::from_millisecond(since).map_err(|_| corrupt("since"))?,
-                })
-            })
-            .collect()
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        markers(&mut conn).await
     }
+
+    /// The markers whose worker may still delete, read on `conn`.
+    async fn counting(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> Result<Vec<DeletionMarker>, StoreError> {
+        let mut markers = markers(conn).await?;
+        markers.retain(|marker| self.hold(marker.operation).kept());
+        Ok(markers)
+    }
+}
+
+/// Every marker kept, read on `conn`.
+async fn markers(conn: &mut SqliteConnection) -> Result<Vec<DeletionMarker>, StoreError> {
+    sqlx::query(DELETING)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(unavailable)?
+        .iter()
+        .map(|row| {
+            let operation: String = row.try_get("op_id").map_err(unavailable)?;
+            let alias: String = row.try_get("repo_alias").map_err(unavailable)?;
+            let since: i64 = row.try_get("since").map_err(unavailable)?;
+            Ok(DeletionMarker {
+                operation: operation_id(&operation)?,
+                repository: RepositoryAlias::parse(&alias).map_err(|_| corrupt("repo_alias"))?,
+                since: Timestamp::from_millisecond(since).map_err(|_| corrupt("since"))?,
+            })
+        })
+        .collect()
+}
+
+/// The pairing attempt kept, read on `conn`.
+async fn attempt(conn: &mut SqliteConnection) -> Result<Option<PairingAttempt>, StoreError> {
+    let Some(row) = sqlx::query(ATTEMPT)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(unavailable)?
+    else {
+        return Ok(None);
+    };
+    let holder: String = row.try_get("holder").map_err(unavailable)?;
+    let renewed: i64 = row.try_get("renewed_at").map_err(unavailable)?;
+    Ok(Some(PairingAttempt {
+        holder: Uuid::parse_str(&holder)
+            .map(PairingAttemptId::from_uuid)
+            .map_err(|_| attempt_corrupt("holder"))?,
+        renewed: Timestamp::from_millisecond(renewed).map_err(|_| attempt_corrupt("renewed_at"))?,
+    }))
 }
 
 #[async_trait]
 impl DeletionGuard for SqliteStore {
-    async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError> {
+    async fn begin_deletion(
+        &self,
+        marker: &DeletionMarker,
+    ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        if let Err(underway) = decide_deletion(attempt(&mut tx).await?.as_ref(), marker.since) {
+            tx.rollback().await.map_err(unavailable)?;
+            return Ok(Err(underway));
+        }
         sqlx::query(BEGIN)
             .bind(marker.operation.as_uuid().to_string())
             .bind(marker.repository.as_str())
             .bind(marker.since.as_millisecond())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(unavailable)?;
-        Ok(())
+        tx.commit().await.map_err(unavailable)?;
+        Ok(Ok(()))
     }
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
@@ -195,12 +261,91 @@ impl DeletionGuard for SqliteStore {
         self.tidy_holds();
         Ok(dropped)
     }
+
+    async fn begin_pairing(
+        &self,
+        begun: &PairingAttempt,
+    ) -> Result<Result<(), PairBlocked>, StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let deleting = self.counting(&mut tx).await?;
+        let kept = attempt(&mut tx).await?;
+        if let Err(blocked) =
+            decide_pairing_start(&deleting, kept.as_ref(), begun.holder, begun.renewed)
+        {
+            tx.rollback().await.map_err(unavailable)?;
+            return Ok(Err(blocked));
+        }
+        sqlx::query(KEEP_ATTEMPT)
+            .bind(begun.holder.as_uuid().to_string())
+            .bind(begun.renewed.as_millisecond())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(Ok(()))
+    }
+
+    async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(END_ATTEMPT)
+            .bind(holder.as_uuid().to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn hold_for_pin(
+        &self,
+        begun: &PairingAttempt,
+    ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
+        let call = Arc::clone(&self.calls).read_owned().await;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        let deleting = self.counting(&mut tx).await?;
+        let kept = attempt(&mut tx).await?;
+        if let Err(blocked) = decide_pin(&deleting, kept.as_ref(), begun.holder, begun.renewed) {
+            tx.rollback().await.map_err(unavailable)?;
+            return Ok(Err(blocked));
+        }
+        Ok(Ok(Box::new(SqlitePinHold {
+            _tx: tx,
+            _call: call,
+        })))
+    }
 }
 
 fn operation_id(text: &str) -> Result<OperationId, StoreError> {
     Uuid::parse_str(text)
         .map(OperationId::from_uuid)
         .map_err(|_| corrupt("op_id"))
+}
+
+/// The write lock a pairing holds while it writes its pin: an open
+/// `BEGIN IMMEDIATE` transaction, which writes nothing, so a prune's mark
+/// waits for it, and fails once `BUSY_TIMEOUT` has passed. The kernel lets
+/// go of it with the process, however it ends. Dropped, it rolls back,
+/// having written nothing.
+struct SqlitePinHold {
+    _tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    /// Keeps the store from closing under the lock.
+    _call: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+impl PinHold for SqlitePinHold {}
+
+fn attempt_corrupt(name: &str) -> StoreError {
+    StoreError::Corrupt {
+        detail: format!("pairing attempt: column {name} doesn't read"),
+    }
 }
 
 fn corrupt(name: &str) -> StoreError {

@@ -1,13 +1,17 @@
 //! A [`DeletionGuard`] in memory.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain::OperationId;
-use domain::fleet::DeletionMarker;
+use domain::fleet::{
+    DeletionMarker, PairBlocked, PairingAttempt, PairingAttemptId, PairingUnderway,
+    decide_deletion, decide_pairing_start, decide_pin,
+};
 
-use crate::ports::{DeletionGuard, StoreError};
+use crate::ports::{DeletionGuard, PinHold, StoreError};
 
 /// The markers of the prunes that are deleting, in memory, for use-case
 /// tests and acceptance scenarios: one instance stands for one database,
@@ -20,6 +24,22 @@ pub struct InMemoryDeletionGuard {
     /// The deletion holds there are, by prune. A marker counts while its
     /// hold is held or can't be opened; one with no hold doesn't.
     holds: Mutex<HashMap<OperationId, Hold>>,
+    /// The pairing attempt kept, if any. Read and written only under the
+    /// markers' lock, as one transaction.
+    attempt: Mutex<Option<PairingAttempt>>,
+    /// Whether a pin hold is held: no deletion is begun meanwhile.
+    pinning: Arc<AtomicBool>,
+}
+
+/// A pin hold on the fake: it lets go when dropped.
+struct FakePinHold(Arc<AtomicBool>);
+
+impl PinHold for FakePinHold {}
+
+impl Drop for FakePinHold {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// A prune's deletion hold, as the store finds it on disk.
@@ -67,6 +87,10 @@ impl InMemoryDeletionGuard {
         self.holds().insert(operation, Hold::Unopenable);
     }
 
+    fn attempt(&self) -> MutexGuard<'_, Option<PairingAttempt>> {
+        self.attempt.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn holds(&self) -> MutexGuard<'_, HashMap<OperationId, Hold>> {
         self.holds.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -96,15 +120,26 @@ impl InMemoryDeletionGuard {
 
 #[async_trait]
 impl DeletionGuard for InMemoryDeletionGuard {
-    async fn begin_deletion(&self, marker: &DeletionMarker) -> Result<(), StoreError> {
+    async fn begin_deletion(
+        &self,
+        marker: &DeletionMarker,
+    ) -> Result<Result<(), PairingUnderway>, StoreError> {
         let mut markers = self.markers()?;
+        if self.pinning.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "database is locked: a pairing is writing its pin".to_owned(),
+            });
+        }
+        if let Err(underway) = decide_deletion(self.attempt().as_ref(), marker.since) {
+            return Ok(Err(underway));
+        }
         if !markers
             .iter()
             .any(|kept| kept.operation == marker.operation)
         {
             markers.push(marker.clone());
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     async fn end_deletion(&self, operation: OperationId) -> Result<(), StoreError> {
@@ -125,5 +160,56 @@ impl DeletionGuard for InMemoryDeletionGuard {
         markers.retain(|marker| !self.let_go(marker.operation));
         let dropped = before.saturating_sub(markers.len());
         Ok(u64::try_from(dropped).unwrap_or(u64::MAX))
+    }
+
+    async fn begin_pairing(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<(), PairBlocked>, StoreError> {
+        let markers = self.markers()?;
+        let counting: Vec<DeletionMarker> = markers
+            .iter()
+            .filter(|marker| !self.let_go(marker.operation))
+            .cloned()
+            .collect();
+        let mut kept = self.attempt();
+        if let Err(blocked) =
+            decide_pairing_start(&counting, kept.as_ref(), attempt.holder, attempt.renewed)
+        {
+            return Ok(Err(blocked));
+        }
+        *kept = Some(*attempt);
+        Ok(Ok(()))
+    }
+
+    async fn end_pairing(&self, holder: PairingAttemptId) -> Result<(), StoreError> {
+        let _markers = self.markers()?;
+        let mut kept = self.attempt();
+        if kept.is_some_and(|attempt| attempt.holder == holder) {
+            *kept = None;
+        }
+        Ok(())
+    }
+
+    async fn hold_for_pin(
+        &self,
+        attempt: &PairingAttempt,
+    ) -> Result<Result<Box<dyn PinHold>, PairBlocked>, StoreError> {
+        let markers = self.markers()?;
+        let counting: Vec<DeletionMarker> = markers
+            .iter()
+            .filter(|marker| !self.let_go(marker.operation))
+            .cloned()
+            .collect();
+        if let Err(blocked) = decide_pin(
+            &counting,
+            self.attempt().as_ref(),
+            attempt.holder,
+            attempt.renewed,
+        ) {
+            return Ok(Err(blocked));
+        }
+        self.pinning.store(true, Ordering::SeqCst);
+        Ok(Ok(Box::new(FakePinHold(Arc::clone(&self.pinning)))))
     }
 }

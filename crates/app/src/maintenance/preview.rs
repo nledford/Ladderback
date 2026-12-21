@@ -1,6 +1,6 @@
 use super::read::{in_listing_turn, list_with_activity};
 use super::*;
-use domain::fleet::DeletionMarker;
+use domain::fleet::{DeletionMarker, PairingUnderway};
 use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
 impl RunMaintenance {
@@ -594,17 +594,18 @@ impl RunMaintenance {
     /// Marks `operation`, a prune at its first delete, as deleting on the
     /// guard, when one is set, so no pairing starts until its run ends
     /// (I1, #2214). Whether it may go on: one that can't be marked deletes
-    /// nothing, and the refusal is logged with why.
-    pub(super) async fn marked_deleting(&self, operation: &Operation) -> bool {
+    /// nothing, and the refusal is logged with why; one that meets a
+    /// pairing under way isn't marked, and deletes nothing (#2215).
+    pub(super) async fn marked_deleting(&self, operation: &Operation) -> Result<(), FailureReason> {
         let Some(guard) = &self.deletions else {
-            return true;
+            return Ok(());
         };
         let Some(repository) = operation.repository_alias() else {
             log::warn!(
                 "a prune deletes nothing: it names no repository, so it can't be marked as \
                  deleting"
             );
-            return false;
+            return Err(FailureReason::DeletionUnmarked);
         };
         let marker = DeletionMarker {
             operation: operation.id(),
@@ -612,14 +613,22 @@ impl RunMaintenance {
             since: self.clock.now(),
         };
         match guard.begin_deletion(&marker).await {
-            Ok(()) => true,
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(PairingUnderway)) => {
+                log::warn!(
+                    "prune of {} deletes nothing: a pairing of this machine is under way, and \
+                     its new hub may let another machine maintain the repository",
+                    repository.as_str()
+                );
+                Err(FailureReason::PairingUnderway)
+            }
             Err(error) => {
                 log::warn!(
                     "prune of {} deletes nothing: it couldn't be marked as deleting ({})",
                     repository.as_str(),
                     error.code()
                 );
-                false
+                Err(FailureReason::DeletionUnmarked)
             }
         }
     }
