@@ -107,6 +107,7 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
         // A paired machine's report doesn't carry its repositories'
         // conditions yet (M17, a later slice): its own status does.
         repository_attention: Vec::new(),
+        repository_attention_left_out: 0,
         refused_claims: machine.refused.iter().map(refused_claim_dto).collect(),
     }
 }

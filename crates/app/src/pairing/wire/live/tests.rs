@@ -3,8 +3,9 @@ use domain::RepositoryAlias;
 use domain::Uuid;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    AgentEnvelope, HubEnvelope, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, ReportedSkips,
-    SIGNATURE_BYTES, Signature, heartbeat_ack_kind, heartbeat_kind, plans_kind,
+    AgentEnvelope, HubEnvelope, MAX_CONDITIONS_REPORTED, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED,
+    OverdueAt, ReportedSkips, RepositoryAttention, RepositoryCondition, SIGNATURE_BYTES, Signature,
+    heartbeat_ack_kind, heartbeat_kind, plans_kind,
 };
 use domain::maintenance::MAX_RUNNING_BACKUPS;
 use domain::planning::ScheduledMaintenance;
@@ -663,4 +664,154 @@ fn the_longest_heartbeat_and_answer_fit_one_frame() {
     })
     .to_text();
     assert!(answer.len() <= MAX_FRAME_BYTES, "{} bytes", answer.len());
+}
+
+fn relayed(alias: &str, id: Option<&str>, condition: RepositoryCondition) -> RepositoryAttention {
+    RepositoryAttention {
+        repository: RepositoryAlias::parse(alias).unwrap(),
+        id: id.map(|id| RepositoryId::parse(id).unwrap()),
+        condition,
+        clears_here: id.is_some(),
+    }
+}
+
+/// A report relaying its repositories' conditions (decision 231; #2235):
+/// one whose entry records an ID and one whose entry doesn't, of 3 in all.
+fn report_with_conditions() -> PlansReport {
+    report()
+        .with_conditions_parts(
+            vec![
+                relayed(
+                    "nas",
+                    Some(&"a".repeat(64)),
+                    RepositoryCondition::PacksMissing,
+                ),
+                relayed("usb", None, RepositoryCondition::IndexIncomplete),
+            ],
+            3,
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_snapshot_with_conditions_reads_back_as_it_was_written() {
+    let bytes = plans_payload(&report_with_conditions());
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(
+        text.ends_with(concat!(
+            r#""left_out":3,"repos":[{"repo":"nas","id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"#,
+            r#"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","condition":"packs-missing","here":true},"#,
+            r#"{"repo":"usb","condition":"index-incomplete","here":false}],"repos_total":3}"#,
+        )),
+        "{text}"
+    );
+    assert_eq!(read_plans(&bytes), Ok(report_with_conditions()));
+}
+
+/// A machine with no condition writes its snapshot as a release before
+/// conditions did, and a hub reads a snapshot from such a release as
+/// relaying none; a hub before them reads past them.
+#[test]
+fn a_snapshot_without_conditions_reads_as_relaying_none_and_an_older_hub_reads_past_them() {
+    let none = plans_payload(&report().with_conditions(Vec::new()));
+    let text = String::from_utf8(none.clone()).unwrap();
+    assert!(!text.contains("repos"), "{text}");
+    let read = read_plans(&none).unwrap();
+    assert_eq!(read.conditions(), []);
+    assert_eq!(read.conditions_left_out(), 0);
+
+    let bytes = plans_payload(&report_with_conditions());
+    let before: BeforeSkips = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(before.plans.len(), 2);
+    assert_eq!(before.left_out, 3);
+}
+
+/// A condition this build doesn't know, from a machine of a later release,
+/// is counted among those left out, never dropped from the count: the hub
+/// still counts the machine as needing attention for it (I11).
+#[test]
+fn a_condition_this_build_doesnt_know_is_counted_as_left_out() {
+    let text = concat!(
+        r#"{"plans":[],"left_out":0,"repos":[{"repo":"nas","condition":"pruned-later","here":true},"#,
+        r#"{"repo":"usb","condition":"packs-missing","here":false}],"repos_total":2}"#,
+    );
+    let read = read_plans(text.as_bytes()).unwrap();
+    assert_eq!(
+        read.conditions(),
+        [relayed("usb", None, RepositoryCondition::PacksMissing)]
+    );
+    assert_eq!(read.conditions_left_out(), 1);
+}
+
+#[test]
+fn a_snapshot_with_too_many_conditions_or_one_that_isnt_one_is_refused() {
+    let with = |repos: &str, total: u64| {
+        format!(r#"{{"plans":[],"left_out":0,"repos":[{repos}],"repos_total":{total}}}"#)
+    };
+    let too_many = (0..=MAX_CONDITIONS_REPORTED)
+        .map(|n| format!(r#"{{"repo":"r{n}","condition":"packs-missing","here":true}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let nas = r#"{"repo":"nas","condition":"packs-missing","here":true}"#;
+    let refused = [
+        with(&too_many, 9),
+        with(nas, 0),
+        with(&format!("{nas},{nas}"), 1),
+        with(
+            r#"{"repo":"Not A Slug","condition":"packs-missing","here":true}"#,
+            1,
+        ),
+        with(
+            r#"{"repo":"nas","id":"not-an-id","condition":"packs-missing","here":true}"#,
+            1,
+        ),
+        with(r#"{"repo":"nas","condition":"packs-missing"}"#, 1),
+        with(r#"{"condition":"packs-missing","here":true}"#, 1),
+        with(nas, 9_223_372_036_854_775_808),
+        r#"{"plans":[],"left_out":0,"repos":{},"repos_total":1}"#.to_owned(),
+    ];
+    for text in refused {
+        assert_eq!(read_plans(text.as_bytes()), Err(WireRefused), "{text}");
+    }
+}
+
+/// The largest conditions the cap allows: each alias at its longest, with
+/// an ID, the longest condition's name, and the most a hub's store counts.
+fn largest_conditions() -> PlansReport {
+    first(&largest_plans(), MAX_PLANS_REPORTED)
+        .with_skipped(largest_skips())
+        .with_conditions_parts(
+            (0..MAX_CONDITIONS_REPORTED)
+                .map(|n| {
+                    relayed(
+                        &format!("{}{n:02}", "r".repeat(62)),
+                        Some(&"f".repeat(64)),
+                        RepositoryCondition::IndexIncomplete,
+                    )
+                })
+                .collect(),
+            i64::MAX.unsigned_abs(),
+        )
+        .unwrap()
+}
+
+/// The conditions go whole in the frame the sync sends, at their largest
+/// beside the largest plans and skips, which plans make room for.
+#[test]
+fn the_largest_conditions_go_whole_in_one_frame_and_plans_make_room() {
+    let crowded = largest_conditions();
+    let sent = plans_in_one_frame(crowded.clone());
+    assert_eq!(sent.conditions(), crowded.conditions());
+    assert_eq!(sent.conditions_left_out(), crowded.conditions_left_out());
+    assert_eq!(sent.skipped(), largest_skips().as_slice());
+    assert!(frame_bytes(&sent) <= MAX_FRAME_BYTES);
+    assert!(sent.plans().len() < MAX_PLANS_REPORTED);
+    let mut alone = crowded;
+    while alone.leave_out_last() {}
+    assert!(
+        frame_bytes(&alone) <= MAX_FRAME_BYTES / 2,
+        "{} bytes",
+        frame_bytes(&alone)
+    );
+    assert_eq!(read_plans(&plans_payload(&sent)), Ok(sent));
 }

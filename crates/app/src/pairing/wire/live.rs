@@ -50,6 +50,8 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
                 at: skips.skipped_at.seconds(),
             })
             .collect(),
+        repos: Vec::new(),
+        repos_total: 0,
     }
     .to_bytes()
 }

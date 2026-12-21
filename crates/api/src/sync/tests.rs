@@ -395,6 +395,8 @@ fn a_plans_overdue_tells_null_from_absent_and_a_moment() {
                 plans: vec![plan],
                 left_out: 0,
                 skipped: Vec::new(),
+                repos: Vec::new(),
+                repos_total: 0,
             })
         );
         assert_eq!(snapshot.map(|read| read.to_bytes()), Ok(json.into_bytes()));

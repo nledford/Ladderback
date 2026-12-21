@@ -98,9 +98,9 @@ pub use pairing_guard::{
 };
 pub use pin::{FRESH_PAIRING, ForkId, ForkedHubs, HubPin, KeptFork, MAX_PIN_BYTES, PinRefused};
 pub use plans::{
-    LastRun, LastRunOutcome, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED, OverdueAt, PlansReport,
-    ReportedPlan, ReportedProgress, ReportedSkips, plans_ack_kind, plans_kind, progress_kind,
-    progress_shown,
+    LastRun, LastRunOutcome, MAX_CONDITIONS_REPORTED, MAX_PLANS_REPORTED, MAX_SKIPS_REPORTED,
+    OverdueAt, PlansReport, ReportedPlan, ReportedProgress, ReportedSkips, plans_ack_kind,
+    plans_kind, progress_kind, progress_shown,
 };
 pub use presence::{
     DueAlerts, HEARTBEAT_EVERY, OFFLINE_ALERT_AFTER, OfflineAlerts, SILENCE_LIMIT,

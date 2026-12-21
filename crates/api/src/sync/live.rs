@@ -12,13 +12,36 @@ use super::{UnreadableFrame, written};
 /// repositories whose scheduled runs of one kind were skipped in a row
 /// (`skipped`, decision 184), at most `domain::fleet::MAX_SKIPS_REPORTED`,
 /// left out when there are none, so the snapshot reads as a release
-/// before it wrote it. A hub before it reads past `skipped`.
+/// before it wrote it. A hub before it reads past `skipped`. And its
+/// repositories' conditions (`repos`, decision 231; #2235), at most
+/// `domain::fleet::MAX_CONDITIONS_REPORTED`, with how many it has in all
+/// (`repos_total`), each left out when there are none: a snapshot from a
+/// machine before them reads as relaying none, and a hub before them reads
+/// past both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlansPayload {
     pub plans: Vec<PlanPayload>,
     pub left_out: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedPayload>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<ConditionPayload>,
+    #[serde(default, skip_serializing_if = "crate::is_zero")]
+    pub repos_total: u64,
+}
+
+/// A repository's condition (decision 231) as a machine relays it: the
+/// repository's alias on the machine, its ID once the entry records one
+/// (`id`), the condition by its wire name (`index-incomplete`,
+/// `packs-missing`) and whether a check on the machine ends it (`here`).
+/// Keys are short so the conditions take little of the frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConditionPayload {
+    pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub condition: String,
+    pub here: bool,
 }
 
 /// A repository whose scheduled runs of one kind were skipped in a row:

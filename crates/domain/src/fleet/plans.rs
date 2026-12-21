@@ -7,6 +7,7 @@
 //! runs, as the machine's reports tell it.
 
 use super::reported::{ReportedOperation, ReportedOutcome};
+use super::repository_attention::RepositoryAttention;
 use super::{EpochSeconds, WireName};
 use crate::execution::OperationStatus;
 use crate::execution::skipped::{SkipReason, SkippedInARow};
@@ -26,6 +27,14 @@ pub const MAX_PLANS_REPORTED: usize = 16;
 /// tell the hub all it shows, and they always fit one frame of the sync:
 /// its plans are left out first (#1698).
 pub const MAX_SKIPS_REPORTED: usize = 4;
+
+/// The most of a machine's repositories' conditions (§16, decision 231)
+/// one `PlansSnapshot` names; a hub refuses a snapshot naming more. A
+/// machine with more names its first, in its status summary's order, and
+/// counts them all, so the hub counts the machine as needing attention
+/// for one it left out too (I11; #2235). They always fit one frame of the
+/// sync: its plans are left out first.
+pub const MAX_CONDITIONS_REPORTED: usize = 4;
 
 /// How a plan's last run stands, as the machine's operation log tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,12 +174,16 @@ impl ReportedSkips {
 /// [`MAX_PLANS_REPORTED`], and how many more it has, past that cap or left
 /// out to fit the message that carries the report; and at most
 /// [`MAX_SKIPS_REPORTED`] of its repositories' scheduled runs skipped in a
-/// row, in the machine's order: by alias, the check before the prune.
+/// row, in the machine's order: by alias, the check before the prune; and
+/// at most [`MAX_CONDITIONS_REPORTED`] of its repositories' conditions, in
+/// its status summary's order, with how many it has in all (#2235).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlansReport {
     plans: Vec<ReportedPlan>,
     left_out: u64,
     skipped: Vec<ReportedSkips>,
+    conditions: Vec<RepositoryAttention>,
+    conditions_total: u64,
 }
 
 impl PlansReport {
@@ -182,6 +195,8 @@ impl PlansReport {
             plans,
             left_out: u64::try_from(rest.len()).unwrap_or(u64::MAX),
             skipped: Vec::new(),
+            conditions: Vec::new(),
+            conditions_total: 0,
         }
     }
 
@@ -192,6 +207,8 @@ impl PlansReport {
             plans,
             left_out,
             skipped: Vec::new(),
+            conditions: Vec::new(),
+            conditions_total: 0,
         })
     }
 
@@ -211,6 +228,43 @@ impl PlansReport {
         }
         self.skipped = skipped;
         Some(self)
+    }
+
+    /// The report naming the first [`MAX_CONDITIONS_REPORTED`] of
+    /// `conditions`, the machine's repositories' conditions in its status
+    /// summary's order, and counting them all.
+    pub fn with_conditions(self, conditions: Vec<RepositoryAttention>) -> Self {
+        let _ = conditions;
+        todo!()
+    }
+
+    /// The report naming `conditions` of `total`, as a snapshot holds
+    /// them: none for more than [`MAX_CONDITIONS_REPORTED`], or for a total
+    /// below those named, which no machine sends.
+    pub fn with_conditions_parts(
+        self,
+        conditions: Vec<RepositoryAttention>,
+        total: u64,
+    ) -> Option<Self> {
+        let _ = (conditions, total);
+        todo!()
+    }
+
+    /// The repositories' conditions it names, in the machine's order.
+    pub fn conditions(&self) -> &[RepositoryAttention] {
+        &self.conditions
+    }
+
+    /// How many of the machine's repositories' conditions it counts but
+    /// doesn't name.
+    pub const fn conditions_left_out(&self) -> u64 {
+        todo!()
+    }
+
+    /// How many repositories' conditions the machine has in all, named or
+    /// not.
+    pub const fn conditions_total(&self) -> u64 {
+        todo!()
     }
 
     /// The plans reported, in the machine's order.

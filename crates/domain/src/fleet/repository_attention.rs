@@ -2,8 +2,9 @@
 //! 231): its own answer beside a machine's coverage, never ranked with
 //! it. Coverage asks whether this machine's plans back up; a repository's
 //! condition is about the repository and lasts until a check finds it
-//! gone. It is shown on the machine whose own operation met it; relaying it
-//! to every machine that backs up to the repository is a later slice. A
+//! gone. It is shown on the machine whose own operation met it, and that
+//! machine's plans report relays it to its hub (#2235); relaying it to
+//! every machine that backs up to the repository is a later slice. A
 //! machine needs attention when its coverage says so or one of its
 //! repositories does, neither hiding the other; nothing dismisses a
 //! repository's condition. Rules only.
@@ -25,6 +26,21 @@ pub enum RepositoryCondition {
     /// after it ran to its end and counted none (#2234; §16, decisions 223
     /// and 231).
     PacksMissing,
+}
+
+impl RepositoryCondition {
+    /// Its name on the wire, in a machine's report to its hub and in the
+    /// hub's store, as the status summary names it.
+    pub const fn wire_name(self) -> &'static str {
+        todo!()
+    }
+
+    /// The condition `name` names; none for a name this build doesn't
+    /// know.
+    pub fn from_wire_name(name: &str) -> Option<Self> {
+        let _ = name;
+        todo!()
+    }
 }
 
 /// A configured repository and what it needs attention for.

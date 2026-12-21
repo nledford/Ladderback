@@ -433,6 +433,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         accepts,
         coverage,
         repository_attention,
+        repository_attention_left_out,
         refused_claims,
         refused_connection,
     } = a;
@@ -448,6 +449,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *progress == b.progress
         && *accepts == b.accepts
         && *repository_attention == b.repository_attention
+        && *repository_attention_left_out == b.repository_attention_left_out
         && *refused_claims == b.refused_claims
         && *refused_connection == b.refused_connection
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
@@ -1108,6 +1110,21 @@ pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
     attention_of(machine).is_some() || !machine.repository_attention.is_empty()
 }
 
+/// Of each machine's repositories that need attention, in `listed`'s
+/// order, the ones the dashboard's sentence links to and its news tells
+/// (§16, decision 231, point 2): a condition several machines report on
+/// one repository, by the ID its entries record, once, on the first
+/// machine whose check ends it (`clears-here`), else on the first that
+/// reports it; one whose entry records no ID on each machine, as nothing
+/// says two aliases name one repository. Each machine still needs
+/// attention for its own, and its card says it.
+pub(crate) fn once_per_repository(
+    listed: &[&[RepositoryAttentionDto]],
+) -> Vec<Vec<RepositoryAttentionDto>> {
+    let _ = listed;
+    todo!()
+}
+
 /// Why the repository of `attention` needs attention, in words: on its
 /// machine's card, or in the link to the page of `hostname` when it names
 /// it (§16, decision 231).
@@ -1433,6 +1450,8 @@ pub(crate) fn own_machine(
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
         repository_attention: status.repository_attention.clone(),
+        // The hub's own status names every condition it has.
+        repository_attention_left_out: 0,
         refused_claims: Vec::new(),
         refused_connection: None,
     })

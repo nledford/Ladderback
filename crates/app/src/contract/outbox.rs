@@ -71,6 +71,7 @@ pub async fn run_inbox(harness: &dyn ReportInboxHarness) {
     a_report_held_under_another_machine_id_is_sent_again(harness).await;
     live::the_latest_plans_are_kept_in_place_of_the_last(harness).await;
     live::the_latest_progress_is_kept_in_place_of_the_last(harness).await;
+    live::the_conditions_are_kept_with_the_plans(harness).await;
 }
 
 mod live;

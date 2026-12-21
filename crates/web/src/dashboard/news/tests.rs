@@ -27,6 +27,7 @@ fn machine(hostname: &str, online: bool) -> HubMachineDto {
             review_at: None,
         }),
         repository_attention: Vec::new(),
+        repository_attention_left_out: 0,
         refused_claims: Vec::new(),
         refused_connection: None,
     }
@@ -920,5 +921,96 @@ fn a_repository_condition_already_told_isnt_told_again_when_its_details_change()
             .iter()
             .any(|words| words.args.iter().any(|(_, arg)| *arg == text("cellar")))),
         "another repository in the same condition is told: {told:?}"
+    );
+}
+
+/// Decision 231, point 2: a condition two machines start reporting on one
+/// repository, by its ID, is told once, naming the machine whose check
+/// ends it; a third machine reporting it later doesn't tell it again, and
+/// a condition with no recorded ID is told on each machine.
+#[test]
+fn a_condition_several_machines_report_on_one_repository_is_told_once() {
+    let id = "a".repeat(64);
+    let packs = |repository: &str, id: Option<&str>, clears_here| api::RepositoryAttentionDto {
+        repository: repository.to_owned(),
+        repository_id: id.map(str::to_owned),
+        condition: api::RepositoryConditionDto::PacksMissing,
+        clears_here,
+    };
+    let with = |hostname: &str, attention: Vec<api::RepositoryAttentionDto>| HubMachineDto {
+        repository_attention: attention,
+        ..machine(hostname, true)
+    };
+    let clear = [
+        with("demo-laptop", Vec::new()),
+        with("demo-nas", Vec::new()),
+        with("demo-desktop", Vec::new()),
+    ];
+    let mut news = first(&clear);
+    let reported = [
+        with("demo-laptop", vec![packs("nas", Some(&id), false)]),
+        with("demo-nas", vec![packs("cellar", Some(&id), true)]),
+        with("demo-desktop", Vec::new()),
+    ];
+    let told = tell(&mut news, &reported).expect("the condition is told");
+    let named: Vec<_> = told
+        .sentences
+        .iter()
+        .filter(|words| words.id == msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING)
+        .collect();
+    assert_eq!(named.len(), 1, "{told:?}");
+    assert!(
+        named
+            .iter()
+            .all(|words| words.args.contains(&("hostname", text("demo-nas")))),
+        "{told:?}"
+    );
+    let later = [
+        reported[0].clone(),
+        reported[1].clone(),
+        with("demo-desktop", vec![packs("music", Some(&id), false)]),
+    ];
+    assert_eq!(tell(&mut news, &later), None);
+
+    let told_index = [
+        reported[0].clone(),
+        reported[1].clone(),
+        with(
+            "demo-desktop",
+            vec![api::RepositoryAttentionDto {
+                condition: api::RepositoryConditionDto::IndexIncomplete,
+                ..packs("music", Some(&id), false)
+            }],
+        ),
+    ];
+    assert!(
+        tell(&mut news, &told_index).is_some(),
+        "another condition of the same repository is told"
+    );
+    let other_id = "b".repeat(64);
+    let another = [
+        reported[0].clone(),
+        reported[1].clone(),
+        with("demo-desktop", vec![packs("music", Some(&other_id), false)]),
+    ];
+    assert!(
+        tell(&mut news, &another).is_some(),
+        "the same condition of another repository is told"
+    );
+
+    let mut news = first(&clear);
+    let unrecorded = [
+        with("demo-laptop", vec![packs("nas", None, false)]),
+        with("demo-nas", vec![packs("nas", None, true)]),
+        with("demo-desktop", Vec::new()),
+    ];
+    let told = tell(&mut news, &unrecorded).expect("the conditions are told");
+    assert_eq!(
+        told.sentences
+            .iter()
+            .filter(|words| words.id == msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING)
+            .count(),
+        2,
+        "{told:?}"
     );
 }

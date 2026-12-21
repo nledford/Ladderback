@@ -6,10 +6,10 @@
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     EpochSeconds, LastRun, LastRunOutcome, OverdueAt, PlansReport, ReportedPlan, ReportedProgress,
-    ReportedSkips, WireName,
+    ReportedSkips, RepositoryAttention, RepositoryCondition, WireName,
 };
 use domain::planning::ScheduledMaintenance;
-use domain::{OperationId, PlanId, RepositoryAlias, Uuid};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Uuid};
 
 use super::{AGENT, OTHER_AGENT, ReportInboxHarness, ok};
 
@@ -173,6 +173,77 @@ async fn progress_kept(harness: &dyn ReportInboxHarness) -> Option<()> {
     assert_eq!(
         ok(inbox.progress(OTHER_AGENT).await, "the other progress"),
         Some(Some(other))
+    );
+    Some(())
+}
+
+/// A repository's condition as a machine relays it (decision 231).
+fn relayed(
+    alias: &str,
+    id: Option<u8>,
+    condition: RepositoryCondition,
+) -> Option<RepositoryAttention> {
+    Some(RepositoryAttention {
+        repository: RepositoryAlias::parse(alias).ok()?,
+        id: match id {
+            Some(byte) => Some(RepositoryId::parse(&format!("{byte:02x}").repeat(32)).ok()?),
+            None => None,
+        },
+        condition,
+        clears_here: id.is_some(),
+    })
+}
+
+/// The repositories' conditions an agent's plans relay are kept with them,
+/// in their order with how many it has in all, each snapshot's in place of
+/// the one before, and outlive the hub (#2235); a snapshot that relays
+/// none keeps none.
+pub(super) async fn the_conditions_are_kept_with_the_plans(harness: &dyn ReportInboxHarness) {
+    assert!(
+        conditions_kept(harness).await.is_some(),
+        "the conditions read"
+    );
+}
+
+async fn conditions_kept(harness: &dyn ReportInboxHarness) -> Option<()> {
+    use RepositoryCondition::{IndexIncomplete, PacksMissing};
+    let inbox = harness.empty().await;
+    let first = plans(&["photos"], 0)?.with_conditions_parts(
+        vec![
+            relayed("usb", Some(0xab), PacksMissing)?,
+            relayed("nas", None, IndexIncomplete)?,
+            relayed("nas", Some(0xcd), PacksMissing)?,
+        ],
+        7,
+    )?;
+    ok(inbox.keep_plans(AGENT, &first).await, "keeping conditions");
+    let other = plans(&["other"], 0)?.with_conditions_parts(Vec::new(), 2)?;
+    ok(
+        inbox.keep_plans(OTHER_AGENT, &other).await,
+        "another agent's conditions",
+    );
+    drop(inbox);
+    let inbox = harness.reopened().await;
+    assert_eq!(
+        ok(inbox.plans(AGENT).await, "the conditions"),
+        Some(Some(first))
+    );
+    assert_eq!(
+        ok(inbox.plans(OTHER_AGENT).await, "conditions counted only"),
+        Some(Some(other))
+    );
+    let fewer = plans(&["photos"], 0)?
+        .with_conditions_parts(vec![relayed("nas", None, PacksMissing)?], 1)?;
+    ok(inbox.keep_plans(AGENT, &fewer).await, "keeping fewer");
+    assert_eq!(
+        ok(inbox.plans(AGENT).await, "the fewer conditions"),
+        Some(Some(fewer))
+    );
+    let none = plans(&["photos"], 0)?;
+    ok(inbox.keep_plans(AGENT, &none).await, "keeping none");
+    assert_eq!(
+        ok(inbox.plans(AGENT).await, "no conditions"),
+        Some(Some(none))
     );
     Some(())
 }
