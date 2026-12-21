@@ -54,12 +54,36 @@ fn install(localizer: &Localizer, now: bool) -> io::Result<ExitCode> {
             replaced,
             restart_uses_file,
         }) => {
-            let waiting = if replaced && managed && !now && restart_uses_file {
-                dirs::service_data_dir()
-                    .and_then(|data| crate::service_control::ask_once_idle(&data))
+            let old = if managed {
+                runtime.block_on(service.process())
             } else {
                 None
             };
+            let data = dirs::service_data_dir();
+            let waiting = if replaced && managed && !now && restart_uses_file {
+                data.as_deref()
+                    .and_then(crate::service_control::ask_once_idle)
+            } else {
+                None
+            };
+            // A restart due now ends the old daemon at once: say so only once
+            // it has let go of its folder, as an install over the running
+            // service has always done (#542). One left waiting for its
+            // operations returns at once, saying so.
+            if let (Some(asked), Some(old), Some(data)) = (&waiting, old, data.as_deref())
+                && !(asked.pending && asked.running > 0)
+                && !released_by(
+                    old,
+                    || DataDirLock::check(data),
+                    RELEASE_TRIES,
+                    || std::thread::sleep(RELEASE_PAUSE),
+                )
+            {
+                log::warn!(
+                    "the old daemon (process {old}) still holds its data folder after {} s",
+                    RELEASE_TRIES / 10
+                );
+            }
             let id = if waiting.is_some() {
                 replaced_message(replaced, waiting)
             } else {
@@ -94,6 +118,35 @@ fn install(localizer: &Localizer, now: bool) -> io::Result<ExitCode> {
             Ok(ExitCode::FAILURE)
         }
     }
+}
+
+/// How long an install that asked for an idle restart waits for the old
+/// daemon to let go of its data folder, in pauses of [`RELEASE_PAUSE`]: an idle
+/// daemon stops within a second, and the manager's own stop limit is longer.
+const RELEASE_TRIES: u32 = 300;
+const RELEASE_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Whether the daemon of process `old` let go of the data folder, checking
+/// with `check` up to `tries` more times after the first, with a `pause`
+/// before each: the folder is let go once its lock is free, names another
+/// process (the new daemon took it) or names none, or can't be checked.
+fn released_by(
+    old: u32,
+    mut check: impl FnMut() -> Result<(), LockError>,
+    tries: u32,
+    mut pause: impl FnMut(),
+) -> bool {
+    let holds = |checked: Result<(), LockError>| matches!(checked, Err(LockError::InUse { holder: Some(holder) }) if holder == old);
+    if !holds(check()) {
+        return true;
+    }
+    for _ in 0..tries {
+        pause();
+        if !holds(check()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The message saying what became of an install: `replaced` says whether an
@@ -409,9 +462,50 @@ mod tests {
     use platform::data_dir_lock::LockError;
 
     use super::{
-        Held, error_said, folder_state, full_disk_access_said, held_said, replaced_message, shown,
+        Held, error_said, folder_state, full_disk_access_said, held_said, released_by,
+        replaced_message, shown,
     };
     use crate::service_control::Asked;
+
+    /// An idle restart returns only once the old daemon let go of its data
+    /// folder, as the service contract (#542) says an install over the running
+    /// service does: it waits while the lock names the old process, and is
+    /// done once the folder is free or held by another process (the new
+    /// daemon), or the lock can't be checked.
+    #[test]
+    fn an_idle_restart_waits_until_the_old_daemon_lets_go_of_its_folder() {
+        let held = || Err(LockError::InUse { holder: Some(7) });
+        let mut answers = vec![Ok(()), held(), held()];
+        let mut pauses = 0;
+        let released = released_by(7, || answers.pop().unwrap_or(Ok(())), 5, || pauses += 1);
+        assert!(released);
+        assert_eq!(
+            pauses, 2,
+            "it checked again after each pause until the lock was free"
+        );
+
+        let mut pauses = 0;
+        let never = released_by(7, held, 3, || pauses += 1);
+        assert!(!never, "a daemon that never lets go is given up on");
+        assert_eq!(pauses, 3);
+
+        for answer in [
+            Err(LockError::InUse { holder: Some(8) }),
+            Err(LockError::InUse { holder: None }),
+            Err(LockError::Unavailable {
+                detail: String::from("denied"),
+            }),
+        ] {
+            let mut answer = Some(answer);
+            let at_once = released_by(
+                7,
+                || answer.take().unwrap_or(Ok(())),
+                3,
+                || panic!("it paused although the old daemon was gone"),
+            );
+            assert!(at_once);
+        }
+    }
 
     /// The manager is never asked for the service's process here.
     fn not_asked() -> Option<u32> {
