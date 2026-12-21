@@ -58,15 +58,13 @@ pub fn workspace_root(package: &Path, manifest: impl Fn(&Path) -> Option<String>
         .to_path_buf()
 }
 
-/// The build of `version` from the crate folder `package` in its workspace
-/// `workspace`: the commit a packager `named`, when it is one, built as
-/// between releases and without changes; otherwise what `git` said of the
-/// `checkout`, when that is a work tree of the workspace and not one around it
-/// (a source archive unpacked inside another repository); otherwise nothing
-/// known.
+/// The build of `version` from the workspace `workspace`: the commit a
+/// packager `named`, when it is one, built as between releases and without
+/// changes; otherwise what `git` said of the `checkout`, when that is the
+/// workspace's own work tree and not one around it (a source archive unpacked
+/// inside another repository); otherwise nothing known.
 pub fn found(
     version: &str,
-    package: &Path,
     workspace: &Path,
     named: Option<&str>,
     checkout: Option<&Checkout<'_>>,
@@ -87,10 +85,7 @@ pub fn found(
         return unknown;
     };
     let head = checkout.head.trim();
-    if Path::new(line(checkout.top)) != workspace
-        || !package.starts_with(workspace)
-        || !is_commit(head)
-    {
+    if Path::new(line(checkout.top)) != workspace || !is_commit(head) {
         return unknown;
     }
     let tag = format!("v{version}");
@@ -277,7 +272,6 @@ mod tests {
     use super::*;
 
     const HEAD: &str = "3f937cf0a1b2c3d4e5f60718293a4b5c6d7e8f90\n";
-    const PACKAGE: &str = "/home/demo/ladderback/crates/build-info";
     const WORKSPACE: &str = "/home/demo/ladderback";
 
     fn checkout<'a>(tags: &'a str, changes: &'a str) -> Checkout<'a> {
@@ -290,13 +284,7 @@ mod tests {
     }
 
     fn at(named: Option<&str>, checkout: Option<&Checkout<'_>>) -> Found {
-        found(
-            "0.3.0",
-            Path::new(PACKAGE),
-            Path::new(WORKSPACE),
-            named,
-            checkout,
-        )
+        found("0.3.0", Path::new(WORKSPACE), named, checkout)
     }
 
     fn between_releases(commit: &str) -> Found {
@@ -386,25 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn a_package_outside_its_workspace_is_unknown() {
-        let inside = checkout("v0.3.0\n", "");
-        assert_eq!(
-            found(
-                "0.3.0",
-                Path::new("/home/demo/other/crates/build-info"),
-                Path::new(WORKSPACE),
-                None,
-                Some(&inside)
-            ),
-            Found {
-                commit: None,
-                dirty: false,
-                release: false,
-            }
-        );
-    }
-
-    #[test]
     fn a_work_tree_whose_folder_ends_in_a_space_is_its_own() {
         let spaced = Checkout {
             top: "/home/demo/ladderback \n",
@@ -413,7 +382,6 @@ mod tests {
         assert_eq!(
             found(
                 "0.3.0",
-                Path::new("/home/demo/ladderback /crates/build-info"),
                 Path::new("/home/demo/ladderback "),
                 None,
                 Some(&spaced)

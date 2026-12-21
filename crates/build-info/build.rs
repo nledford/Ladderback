@@ -53,7 +53,6 @@ fn main() {
     };
     let found = probe::found(
         env!("CARGO_PKG_VERSION"),
-        package,
         &workspace,
         named.as_deref(),
         asked
@@ -106,10 +105,10 @@ struct Answers {
 }
 
 impl Answers {
-    /// `None` when `git` couldn't answer: it isn't installed, or `package` is
+    /// `None` when `git` couldn't answer: it isn't installed, or `workspace` is
     /// in no work tree. Why is a warning in a `checkout` (`answer`).
-    fn of(package: &Path, checkout: bool) -> Option<Self> {
-        let answer = |args: &[&str]| answer(package, args, checkout);
+    fn of(workspace: &Path, checkout: bool) -> Option<Self> {
+        let answer = |args: &[&str]| answer(workspace, args, checkout);
         let top = answer(&["rev-parse", "--show-toplevel"])?;
         let top = Path::new(probe::line(&top)).canonicalize().ok()?;
         Some(Self {
@@ -157,13 +156,13 @@ struct Watch {
 }
 
 impl Watch {
-    /// The files around `package` that may be watched, as they are now.
-    fn of(package: &Path) -> Self {
+    /// The files around `workspace` that may be watched, as they are now.
+    fn of(workspace: &Path) -> Self {
         let version = env!("CARGO_PKG_VERSION");
         let branch =
-            git(package, &["symbolic-ref", "-q", "HEAD"]).map(|branch| branch.trim().to_owned());
+            git(workspace, &["symbolic-ref", "-q", "HEAD"]).map(|branch| branch.trim().to_owned());
         let tag = git(
-            package,
+            workspace,
             &[
                 "rev-parse",
                 "--verify",
@@ -191,7 +190,7 @@ impl Watch {
             asked.push("--git-path");
             asked.push(name);
         }
-        let (in_git, unanswered) = match git_run(package, &asked) {
+        let (in_git, unanswered) = match git_run(workspace, &asked) {
             Ok(in_git) => (in_git, None),
             Err(error) => (String::new(), Some(error)),
         };
@@ -199,14 +198,14 @@ impl Watch {
         let existing = names
             .into_iter()
             .zip(in_git.lines())
-            .map(|(name, path)| (name, package.join(path)))
+            .map(|(name, path)| (name, workspace.join(path)))
             .filter(|(_, path)| path.exists())
             .collect();
-        let tracked = git(package, &["ls-files", "-z"])
+        let tracked = git(workspace, &["ls-files", "-z"])
             .unwrap_or_default()
             .split('\0')
             .filter(|path| !path.is_empty())
-            .map(|path| package.join(path))
+            .map(|path| workspace.join(path))
             .filter(|path| path.exists())
             .collect();
         Self {
