@@ -1633,7 +1633,7 @@ impl Session {
     fn over(backend: impl Backend) -> Self {
         Self::serving(mcp::Server::new(
             Arc::new(backend),
-            crate::build_info::running(),
+            build_info::running(),
             l10n::Localizer::new(&[]),
         ))
     }

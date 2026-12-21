@@ -41,6 +41,7 @@ test("today's edges are allowed", () => {
   const metadata = workspace({
     app: [on("domain"), on("api"), on("app", { kind: "dev" }), on("testkit", { kind: "dev" })],
     testkit: [on("spawn-gate")],
+    "build-info": [on("api")],
     l10n: [on("api"), on("spawn-gate", { kind: "dev", target: 'cfg(not(target_arch = "wasm32"))' })],
     web: [on("api"), on("l10n"), on("testkit", { kind: "dev" })],
     engine: [on("app"), on("domain"), on("api"), on("spawn-gate"), on("lifeline"), on("testkit", { kind: "dev" })],

@@ -1239,7 +1239,7 @@ async fn state_over(
             downloads,
             sign_in,
             exposure: http_adapter::Exposure::Loopback,
-            build: crate::build_info::running(),
+            build: build_info::running(),
             restart: http_adapter::Restart::default(),
             updates: notice,
             // An empty one: the daemon's own puts the one its log feeds here.

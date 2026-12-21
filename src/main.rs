@@ -18,7 +18,7 @@ use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use api::MsgArg;
@@ -31,7 +31,15 @@ use tokio::signal::unix::{Signal, SignalKind};
 use composition::LOG_CLOSE_BOUND;
 use shutdown::{HOLD_COUNT_BOUND, REQUESTS_BOUND, Step, Stopping, WORKERS_BOUND};
 
-mod build_info;
+/// The program's name, which `--version`, the startup log line and every
+/// snapshot a backup writes put before its build.
+const PROGRAM: &str = "ladderback";
+
+/// The program and its build as `--version` prints them
+/// (`ladderback 0.3.0+3f937cf`), which the startup log line and every snapshot
+/// a backup writes name.
+static NAMED: LazyLock<String> = LazyLock::new(|| build_info::named(PROGRAM));
+
 mod check_keyring;
 mod composition;
 mod confirm;
@@ -50,7 +58,7 @@ mod shutdown;
 // argument, is the catalog's (`cli-help-*`), set by `described` when help is
 // said: none is written here.
 #[derive(Parser)]
-#[command(name = build_info::PROGRAM, version = build_info::SHOWN.as_str())]
+#[command(name = PROGRAM, version = build_info::SHOWN.as_str())]
 struct Cli {
     #[arg(long, global = true)]
     plain: bool,
@@ -453,7 +461,7 @@ fn main() -> ExitCode {
             }
             let port = platform::priority::SystemPriority;
             engine::worker::main(
-                build_info::NAMED.as_str(),
+                NAMED.as_str(),
                 priority.map(|lowering| (lowering, &port as &dyn app::ports::ProcessPriority)),
             )
         }
@@ -680,7 +688,7 @@ fn serve(
         Some(Arc::clone(&recent_log)),
         Some(Arc::clone(&runs_log)),
     );
-    log::info!("{} starting", *build_info::NAMED);
+    log::info!("{} starting", *NAMED);
     finish(
         &localizer,
         run_daemon(

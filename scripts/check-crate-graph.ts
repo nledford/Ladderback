@@ -67,6 +67,8 @@ export const GRAPH: Readonly<Record<string, Row | typeof ANY>> = {
   // `api` since #79, for the codes and wire types the use cases return (§16, decision 106).
   app: { normal: ["domain", "api"], dev: ["testkit"] },
   api: { normal: [] },
+  // The build stamp both binaries name (decision 90, amended by decision 242).
+  "build-info": { normal: ["api"] },
   "spawn-gate": { normal: [] },
   // A guard per child that must not outlive its starter (§16, decision 221).
   lifeline: { normal: ["spawn-gate"], dev: ["testkit"] },

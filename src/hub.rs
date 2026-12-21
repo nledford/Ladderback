@@ -126,7 +126,7 @@ pub(crate) fn hub_pairing(
         Arc::new(AwsLcSigning),
         Arc::new(OsRandom),
         Arc::new(SystemClock),
-        crate::build_info::SHOWN.as_str().to_owned(),
+        build_info::SHOWN.as_str().to_owned(),
     )
     .with_inbox(store)
     .with_owners(owners)
@@ -1220,7 +1220,7 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
         Arc::new(OsRandom),
         Arc::new(SystemClock),
         Arc::new(WebSocketHubConnector::new()),
-        crate::build_info::SHOWN.as_str().to_owned(),
+        build_info::SHOWN.as_str().to_owned(),
         machine,
     )
 }
@@ -1780,7 +1780,7 @@ fn read_pasted() -> io::Result<String> {
 /// This machine's build as its pairing `Connect` names it (#2031): none
 /// when it doesn't read as a version.
 fn own_build() -> Option<domain::fleet::MachineVersion> {
-    domain::fleet::MachineVersion::parse(crate::build_info::SHOWN.as_str()).ok()
+    domain::fleet::MachineVersion::parse(build_info::SHOWN.as_str()).ok()
 }
 
 #[cfg(test)]
