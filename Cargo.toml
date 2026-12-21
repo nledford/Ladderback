@@ -463,11 +463,12 @@ releases-adapter.workspace = true
 secrets.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 shell-words.workspace = true
 store.workspace = true
 signing-adapter.workspace = true
 tls-adapter.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 uuid = { workspace = true, features = ["v7"] }
 # `ladderback recovery-kit` wipes the kit's text once it is shown (I4).
 zeroize.workspace = true

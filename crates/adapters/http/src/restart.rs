@@ -33,11 +33,16 @@ pub trait Work: Send + Sync {
     /// maintenance run: a restart waits for the running ones, and the queued
     /// ones wait for the daemon that starts next.
     fn hold(&self);
+
     /// Lets go of the hold, as a restart canceled does: the queued
     /// operations start again.
     fn release(&self);
     /// How many operations are running.
     fn running(&self) -> usize;
+    /// How many of the running operations are backups.
+    fn running_backups(&self) -> usize {
+        0
+    }
 }
 
 /// Who asked for a restart, as the log says when the daemon stops.
@@ -47,6 +52,9 @@ pub enum RestartAsker {
     SignedInAdmin,
     /// Anyone who can reach the daemon, with sign-in off.
     SignInOff,
+    /// `install-service`, replacing the service file: the daemon restarts once
+    /// its running operations finish.
+    InstallService,
 }
 
 /// A restart asked for: when, by whom, and, for one that waits, whether it
@@ -103,7 +111,7 @@ impl Restart {
     /// operation starts between the count and the restart. The hold and the
     /// ask change together, under the channel's lock, so a cancel can't
     /// come between them.
-    fn ask(&self, when: RestartWhenDto, asker: RestartAsker) {
+    pub fn ask(&self, when: RestartWhenDto, asker: RestartAsker) {
         self.asked.send_if_modified(|asked| match asked {
             Some(Asked {
                 when: RestartWhenDto::Now,
@@ -150,7 +158,7 @@ impl Restart {
     /// running operations finish that hasn't come or been canceled,
     /// whatever runs, so Settings says it waits until the daemon stops), and
     /// the running count.
-    fn told(&self) -> RestartDto {
+    pub fn told(&self) -> RestartDto {
         let running = self.work.running();
         let waits = matches!(
             *self.asked.borrow(),
@@ -164,6 +172,12 @@ impl Restart {
             pending: waits,
             running: u32::try_from(running).unwrap_or(u32::MAX),
         }
+    }
+
+    /// How many running operations are backups, for the message
+    /// `install-service` prints while it waits.
+    pub fn running_backups(&self) -> usize {
+        self.work.running_backups()
     }
 
     /// Returns once the daemon is to restart, with who asked: at once for a
@@ -275,6 +289,7 @@ pub fn asked_by(asker: RestartAsker) -> &'static str {
     match asker {
         RestartAsker::SignedInAdmin => "restart asked by the signed-in admin",
         RestartAsker::SignInOff => "restart asked with sign-in off",
+        RestartAsker::InstallService => "restart asked by install-service",
     }
 }
 
@@ -291,6 +306,7 @@ fn canceled_by(asker: RestartAsker) -> &'static str {
     match asker {
         RestartAsker::SignedInAdmin => "by the signed-in admin",
         RestartAsker::SignInOff => "with sign-in off",
+        RestartAsker::InstallService => "by install-service",
     }
 }
 

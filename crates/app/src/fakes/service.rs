@@ -83,16 +83,22 @@ impl FakeServiceManager {
 
 #[async_trait]
 impl ServiceManager for FakeServiceManager {
-    async fn install(&self, program: &ServicePath) -> Result<Installed, ServiceError> {
+    async fn prepare(&self, program: &ServicePath) -> Result<Installed, ServiceError> {
         let mut state = self.state();
         let replaced = state.file.is_some();
         state.file = Some(format!("{} serve", program.as_str()));
-        self.ask(&mut state, "start")?;
-        state.runs = true;
         Ok(Installed {
             file: self.file.clone(),
             replaced,
+            restart_uses_file: true,
         })
+    }
+
+    async fn start(&self) -> Result<(), ServiceError> {
+        let mut state = self.state();
+        self.ask(&mut state, "start")?;
+        state.runs = true;
+        Ok(())
     }
 
     async fn remove(&self) -> Result<Removed, ServiceError> {

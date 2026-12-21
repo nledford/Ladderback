@@ -12,6 +12,12 @@ use domain::service::ServicePath;
 /// Contract (checked by `contract::service`):
 /// - after [`install`](Self::install) the service runs, and its file names
 ///   the program and `serve`;
+/// - [`prepare`](Self::prepare) writes the new file without stopping or
+///   starting the service, and [`start`](Self::start) stops the old one and
+///   starts the file `prepare` wrote;
+/// - when `prepare` says `restart_uses_file`, a restart of the running
+///   service after `prepare` uses the new file, so the service's own exit
+///   and restart replaces it without `start`;
 /// - installing over an installed service replaces its file and starts it
 ///   again: one service runs, and it runs the new file;
 /// - after [`remove`](Self::remove) the service does not run and its file is
@@ -23,9 +29,23 @@ use domain::service::ServicePath;
 /// `install-service` didn't write ([`ServiceProblem::NotOurs`]).
 #[async_trait]
 pub trait ServiceManager: Send + Sync {
-    /// Writes the service file for `program` and has the manager start the
-    /// service.
-    async fn install(&self, program: &ServicePath) -> Result<Installed, ServiceError>;
+    /// Writes the service file for `program`, replacing an installed
+    /// service's own, and tells the manager about the new file without
+    /// stopping or starting the service. `replaced` says whether an
+    /// installed service's file was replaced.
+    async fn prepare(&self, program: &ServicePath) -> Result<Installed, ServiceError>;
+
+    /// Stops the service if it runs and starts it on the file
+    /// [`prepare`](Self::prepare) wrote.
+    async fn start(&self) -> Result<(), ServiceError>;
+
+    /// Writes the service file for `program` and starts the service at once,
+    /// stopping an installed service first.
+    async fn install(&self, program: &ServicePath) -> Result<Installed, ServiceError> {
+        let installed = self.prepare(program).await?;
+        self.start().await?;
+        Ok(installed)
+    }
 
     /// Has the manager stop the service, and removes its file.
     async fn remove(&self) -> Result<Removed, ServiceError>;
@@ -38,6 +58,11 @@ pub struct Installed {
     pub file: PathBuf,
     /// Whether a service was installed before, and is replaced.
     pub replaced: bool,
+    /// Whether the manager uses the new file when the running service
+    /// restarts itself after `prepare`, without [`ServiceManager::start`]
+    /// stopping it. false asks for `start` to load the file (launchd keeps
+    /// its loaded job until bootout and bootstrap while the new file differs).
+    pub restart_uses_file: bool,
 }
 
 /// What a removal did.

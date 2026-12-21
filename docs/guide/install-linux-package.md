@@ -27,7 +27,7 @@ The package puts `ladderback` at `/usr/bin/ladderback` and starts nothing: [star
 
 ## Updating
 
-There is no apt or dnf repository yet, so `apt upgrade` and `dnf upgrade` don't see a new release. When the web UI's header says a new version is available, or the [releases page](https://github.com/nledford/Ladderback/releases) lists one, run the commands above again with the new `VERSION`: the package manager replaces the version you have. Then run `ladderback install-service` again, which restarts Ladderback on the new release.
+There is no apt or dnf repository yet, so `apt upgrade` and `dnf upgrade` don't see a new release. When the web UI's header says a new version is available, or the [releases page](https://github.com/nledford/Ladderback/releases) lists one, run the commands above again with the new `VERSION`: the package manager replaces the version you have. Then run `ladderback install-service` again, which waits for running operations and restarts Ladderback on the new release (`--now` restarts at once).
 
 ## Removing
 

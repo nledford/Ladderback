@@ -90,10 +90,10 @@ async fn serve_as_service(agent: &mut Agent, plan: &str, service_managed: bool) 
         .events
         .env
         .push(("HOME".to_owned(), home.display().to_string()));
-    agent
-        .events
-        .env
-        .push(("LADDERBACK_DATA_DIR".to_owned(), service_data.display().to_string()));
+    agent.events.env.push((
+        "LADDERBACK_DATA_DIR".to_owned(),
+        service_data.display().to_string(),
+    ));
     agent.events.args = if service_managed {
         vec!["--service-managed".to_owned()]
     } else {
@@ -494,6 +494,15 @@ fn stdout_says(agent: &mut Agent, text: String) {
     assert!(
         stdout.contains(&text),
         "standard output {stdout:?} doesn't say {text:?}"
+    );
+}
+
+#[then(expr = "standard output never says {string}")]
+fn stdout_never_says(agent: &mut Agent, text: String) {
+    let stdout = &ran(agent).stdout;
+    assert!(
+        !stdout.contains(&text),
+        "standard output {stdout:?} says {text:?}"
     );
 }
 

@@ -51,6 +51,7 @@ mod output;
 mod panic_report;
 mod profiles;
 mod service;
+mod service_control;
 mod set_password;
 mod shutdown;
 
@@ -168,7 +169,10 @@ enum Command {
         #[arg(hide = true, num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
         given: Vec<std::ffi::OsString>,
     },
-    InstallService,
+    InstallService {
+        #[arg(long)]
+        now: bool,
+    },
     RemoveService,
     CheckKeyring,
     #[command(
@@ -335,6 +339,7 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("hub-recover", Some("number")) => msg::CLI_HELP_HUB_RECOVER_NUMBER,
         ("hub-recover", Some("fingerprint")) => msg::CLI_HELP_HUB_RECOVER_FINGERPRINT,
         ("install-service", None) => msg::CLI_HELP_INSTALL_SERVICE,
+        ("install-service", Some("now")) => msg::CLI_HELP_INSTALL_SERVICE_NOW,
         ("remove-service", None) => msg::CLI_HELP_REMOVE_SERVICE,
         ("check-keyring", None) => msg::CLI_HELP_CHECK_KEYRING,
         ("mcp", None) => msg::CLI_HELP_MCP,
@@ -438,7 +443,7 @@ fn main() -> ExitCode {
         } => profiles::import_profile(file, repo_name, output::Report::asked(json), yes),
         Command::ExportProfile { plan } => profiles::export_profile(plan),
         Command::SetPassword => set_password::set_password(plain),
-        Command::InstallService => service::install_service(),
+        Command::InstallService { now } => service::install_service(now),
         Command::RemoveService => service::remove_service(),
         Command::CheckKeyring => check_keyring::check_keyring(plain),
         Command::Mcp {
@@ -1085,6 +1090,24 @@ fn run_daemon(
             }
         };
         let bound = listener.local_addr();
+        // The control socket `install-service` asks for an idle restart,
+        // in the data folder this daemon holds. A socket that can't be made
+        // leaves the daemon serving; install-service then replaces it as
+        // before.
+        let restart = state.restart.clone();
+        let control = match platform::dirs::data_dir() {
+            Some(data) => match service_control::Listener::bind(&data).await {
+                Ok(listener) => Some(tokio::spawn(service_control::serve(
+                    listener,
+                    restart.clone(),
+                ))),
+                Err(error) => {
+                    log::warn!("the control socket for install-service wasn't made: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
         // The proxy socket, beside the TCP listener, before the daemon says
         // it listens (§10.1, decision 214).
         let proxy_socket = match &proxy_sign_in {
@@ -1156,7 +1179,6 @@ fn run_daemon(
         // open (§5, decision 73).
         let runs = background.runs();
         let standing = background.standing();
-        let restart = state.restart.clone();
         // A paired machine's reports subscribe before the scheduler starts,
         // so an operation it starts at once is reported (§7.2).
         let early = app::ports::EventBus::subscribe(state.events.as_ref()).await;
@@ -1292,6 +1314,9 @@ fn run_daemon(
         // queue do from now on; a worker it lets go of still gets its SIGTERM
         // and its grace, since the stop was asked for first (decision 92).
         scheduled.abort();
+        if let Some(control) = control {
+            control.abort();
+        }
         // A stop the daemon makes of itself feeds the watchdog no more;
         // `WatchdogSec` outlasts it (decision 201).
         if let Some(telling) = &telling {

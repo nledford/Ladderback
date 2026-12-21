@@ -414,7 +414,11 @@ cli-cannot-write-output = cannot write the result: { $detail }
 
 # What `install-service` does, in its `--help`: it installs Ladderback, not the machine. "launchd agent" is Apple's name for what it writes on macOS.
 # `install-service` is the command, typed as it is: keep it a string literal.
-cli-help-install-service = Install { -brand-name } as a service of your user: the service manager runs it in the background, now and from each login on. On Linux that is a systemd user unit, on macOS a launchd agent.
+cli-help-install-service = Install { -brand-name } as a service of your user: the service manager runs it in the background, now and from each login on. Replacing a running service lets its running operations finish, then restarts it; --now restarts it at once. On Linux that is a systemd user unit, on macOS a launchd agent.
+
+# What `install-service --now` does.
+# `install-service` is the command, typed as it is: keep it a string literal.
+cli-help-install-service-now = Replace the service and restart it at once, stopping any running operation instead of waiting for it to finish.
 
 # What `remove-service` does, in its `--help`.
 # `install-service` is the command, typed as it is: keep it a string literal.
@@ -467,6 +471,18 @@ cli-service-installed = installed the service { $file }: it runs now, and from e
 # A service was installed already: its file was written again, and the service manager started it again.
 # $file (text): the service file's path.
 cli-service-replaced = replaced the service { $file } and started it again
+
+# A running service was replaced: its daemon will restart once the running operations finish.
+# $file (text): the service file's path.
+cli-service-replaced-waiting = replaced the service { $file }; it restarts once the running operations finish
+
+# A running service was replaced while a backup is running.
+# $file (text): the service file's path.
+cli-service-replaced-backup-running = replaced the service { $file }; a backup is running, and the service restarts once the running operations finish
+
+# A running service was replaced and its daemon is restarting now.
+# $file (text): the service file's path.
+cli-service-replaced-restarting = replaced the service { $file }; it is restarting now
 
 # Linux only, after an install, when loginctl doesn't say the user lingers already: a user's services stop when the user logs out, unless the user lingers.
 # `loginctl enable-linger` is a command, typed as it is: keep it a string literal.

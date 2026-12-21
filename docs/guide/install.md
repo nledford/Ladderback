@@ -16,7 +16,7 @@ Run this as yourself, not under `sudo`:
 ladderback install-service
 ```
 
-It runs Ladderback in the background from each login on, and starts it now. Open `http://127.0.0.1:9898` in your browser for the web UI, and go on with [Getting started](getting-started.md).
+It runs Ladderback in the background from each login on, and starts it now. Run it again after an update to replace the service; it waits for running operations before restarting, or restarts at once with `--now`. Open `http://127.0.0.1:9898` in your browser for the web UI, and go on with [Getting started](getting-started.md).
 
 On Linux, a user's services stop when the user logs out: unless yours may already keep running, the command says to run `loginctl enable-linger`, which lets them. [Running as a service](running-as-a-service.md) has the details, how to stop it, and how to give it [a proxy](running-as-a-service.md#behind-a-proxy).
 

@@ -21,6 +21,20 @@ pub fn name() -> Option<String> {
     std::env::var("USERNAME").ok()
 }
 
+/// The effective user ID this process runs as, for naming a path only this
+/// user can reach without a user-database lookup.
+#[cfg(unix)]
+pub fn current_uid() -> u32 {
+    nix::unistd::geteuid().as_raw()
+}
+
+/// The effective user ID this process runs as, for naming a path only this
+/// user can reach without a user-database lookup.
+#[cfg(not(unix))]
+pub fn current_uid() -> u32 {
+    0
+}
+
 /// Whether the user this process runs as owns `folder`: only the data
 /// folder's owner may show or confirm the hub's Recovery Kit (decision
 /// 121, "The Recovery Kit"). On Unix the folder's owner is compared with

@@ -22,10 +22,12 @@ use platform::service::{Unavailable, UserService, program_path};
 use crate::output::{to_stderr, to_stdout};
 use crate::{finish, said, say, text};
 
-/// Installs this program as the user's service and starts it.
-pub(crate) fn install_service() -> ExitCode {
+/// Installs this program as the user's service and starts it. Replacing a
+/// service manager's running daemon asks it to restart once its operations
+/// finish, unless `now` asks for the immediate restart instead.
+pub(crate) fn install_service(now: bool) -> ExitCode {
     let localizer = Localizer::new(&PosixEnv::from_process().preferences());
-    finish(&localizer, install(&localizer))
+    finish(&localizer, install(&localizer, now))
 }
 
 /// Stops the user's service and removes its file.
@@ -34,7 +36,7 @@ pub(crate) fn remove_service() -> ExitCode {
     finish(&localizer, remove(&localizer))
 }
 
-fn install(localizer: &Localizer) -> io::Result<ExitCode> {
+fn install(localizer: &Localizer, now: bool) -> io::Result<ExitCode> {
     let Some(service) = this_service(localizer)? else {
         return Ok(ExitCode::FAILURE);
     };
@@ -45,13 +47,27 @@ fn install(localizer: &Localizer) -> io::Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     };
     let keyring = keyring_passwords();
-    let held = data_folder_held(&runtime, &service);
-    match runtime.block_on(service.install(&program)) {
-        Ok(Installed { file, replaced }) => {
-            let id = if replaced {
-                msg::CLI_SERVICE_REPLACED
+    let (held, managed) = service_state(&runtime, &service);
+    match runtime.block_on(service.prepare(&program)) {
+        Ok(Installed {
+            file,
+            replaced,
+            restart_uses_file,
+        }) => {
+            let waiting = if replaced && managed && !now && restart_uses_file {
+                dirs::service_data_dir()
+                    .and_then(|data| crate::service_control::ask_once_idle(&data))
             } else {
-                msg::CLI_SERVICE_INSTALLED
+                None
+            };
+            let id = if waiting.is_some() {
+                replaced_message(replaced, waiting)
+            } else {
+                if let Err(error) = runtime.block_on(service.start()) {
+                    to_stderr(&error_said(localizer, &error))?;
+                    return Ok(ExitCode::FAILURE);
+                }
+                replaced_message(replaced, None)
             };
             let mut told = line(localizer, id, &[("file", MsgArg::Text(shown(&file)))]);
             // A user's systemd services stop when the user's last session
@@ -80,6 +96,24 @@ fn install(localizer: &Localizer) -> io::Result<ExitCode> {
     }
 }
 
+/// The message saying what became of an install: `replaced` says whether an
+/// installed service's file was replaced, and `waiting` what a daemon asked
+/// to restart once idle answered.
+fn replaced_message(replaced: bool, waiting: Option<crate::service_control::Asked>) -> MessageId {
+    match waiting {
+        Some(asked) if asked.pending && asked.running > 0 => {
+            if asked.running_backups > 0 {
+                msg::CLI_SERVICE_REPLACED_BACKUP_RUNNING
+            } else {
+                msg::CLI_SERVICE_REPLACED_WAITING
+            }
+        }
+        Some(_) => msg::CLI_SERVICE_REPLACED_RESTARTING,
+        None if replaced => msg::CLI_SERVICE_REPLACED,
+        None => msg::CLI_SERVICE_INSTALLED,
+    }
+}
+
 /// The note that says to grant the installed program Full Disk Access in
 /// System Settings, for a service that `needed` it (a launchd agent on
 /// macOS, §16 decision 115); nothing for any other.
@@ -102,38 +136,42 @@ struct Held {
     holder: Option<u32>,
 }
 
-/// The data folder the service runs on, when a process other than the
-/// installed service's holds it, as a `serve` started by hand does: the
-/// service's every start is refused until that process stops (#459). It is
-/// the platform's folder, not one the shell's `LADDERBACK_DATA_DIR` names,
-/// which the service file doesn't carry.
-fn data_folder_held(runtime: &tokio::runtime::Runtime, service: &UserService) -> Option<Held> {
-    let folder = dirs::service_data_dir()?;
+/// The data folder and whether the service manager's running daemon holds
+/// it. The folder is the platform's, not one the shell's
+/// `LADDERBACK_DATA_DIR` names, which the service file doesn't carry. A
+/// process other than the service's holding it is returned as [`Held`], as
+/// a `serve` started by hand is: the service's every start is refused until
+/// that process stops (#459).
+fn service_state(runtime: &tokio::runtime::Runtime, service: &UserService) -> (Option<Held>, bool) {
+    let Some(folder) = dirs::service_data_dir() else {
+        return (None, false);
+    };
     let checked = DataDirLock::check(&folder);
-    held_by_another(folder, checked, || runtime.block_on(service.process()))
+    folder_state(folder, checked, || runtime.block_on(service.process()))
 }
 
-/// The data folder `folder` as held by another process, from what the
-/// check of its lock found: nothing when it is free or couldn't be checked
-/// (the service says why itself when it starts), nor when the lock file
-/// names the service's own process, which `service_process` gives and is
-/// asked for only then: the service being replaced holds the folder at
-/// every reinstall, and is not another Ladderback.
-fn held_by_another(
+/// The data folder `folder` as held by another process and whether the
+/// service manager's daemon holds it, from what the check of its lock found:
+/// nothing held when it is free or couldn't be checked (the service says why
+/// itself when it starts). When the lock file names the service's own
+/// process, which `service_process` gives and is asked for only then, the
+/// daemon is the one being replaced; another Ladderback is held.
+fn folder_state(
     folder: PathBuf,
     checked: Result<(), LockError>,
     service_process: impl FnOnce() -> Option<u32>,
-) -> Option<Held> {
+) -> (Option<Held>, bool) {
     let holder = match checked {
         Err(LockError::InUse { holder }) => holder,
-        Ok(()) | Err(LockError::Unavailable { .. }) => return None,
+        Ok(()) | Err(LockError::Unavailable { .. }) => return (None, false),
     };
-    if let Some(pid) = holder
-        && service_process() == Some(pid)
-    {
-        return None;
-    }
-    Some(Held { folder, holder })
+    let managed = holder.is_some() && holder == service_process();
+    let held = if managed {
+        None
+    } else {
+        Some(Held { folder, holder })
+    };
+    (held, managed)
 }
 
 /// The note that says another Ladderback holds the data folder and must stop
@@ -370,7 +408,10 @@ mod tests {
 
     use platform::data_dir_lock::LockError;
 
-    use super::{Held, error_said, full_disk_access_said, held_by_another, held_said, shown};
+    use super::{
+        Held, error_said, folder_state, full_disk_access_said, held_said, replaced_message, shown,
+    };
+    use crate::service_control::Asked;
 
     /// The manager is never asked for the service's process here.
     fn not_asked() -> Option<u32> {
@@ -390,25 +431,64 @@ mod tests {
                 holder,
             })
         };
-        assert_eq!(held_by_another(folder(), Ok(()), not_asked), None);
+        assert_eq!(folder_state(folder(), Ok(()), not_asked), (None, false));
         let unavailable = LockError::Unavailable {
             detail: "Operation not supported".to_owned(),
         };
-        assert_eq!(held_by_another(folder(), Err(unavailable), not_asked), None);
+        assert_eq!(
+            folder_state(folder(), Err(unavailable), not_asked),
+            (None, false)
+        );
         let unnamed = LockError::InUse { holder: None };
         assert_eq!(
-            held_by_another(folder(), Err(unnamed), not_asked),
-            held(None)
+            folder_state(folder(), Err(unnamed), not_asked),
+            (held(None), false)
         );
         let named = || LockError::InUse { holder: Some(4321) };
-        assert_eq!(held_by_another(folder(), Err(named()), || Some(4321)), None);
         assert_eq!(
-            held_by_another(folder(), Err(named()), || Some(4400)),
-            held(Some(4321))
+            folder_state(folder(), Err(named()), || Some(4321)),
+            (None, true)
         );
         assert_eq!(
-            held_by_another(folder(), Err(named()), || None),
-            held(Some(4321))
+            folder_state(folder(), Err(named()), || Some(4400)),
+            (held(Some(4321)), false)
+        );
+        assert_eq!(
+            folder_state(folder(), Err(named()), || None),
+            (held(Some(4321)), false)
+        );
+    }
+
+    #[test]
+    fn the_replacement_message_names_who_is_running_and_whether_it_waits() {
+        let asked = |pending, running, running_backups| Asked {
+            pending,
+            running,
+            running_backups,
+        };
+        assert_eq!(
+            replaced_message(false, None),
+            l10n::msg::CLI_SERVICE_INSTALLED
+        );
+        assert_eq!(
+            replaced_message(true, None),
+            l10n::msg::CLI_SERVICE_REPLACED
+        );
+        assert_eq!(
+            replaced_message(true, Some(asked(true, 1, 1))),
+            l10n::msg::CLI_SERVICE_REPLACED_BACKUP_RUNNING
+        );
+        assert_eq!(
+            replaced_message(true, Some(asked(true, 1, 0))),
+            l10n::msg::CLI_SERVICE_REPLACED_WAITING
+        );
+        assert_eq!(
+            replaced_message(true, Some(asked(true, 0, 0))),
+            l10n::msg::CLI_SERVICE_REPLACED_RESTARTING
+        );
+        assert_eq!(
+            replaced_message(true, Some(asked(false, 2, 2))),
+            l10n::msg::CLI_SERVICE_REPLACED_RESTARTING
         );
     }
 

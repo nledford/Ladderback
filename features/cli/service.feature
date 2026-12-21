@@ -300,8 +300,19 @@ Feature: Install the agent as a service
       When the owner runs "install-service"
       Then the command exits with status 0
       And standard output says "replaced the service"
+      And standard output says "it is restarting now"
+      And standard output never says "a backup is running"
       And the daemon exits of itself with the restart status
       And the service manager starts the service again
+
+    Scenario: A daemon that can't restart itself is replaced as before
+      Given the service manager is a stand-in
+      And the service is installed
+      And the service runs Ladderback without service management with the plan "home"
+      When the owner runs "install-service"
+      Then the command exits with status 0
+      And standard output says "replaced the service"
+      And the service manager stopped the service before it started it again
 
   Rule: The commands describe themselves in the reader's language
 
