@@ -23,6 +23,62 @@ pub fn listing_stands(listed: Timestamp, now: Timestamp) -> bool {
     now.duration_since(listed).abs() <= LISTING_LASTS
 }
 
+/// How long a paired machine waits after the first failed listing of a
+/// repository before it lists the repository again (#2217): each failure
+/// after it doubles the wait, up to [`LISTING_RETRY_MOST`].
+pub const LISTING_RETRY_FIRST: SignedDuration = SignedDuration::from_mins(5);
+
+/// The longest a paired machine waits between two failed listings of a
+/// repository (#2217).
+pub const LISTING_RETRY_MOST: SignedDuration = SignedDuration::from_hours(6);
+
+/// A streak of failed listings of one repository, until a listing of it
+/// succeeds (decision 210, #2217): since its first failure, when its last
+/// failed, and how long the machine waits from then before listing the
+/// repository again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FailedListings {
+    since: Timestamp,
+    last: Timestamp,
+    wait: SignedDuration,
+}
+
+impl FailedListings {
+    /// The streak a listing failing `at` starts: the next waits
+    /// [`LISTING_RETRY_FIRST`].
+    pub fn first(at: Timestamp) -> Self {
+        Self {
+            since: at,
+            last: at,
+            wait: LISTING_RETRY_FIRST,
+        }
+    }
+
+    /// The streak once another listing failed `at`: the next waits twice as
+    /// long as this one did, at most [`LISTING_RETRY_MOST`].
+    #[must_use]
+    pub fn again(self, at: Timestamp) -> Self {
+        Self {
+            since: self.since,
+            last: at,
+            wait: self.wait.saturating_mul(2).min(LISTING_RETRY_MOST),
+        }
+    }
+
+    /// When the first listing of the streak failed.
+    pub fn since(&self) -> Timestamp {
+        self.since
+    }
+
+    /// Whether the machine lists the repository again at `now`: once the
+    /// wait has passed since the last failure, either way on the clock, so
+    /// a clock set back counts as time passed: it never holds a repository
+    /// back longer than the wait and twice the time it went back.
+    pub fn retry_due(&self, now: Timestamp) -> bool {
+        now.duration_since(self.last).abs() >= self.wait
+    }
+}
+
 /// The newest snapshot another agent tagged, among one listing of a
 /// repository: none when the listing held no such snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -198,6 +254,78 @@ mod tests {
             [(Timestamp::MIN, tags_of(&another_agent()).as_slice())],
         );
         assert!(listed.recent_at(Timestamp::MIN));
+    }
+}
+
+#[cfg(test)]
+mod failed_listings {
+    use super::*;
+
+    fn at() -> Timestamp {
+        Timestamp::from_second(1_800_000_000).expect("a time")
+    }
+
+    fn minutes(count: i64) -> SignedDuration {
+        SignedDuration::from_mins(count)
+    }
+
+    /// The wait after each failure of a streak whose listings fail one
+    /// another as soon as each is due.
+    fn waits(failures: usize) -> Vec<SignedDuration> {
+        let mut now = at();
+        let mut streak = FailedListings::first(now);
+        let mut waits = Vec::new();
+        for _ in 0..failures {
+            let wait = (0_i64..=24 * 60)
+                .map(minutes)
+                .find(|wait| streak.retry_due(now + *wait))
+                .expect("a retry comes");
+            waits.push(wait);
+            now += wait;
+            streak = streak.again(now);
+        }
+        waits
+    }
+
+    #[test]
+    fn the_wait_is_5_minutes_then_doubles_after_each_failure_up_to_6_hours() {
+        assert_eq!(LISTING_RETRY_FIRST, minutes(5));
+        assert_eq!(LISTING_RETRY_MOST, SignedDuration::from_hours(6));
+        assert_eq!(
+            waits(10),
+            [5, 10, 20, 40, 80, 160, 320, 360, 360, 360].map(minutes)
+        );
+    }
+
+    #[test]
+    fn a_retry_is_due_exactly_when_the_wait_has_passed_since_the_last_failure() {
+        let nanosecond = SignedDuration::from_nanos(1);
+        let streak = FailedListings::first(at());
+        assert!(!streak.retry_due(at()));
+        assert!(!streak.retry_due(at() + minutes(5) - nanosecond));
+        assert!(streak.retry_due(at() + minutes(5)));
+        let again = streak.again(at() + minutes(7));
+        assert!(!again.retry_due(at() + minutes(17) - nanosecond));
+        assert!(again.retry_due(at() + minutes(17)));
+    }
+
+    /// A clock set back counts as time passed, so a repository is never
+    /// held back for good by a clock that went back.
+    #[test]
+    fn a_clock_set_back_counts_as_time_passed() {
+        let nanosecond = SignedDuration::from_nanos(1);
+        let streak = FailedListings::first(at());
+        assert!(!streak.retry_due(at() - minutes(5) + nanosecond));
+        assert!(streak.retry_due(at() - minutes(5)));
+        assert!(streak.retry_due(at() - SignedDuration::from_hours(24 * 400)));
+    }
+
+    #[test]
+    fn a_streak_is_dated_from_its_first_failure() {
+        let streak = FailedListings::first(at())
+            .again(at() + minutes(5))
+            .again(at() + minutes(15));
+        assert_eq!(streak.since(), at());
     }
 }
 

@@ -349,11 +349,15 @@ struct Due {
     seen: Arc<OthersSnapshots>,
     clock: Arc<FakeClock>,
     operations: Arc<InMemoryOperationStore>,
+    config: Arc<InMemoryConfigStore>,
 }
 
-async fn due() -> Due {
+/// The configuration [`due`] describes, with `photos` as `edited` makes
+/// its entry.
+fn due_config(edited: impl FnOnce(&mut RepositoryConfig)) -> AgentConfig {
+    let mut photos_entry = entry("photos", Some(photos()), Maintenance::Local);
+    edited(&mut photos_entry);
     let repositories = [
-        ("photos", Some(photos()), Maintenance::Local),
         ("music", Some(music()), Maintenance::Local),
         ("videos", Some(videos()), Maintenance::Hub),
         ("letters", Some(letters()), Maintenance::None),
@@ -366,24 +370,33 @@ async fn due() -> Due {
             entry(alias, id, maintenance),
         )
     })
+    .chain([(RepositoryAlias::parse("photos").unwrap(), photos_entry)])
     .collect();
+    AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        Vec::new(),
+    )
+    .unwrap()
+}
+
+async fn due() -> Due {
     let config = Arc::new(InMemoryConfigStore::new());
-    config
-        .save(
-            &AgentConfig::new(
-                AgentSettings::default(),
-                Hooks::default(),
-                repositories,
-                Vec::new(),
-            )
-            .unwrap(),
-        )
-        .await
-        .unwrap();
+    config.save(&due_config(|_| {})).await.unwrap();
     let engine = Arc::new(ListingEngine::default());
     let seen = Arc::new(OthersSnapshots::default());
     let clock = Arc::new(FakeClock::new(now()));
     let operations = Arc::new(InMemoryOperationStore::new());
+    // The other places a person may keep a repository's password, each
+    // holding one.
+    let secrets = Arc::new(FakeSecrets::default());
+    secrets.set_env("PHOTOS_PASSWORD", "demo-password");
+    secrets.write_file("/etc/ladderback/photos-password", b"demo-password\n", 0o600);
+    secrets.set_keyring_entry(
+        &domain::secrets::KeyringEntry::parse("ladderback/photos-new").unwrap(),
+        "demo-password",
+    );
     let listing = ListSnapshots::new(
         Arc::new(NoteListings::new(
             engine.clone(),
@@ -392,11 +405,11 @@ async fn due() -> Due {
             clock.clone(),
         )),
         clock.clone(),
-        ResolveRepository::new(Arc::new(FakeSecrets::default())),
+        ResolveRepository::new(secrets),
         Arc::default(),
     );
     let listings = ListingsDue::new(
-        config,
+        config.clone(),
         operations.clone(),
         Arc::clone(&seen),
         listing,
@@ -410,6 +423,7 @@ async fn due() -> Due {
         seen,
         clock,
         operations,
+        config,
     }
 }
 
@@ -462,14 +476,21 @@ async fn i1_a_listing_older_than_a_day_is_run_again_at_the_next_sync() {
 }
 
 /// A listing that fails leaves the repository reported as holding another
-/// agent's snapshots, is warned of once, and is tried again at each sync
-/// until one succeeds (decision 156).
+/// agent's snapshots, while the machine waits to list it again too, is
+/// warned of once, and is tried again once 5 minutes have passed, until
+/// one succeeds (decision 156, #2217, I1).
 #[tokio::test]
-async fn i1_a_failed_listing_is_tried_again_at_the_next_sync_and_warned_of_once() {
+async fn i1_a_failed_listing_is_tried_again_after_5_minutes_and_warned_of_once() {
     crate::test_log::capture_the_log();
     let due = due().await;
     due.engine.fails(photos(), true);
     due.listings.list().await;
+    due.clock
+        .advance(domain::maintenance::LISTING_RETRY_FIRST - NANOSECOND);
+    due.listings.list().await;
+    assert_eq!(due.listed(), [1, 1, 0, 0]);
+    assert!(due.holds(photos()));
+    due.clock.advance(NANOSECOND);
     due.listings.list().await;
     assert_eq!(due.listed(), [2, 1, 0, 0]);
     assert!(due.holds(photos()));
@@ -481,6 +502,7 @@ async fn i1_a_failed_listing_is_tried_again_at_the_next_sync_and_warned_of_once(
     };
     assert_eq!(warned("app::others_snapshots"), 1);
     due.engine.fails(photos(), false);
+    due.clock.advance(SignedDuration::from_mins(10));
     due.listings.list().await;
     assert_eq!(due.listed(), [3, 1, 0, 0]);
     assert!(!due.holds(photos()));
@@ -489,6 +511,134 @@ async fn i1_a_failed_listing_is_tried_again_at_the_next_sync_and_warned_of_once(
     due.clock.advance(days(2));
     due.listings.list().await;
     assert_eq!(warned("app::others_snapshots"), 1);
+}
+
+/// A repository whose listings keep failing is listed again 5 minutes after
+/// the first failure, then after twice the wait before each time, and at
+/// least every 6 hours; one that never fails isn't listed again while its
+/// listing stands (#2217).
+#[tokio::test]
+async fn a_failing_listing_waits_5_minutes_then_twice_as_long_each_time_up_to_6_hours() {
+    let due = due().await;
+    due.engine.fails(photos(), true);
+    let start = due.clock.now();
+    let mut listed_at = Vec::new();
+    for _ in 0..(24 * 60) {
+        let before = due.engine.listings(&photos());
+        due.listings.list().await;
+        if due.engine.listings(&photos()) > before {
+            listed_at.push(due.clock.now().duration_since(start).as_mins());
+        }
+        due.clock.advance(SignedDuration::from_mins(1));
+    }
+    assert_eq!(
+        listed_at,
+        [0, 5, 15, 35, 75, 155, 315, 635, 995, 1355],
+        "minutes after the first failure"
+    );
+    assert_eq!(due.engine.listings(&music()), 1);
+}
+
+/// A listing that succeeds ends the streak, so the next failure waits 5
+/// minutes again, not the long wait the streak had reached (#2217).
+#[tokio::test]
+async fn a_listing_that_succeeds_resets_the_wait_after_a_failure() {
+    let due = due().await;
+    due.engine.fails(photos(), true);
+    for _ in 0..6 {
+        due.listings.list().await;
+        due.clock.advance(domain::maintenance::LISTING_RETRY_MOST);
+    }
+    assert_eq!(due.engine.listings(&photos()), 6);
+    // The Snapshots page's listing succeeds; it was made long ago on its
+    // own clock, so it no longer stands.
+    run_noted(
+        &due.seen,
+        Job::Ls(access()),
+        vec![
+            started(Some(photos())),
+            EngineEvent::Succeeded(EngineResult::Snapshots(vec![])),
+        ],
+    )
+    .await;
+    due.listings.list().await;
+    assert_eq!(due.engine.listings(&photos()), 7);
+    due.clock
+        .advance(domain::maintenance::LISTING_RETRY_FIRST - NANOSECOND);
+    due.listings.list().await;
+    assert_eq!(due.engine.listings(&photos()), 7);
+    due.clock.advance(NANOSECOND);
+    due.listings.list().await;
+    assert_eq!(due.engine.listings(&photos()), 8);
+}
+
+/// A clock set back counts as time passed: a repository whose listing
+/// failed is listed again once the clock has moved the wait either way,
+/// never held back for good (#2217).
+#[tokio::test]
+async fn a_clock_set_back_counts_as_time_passed_for_a_failed_listing() {
+    let due = due().await;
+    due.engine.fails(photos(), true);
+    due.listings.list().await;
+    due.clock.set_back(SignedDuration::from_mins(4));
+    due.listings.list().await;
+    assert_eq!(due.listed(), [1, 1, 0, 0]);
+    due.clock.set_back(SignedDuration::from_mins(1));
+    due.listings.list().await;
+    assert_eq!(due.listed(), [2, 1, 0, 0]);
+}
+
+/// A repository whose listing failed is listed again at the next call,
+/// whatever its wait, once the person changes its entry in the
+/// configuration: where its password is (another keyring entry, file or
+/// variable), the password written there, or where the repository is. An
+/// entry saved again unchanged changes nothing, and the machine waits on.
+/// Until a listing succeeds, it is reported as holding another agent's
+/// snapshots (#2217, I1).
+#[tokio::test]
+async fn i1_a_failed_listing_is_tried_again_at_once_once_its_entry_changes() {
+    use domain::secrets::{FileRead, KeyringEntry};
+
+    let edits: [fn(&mut RepositoryConfig); 5] = [
+        |entry| {
+            entry.settings.password =
+                SecretRef::Keyring(KeyringEntry::parse("ladderback/photos-new").unwrap());
+        },
+        |entry| {
+            entry.settings.password = SecretRef::File {
+                path: "/etc/ladderback/photos-password".to_owned(),
+                read: FileRead::FirstLine,
+            };
+        },
+        |entry| entry.settings.password = SecretRef::Env("PHOTOS_PASSWORD".to_owned()),
+        |entry| {
+            entry.settings.password = SecretRef::Inline(SecretValue::new("corrected-password"));
+        },
+        |entry| entry.settings.repository = "/mnt/photos".to_owned(),
+    ];
+    for (index, edit) in edits.into_iter().enumerate() {
+        let due = due().await;
+        due.engine.fails(photos(), true);
+        for _ in 0..8 {
+            due.listings.list().await;
+            due.clock.advance(domain::maintenance::LISTING_RETRY_MOST);
+        }
+        due.listings.list().await;
+        assert_eq!(due.engine.listings(&photos()), 9, "edit {index}");
+        // Saved again unchanged, the entry waits on.
+        due.config.save(&due_config(|_| {})).await.unwrap();
+        due.listings.list().await;
+        assert_eq!(due.engine.listings(&photos()), 9, "edit {index}");
+        due.config.save(&due_config(edit)).await.unwrap();
+        due.listings.list().await;
+        assert_eq!(due.engine.listings(&photos()), 10, "edit {index}");
+        assert!(due.holds(photos()), "edit {index}");
+        // The edited entry, saved again unchanged, waits on too.
+        due.config.save(&due_config(edit)).await.unwrap();
+        due.listings.list().await;
+        assert_eq!(due.engine.listings(&photos()), 10, "edit {index}");
+        assert!(due.holds(photos()), "edit {index}");
+    }
 }
 
 /// Since when each repository's listing has failed is kept from its first

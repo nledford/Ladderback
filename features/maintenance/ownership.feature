@@ -81,7 +81,10 @@ Feature: The hub gives each repository at most one maintenance owner
   sync with the hub, the machine lists each repository it asks to
   maintain that it hasn't listed in the last day, once; a listing older
   than a day, or none, may miss one, so until a listing succeeds the
-  machine says it holds one. The history of the machine's earlier
+  machine says it holds one. After a listing fails, the machine waits 5
+  minutes before it lists the repository again, then twice as long after
+  each failure, but never more than 6 hours, until a listing succeeds
+  (#2217). The history of the machine's earlier
   installation counts as another machine's until it is adopted into a plan
   of this one (§16, decisions 62 and 156).
 
@@ -205,6 +208,60 @@ Feature: The hub gives each repository at most one maintenance owner
     Then "laptop" listed "photos" 2 times
     And "laptop" told the hub that "photos" holds another machine's snapshots
     And the lease of "laptop" on "photos" wasn't renewed, because another machine uses the repository
+
+  Scenario: A machine whose listing failed waits 5 minutes before it lists the repository again, then twice as long
+    Given "laptop" asks to maintain the repository "photos"
+    And listing "photos" on "laptop" fails
+    And "laptop" synced with the hub
+    When 4 minutes pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 1 time
+    And "laptop" told the hub that "photos" holds another machine's snapshots
+    And the claim of "laptop" was refused because another machine uses the repository
+    When 5 minutes pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 2 times
+    When 9 minutes pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 2 times
+    When 2 minutes pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 3 times
+
+  # The streak has reached its 6-hour wait when the person mends the
+  # configuration; the next sync lists the repository at once, and the
+  # claim stays refused until a listing succeeds (I1). Writing the same
+  # password again changes nothing, so the machine waits on.
+  Scenario: A machine lists a repository again at its next sync once the person changes its entry in the configuration
+    Given "laptop" asks to maintain the repository "photos"
+    And listing "photos" on "laptop" fails
+    And "laptop" synced with the hub every 15 minutes for 1 day
+    When 15 minutes pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 10 times
+    When the person writes another password for "photos" into the configuration of "laptop"
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 11 times
+    And "laptop" told the hub that "photos" holds another machine's snapshots
+    And the claim of "laptop" was refused because another machine uses the repository
+    When the person writes another password for "photos" into the configuration of "laptop"
+    And listing "photos" on "laptop" succeeds again
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 11 times
+    When 6 hours pass on the hub
+    And "laptop" syncs with the hub
+    Then "laptop" listed "photos" 12 times
+    And "laptop" told the hub that "photos" holds no other machine's snapshots
+
+  # Synced every 15 minutes, the failing listing runs at minutes 0, 15, 30,
+  # 60, 105, 195, 360 and 690, then every 6 hours: at 1050, 1410, 1770,
+  # 2130, 2490 and 2850, of the 2 days' 2880.
+  Scenario: A machine whose listings keep failing still lists the repository every 6 hours
+    Given "laptop" asks to maintain the repository "photos"
+    And listing "photos" on "laptop" fails
+    When "laptop" syncs with the hub every 15 minutes for 2 days
+    Then "laptop" listed "photos" 14 times
+    And "laptop" told the hub that "photos" holds another machine's snapshots
 
   Scenario: A lease moves sooner only when its holder releases it
     Given "laptop" holds the lease on "photos"

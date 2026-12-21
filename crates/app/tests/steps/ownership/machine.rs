@@ -642,6 +642,50 @@ async fn listing_failing(world: &mut Agent, repository: String, machine: String)
     holder.listing_failing.insert(id, now);
 }
 
+#[given(expr = "listing {string} on {string} fails")]
+async fn listing_fails(world: &mut Agent, repository: String, machine: String) {
+    let id = world.ownership.repository(&repository);
+    world
+        .ownership
+        .holder(&machine)
+        .await
+        .engine
+        .fails(id, true);
+}
+
+/// The person edits the configuration, writing another password for
+/// `repository`, as when the one it held was wrong.
+#[when(expr = "the person writes another password for {string} into the configuration of {string}")]
+async fn writes_another_password(world: &mut Agent, repository: String, machine: String) {
+    let id = world.ownership.repository(&repository);
+    world.ownership.holder(&machine).await.passwords.insert(
+        id,
+        SecretRef::Inline(SecretValue::new("corrected-password")),
+    );
+}
+
+#[when(expr = "listing {string} on {string} succeeds again")]
+async fn listing_succeeds(world: &mut Agent, repository: String, machine: String) {
+    let id = world.ownership.repository(&repository);
+    world
+        .ownership
+        .holder(&machine)
+        .await
+        .engine
+        .fails(id, false);
+}
+
+#[given(expr = "{string} synced with the hub every {int} minutes for {int} day(s)")]
+#[when(expr = "{string} syncs with the hub every {int} minutes for {int} day(s)")]
+async fn syncs_every(world: &mut Agent, machine: String, minutes: i64, days: i64) {
+    let every = SignedDuration::from_mins(minutes);
+    for _ in 0..(days * 24 * 60 / minutes) {
+        world.ownership.sync(&machine).await;
+        world.ownership.pass(every);
+    }
+    world.ownership.sync(&machine).await;
+}
+
 /// `machine` starts again over the cache and key files it kept.
 #[when(expr = "{string} restarts")]
 async fn machine_restarts(world: &mut Agent, machine: String) {
