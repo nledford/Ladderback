@@ -438,6 +438,29 @@ async fn counts_none(agent: &mut Agent) {
     assert_eq!(holder(agent).await, None);
 }
 
+/// The hub's own maintenance claims the repository, as it starts: granted,
+/// as no lease binds it.
+#[then("the hub claims the repository for its own maintenance")]
+async fn hub_claims(agent: &mut Agent) {
+    let hub_machine = domain::AgentId::from_uuid(Uuid::from_u128(0x4b));
+    let owners = agent
+        .pairing
+        .hub()
+        .owners
+        .as_ref()
+        .expect("the hub keeps owners");
+    let claimed = owners
+        .use_case
+        .claim_own(hub_machine, &repository("demo"))
+        .await
+        .expect("the registry answers");
+    assert!(
+        claimed.is_ok(),
+        "the hub's own claim was refused: {claimed:?}"
+    );
+    assert_eq!(holder(agent).await, Some(hub_machine));
+}
+
 /// This machine's prune of the repository `name` assessed, as a person
 /// starts one: refused, or not.
 async fn prune(agent: &mut Agent, name: &str) -> Result<(), MaintenanceError> {

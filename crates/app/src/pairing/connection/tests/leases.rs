@@ -145,8 +145,9 @@ async fn i1_a_release_goes_out_only_once_the_machines_drive_holds_it() {
 
 /// A machine releases nothing while a maintenance of the repository runs
 /// here, though its entry no longer asks to maintain it: the hub would
-/// otherwise grant the repository to another machine mid-run, so it counts
-/// the lease until it runs out instead (§7.3, I1).
+/// otherwise grant the repository to another machine mid-run. It holds the
+/// release back, maintains nothing more under the lease, and sends the
+/// release at the first sync after the run ends (§7.3, I1; #2561).
 #[tokio::test]
 async fn i1_a_lease_is_not_released_while_maintenance_runs_on_its_repository() {
     use domain::execution::{Operation, OperationKind, Target, Trigger};
@@ -181,6 +182,210 @@ async fn i1_a_lease_is_not_released_while_maintenance_runs_on_its_repository() {
         Some(agent_id(1)),
         "the hub still counts the lease"
     );
+    assert!(
+        leasing.leases.permits(Some(&photos())).await.is_err(),
+        "nothing more runs under a lease held back for its release"
+    );
+
+    prune.succeed(leasing.machine_clock.now()).unwrap();
+    leasing.operations.save(&prune, None).await.unwrap();
+    leasing.sync.sync_once().await.unwrap();
+    let held = leasing.owners.ownership(&photos()).await.unwrap();
+    assert_eq!(
+        held.binding(leasing.hub.clock.now()),
+        None,
+        "the first sync after the run released the lease"
+    );
+}
+
+/// A sync started anew on `leasing`'s machine, as its daemon is after a
+/// restart: its leases read from the same cache, nothing it held in memory
+/// kept.
+fn restarted(
+    leasing: &Leasing,
+) -> (
+    Arc<crate::leases::MaintenanceLeases>,
+    crate::sync::SyncWithHub,
+) {
+    use domain::fleet::OutboxEpoch;
+
+    let leases = Arc::new(crate::leases::MaintenanceLeases::new(
+        leasing.identity.clone(),
+        leasing.cache.clone(),
+        leasing.machine_clock.clone(),
+    ));
+    let sync = crate::sync::SyncWithHub::new(
+        connecting(
+            leasing.identity.clone(),
+            Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone())),
+        ),
+        Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+            Uuid::from_u128(0xe3),
+        ))),
+        leasing.machine_clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_leases(
+        leasing.configs.clone(),
+        leases.clone(),
+        leasing.operations.clone(),
+        leasing.others.clone(),
+        leasing.drive.clone(),
+    );
+    (leases, sync)
+}
+
+/// Who the hub counts as holding `leasing`'s lease on `photos`, now.
+async fn holder(leasing: &Leasing) -> Option<domain::AgentId> {
+    use crate::ports::OwnershipRegistry as _;
+
+    leasing
+        .owners
+        .ownership(&photos())
+        .await
+        .unwrap()
+        .binding(leasing.hub.clock.now())
+        .map(|lease| lease.holder)
+}
+
+/// A release a long backup's lean holds back, once its entry gives
+/// maintenance to the hub, is sent at the first sync after the backup
+/// ends, so the hub can grant the repository at once. Meanwhile the
+/// machine maintains nothing under the lease, even once its entry asks to
+/// maintain the repository again and the hub, which doesn't renew a lease
+/// the machine no longer shows it holds, still counts it; the release stays
+/// held back for when the entry gives the repository back. A daemon
+/// started again in between forgets the held-back release, and the lease
+/// runs out at the hub, as it did before (§7.3, I1, I3; decision 257;
+/// #2561).
+#[tokio::test]
+async fn i1_a_release_a_backup_held_back_is_sent_at_the_first_sync_after_it_ends() {
+    use domain::maintenance::NoLease;
+    use domain::planning::Maintenance;
+
+    use crate::ports::{ConfigStore as _, OwnershipRegistry as _};
+
+    for restart in [false, true] {
+        let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+        leasing.sync.sync_once().await.unwrap();
+        let leaning = leasing.leases.lean(&photos()).expect("nothing releases it");
+        leasing
+            .configs
+            .save(&photos_config(Maintenance::Hub))
+            .await
+            .unwrap();
+        leasing.sync.sync_once().await.unwrap();
+        assert_eq!(
+            holder(&leasing).await,
+            Some(agent_id(1)),
+            "the backup leans on the lease"
+        );
+        assert_eq!(
+            leasing.leases.permits(Some(&photos())).await,
+            Err(NoLease::NoneHeld),
+            "a lease held back for its release permits nothing"
+        );
+        leasing
+            .configs
+            .save(&photos_config(Maintenance::Local))
+            .await
+            .unwrap();
+        leasing.sync.sync_once().await.unwrap();
+        let ownership = leasing.owners.ownership(&photos()).await.unwrap();
+        let granted = ownership
+            .binding(leasing.hub.clock.now())
+            .expect("the hub counts a lease");
+        assert_eq!(granted.holder, agent_id(1));
+        assert_eq!(
+            leasing.leases.permits(Some(&photos())).await,
+            Err(NoLease::NoneHeld),
+            "asked for again, it maintains nothing: the hub doesn't renew a lease the machine \
+             no longer shows it holds"
+        );
+        leasing
+            .configs
+            .save(&photos_config(Maintenance::Hub))
+            .await
+            .unwrap();
+        leasing.sync.sync_once().await.unwrap();
+        assert_eq!(
+            holder(&leasing).await,
+            Some(agent_id(1)),
+            "the backup still leans on the lease"
+        );
+        assert_eq!(
+            leasing.leases.permits(Some(&photos())).await,
+            Err(NoLease::NoneHeld),
+            "held back again, it permits nothing"
+        );
+
+        drop(leaning);
+        let started_again = restart.then(|| restarted(&leasing));
+        let (leases, sync) = match &started_again {
+            Some((leases, sync)) => (leases, sync),
+            None => (&leasing.leases, &leasing.sync),
+        };
+        sync.sync_once().await.unwrap();
+        assert_eq!(
+            holder(&leasing).await,
+            restart.then_some(agent_id(1)),
+            "released once the backup ended, unless the daemon started again"
+        );
+        assert_eq!(
+            leases.permits(Some(&photos())).await,
+            Err(NoLease::NoneHeld)
+        );
+        if !restart {
+            sync.sync_once().await.unwrap();
+            let releases = leasing
+                .connector
+                .sent()
+                .iter()
+                .filter(|text| {
+                    matches!(
+                        api::sync::AgentFrame::from_text(text),
+                        Ok(api::sync::AgentFrame::Signed { kind, .. }) if kind == "ReleaseAck"
+                    )
+                })
+                .count();
+            assert_eq!(releases, 1, "a release sent isn't held back any more");
+        }
+    }
+}
+
+/// A held-back release whose sending fails, here as the machine's drive
+/// can't flush, is still held back: the next sync sends it, rather than
+/// leaving the lease to run out at the hub (I1; #2561).
+#[tokio::test]
+async fn i1_a_held_back_release_that_fails_is_sent_at_the_next_sync() {
+    use domain::planning::Maintenance;
+
+    use crate::ports::{ConfigStore as _, StoreError};
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let leaning = leasing.leases.lean(&photos()).expect("nothing releases it");
+    leasing
+        .configs
+        .save(&photos_config(Maintenance::Hub))
+        .await
+        .unwrap();
+    leasing.sync.sync_once().await.unwrap();
+    drop(leaning);
+    leasing.drive.fail(StoreError::Unavailable {
+        detail: "the drive".to_owned(),
+    });
+    assert!(leasing.sync.sync_once().await.is_err());
+    assert_eq!(
+        holder(&leasing).await,
+        Some(agent_id(1)),
+        "nothing was sent"
+    );
+    leasing.drive.recover();
+    leasing.sync.sync_once().await.unwrap();
+    assert_eq!(holder(&leasing).await, None, "the next sync released it");
 }
 
 /// With no report to send, the agent's sync loop asks for its grants once

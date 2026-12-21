@@ -2183,6 +2183,27 @@ fn i3_a_lease_a_backup_leans_on_isnt_released_until_the_backup_ends() {
     assert!(machine.leases.lean(&b).is_some());
 }
 
+/// What a sync may release: the leases the machine holds, and the
+/// releases it held back of others; a repository it holds a lease on again
+/// is released at the epoch it holds, as one held back at another epoch
+/// ended at the hub when this one was granted (I1; #2561).
+#[tokio::test]
+async fn i1_a_lease_held_again_is_released_at_its_own_epoch_not_one_held_back() {
+    let machine = machine(paired().await);
+    let (a, b) = (repository('a'), repository('b'));
+    machine.leases.hold_back(&a, epoch(3));
+    machine.leases.hold_back(&b, epoch(2));
+    machine
+        .leases
+        .take(&grants(start()), 0, start())
+        .await
+        .unwrap();
+    assert_eq!(
+        machine.leases.to_release().await.unwrap(),
+        vec![(a, epoch(1)), (b, epoch(2))]
+    );
+}
+
 #[tokio::test]
 async fn i3_a_lease_permits_until_it_ends_on_the_machines_clock() {
     let unpaired = machine(Arc::new(InMemoryIdentity::default()));

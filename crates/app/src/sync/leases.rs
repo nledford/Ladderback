@@ -82,28 +82,38 @@ impl SyncWithHub {
                     .collect()
             })
             .collect();
-        let held = leasing.leases.held().await.map_err(SyncFailure::Store)?;
+        let held = leasing
+            .leases
+            .to_release()
+            .await
+            .map_err(SyncFailure::Store)?;
         for (repository, epoch) in held {
             if local.contains(&repository) {
                 continue;
             }
             // A release lets the hub grant the repository to another
             // machine, so none goes out while a maintenance of it runs
-            // here: the hub counts the lease until it runs out instead.
+            // here: it is held back to the first sync after the run ends.
+            // The hub's grants below leave the lease out, so nothing more
+            // runs under it meanwhile (#2561); a hub that withholds them, or
+            // an older hub, leaves it held here, as before.
             let running = leasing
                 .operations
                 .running_maintenance(Some(&repository))
                 .await
                 .map_err(SyncFailure::Store)?;
             if running.is_some() {
+                leasing.leases.hold_back(&repository, epoch);
                 continue;
             }
             // Nor while a backup that took its deadline from the lease runs
             // here: the hub could grant the repository to a machine that
-            // prunes it sooner (I3, decision 257). The lease runs out on its
-            // own meanwhile, and that backup's deadline comes no later than
-            // rustic's budget after it. Held until the hub has the release.
+            // prunes it sooner (I3, decision 257). Held back alike; should
+            // the daemon stop first, the lease runs out at the hub, and that
+            // backup's deadline comes no later than rustic's budget after
+            // it. Held until the hub has the release.
             let Some(_releasing) = leasing.leases.begin_release(&repository) else {
+                leasing.leases.hold_back(&repository, epoch);
                 continue;
             };
             // Let go first: a release the hub takes but whose answer is
@@ -128,6 +138,9 @@ impl SyncWithHub {
             if released != (repository.clone(), epoch) {
                 return Err(SyncFailure::Channel(ChannelError::OutOfTurn));
             }
+            // Only once the hub answered: a release that failed on the way
+            // stays held back for the next sync.
+            leasing.leases.forget_held_back(&repository);
         }
         // Each report carries the proof of its floor, so a hub restored from
         // an older copy learns of the epochs it gave since (decision 137).
