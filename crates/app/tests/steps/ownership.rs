@@ -191,6 +191,9 @@ struct Holder {
     listing_failing: BTreeMap<RepositoryId, Timestamp>,
     others: Arc<OthersSnapshots>,
     maintains: Vec<RepositoryId>,
+    /// The repositories whose password the person changed in the
+    /// configuration, each with where its password now is.
+    passwords: BTreeMap<RepositoryId, SecretRef>,
     told: Vec<RepositoryReport>,
     /// The repositories as the machine sees them, and how often each was
     /// listed.
@@ -507,6 +510,7 @@ impl OwnershipWorld {
                 listing_failing: BTreeMap::new(),
                 others: Arc::default(),
                 maintains: Vec::new(),
+                passwords: BTreeMap::new(),
                 told: Vec::new(),
                 engine: Arc::default(),
             },
@@ -874,7 +878,7 @@ impl OwnershipWorld {
         let holder = self.holder(machine).await;
         let config = Arc::new(InMemoryConfigStore::new());
         config
-            .save(&maintaining(&holder.maintains, &names))
+            .save(&maintaining(&holder.maintains, &names, &holder.passwords))
             .await
             .expect("the configuration is saved");
         let listing = ListSnapshots::new(
@@ -993,10 +997,12 @@ fn snapshot_of(agent: AgentId, time: Timestamp) -> SnapshotSummary {
 }
 
 /// A configuration that asks to maintain each of `repositories` here, under
-/// its name in `names`.
+/// its name in `names`, with the password `passwords` names for it, else
+/// the demo password.
 fn maintaining(
     repositories: &[RepositoryId],
     names: &BTreeMap<RepositoryId, String>,
+    passwords: &BTreeMap<RepositoryId, SecretRef>,
 ) -> AgentConfig {
     let entries = repositories
         .iter()
@@ -1008,7 +1014,10 @@ fn maintaining(
                 settings: RepositorySettings {
                     repository: format!("/srv/{name}"),
                     repo_hot: None,
-                    password: SecretRef::Inline(SecretValue::new("demo-password")),
+                    password: passwords
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| SecretRef::Inline(SecretValue::new("demo-password"))),
                     options: BTreeMap::new(),
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),

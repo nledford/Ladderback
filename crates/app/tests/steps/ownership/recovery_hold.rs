@@ -120,9 +120,14 @@ fn seven_days_and_an_hour(world: &mut Agent) {
     world.ownership.pass(SignedDuration::from_hours(7 * 24 + 1));
 }
 
-#[when("30 minutes pass on the hub")]
-fn half_an_hour_passes(world: &mut Agent) {
-    world.ownership.pass(SignedDuration::from_mins(30));
+#[when(expr = "{int} hours pass on the hub")]
+fn hours_pass(world: &mut Agent, hours: i64) {
+    world.ownership.pass(SignedDuration::from_hours(hours));
+}
+
+#[when(expr = "{int} minutes pass on the hub")]
+fn minutes_pass(world: &mut Agent, minutes: i64) {
+    world.ownership.pass(SignedDuration::from_mins(minutes));
 }
 
 /// The daemon writes the time the hold ran at least every hour.

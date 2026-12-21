@@ -238,6 +238,95 @@ async fn i1_the_sync_loop_asks_for_grants_at_its_start_and_every_15_minutes() {
     );
 }
 
+/// A sync loop whose listing of a repository fails doesn't list it again
+/// at each 15-minute exchange of leases: it waits 5 minutes after the
+/// first failure, then twice as long each time, so after the failures at
+/// its start, at 15 and at 30 minutes it skips the listing at 45, waiting
+/// 20 minutes from the last (#2217).
+#[tokio::test]
+async fn a_sync_loop_waits_longer_after_each_failed_listing_than_its_exchanges_do() {
+    use crate::sync::{GRANTS_EVERY, POLL};
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let engine = Arc::new(crate::fakes::ListingEngine::default());
+    engine.fails(photos(), true);
+    let sync = listing_first(
+        &leasing,
+        engine.clone(),
+        Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone())),
+    );
+    let polls = usize::try_from(GRANTS_EVERY.as_secs() / POLL.as_secs()).unwrap();
+    let clock = leasing.machine_clock.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let runner = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            tokio::select! {
+                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                _ = stopped => {}
+            }
+        });
+    });
+    // The listings so far at the start of the loop, and once each exchange
+    // at 15, 30 and 45 minutes has run.
+    let mut listed = Vec::new();
+    for poll in 0..=3 * polls {
+        let next = next_wait(&clock).await;
+        if poll % polls == 0 {
+            listed.push(engine.listings(&photos()));
+        }
+        clock.advance(next);
+    }
+    stop.send(()).unwrap();
+    runner.join().unwrap();
+    assert_eq!(listed, [1, 2, 3, 3]);
+}
+
+/// A sync loop whose connections keep dropping lists a repository at each
+/// new connection's first look while no listing stands, but after a
+/// failed listing it waits 5 minutes, then 10, however often it connects
+/// again meanwhile (#2217).
+#[tokio::test]
+async fn a_sync_loop_that_reconnects_doesnt_list_again_inside_the_wait() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let engine = Arc::new(crate::fakes::ListingEngine::default());
+    engine.fails(photos(), true);
+    // Each link drops once the machine has claimed on it.
+    leasing.connector.lose_grant_pages_from(1);
+    let sync = listing_first(&leasing, engine.clone(), leasing.connector.clone());
+    let running = tokio::spawn(async move { sync.run().await });
+    let start = leasing.machine_clock.now();
+    let connects = || {
+        leasing
+            .connector
+            .sent()
+            .iter()
+            .filter(|text| matches!(AgentFrame::from_text(text), Ok(AgentFrame::Connect { .. })))
+            .count()
+    };
+    // The listings and connections so far once the clock has passed each
+    // of these minutes.
+    let mut seen = Vec::new();
+    for minute in [4, 14, 29] {
+        let until = start + SignedDuration::from_mins(minute);
+        while leasing.machine_clock.now() < until {
+            let next = next_wait(&leasing.machine_clock).await;
+            leasing.machine_clock.advance(next);
+        }
+        next_wait(&leasing.machine_clock).await;
+        seen.push((engine.listings(&photos()), connects()));
+    }
+    running.abort();
+    let listed: Vec<usize> = seen.iter().map(|(listed, _)| *listed).collect();
+    assert_eq!(listed, [1, 2, 3], "{seen:?}");
+    assert!(
+        seen.windows(2).all(|pair| pair[1].1 > pair[0].1 + 1),
+        "the loop connected again and again: {seen:?}"
+    );
+}
+
 /// A configuration the agent can't read is its own trouble, not its
 /// hub's: the sync loop asks for no leases but keeps its one connection,
 /// with its heartbeats, so the machine stays online (§7.2; §16, decision

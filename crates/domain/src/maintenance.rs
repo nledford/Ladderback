@@ -48,7 +48,10 @@ pub use leaving::{
     HoldEnding, OldHubGone, ReportedHold, held_over, latest_among,
 };
 pub use other_hosts::{MAX_NAMED_OTHER_HOSTS, OtherHosts};
-pub use others_snapshots::{LISTING_LASTS, OtherAgentsSnapshots, listing_stands};
+pub use others_snapshots::{
+    FailedListings, LISTING_LASTS, LISTING_RETRY_FIRST, LISTING_RETRY_MOST, OtherAgentsSnapshots,
+    listing_stands,
+};
 pub use prune_guard::{
     HOLDS_STAND_FOR, MAX_RUNNING_BACKUPS, PruneHolds, RunningBackup, held_prunes,
 };

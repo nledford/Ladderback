@@ -121,11 +121,15 @@ async fn i1_a_session_lists_an_unlisted_repository_first_and_is_granted_its_leas
 }
 
 /// A listing before a session that fails leaves the repository reported as
-/// holding another agent's snapshots, so the hub grants nothing; the next
-/// session lists it again, and is granted the lease once a listing succeeds
-/// (decision 156, I1).
+/// holding another agent's snapshots, so the hub grants nothing. A session
+/// within 5 minutes of the failure, as after a reconnect, doesn't list it
+/// again and is still refused, as no listing stands; the first session
+/// after the 5 minutes lists it, and is granted the lease once the listing
+/// succeeds (decision 156, #2217, I1).
 #[tokio::test]
-async fn i1_a_failed_listing_before_a_session_is_refused_and_tried_again_at_the_next() {
+async fn i1_a_failed_listing_before_a_session_is_refused_until_one_after_5_minutes_succeeds() {
+    use domain::maintenance::LISTING_RETRY_FIRST;
+
     use crate::ports::OwnershipRegistry as _;
 
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
@@ -140,7 +144,21 @@ async fn i1_a_failed_listing_before_a_session_is_refused_and_tried_again_at_the_
     assert_eq!(engine.listings(&photos()), 1);
     let held = leasing.owners.ownership(&photos()).await.unwrap();
     assert_eq!(held.binding(leasing.hub.clock.now()), None);
+    // The repository could be listed now, but the machine waits.
     engine.fails(photos(), false);
+    let minute = SignedDuration::from_mins(1);
+    leasing.machine_clock.advance(LISTING_RETRY_FIRST - minute);
+    leasing.hub.clock.advance(LISTING_RETRY_FIRST - minute);
+    sync.sync_once().await.unwrap();
+    assert_eq!(engine.listings(&photos()), 1);
+    let held = leasing.owners.ownership(&photos()).await.unwrap();
+    assert_eq!(held.binding(leasing.hub.clock.now()), None);
+    assert_eq!(
+        leasing.leases.permits(Some(&photos())).await,
+        Err(domain::maintenance::NoLease::NoneHeld)
+    );
+    leasing.machine_clock.advance(minute);
+    leasing.hub.clock.advance(minute);
     sync.sync_once().await.unwrap();
     assert_eq!(engine.listings(&photos()), 2);
     assert_eq!(
