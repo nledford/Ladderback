@@ -80,6 +80,50 @@ async fn service_is_installed(agent: &mut Agent) {
     agent.service.calls_before = managers(agent).commands().len();
 }
 
+/// Starts a real Ladderback daemon on the platform data folder the installed
+/// service runs on, and has the stand-in manager name its process as the
+/// service's. The daemon's configuration is the scenario's ordinary one.
+async fn serve_as_service(agent: &mut Agent, plan: &str, service_managed: bool) {
+    let home = agent.scratch().join("home");
+    let service_data = service_data_folder(agent);
+    agent
+        .events
+        .env
+        .push(("HOME".to_owned(), home.display().to_string()));
+    agent
+        .events
+        .env
+        .push(("LADDERBACK_DATA_DIR".to_owned(), service_data.display().to_string()));
+    agent.events.args = if service_managed {
+        vec!["--service-managed".to_owned()]
+    } else {
+        Vec::new()
+    };
+    events_steps::serve_with_plan(agent, plan).await;
+    managers(agent).runs_as(NAME, agent.events.pid());
+}
+
+#[given(expr = "the service runs Ladderback with the plan {string}")]
+async fn service_runs_with_plan(agent: &mut Agent, plan: String) {
+    serve_as_service(agent, &plan, true).await;
+}
+
+#[given(expr = "the service runs Ladderback without service management with the plan {string}")]
+async fn service_runs_without_service_management(agent: &mut Agent, plan: String) {
+    serve_as_service(agent, &plan, false).await;
+}
+
+#[then("the service manager was not asked to stop or start the service")]
+fn manager_not_asked_to_stop_or_start(agent: &mut Agent) {
+    let since = &managers(agent).commands()[agent.service.calls_before..];
+    let changed = since.iter().find(|call| {
+        [" stop ", " start ", " bootout ", " bootstrap ", " disable "]
+            .iter()
+            .any(|word| call.contains(word))
+    });
+    assert!(changed.is_none(), "{since:?}");
+}
+
 #[given(expr = "the service manager refuses with {string}")]
 fn manager_refuses(agent: &mut Agent, words: String) {
     managers(agent).refuse(&words);
