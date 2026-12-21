@@ -45,17 +45,25 @@ pub fn line(answer: &str) -> &str {
 pub fn workspace_root(package: &Path, manifest: impl Fn(&Path) -> Option<String>) -> PathBuf {
     package
         .ancestors()
-        .find(|folder| {
-            manifest(folder).is_some_and(|text| {
-                text.lines().any(|line| {
-                    line.split('#')
-                        .next()
-                        .is_some_and(|table| table.trim() == "[workspace]")
-                })
-            })
-        })
+        .find(|folder| manifest(folder).is_some_and(|text| text.lines().any(is_workspace_table)))
         .unwrap_or(package)
         .to_path_buf()
+}
+
+/// Whether `line` is a TOML table header for the workspace table, with any
+/// whitespace around the key and either bare or quoted key form.
+fn is_workspace_table(line: &str) -> bool {
+    let Some(header) = line.split('#').next() else {
+        return false;
+    };
+    let Some(inner) = header
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+    matches!(inner.trim(), "workspace" | "\"workspace\"" | "'workspace'")
 }
 
 /// The build of `version` from the workspace `workspace`: the commit a
@@ -406,6 +414,48 @@ mod tests {
             ),
             PathBuf::from("/home/demo/ladderback")
         );
+    }
+
+    #[test]
+    fn a_workspace_table_may_space_or_quote_its_name() {
+        for header in [
+            "[workspace]",
+            "[ workspace ]",
+            "[\tworkspace\t]",
+            "[\"workspace\"]",
+            "[ 'workspace' ]",
+            "[workspace] # comment",
+        ] {
+            let manifest = |folder: &Path| {
+                (folder == Path::new("/home/demo/ladderback"))
+                    .then(|| format!("{header}\nmembers = []\n"))
+            };
+            assert_eq!(
+                workspace_root(
+                    Path::new("/home/demo/ladderback/crates/build-info"),
+                    manifest
+                ),
+                PathBuf::from("/home/demo/ladderback"),
+                "{header:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_subtable_or_other_table_is_not_the_workspace_table() {
+        for header in ["[workspace.package]", "[ package ]", "[workspaces]"] {
+            let manifest = |folder: &Path| {
+                (folder == Path::new("/home/demo/ladderback")).then(|| format!("{header}\n"))
+            };
+            assert_eq!(
+                workspace_root(
+                    Path::new("/home/demo/ladderback/crates/build-info"),
+                    manifest
+                ),
+                PathBuf::from("/home/demo/ladderback/crates/build-info"),
+                "{header:?}"
+            );
+        }
     }
 
     #[test]
