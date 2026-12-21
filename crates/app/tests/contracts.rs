@@ -112,6 +112,11 @@ async fn in_memory_schedule_store_keeps_each_repositorys_planned_maintenance() {
 }
 
 #[tokio::test]
+async fn in_memory_schedule_store_keeps_each_plan_s_told_overdue_episode() {
+    contract::schedule_store::run_overdue_told(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
 async fn in_memory_schedule_store_keeps_the_newest_skipped_runs() {
     contract::schedule_store::run_skipped(&InMemorySchedules::default()).await;
 }

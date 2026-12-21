@@ -10,6 +10,7 @@ use app::event_bus::{BroadcastEventBus, CoalescingEventBus};
 use app::full_disk_access::{FullDiskAccessCheck, StartNote};
 use app::locations::{ChooseLocation, LocationReport};
 use app::notifications::{Notify, Report};
+use app::overdue::TellOverdue;
 use app::ports::DELIVERY_TIMEOUT;
 use app::ports::{
     Clock, ConfigError, ConfigStore, DailyCopy, DailyCopyError, Engine, EventBus, Network,
@@ -383,6 +384,24 @@ impl Background {
         let maintenance = Arc::clone(&self.runner.maintenance_queue);
         let events = Arc::clone(&self.runner.events);
         let runs: Arc<dyn PlanRuns> = self.runner;
+        // With no client to send notifications, no episode is told, nor kept
+        // as told: a start that can send them tells it.
+        let overdue = self.notify.map(|notify| {
+            Arc::new(TellOverdue::new(
+                app::status::ReadStatus::new(
+                    Arc::clone(&self.config),
+                    Arc::clone(&self.store),
+                    Arc::clone(&self.schedules),
+                    Arc::new(SystemClock),
+                    domain::TimeZone::system(),
+                    Arc::new(platform::keyring_reach::OsKeyringReach::system()),
+                ),
+                Arc::clone(&self.config),
+                Arc::clone(&self.schedules),
+                notify,
+                Arc::new(SystemClock),
+            ))
+        });
         let scheduling = async {
             resume_queued(
                 self.queued,
@@ -413,6 +432,7 @@ impl Background {
                 events,
                 changes: self.changes,
                 pulse: self.pulse,
+                overdue,
             }
             .run()
             .await;

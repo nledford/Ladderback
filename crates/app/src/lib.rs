@@ -39,6 +39,7 @@ pub mod machine;
 pub mod maintenance;
 pub mod notifications;
 pub mod others_snapshots;
+pub mod overdue;
 pub mod ownership;
 pub mod pairing;
 pub mod plans;

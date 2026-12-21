@@ -110,7 +110,7 @@ pub use releases::{RELEASE_TIMEOUT, ReleaseFeed, ReleaseFeedError};
 pub use retention::{Retention, RetentionError};
 pub use run_log::RunLogStore;
 pub use schedule_store::{
-    PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
+    OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
 };
 pub use secrets::{KeyringLock, Resolved, SecretResolver};
 pub use service::{

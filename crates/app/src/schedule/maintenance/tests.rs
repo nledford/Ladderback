@@ -136,6 +136,18 @@ impl ScheduleStore for LockedSchedules {
     ) -> Result<Vec<domain::execution::skipped::SkippedRun>, StoreError> {
         Err(locked())
     }
+
+    async fn overdue_told(&self) -> Result<Vec<crate::ports::OverdueTold>, StoreError> {
+        Err(locked())
+    }
+
+    async fn keep_overdue_told(&self, _: &crate::ports::OverdueTold) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn forget_overdue_told(&self, _: &PlanId) -> Result<(), StoreError> {
+        Err(locked())
+    }
 }
 
 fn at(text: &str) -> Timestamp {
@@ -164,6 +176,7 @@ fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
         events: Arc::new(crate::fakes::InMemoryEventBus::new()),
         changes: super::super::config_changes().1,
         pulse: Arc::new(crate::pulse::Pulse::new(clock)),
+        overdue: None,
     }
 }
 

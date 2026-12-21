@@ -9,8 +9,8 @@
 use std::fmt::Display;
 
 use app::ports::{
-    EngineResult, OperationRecord, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck,
-    StoreError, StoredProposal,
+    EngineResult, OperationRecord, OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun,
+    ReleaseCheck, StoreError, StoredProposal,
 };
 use domain::access::api_token::{
     ApiToken, ApiTokenDigest, ApiTokenId, ApiTokenLabel, TokenPermissions,
@@ -312,6 +312,30 @@ pub(crate) fn skipped_run(run: &ScheduledRun, row: &SqliteRow) -> Result<Skipped
         due: reader.required_time("due")?,
         skipped_at: reader.required_time("skipped_at")?,
         reason,
+    })
+}
+
+/// A row of `overdue_told`: a plan whose overdue episode was told
+/// (decision 252, point 7).
+pub(crate) fn overdue_told(row: &SqliteRow) -> Result<OverdueTold, StoreError> {
+    let reader = Reader {
+        row,
+        scope: "a told overdue episode".to_owned(),
+    };
+    let plan = reader
+        .id_of("plan_id", "plan ID", PlanId::parse)?
+        .ok_or_else(|| reader.corrupt("plan_id", "is NULL"))?;
+    let reader = Reader {
+        row,
+        scope: format!("the told overdue episode of {}", plan.as_str()),
+    };
+    Ok(OverdueTold {
+        plan,
+        at: reader.required_time("overdue_at")?,
+        against: reader
+            .text("against")?
+            .map(|text| reader.operation_id(&text))
+            .transpose()?,
     })
 }
 

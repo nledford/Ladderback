@@ -13,7 +13,8 @@ use domain::updates::Version;
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, Timestamp, Uuid};
 
 use crate::ports::{
-    OperationStore, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
+    OperationStore, OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck,
+    ScheduleStore,
 };
 
 /// Opens a schedule store: a new, empty one, or the one before opened again
@@ -555,6 +556,63 @@ async fn planned_maintenance_outlives_the_daemon(harness: &dyn ScheduleHarness) 
     assert_eq!(
         maintenance(harness.reopened().await.as_ref()).await,
         vec![nas]
+    );
+}
+
+/// The checks of each plan's told overdue episode (decision 252, point 7),
+/// apart from the planned runs.
+pub async fn run_overdue_told(harness: &dyn ScheduleHarness) {
+    let (Some(home), Some(docs)) = (plan("demo-home"), plan("demo-docs")) else {
+        return;
+    };
+    let store = harness.empty().await;
+    assert_eq!(
+        store.overdue_told().await,
+        Ok(Vec::new()),
+        "a new store keeps no told episode"
+    );
+
+    let told = |plan: &PlanId, at, against: Option<u128>| OverdueTold {
+        plan: plan.clone(),
+        at,
+        against: against.map(|n| OperationId::from_uuid(Uuid::from_u128(n))),
+    };
+    for kept in [
+        told(&home, at(60) + SignedDuration::from_micros(1_999), Some(7)),
+        told(&docs, at(600), None),
+        told(&home, at(120) + SignedDuration::from_micros(1_999), Some(8)),
+    ] {
+        let result = store.keep_overdue_told(&kept).await;
+        assert!(result.is_ok(), "the store keeps the episode: {result:?}");
+    }
+    let both = vec![
+        told(&docs, at(600), None),
+        told(&home, at(120) + SignedDuration::from_millis(1), Some(8)),
+    ];
+    assert_eq!(
+        store.overdue_told().await,
+        Ok(both.clone()),
+        "one per plan, the last kept with the success it was told against, in the order of the plans, to the millisecond, cut"
+    );
+    assert_eq!(
+        store.planned_runs().await,
+        Ok(Vec::new()),
+        "a told episode is no planned run"
+    );
+    assert_eq!(
+        harness.reopened().await.overdue_told().await,
+        Ok(both),
+        "a told episode outlives the daemon"
+    );
+
+    let forgotten = store.forget_overdue_told(&home).await;
+    assert!(forgotten.is_ok(), "the store forgets it: {forgotten:?}");
+    let none = store.forget_overdue_told(&home).await;
+    assert!(none.is_ok(), "forgetting none is no error: {none:?}");
+    assert_eq!(
+        store.overdue_told().await,
+        Ok(vec![told(&docs, at(600), None)]),
+        "a forgotten episode is gone, and only it"
     );
 }
 

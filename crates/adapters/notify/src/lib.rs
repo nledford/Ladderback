@@ -344,6 +344,7 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ),
             ],
         ),
+        EventKind::BackupOverdue => todo!(),
         EventKind::ForgetFailed => (
             msg::NOTIFY_FORGET_FAILED,
             vec![
@@ -519,6 +520,7 @@ fn title(localizer: &Localizer, kind: EventKind) -> String {
         EventKind::BackupFailed => msg::NOTIFY_TITLE_BACKUP_FAILED,
         EventKind::BackupRetrying => msg::NOTIFY_TITLE_BACKUP_RETRYING,
         EventKind::BackupMissed => msg::NOTIFY_TITLE_BACKUP_MISSED,
+        EventKind::BackupOverdue => msg::NOTIFY_TITLE_BACKUP_OVERDUE,
         EventKind::ForgetFailed => msg::NOTIFY_TITLE_FORGET_FAILED,
         EventKind::PruneFailed => msg::NOTIFY_TITLE_PRUNE_FAILED,
         EventKind::CheckFailed => msg::NOTIFY_TITLE_CHECK_FAILED,

@@ -260,6 +260,30 @@ impl ReadStatus {
         let maintained = self.maintained(&config).await?;
         let repository_attention = self.repository_attention(&config).await?;
         let unreadable = self.unreadable(&config, newest).await?;
+        let plans = self.standings(&config, now).await?;
+        let coverage = own_coverage(&plans, &maintained, now);
+        Ok(Status {
+            plans,
+            queue,
+            unreadable,
+            maintained,
+            repository_attention,
+            coverage,
+            read_at: now,
+            untold_failures: config
+                .notifications()
+                .untold_failures(config.plans(), self.keyring.reach()),
+        })
+    }
+
+    /// How each plan of `config` stands at `now`, in the order it writes
+    /// them: the summary's plans alone, which the scheduler reads to tell a
+    /// plan overdue (decision 252, point 7).
+    pub async fn standings(
+        &self,
+        config: &AgentConfig,
+        now: Timestamp,
+    ) -> Result<Vec<PlanStanding>, StatusError> {
         // Each plan's next planned run, and when it was first scheduled,
         // which a plan never backed up counts from (decision 198, point 3).
         // Planned runs the store can't read cost only what they tell, not
@@ -281,19 +305,7 @@ impl ReadStatus {
         for plan in config.plans() {
             plans.push(self.standing(plan, planned.get(&plan.id), now).await?);
         }
-        let coverage = own_coverage(&plans, &maintained, now);
-        Ok(Status {
-            plans,
-            queue,
-            unreadable,
-            maintained,
-            repository_attention,
-            coverage,
-            read_at: now,
-            untold_failures: config
-                .notifications()
-                .untold_failures(config.plans(), self.keyring.reach()),
-        })
+        Ok(plans)
     }
 
     /// One page, [`PAGE`] operations, of `plan`'s operations or the agent's,

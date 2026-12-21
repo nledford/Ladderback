@@ -8,6 +8,7 @@ pub mod full_disk_access;
 pub mod locations;
 pub mod logged_entry;
 pub mod next_run;
+pub mod overdue;
 pub mod owed;
 pub mod plan_state;
 pub mod plan_tags;

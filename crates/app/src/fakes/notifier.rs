@@ -35,6 +35,15 @@ impl RecordingNotifier {
             .insert(url.to_owned(), error);
     }
 
+    /// Deliveries to `url` from now on are taken again, as by a channel
+    /// that is back.
+    pub fn answer_at(&self, url: &str) {
+        self.failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(url);
+    }
+
     /// The lock each delivery waits for: holding it keeps every delivery
     /// waiting until it is let go.
     pub fn gate(&self) -> Arc<futures::lock::Mutex<()>> {

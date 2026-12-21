@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api::UiEvent;
@@ -79,6 +80,14 @@ impl RecordingEvents {
     /// Tells `notify` of each piece of news published from now on.
     fn heard_by(&self, notify: Notify) {
         *self.notify.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(notify));
+    }
+
+    /// What tells the scenario's notification rules, once the agent starts.
+    fn notify(&self) -> Option<Arc<Notify>> {
+        self.notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -152,6 +161,16 @@ pub struct RecordingRuns {
     /// The same runs as the scheduler handed them over: when each was due,
     /// and how long it may wait.
     due: Arc<Mutex<Vec<DueMaintenance>>>,
+    /// How many operations the runs made, which numbers the next: one
+    /// count for the runs the scheduler queued and those a person started,
+    /// so their IDs follow the order they were made in, as the daemon's
+    /// UUIDv7s do.
+    made: Arc<AtomicU64>,
+    /// Whether the keyring that holds the repository's password is locked:
+    /// a run with a wait for it parks, as the daemon's does (#1221).
+    keyring_locked: Arc<AtomicBool>,
+    /// Each run's operation, by its ID, and the number of its start.
+    numbers: Arc<Mutex<BTreeMap<OperationId, usize>>>,
 }
 
 /// A scheduled maintenance run the scheduler started.
@@ -243,6 +262,9 @@ impl RecordingRuns {
             by_hand: Mutex::default(),
             maintained: Arc::default(),
             due: Arc::default(),
+            made: Arc::default(),
+            keyring_locked: Arc::default(),
+            numbers: Arc::default(),
         }
     }
 
@@ -256,6 +278,9 @@ impl RecordingRuns {
             outcomes: Arc::clone(&self.outcomes),
             maintained: Arc::clone(&self.maintained),
             due: Arc::clone(&self.due),
+            made: Arc::clone(&self.made),
+            keyring_locked: Arc::clone(&self.keyring_locked),
+            numbers: Arc::clone(&self.numbers),
             ..Self::logging(clock, Arc::clone(&self.store), Arc::clone(&self.events))
         }
     }
@@ -309,6 +334,16 @@ impl RecordingRuns {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The run, in [`Self::started`], whose operation is `operation`.
+    pub fn run_of(&self, operation: &str) -> Option<Started> {
+        let number = *self
+            .numbers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&OperationId::parse(operation)?)?;
+        self.started().get(number.checked_sub(1)?).cloned()
     }
 
     pub fn resumed(&self) -> Vec<Operation> {
@@ -370,6 +405,8 @@ impl RecordingRuns {
     ) {
         let clock = Arc::clone(&self.clock);
         let started = Arc::clone(&self.started);
+        let numbers = Arc::clone(&self.numbers);
+        let made = Arc::clone(&self.made);
         let outcomes = Arc::clone(&self.outcomes);
         let store = Arc::clone(&self.store);
         let events = Arc::clone(&self.events);
@@ -420,10 +457,9 @@ impl RecordingRuns {
                 });
                 started.len()
             };
-            // A run of the fake is numbered by its start.
             let mut operation = resumed.unwrap_or_else(|| {
                 Operation::queue(
-                    OperationId::from_uuid(uuid::Uuid::from_u128(number as u128)),
+                    next_operation(&made),
                     OperationKind::Backup,
                     trigger.clone(),
                     Target {
@@ -433,6 +469,10 @@ impl RecordingRuns {
                     clock.now(),
                 )
             });
+            numbers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(operation.id(), number);
             operation.start(clock.now()).expect("a queued run starts");
             store
                 .save(&operation, None)
@@ -498,6 +538,15 @@ impl RecordingRuns {
     }
 }
 
+/// The ID of the next operation the runs make, counted by `made`: above
+/// 2^64, past the IDs the scenarios give the operations they put in the
+/// log, and increasing in the order they are made, as the daemon's UUIDv7s
+/// are.
+fn next_operation(made: &AtomicU64) -> OperationId {
+    let number = made.fetch_add(1, Ordering::Relaxed);
+    OperationId::from_uuid(uuid::Uuid::from_u128((1_u128 << 64) | u128::from(number)))
+}
+
 #[async_trait]
 impl PlanRuns for RecordingRuns {
     async fn start(
@@ -505,9 +554,33 @@ impl PlanRuns for RecordingRuns {
         plan: &PlanId,
         trigger: Trigger,
         place: Place,
-        _unlock: Option<UnlockWait>,
+        unlock: Option<UnlockWait>,
     ) {
-        self.run(plan, trigger, place, None, None);
+        // The run is saved queued before `start` returns, as the daemon's
+        // `PlanRunner::run_built` saves it: a pass that starts a run sees
+        // it in the log at once. A run parked for a locked keyring is too,
+        // as the daemon's `start` records it (#1221).
+        let operation = Operation::queue(
+            next_operation(&self.made),
+            OperationKind::Backup,
+            trigger.clone(),
+            Target {
+                plan: Some(plan.clone()),
+                repository: Some(demo_repository_id()),
+            },
+            self.clock.now(),
+        );
+        self.store
+            .save(&operation, None)
+            .await
+            .expect("the log takes the queued run");
+        if unlock.is_some() && self.keyring_locked.load(Ordering::SeqCst) {
+            // It waits for the keyring with no place, queued in the log; the
+            // keyring stays locked for as long as the scenario runs.
+            drop(place);
+            return;
+        }
+        self.run(plan, trigger, place, None, Some(operation));
     }
 
     async fn resume(&self, operation: Operation, _unlock: Option<UnlockWait>) {
@@ -679,6 +752,26 @@ impl SchedulerWorld {
                 // The scenarios' changes are read at the next wake check.
                 changes: app::schedule::config_changes().1,
                 pulse: Arc::new(app::pulse::Pulse::new(self.clock.clone())),
+                // Told by the scenario's notification rules, once the agent
+                // starts.
+                overdue: self.events.notify().map(|notify| {
+                    Arc::new(app::overdue::TellOverdue::new(
+                        app::status::ReadStatus::new(
+                            self.config.clone(),
+                            self.store.clone(),
+                            self.schedules.clone(),
+                            self.clock.clone(),
+                            self.zone.clone(),
+                            Arc::new(app::fakes::FakeKeyringPlatform::new(
+                                domain::secrets::KeyringReach::WhileLoggedIn,
+                            )),
+                        ),
+                        self.config.clone(),
+                        self.schedules.clone(),
+                        notify,
+                        self.clock.clone(),
+                    ))
+                }),
             };
             async move { scheduler.run().await }.boxed()
         });
@@ -979,6 +1072,15 @@ fn on_battery(agent: &mut Agent) {
 async fn queues_overlapping(agent: &mut Agent, name: String) {
     agent.scheduler.plan(&name).overlap = Overlap::Queue;
     agent.scheduler.save().await;
+}
+
+#[given("the keyring that holds the repository's password is locked")]
+fn keyring_locked(agent: &mut Agent) {
+    agent
+        .scheduler
+        .runs
+        .keyring_locked
+        .store(true, Ordering::SeqCst);
 }
 
 #[given(expr = "a run of the plan {string} takes {int} minutes")]
@@ -1358,6 +1460,11 @@ fn sent_in_order(agent: &mut Agent, channel: String, events: String, plan: Strin
     assert_eq!(told, events.split(", ").collect::<Vec<_>>());
 }
 
+#[then(expr = "{string} is sent nothing for the plan {string}")]
+fn sent_nothing(agent: &mut Agent, channel: String, plan: String) {
+    assert_eq!(sent_for(agent, &channel, &plan), Vec::new());
+}
+
 #[then(expr = "{string} is sent {string} for the plan {string} at {string}")]
 fn sent_at(agent: &mut Agent, channel: String, event: String, plan: String, at: String) {
     let told: Vec<Timestamp> = sent_for(agent, &channel, &plan)
@@ -1365,7 +1472,7 @@ fn sent_at(agent: &mut Agent, channel: String, event: String, plan: String, at: 
         .filter(|(name, _)| *name == event)
         .map(|(_, at)| at)
         .collect();
-    assert_eq!(told, vec![time(&at)]);
+    assert_eq!(told, at.split(", ").map(time).collect::<Vec<_>>());
 }
 
 #[then(expr = "the one outcome {string} is told of the plan {string} is {string}")]
@@ -1458,19 +1565,14 @@ fn retries_started_at(agent: &mut Agent, name: String, times: String) {
 fn announced_retry(agent: &mut Agent, attempt: u32, attempts: u32, name: String, at: String) {
     let published = agent.scheduler.events.published();
     let started = agent.scheduler.runs.started();
-    // The run that failed: a run of the fake is numbered by its start, and
-    // the first retry follows a run the schedule started, each later one a
-    // retry.
+    // The run that failed: the first retry follows a run the schedule
+    // started, each later one a retry.
     let failed = |operation: &str| {
-        uuid::Uuid::try_parse(operation)
-            .ok()
-            .and_then(|id| usize::try_from(id.as_u128()).ok())
-            .and_then(|number| started.get(number.checked_sub(1)?))
-            .is_some_and(|run| {
-                run.plan.as_str() == name
-                    && run.at < time(&at)
-                    && (run.trigger == Trigger::Retry) == (attempt > 1)
-            })
+        agent.scheduler.runs.run_of(operation).is_some_and(|run| {
+            run.plan.as_str() == name
+                && run.at < time(&at)
+                && (run.trigger == Trigger::Retry) == (attempt > 1)
+        })
     };
     let announced = published.iter().any(|event| {
         matches!(
