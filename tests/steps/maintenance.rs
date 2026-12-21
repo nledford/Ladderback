@@ -47,6 +47,9 @@ pub struct MaintenanceE2e {
     /// The names of the files under the repository's `index` and `data`
     /// folders, as noted.
     noted: Option<BTreeSet<String>>,
+    /// The pack a step lost from storage or resized: its path and its
+    /// contents as they were.
+    pack_aside: Option<(PathBuf, Vec<u8>)>,
 }
 
 /// Asks the daemon, remembering the answer as the last one. The wait is on a
@@ -1083,30 +1086,77 @@ async fn a_data_pack(agent: &Agent) -> String {
     .await
 }
 
-/// One backup, then one of the pack files of file data it wrote, which its
+/// One backup, then one of the packs of file data it wrote, which its
 /// snapshot uses, deleted from the repository's storage (#2231).
-#[given("a repository one of whose pack files a snapshot uses was deleted from storage")]
+#[given("a repository one of whose packs a snapshot uses was deleted from storage")]
 async fn a_pack_deleted_from_storage(agent: &mut Agent) {
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
     let pack = a_data_pack(agent).await;
-    blocking(move || remove_files(&root, &BTreeSet::from([pack]))).await;
+    agent.maintenance.pack_aside = Some(
+        blocking(move || {
+            let path = root.join(pack);
+            let bytes = std::fs::read(&path).expect("the pack");
+            std::fs::remove_file(&path).expect("the pack is removed");
+            (path, bytes)
+        })
+        .await,
+    );
 }
 
-/// One backup, then one of the pack files of file data it wrote, which its
+/// One backup, then one of the packs of file data it wrote, which its
 /// snapshot uses, grown by a byte in the repository's storage (#2231).
-#[given("a repository one of whose pack files a snapshot uses isn't the size its index says")]
+#[given("a repository one of whose packs a snapshot uses isn't the size its index says")]
 async fn a_pack_resized_in_storage(agent: &mut Agent) {
     finished_backups(agent, 1, "home".to_owned()).await;
     let root = agent.backup.repository.clone().expect("a repository");
     let pack = a_data_pack(agent).await;
-    blocking(move || {
-        let path = root.join(pack);
-        let mut bytes = std::fs::read(&path).expect("the pack");
-        bytes.push(0);
-        std::fs::write(&path, bytes).expect("the pack grows by a byte");
-    })
-    .await;
+    agent.maintenance.pack_aside = Some(
+        blocking(move || {
+            let path = root.join(pack);
+            let bytes = std::fs::read(&path).expect("the pack");
+            let mut grown = bytes.clone();
+            grown.push(0);
+            std::fs::write(&path, grown).expect("the pack grows by a byte");
+            (path, bytes)
+        })
+        .await,
+    );
+}
+
+/// The pack a step lost from storage or resized, written back as it
+/// was.
+#[when("the pack is put back as it was")]
+async fn pack_put_back(agent: &mut Agent) {
+    let (path, bytes) = agent
+        .maintenance
+        .pack_aside
+        .take()
+        .expect("a step set a pack aside");
+    blocking(move || std::fs::write(path, bytes).expect("the pack is put back")).await;
+}
+
+#[then("the status summary says the repository needs attention because packs are missing")]
+async fn status_says_packs_missing(agent: &mut Agent) {
+    let status = status_summary(agent).await;
+    assert_eq!(
+        status
+            .repository_attention
+            .iter()
+            .map(|attention| (
+                attention.repository.as_str(),
+                attention.condition,
+                attention.clears_here
+            ))
+            .collect::<Vec<_>>(),
+        [(ALIAS, api::RepositoryConditionDto::PacksMissing, true)]
+    );
+}
+
+#[then("the status summary says the repository needs no attention")]
+async fn status_says_no_attention(agent: &mut Agent) {
+    let status = status_summary(agent).await;
+    assert_eq!(status.repository_attention, []);
 }
 
 /// Two backups of files changed in between, the older snapshot forgotten
@@ -1115,7 +1165,7 @@ async fn a_pack_resized_in_storage(agent: &mut Agent) {
 /// marked pack is deleted (#2231). The prune is rustic's, without
 /// `keep-pack`, standing for one that ran once those packs were older than
 /// any backup's budget: the daemon's leaves packs that young alone (#2186).
-#[given("a repository whose pack files a prune only marked for deletion were deleted from storage")]
+#[given("a repository whose packs a prune only marked for deletion were deleted from storage")]
 async fn marked_packs_deleted_from_storage(agent: &mut Agent) {
     change_source(agent);
     finished_backups(agent, 1, "home".to_owned()).await;

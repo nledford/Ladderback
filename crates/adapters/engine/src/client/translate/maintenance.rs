@@ -49,6 +49,7 @@ pub(super) fn check(r: crate::job::CheckResult) -> EngineResult {
             incomplete: r.index_incomplete,
             awaiting_recovery: r.awaiting_recovery,
             trees_walked: r.trees_walked,
+            packs_missing: Some(r.packs_missing),
         },
     })
 }

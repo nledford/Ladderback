@@ -492,6 +492,67 @@ Feature: Maintenance of a repository on the Snapshots page
     And the page comes to show no warning alert containing "index of this repository"
     And focus is on the heading "Maintenance of demo"
 
+  # Decision 231: a repository can need attention for several conditions at
+  # once, and one check ends each a check ends, so the page offers that check
+  # once, after every alert, and closing its review returns focus to it (A1).
+  Scenario: A repository with an incomplete index and missing packs offers one check, and focus returns to it
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says the index of "demo" is incomplete and packs of it are missing
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
+    And the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage"
+    And the page offers exactly one button "Check demo now"
+    When I press Tab until focus is on the button "Check demo now"
+    And I press Enter
+    Then the dialog "Check demo" opens with focus inside it
+    When I press Escape
+    Then the dialog "Check demo" is closed
+    And focus is on the button "Check demo now"
+    And the page offers exactly one button "Check demo now"
+
+  # I11 (decisions 223 and 231, #2234): a repository missing packs
+  # needs attention until a check finds them all. The page says so
+  # assertively, with its next step and the guide's section on damage, and
+  # nothing dismisses it.
+  Scenario: A repository missing packs says what to do about it, by keyboard alone
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says packs of "demo" are missing
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage or aren't the size the index says, so snapshots that use them may not restore whole."
+    And the page shows a warning alert containing "Check that the disk or the service the repository is on still holds its files, then check the repository: only a check that finds every pack ends this."
+    And the assertive region comes to contain "some packs the index of this repository lists are gone from its storage"
+    And the link "What to do about damage, in the guide on GitHub (goes to another site)" leads to the section "What to do about damage" of "docs/guide/check-finds-damage.md" in this release
+    And the page has no accessibility violations
+    When I press Tab until focus is on the link "What to do about damage, in the guide on GitHub (goes to another site)"
+    And I press Tab until focus is on the button "Check demo now"
+    And I press Enter
+    Then the dialog "Check demo" opens with focus inside it
+
+  # I11, decision 231: only a check on a machine that maintains the
+  # repository ends the condition, so one that doesn't says to maintain it
+  # here first, and offers no check it can't run.
+  Scenario: A repository missing packs that this machine doesn't maintain says to maintain it here first
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the repository "demo" has no maintenance setting
+    And the daemon says packs of "demo" are missing
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage"
+    And the page shows a warning alert containing "For now, only a check on this machine ends this: maintain the repository from this machine, then check it."
+    And the link "What to do about damage, in the guide on GitHub (goes to another site)" leads to the section "What to do about damage" of "docs/guide/check-finds-damage.md" in this release
+    And the page offers no button "Check demo now"
+
   Scenario: A forget whose plan would keep nothing is refused when it is reviewed, in an error alert said assertively
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 1 times

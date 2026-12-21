@@ -169,6 +169,41 @@ async fn looking_up_an_incomplete_index_reads_only_the_noticing_rows() {
     }
 }
 
+/// Looking up when packs of a repository were last noticed missing, by its
+/// ID or by its alias, reads only the noticing rows through their partial
+/// index (#2234): never the repository's operations or the whole log.
+#[tokio::test]
+async fn looking_up_missing_packs_reads_only_the_noticing_rows() {
+    let (_dir, store) = scratch_store().await;
+
+    for statement in [
+        super::sql::PACKS_NOTICED_BY_ID,
+        super::sql::PACKS_NOTICED_BY_ALIAS,
+    ] {
+        // The statement and a fixed prefix: nothing from outside the crate.
+        let explain = format!("EXPLAIN QUERY PLAN {statement}");
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(explain))
+            .bind("nas")
+            .fetch_all(&store.pool)
+            .await
+            .expect("the statement's plan")
+            .iter()
+            .map(|step| step.get::<String, _>("detail"))
+            .collect();
+
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING INDEX ops_packs_missing")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.contains("ops_by_repository")
+                || (step.starts_with("SCAN") && !step.contains("INDEX"))),
+            "{plan:?}"
+        );
+    }
+}
+
 /// Listing one repository's runs of one kind, a first page or a later one,
 /// walks that repository's rows of that kind through `ops_by_repository`,
 /// newest first: no scan of the whole log and no sort, so a repository

@@ -29,9 +29,9 @@ use domain::planning::{
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
-    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, IndexNoticed,
-    KeyringPlatform, MAX_PAGE_SIZE, OperationRecord, OperationStore, PageSize, PlannedRun,
-    RepositoryKey, RunsOf, ScheduleStore, StoreError,
+    Clock, ConfigError, ConfigStore, EngineResult, HistoryPage, HistoryQuery, KeyringPlatform,
+    MAX_PAGE_SIZE, Noticed, OperationRecord, OperationStore, PageSize, PlannedRun, RepositoryKey,
+    RunsOf, ScheduleStore, StoreError,
 };
 
 /// How many operations the summary reads from the log at a time: the
@@ -400,49 +400,52 @@ impl ReadStatus {
     }
 
     /// The configured repositories that need attention for what they hold,
-    /// in alias order: each one's operations that noticed its index
-    /// incomplete are looked up through the store's own lookup, and only a
-    /// repository one noticed has its checks read.
+    /// in alias order, each one's conditions in their own order: the
+    /// operations that noticed each condition are looked up through the
+    /// store's own lookup, and only a condition one noticed has the
+    /// repository's checks read.
     async fn repository_attention(
         &self,
         config: &AgentConfig,
     ) -> Result<Vec<RepositoryAttention>, StatusError> {
-        let mut incomplete = Vec::new();
+        let mut attention = Vec::new();
         for (alias, entry) in config.repositories() {
             let key = entry
                 .id
                 .as_ref()
                 .map_or(RepositoryKey::Alias(alias), RepositoryKey::Id);
-            let noticed = self
-                .operations
-                .index_noticed(key)
-                .await
-                .map_err(StatusError::Store)?;
-            let Some(noticed) = noticed else { continue };
-            if !self.found_whole_since(alias, key, &noticed).await? {
-                incomplete.push(RepositoryAttention::of(
-                    alias,
-                    entry,
-                    RepositoryCondition::IndexIncomplete,
-                ));
+            for condition in [
+                RepositoryCondition::IndexIncomplete,
+                RepositoryCondition::PacksMissing,
+            ] {
+                let noticed = self
+                    .operations
+                    .noticed(condition, key)
+                    .await
+                    .map_err(StatusError::Store)?;
+                let Some(noticed) = noticed else { continue };
+                if !self.ended_since(condition, alias, key, &noticed).await? {
+                    attention.push(RepositoryAttention::of(alias, entry, condition));
+                }
             }
         }
-        Ok(incomplete)
+        Ok(attention)
     }
 
-    /// Whether a check of `repository` that began after `noticed` found
-    /// its index whole ([`finds_index_whole`]); never while an operation
-    /// that noticed it still runs. Its checks are read newest first, a page
+    /// Whether a check of `repository` that began after `noticed` ended
+    /// `condition` ([`ends`]); never while an operation that noticed it
+    /// still runs. Its checks are read newest first, a page
     /// at a time, down to the first that began by `noticed`: a
     /// repository's maintenance runs one at a time, in the order queued
     /// (decision 75, point 8), so each check queued before that one began
     /// earlier still. A check queued before `noticed` that waited its turn
     /// past it counts.
-    async fn found_whole_since(
+    async fn ended_since(
         &self,
+        condition: RepositoryCondition,
         alias: &RepositoryAlias,
         key: RepositoryKey<'_>,
-        noticed: &IndexNoticed,
+        noticed: &Noticed,
     ) -> Result<bool, StatusError> {
         let Some(noticed_at) = noticed.at else {
             return Ok(false);
@@ -461,7 +464,7 @@ impl ReadStatus {
                 })
                 .await?;
             for record in &page.operations {
-                if finds_index_whole(record, key, noticed) {
+                if ends(condition, record, key, noticed) {
                     return Ok(true);
                 }
                 if record
@@ -829,25 +832,35 @@ pub fn repository_attention_dto(
                 RepositoryCondition::IndexIncomplete => {
                     api::RepositoryConditionDto::IndexIncomplete
                 }
+                RepositoryCondition::PacksMissing => api::RepositoryConditionDto::PacksMissing,
             },
             clears_here: attention.clears_here,
         })
         .collect()
 }
 
-/// Whether `record` is a check of `repository` that found its index whole
-/// since `noticed` (#2232; §16, decision 223): it began after then, ran to
-/// its end, walked every snapshot's tree and found no data no index file
-/// lists. A check whose walk stopped read no pack data and may have left
-/// damage out, so it never counts, whatever it read; nor does one that
-/// failed or was canceled, which has no result. A check that names a
-/// repository other than the one the noticing operation named, where both
-/// named one, checked something else under the alias and never counts.
-/// Nothing is found whole since an operation still running noticed it.
-fn finds_index_whole(
+/// Whether `record` is a check of `repository` that ended `condition`
+/// since `noticed` (§16, decisions 223 and 231): it began after then and
+/// ran to its end, and then:
+/// - an incomplete index (#2232): it walked every snapshot's tree and
+///   found no data no index file lists. A check whose walk stopped read no
+///   pack data and may have left damage out, so it never counts, whatever
+///   it read;
+/// - pack files missing (#2234): it counted none gone from storage or of
+///   another size. The pack files are listed before the walk through the
+///   trees, so a walk that stopped still counted them all; a check
+///   recorded before they were counted says nothing of them.
+///
+/// A check that failed or was canceled has no result and never counts. A
+/// check that names a repository other than the one the noticing
+/// operation named, where both named one, checked something else under
+/// the alias and never counts. Nothing ends since an operation still
+/// running noticed it.
+fn ends(
+    condition: RepositoryCondition,
     record: &OperationRecord,
     key: RepositoryKey<'_>,
-    noticed: &IndexNoticed,
+    noticed: &Noticed,
 ) -> bool {
     let Some(EngineResult::Check(summary)) = &record.result else {
         return false;
@@ -868,8 +881,12 @@ fn finds_index_whole(
             record.status,
             OperationStatus::Succeeded | OperationStatus::SucceededWithWarnings
         )
-        && summary.index.trees_walked
-        && summary.index.incomplete == 0
+        && match condition {
+            RepositoryCondition::IndexIncomplete => {
+                summary.index.trees_walked && summary.index.incomplete == 0
+            }
+            RepositoryCondition::PacksMissing => summary.index.packs_missing == Some(0),
+        }
 }
 
 /// Whether `record` is a successful backup, with warnings or without.

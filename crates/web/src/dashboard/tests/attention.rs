@@ -454,6 +454,28 @@ fn a_repositorys_condition_reads_who_ends_it() {
             ],
         }
     );
+    let packs = |clears_here| api::RepositoryAttentionDto {
+        condition: api::RepositoryConditionDto::PacksMissing,
+        ..index_incomplete("nas", clears_here)
+    };
+    assert_eq!(
+        repository_words(&packs(true), None),
+        Words {
+            id: msg::UI_MACHINE_CARD_PACKS_MISSING,
+            args: vec![("repository", text("nas")), ("clears", text("here"))],
+        }
+    );
+    assert_eq!(
+        repository_words(&packs(false), Some("demo-laptop")),
+        Words {
+            id: msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING,
+            args: vec![
+                ("repository", text("nas")),
+                ("clears", text("owner")),
+                ("hostname", text("demo-laptop")),
+            ],
+        }
+    );
     let unknown = api::RepositoryAttentionDto {
         condition: api::RepositoryConditionDto::Unknown,
         ..index_incomplete("nas", true)

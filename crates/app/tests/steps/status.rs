@@ -15,8 +15,8 @@ use cucumber::{given, then, when};
 use domain::execution::plan_state::{PlanActivity, PlanState};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedInARow, SkippedRun};
 use domain::execution::{
-    FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, TurnRefusal,
-    Warning, WarningKind,
+    FailureReason, Operation, OperationKind, OperationStatus, PackFault, Target, Trigger,
+    TurnRefusal, Warning, WarningKind,
 };
 use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
@@ -1090,6 +1090,11 @@ async fn failed_on_damage(
         "repository-index-incomplete" => FailureReason::IndexIncomplete { detail },
         "prune-refused-repository-damaged" => FailureReason::PruneRefusedDamaged { detail },
         "repository-data-awaiting-recovery" => FailureReason::DataAwaitingRecovery { detail },
+        "prune-refused-pack-missing" => FailureReason::PruneRefusedPackMissing {
+            what: PackFault::Missing,
+            pack: "0a1b2c3d".to_owned(),
+            detail: "Pack `0a1b2c3d` does not exist.".to_owned(),
+        },
         other => panic!("the scenario names a failure this step doesn't make: {other}"),
     };
     let world = &mut agent.status;
@@ -1099,30 +1104,49 @@ async fn failed_on_damage(
     world.keep(&run).await;
 }
 
+/// A check of the repository that ended `hours` hours ago, 5 minutes after
+/// it began, counting `missing` packs gone from storage or of another
+/// size: it noticed them then.
+#[given(
+    regex = r#"^a check of the repository "([^"]+)" counted (\d+) packs? missing (\d+) hours ago$"#
+)]
+async fn check_counted_packs_missing(
+    agent: &mut Agent,
+    repository: String,
+    missing: u64,
+    hours: i64,
+) {
+    let ended = hours_ago(hours);
+    let started = ended - SignedDuration::from_mins(5);
+    let index = IndexFindings {
+        incomplete: 0,
+        awaiting_recovery: 0,
+        trees_walked: true,
+        packs_missing: Some(missing),
+    };
+    keep_check(&mut agent.status, &repository, started, ended, index).await;
+}
+
 /// A check of the repository that began `began` hours ago and ended an
 /// hour later, as `outcome` says.
 #[given(
-    regex = r#"^a check of the repository "([^"]+)" began (\d+) hours ago and (walked every tree and found nothing no index file lists|found (\d+) things? no index file lists|stopped walking the trees|failed|was canceled)$"#
+    regex = r#"^a check of the repository "([^"]+)" began (\d+) hours ago and (walked every tree and found nothing no index file lists|walked every tree and found nothing no index file lists but counted \d+ packs? missing|found \d+ things? no index file lists|stopped walking the trees|found every pack|found every pack but stopped walking the trees|counted \d+ packs? missing|was recorded before packs were counted|failed|was canceled)$"#
 )]
-async fn check_began(
-    agent: &mut Agent,
-    repository: String,
-    began: i64,
-    outcome: String,
-    found: String,
-) {
+async fn check_began(agent: &mut Agent, repository: String, began: i64, outcome: String) {
     let started = hours_ago(began);
     let ended = started + SignedDuration::from_hours(1);
     let world = &mut agent.status;
-    let mut check = world.maintenance(
-        OperationKind::Check,
-        Trigger::Schedule,
-        &repository,
-        started,
-    );
-    check.start(started).expect("a queued check starts");
-    let index = match outcome.as_str() {
-        "failed" => {
+    if matches!(outcome.as_str(), "failed" | "was canceled") {
+        let mut check = world.maintenance(
+            OperationKind::Check,
+            Trigger::Schedule,
+            &repository,
+            started,
+        );
+        check.start(started).expect("a queued check starts");
+        if outcome == "was canceled" {
+            check.cancel(ended).expect("a running check is canceled");
+        } else {
             check
                 .fail(
                     FailureReason::EngineFailed {
@@ -1131,25 +1155,63 @@ async fn check_began(
                     ended,
                 )
                 .expect("a running check fails");
-            world.keep(&check).await;
-            return;
         }
-        "was canceled" => {
-            check.cancel(ended).expect("a running check is canceled");
-            world.keep(&check).await;
-            return;
-        }
-        "stopped walking the trees" => IndexFindings::default(),
-        _ => IndexFindings {
-            incomplete: found.parse().unwrap_or(0),
-            awaiting_recovery: 0,
-            trees_walked: true,
-        },
+        world.keep(&check).await;
+        return;
+    }
+    // The number the outcome names, if it names one.
+    let count = || {
+        outcome
+            .split(' ')
+            .find_map(|word| word.parse::<u64>().ok())
+            .expect("the outcome names a number")
     };
+    let whole = IndexFindings {
+        incomplete: 0,
+        awaiting_recovery: 0,
+        trees_walked: true,
+        packs_missing: Some(0),
+    };
+    let index = match outcome.as_str() {
+        "stopped walking the trees" => IndexFindings::default(),
+        "found every pack but stopped walking the trees" => IndexFindings {
+            trees_walked: false,
+            ..whole
+        },
+        "was recorded before packs were counted" => IndexFindings {
+            packs_missing: None,
+            ..whole
+        },
+        counted if counted.contains("counted ") => IndexFindings {
+            packs_missing: Some(count()),
+            ..whole
+        },
+        found if found.ends_with("no index file lists") && found.starts_with("found ") => {
+            IndexFindings {
+                incomplete: count(),
+                ..whole
+            }
+        }
+        _ => whole,
+    };
+    keep_check(world, &repository, started, ended, index).await;
+}
+
+/// Keeps a check of `repository` that began at `started` and succeeded at
+/// `ended`, finding `index`.
+async fn keep_check(
+    world: &mut StatusWorld,
+    repository: &str,
+    started: Timestamp,
+    ended: Timestamp,
+    index: IndexFindings,
+) {
+    let mut check = world.maintenance(OperationKind::Check, Trigger::Schedule, repository, started);
+    check.start(started).expect("a queued check starts");
     check.succeed(ended).expect("a running check succeeds");
     let summary = CheckSummary {
         index,
-        repository: repository_id(&repository),
+        repository: repository_id(repository),
         errors: 0,
         warnings: 0,
         read: DataRead::Structure,
@@ -1182,6 +1244,76 @@ fn says_index_incomplete(agent: &mut Agent, repository: String, by: String) {
             clears_here: by == "a check here",
         }]
     );
+}
+
+#[then(
+    regex = r#"^the summary says the repository "([^"]+)" needs attention because packs are missing, until (a check here|this machine maintains it and a check here) finds them all$"#
+)]
+fn says_packs_missing(agent: &mut Agent, repository: String, by: String) {
+    let status = agent.status.status();
+    assert_eq!(
+        status.repository_attention,
+        [attention_of(
+            agent,
+            &repository,
+            RepositoryCondition::PacksMissing,
+            by == "a check here"
+        )]
+    );
+}
+
+#[then(
+    expr = "the summary says the repository {string} needs attention because its index is incomplete and because packs are missing"
+)]
+fn says_index_incomplete_and_packs_missing(agent: &mut Agent, repository: String) {
+    let status = agent.status.status();
+    assert_eq!(
+        status.repository_attention,
+        [
+            attention_of(
+                agent,
+                &repository,
+                RepositoryCondition::IndexIncomplete,
+                true
+            ),
+            attention_of(agent, &repository, RepositoryCondition::PacksMissing, true),
+        ]
+    );
+}
+
+#[then(expr = "the summary says no pack of {string} is missing")]
+fn says_no_pack_missing(agent: &mut Agent, repository: String) {
+    let status = agent.status.status();
+    assert!(
+        !status.repository_attention.iter().any(|attention| {
+            attention.repository == repository_alias(&repository)
+                && attention.condition == RepositoryCondition::PacksMissing
+        }),
+        "{:?}",
+        status.repository_attention
+    );
+}
+
+/// The repository `name` in `condition`, as the summary names it.
+fn attention_of(
+    agent: &Agent,
+    name: &str,
+    condition: RepositoryCondition,
+    clears_here: bool,
+) -> RepositoryAttention {
+    let alias = repository_alias(name);
+    let id = agent
+        .status
+        .config
+        .as_ref()
+        .and_then(|config| config.repository(&alias))
+        .and_then(|entry| entry.id.clone());
+    RepositoryAttention {
+        repository: alias,
+        id,
+        condition,
+        clears_here,
+    }
 }
 
 #[then(expr = "the summary says the index of {string} is whole")]

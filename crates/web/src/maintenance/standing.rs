@@ -136,9 +136,19 @@ pub(crate) struct ConditionAlert {
     pub(crate) guide: bool,
 }
 
+/// Whether the repository's page offers the check that ends its
+/// `conditions`: once, whatever how many of them a check here ends
+/// (decision 231), so no two buttons share its id.
+pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bool) -> bool {
+    conditions
+        .iter()
+        .any(|condition| condition_alert(*condition, maintained).check)
+}
+
 /// The alert of a repository in `condition`, which this agent `maintained`
 /// or not: only a check here ends an incomplete index, so a repository
-/// maintained elsewhere says to maintain it here first.
+/// maintained elsewhere says to maintain it here first. Missing packs
+/// alike: only a check here counts them all again.
 pub(crate) fn condition_alert(
     condition: RepositoryConditionDto,
     maintained: bool,
@@ -150,6 +160,16 @@ pub(crate) fn condition_alert(
                 msg::UI_INDEX_INCOMPLETE_CHECK
             } else {
                 msg::UI_INDEX_INCOMPLETE_MAINTAIN
+            }),
+            check: maintained,
+            guide: true,
+        },
+        RepositoryConditionDto::PacksMissing => ConditionAlert {
+            said: msg::UI_PACKS_MISSING,
+            next: Some(if maintained {
+                msg::UI_PACKS_MISSING_CHECK
+            } else {
+                msg::UI_PACKS_MISSING_MAINTAIN
             }),
             check: maintained,
             guide: true,

@@ -362,6 +362,15 @@ ui-index-incomplete-check = Check the { -repository } now: only a check that fin
 # What to do, after ui-index-incomplete, when this machine doesn't maintain the repository: only a check this machine runs once it maintains the repository ends this (decision 231). The link ui-index-incomplete-guide follows it.
 ui-index-incomplete-maintain = For now, only a check on this { -machine } ends this: maintain the { -repository } from this { -machine }, then check it. Until then, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
 
+# A warning in a repository's maintenance section, also said assertively when the page first shows it: packs the repository's index lists are gone from its storage or aren't the size the index says, counted by a check or met by a refused prune, and no check since found them all (#2234). ui-packs-missing-check or ui-packs-missing-maintain follows it in the same alert.
+ui-packs-missing = Needs attention: some { -pack(form: "other") } the { -index } of this { -repository } lists are gone from its storage or aren't the size the { -index } says, so { -snapshot(form: "other") } that use them may not restore whole. Nothing dismisses this.
+
+# What to do, after ui-packs-missing, when this machine maintains the repository; the button ui-index-incomplete-check-button and the link ui-index-incomplete-guide follow it.
+ui-packs-missing-check = Check that the disk or the service the { -repository } is on still holds its files, then check the { -repository }: only a check that finds every { -pack } ends this. Until then, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
+
+# What to do, after ui-packs-missing, when this machine doesn't maintain the repository: only a check this machine runs once it maintains the repository ends this (decision 231). The link ui-index-incomplete-guide follows it.
+ui-packs-missing-maintain = For now, only a check on this { -machine } ends this: maintain the { -repository } from this { -machine }, then check it. Until then, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
+
 # The button in that alert that reviews a check of the repository, as ui-maintenance-check does.
 # $alias (string): the repository's alias.
 ui-index-incomplete-check-button = Check { $alias } now

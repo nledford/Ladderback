@@ -5,6 +5,7 @@ use domain::execution::{
     FailureReason, Operation, OperationKind, OperationStatus, Target, Trigger, Warning,
     WarningKind, warning_kinds,
 };
+use domain::fleet::RepositoryCondition;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 
 use crate::ports::EngineResult;
@@ -116,23 +117,22 @@ pub trait OperationStore: Send + Sync {
     /// operation found no repository (decision 53).
     async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError>;
 
-    /// When the operation that noticed `repository`'s index incomplete
-    /// ended, and the repository ID it named, the one that ended last of
-    /// those the log holds, or `None`
-    /// when none did (#2232; §16, decision 223): an operation that recorded
-    /// the warning `repository-index-incomplete` (a backup, a check), or
-    /// that failed with that code or was refused as a prune over it
-    /// (`prune-refused-repository-damaged`). What it noticed is dated never
+    /// When the operation that noticed `repository` in `condition` ended,
+    /// and the repository ID it named, the one that ended last of those
+    /// the log holds, or `None` when none did (§16, decisions 223 and
+    /// 231), the operations
+    /// [`OperationRecord::notices`] names. What it noticed is dated never
     /// before it noticed it: an operation still running, whose warning
     /// the log keeps before its ending hooks run, hasn't ended, and one
     /// that recovery ended with no finish time ended by the start that
     /// ended it. The status summary asks it of every repository at every
     /// read, so a store answers it from those operations alone, never from
     /// the whole log or its warnings.
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        condition: RepositoryCondition,
         repository: RepositoryKey<'_>,
-    ) -> Result<Option<IndexNoticed>, StoreError>;
+    ) -> Result<Option<Noticed>, StoreError>;
 
     /// The newest backup of `plan` the log shows as queued or running, or
     /// `None` when every backup of it finished. The hub asks it before it
@@ -177,7 +177,7 @@ pub trait OperationStore: Send + Sync {
     /// start time, warnings and target, and none gets a finish time, because
     /// when it ended is unknown; each keeps `owing.at`, the start's time, as
     /// the latest it can have ended by, which dates what it noticed
-    /// ([`index_noticed`](Self::index_noticed)). It never ends one as
+    /// ([`noticed`](Self::noticed)). It never ends one as
     /// succeeded, and leaves every queued and finished operation as it
     /// was. A running maintenance operation that held its repository (I7)
     /// stops holding it. A backup
@@ -216,12 +216,12 @@ impl std::fmt::Debug for Owing<'_> {
     }
 }
 
-/// The answer of [`OperationStore::index_noticed`]: when the last operation
-/// that noticed a repository's index incomplete ended, and the repository
-/// ID it named, if any. Asked by alias, that ID is what tells the noticed
-/// repository from another the alias pointed at since (#2232).
+/// The answer of [`OperationStore::noticed`]: when the last operation that
+/// noticed a repository's condition ended, and the repository ID it named,
+/// if any. Asked by alias, that ID is what tells the noticed repository
+/// from another the alias pointed at since (#2232).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexNoticed {
+pub struct Noticed {
     /// Its finish, or, for one recovery ended, when the start that ended
     /// it ran; `None` while one that noticed it still runs, as no check
     /// can be shown to have begun after it noticed it until it ends.
@@ -431,19 +431,39 @@ impl OperationRecord {
         }
     }
 
-    /// Whether this operation noticed its repository's index incomplete
-    /// (§16, decision 223): it recorded the warning that says so, or failed
-    /// with its code, or was refused as a prune over it.
-    pub fn notices_incomplete_index(&self) -> bool {
-        self.warning_kinds
-            .contains(&WarningKind::RepositoryIndexIncomplete)
-            || matches!(
-                &self.status,
-                OperationStatus::Failed {
-                    reason: FailureReason::IndexIncomplete { .. }
-                        | FailureReason::PruneRefusedDamaged { .. }
-                }
-            )
+    /// Whether this operation noticed its repository in `condition` (§16,
+    /// decisions 223 and 231). An incomplete index: it recorded the warning
+    /// `repository-index-incomplete` (a backup, a check), failed with that
+    /// code (a restore, a download), or was refused as a prune over it
+    /// (`prune-refused-repository-damaged`). Pack files missing (#2234): a
+    /// check whose result counts one gone from storage or of another size,
+    /// or a prune refused for one (`prune-refused-pack-missing`).
+    pub fn notices(&self, condition: RepositoryCondition) -> bool {
+        match condition {
+            RepositoryCondition::IndexIncomplete => {
+                self.warning_kinds
+                    .contains(&WarningKind::RepositoryIndexIncomplete)
+                    || matches!(
+                        &self.status,
+                        OperationStatus::Failed {
+                            reason: FailureReason::IndexIncomplete { .. }
+                                | FailureReason::PruneRefusedDamaged { .. }
+                        }
+                    )
+            }
+            RepositoryCondition::PacksMissing => {
+                matches!(
+                    &self.result,
+                    Some(EngineResult::Check(summary))
+                        if summary.index.packs_missing.is_some_and(|count| count > 0)
+                ) || matches!(
+                    &self.status,
+                    OperationStatus::Failed {
+                        reason: FailureReason::PruneRefusedPackMissing { .. }
+                    }
+                )
+            }
+        }
     }
 
     /// The repository this record is running maintenance on: set for a

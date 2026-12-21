@@ -194,10 +194,11 @@ impl OperationStore for InMemoryOperationStore {
         }))
     }
 
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        condition: domain::fleet::RepositoryCondition,
         repository: RepositoryKey<'_>,
-    ) -> Result<Option<crate::ports::IndexNoticed>, StoreError> {
+    ) -> Result<Option<crate::ports::Noticed>, StoreError> {
         // Locked in the order `end_owing` locks them.
         let stored = self.stored();
         let recovered = self.recovered();
@@ -210,12 +211,12 @@ impl OperationStore for InMemoryOperationStore {
         Ok(stored
             .values()
             .map(|detail| &detail.record)
-            .filter(|record| record.names(repository) && record.notices_incomplete_index())
+            .filter(|record| record.names(repository) && record.notices(condition))
             .max_by_key(|record| {
                 let at = ended(record);
                 (at.is_none(), at)
             })
-            .map(|record| crate::ports::IndexNoticed {
+            .map(|record| crate::ports::Noticed {
                 at: ended(record),
                 repository: record.target.repository.clone(),
             }))

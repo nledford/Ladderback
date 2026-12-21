@@ -12,6 +12,7 @@ import path from "node:path";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 
+import { expect } from "../support/expect.ts";
 import { ISOLATION, journey, namePattern, pressUntilFocused } from "../support/keyboard.ts";
 import { patienceMs, untilStepLimit } from "../support/patience.ts";
 import { stopDaemon } from "../support/teardown.ts";
@@ -931,6 +932,10 @@ Given(
 const indexSaidIncomplete = new WeakMap<BrowserWorld, { said: boolean }>();
 
 function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): void {
+  sayCondition(world, alias, ["index-incomplete"], plan);
+}
+
+function sayCondition(world: BrowserWorld, alias: string, conditions: string[], plan?: string): void {
   const saying = { said: true };
   indexSaidIncomplete.set(world, saying);
   world.contextRoutes.push(async (context) => {
@@ -944,7 +949,11 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
           coverage?: { attention?: unknown };
         };
         const clearsHere = /^maintenance = "local"$/m.test(await readFile(configPath(world), "utf8"));
-        body["repository-attention"] = [{ repository: alias, condition: "index-incomplete", "clears-here": clearsHere }];
+        body["repository-attention"] = conditions.map((condition) => ({
+          repository: alias,
+          condition,
+          "clears-here": clearsHere,
+        }));
         if (plan !== undefined && body.coverage) {
           body.coverage.attention = { reason: "failed", plan };
         }
@@ -956,6 +965,18 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
 
 Given("the daemon says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {
   sayIndexIncomplete(this, alias);
+});
+
+Given("the daemon says packs of {string} are missing", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["packs-missing"]);
+});
+
+Given("the daemon says the index of {string} is incomplete and packs of it are missing", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["index-incomplete", "packs-missing"]);
+});
+
+Then("the page offers exactly one button {string}", async function (this: BrowserWorld, name: string) {
+  await expect(this.page.getByRole("button", { name: namePattern(name) })).toHaveCount(1);
 });
 
 When("the daemon no longer says the index of {string} is incomplete", function (this: BrowserWorld, alias: string) {

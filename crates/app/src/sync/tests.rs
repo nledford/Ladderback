@@ -418,10 +418,11 @@ fn locked() -> StoreError {
 
 #[async_trait::async_trait]
 impl crate::ports::OperationStore for UnreadableOperations {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: crate::ports::RepositoryKey<'_>,
-    ) -> Result<Option<crate::ports::IndexNoticed>, crate::ports::StoreError> {
+    ) -> Result<Option<crate::ports::Noticed>, crate::ports::StoreError> {
         Ok(None)
     }
     async fn save(

@@ -571,6 +571,10 @@ pub enum RepositoryConditionDto {
     /// Its index lists nowhere data a snapshot uses, until a check that
     /// began after it was noticed finds the index whole (decision 223).
     IndexIncomplete,
+    /// Pack files the index lists are gone from the repository's storage,
+    /// or of another size than it says, until a check that began after
+    /// it was noticed ran to its end and counted none (#2234).
+    PacksMissing,
     /// A condition of a later release.
     #[serde(other)]
     Unknown,

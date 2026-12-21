@@ -240,10 +240,11 @@ impl Journal {
 
 #[async_trait]
 impl OperationStore for Journal {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
@@ -314,10 +315,11 @@ impl Flaky {
 
 #[async_trait]
 impl OperationStore for Flaky {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
@@ -386,10 +388,11 @@ impl Stalled {
 
 #[async_trait]
 impl OperationStore for Stalled {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
@@ -1441,10 +1444,11 @@ struct Slow {
 
 #[async_trait]
 impl OperationStore for Slow {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(

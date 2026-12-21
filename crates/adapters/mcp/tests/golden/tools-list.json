@@ -981,6 +981,10 @@
               "type": "string"
             },
             {
+              "const": "packs-missing",
+              "type": "string"
+            },
+            {
               "const": "unknown",
               "type": "string"
             }

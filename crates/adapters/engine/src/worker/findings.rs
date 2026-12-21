@@ -268,6 +268,10 @@ pub(crate) struct CheckReport {
     /// stops it at its first `ErrorCheckingTrees`, leaving the trees after
     /// it unread, so a check whose walk stopped may have missed data.
     pub(crate) trees_walked: bool,
+    /// The cold half's packs the index lists as live or marked for recovery
+    /// that the storage doesn't hold as it lists them, each counted once
+    /// (#2234).
+    pub(crate) packs_missing: u64,
 }
 
 /// The data snapshots use that the index the check walked doesn't list,
@@ -372,11 +376,14 @@ fn summaries(incomplete: &Tally, awaiting: &Tally) -> Vec<(WarningCode, String)>
 ///
 /// Data a snapshot uses that the index doesn't list is folded into one
 /// warning for each kind, sent before everything else: `scan`, run only
-/// when there is such data, tells data no index file lists from data only
-/// marked packs hold (#2165). The findings are read twice: first for the
-/// packs gone from storage and whether any data is missing, then to send
-/// them. The error that stopped the walk through the trees is sent as well,
-/// in rustic's words, since it says the walk stopped.
+/// when there is such data or a pack gone, tells data no index file lists
+/// from data only marked packs hold (#2165), and a pack gone that the
+/// index lists as live or marked for recovery from one every earliest
+/// listing marks for deletion, which isn't counted missing (#2234). The
+/// findings are read twice: first for the packs gone from storage and
+/// whether any data is missing, then to send them. The error that stopped
+/// the walk through the trees is sent as well, in rustic's words, since it
+/// says the walk stopped.
 pub(crate) fn check_report<L: Debug, F: Debug + Display>(
     findings: &[(L, F)],
     scan: impl FnOnce() -> IndexScan,
@@ -389,14 +396,13 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
         any_missing |= finding_code(level) == WarningCode::CheckError
             && matches!(finding_of(&debug, found), Finding::NotInIndex(_));
     }
-    let mut gaps = Gaps::new(
-        if any_missing {
-            scan()
-        } else {
-            IndexScan::default()
-        },
-        gone,
-    );
+    let scan = if any_missing || !gone.is_empty() {
+        scan()
+    } else {
+        IndexScan::default()
+    };
+    let packs_missing = gone.iter().filter(|pack| !scan.deletes(pack)).count();
+    let mut gaps = Gaps::new(scan, gone);
     let mut errors = Vec::new();
     let mut rest = Vec::new();
     let mut unindexed = 0_u64;
@@ -456,6 +462,7 @@ pub(crate) fn check_report<L: Debug, F: Debug + Display>(
         index_incomplete: gaps.incomplete.0,
         awaiting_recovery: gaps.awaiting.0,
         trees_walked,
+        packs_missing: u64::try_from(packs_missing).unwrap_or(u64::MAX),
     }
 }
 
@@ -756,6 +763,7 @@ mod tests {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
                 trees_walked: true,
+                packs_missing: 1,
                 sent: vec![
                     (
                         WarningCode::CheckIndexMismatch,
@@ -794,6 +802,7 @@ mod tests {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
                 trees_walked: true,
+                packs_missing: 1,
                 sent: vec![
                     (WarningCode::CheckError, "the engine's words.".to_owned()),
                     (WarningCode::CheckWarning, "the engine's words.".to_owned()),
@@ -813,6 +822,7 @@ mod tests {
                 index_incomplete: 0,
                 awaiting_recovery: 0,
                 trees_walked: true,
+                packs_missing: 0,
                 sent: vec![(WarningCode::CheckWarning, "a".to_owned())],
                 errors: 0,
                 warnings: 1,
@@ -1276,13 +1286,65 @@ mod tests {
         );
     }
 
-    /// A healthy check, and one whose findings miss no data, never read the
-    /// index files a second time.
+    /// The cold half's packs the storage doesn't hold, or holds at another
+    /// size, are counted, each once, at whatever level rustic found them;
+    /// the hot half's aren't, as the cold half holds the same data (#2234).
+    #[test]
+    fn the_cold_halfs_packs_gone_or_of_another_size_are_counted_once_each() {
+        let found = [
+            (Level::Error, pack_gone(PACK)),
+            (Level::Warn, pack_gone(PACK)),
+            (
+                Level::Error,
+                Walked::PackSizeMismatchIndex {
+                    id: Hex(OTHER_PACK),
+                    mark: Mark::None,
+                    index_size: 4096,
+                    size: 100,
+                },
+            ),
+            (
+                Level::Error,
+                Walked::NoHotPack {
+                    id: PackId(Hex(TREE)),
+                    mark: Mark::None,
+                    size: 4096,
+                },
+            ),
+        ];
+        let report = check_report(&found, IndexScan::default);
+        assert_eq!(report.packs_missing, 2);
+        // Their data is still listed: none of it is missing from the index.
+        assert_eq!((report.index_incomplete, report.awaiting_recovery), (0, 0));
+    }
+
+    /// A pack gone that prune deletes, as the listing prune keeps marks it,
+    /// isn't counted; the mark rustic's finding names is never read, since
+    /// it may be another listing's (#2234).
+    #[test]
+    fn a_pack_gone_that_prune_deletes_isnt_counted() {
+        let found = [
+            (Level::Error, pack_gone(PACK)),
+            (Level::Error, pack_gone(OTHER_PACK)),
+        ];
+        let report = check_report(&found, || IndexScan::default().deleting(&[PACK]));
+        assert_eq!(report.packs_missing, 1);
+    }
+
+    /// A healthy check, and one whose findings miss no data and no pack,
+    /// never read the index files a second time.
     #[test]
     fn a_check_that_finds_no_data_missing_doesnt_scan_the_index() {
         let found = [
             (Level::Warn, Walked::Other("a")),
-            (Level::Error, pack_gone(PACK)),
+            (
+                Level::Error,
+                Walked::NoHotPack {
+                    id: PackId(Hex(PACK)),
+                    mark: Mark::None,
+                    size: 4096,
+                },
+            ),
             (
                 Level::Warn,
                 Walked::SubTreeMissingInIndex {
@@ -1292,7 +1354,14 @@ mod tests {
             ),
         ];
         let report = check_report(&found, unscanned);
-        assert_eq!((report.index_incomplete, report.awaiting_recovery), (0, 0));
+        assert_eq!(
+            (
+                report.index_incomplete,
+                report.awaiting_recovery,
+                report.packs_missing
+            ),
+            (0, 0, 0)
+        );
         assert_eq!(
             check_report::<Level, Walked>(&[], unscanned),
             CheckReport {

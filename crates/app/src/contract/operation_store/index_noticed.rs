@@ -1,16 +1,18 @@
-//! The contract of [`OperationStore::index_noticed`] (#2232; §16, decision
-//! 223): when the last operation that noticed a repository's index
-//! incomplete ended, by the repository's ID or by the alias it ran under.
+//! The contract of [`OperationStore::noticed`] for an incomplete index
+//! (#2232; §16, decision 223): when the last operation that noticed a
+//! repository's index incomplete ended, by the repository's ID or by the
+//! alias it ran under.
 //! One that recovery ended is a case of the recovery suite, which runs on
 //! a store of its own.
 
 use domain::execution::{
     FailureReason, Operation, OperationKind, Target, Trigger, Warning, WarningKind,
 };
+use domain::fleet::RepositoryCondition;
 use domain::{RepositoryAlias, RepositoryId, Timestamp};
 
 use super::{applied, at, id, save};
-use crate::ports::{IndexNoticed, OperationStore, RepositoryKey};
+use crate::ports::{Noticed, OperationStore, RepositoryKey};
 
 pub(super) async fn run(store: &dyn OperationStore) {
     let ids: Option<Vec<RepositoryId>> = ["a1", "a2", "a3"]
@@ -96,8 +98,10 @@ async fn noticed(store: &dyn OperationStore, repository: RepositoryKey<'_>) -> O
 pub(super) async fn answer(
     store: &dyn OperationStore,
     repository: RepositoryKey<'_>,
-) -> Option<IndexNoticed> {
-    let answer = store.index_noticed(repository).await;
+) -> Option<Noticed> {
+    let answer = store
+        .noticed(RepositoryCondition::IndexIncomplete, repository)
+        .await;
     assert!(
         answer.is_ok(),
         "asking about {repository:?} failed: {answer:?}"
@@ -265,7 +269,7 @@ async fn an_entry_with_no_id_is_asked_by_the_alias_its_operations_ran_under(
     );
     assert_eq!(
         answer(store, RepositoryKey::Alias(attic)).await,
-        Some(IndexNoticed {
+        Some(Noticed {
             at: Some(at(9_100)),
             repository: Some(repository.clone()),
         }),
@@ -311,7 +315,7 @@ async fn an_operation_still_running_has_noticed_it_with_no_end(store: &dyn Opera
     save(store, &unnamed, None).await;
     assert_eq!(
         answer(store, RepositoryKey::Alias(&loft)).await,
-        Some(IndexNoticed {
+        Some(Noticed {
             at: None,
             repository: None,
         })
@@ -329,7 +333,7 @@ async fn an_operation_still_running_has_noticed_it_with_no_end(store: &dyn Opera
         None,
     )
     .await;
-    let still_running = Some(IndexNoticed {
+    let still_running = Some(Noticed {
         at: None,
         repository: Some(repository.clone()),
     });

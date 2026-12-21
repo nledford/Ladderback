@@ -813,11 +813,12 @@ impl OperationStore for Counted {
         self.log.list(query).await
     }
 
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        condition: domain::fleet::RepositoryCondition,
         repository: crate::ports::RepositoryKey<'_>,
-    ) -> Result<Option<crate::ports::IndexNoticed>, StoreError> {
-        self.log.index_noticed(repository).await
+    ) -> Result<Option<crate::ports::Noticed>, StoreError> {
+        self.log.noticed(condition, repository).await
     }
 
     async fn ever_succeeded(&self, plan: &PlanId) -> Result<bool, StoreError> {
@@ -1679,6 +1680,7 @@ fn whole_index_of(repository: domain::RepositoryId) -> crate::ports::CheckSummar
             incomplete: 0,
             awaiting_recovery: 0,
             trees_walked: true,
+            packs_missing: Some(0),
         },
         repository,
         errors: 0,

@@ -1010,6 +1010,14 @@ pub struct IndexFindings {
     /// stops it at its first tree it can't read, so the counts of a check
     /// whose walk stopped may leave data out.
     pub trees_walked: bool,
+    /// The pack files the index lists, of the cold half, that the storage
+    /// doesn't hold or holds at another size, leaving out each one prune
+    /// would delete: one whose listing prune keeps marks it for deletion
+    /// (#2234; §16, decision 231). rustic lists the packs before it walks
+    /// the trees, so the count is whole whether the walk ran to its end or
+    /// not. `None` for a check recorded before these were counted: it says
+    /// nothing of them.
+    pub packs_missing: Option<u64>,
 }
 
 /// What an adoption's rewrite left in the repository.

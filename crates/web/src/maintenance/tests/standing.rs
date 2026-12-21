@@ -169,6 +169,42 @@ fn an_incomplete_index_maintained_elsewhere_says_to_maintain_it_here_first() {
     );
 }
 
+/// #2234: missing packs say what is wrong and what to do in their own
+/// words, and offer the check only where it ends them.
+#[test]
+fn missing_packs_say_their_own_words_and_offer_the_check_only_here() {
+    assert_eq!(
+        condition_alert(RepositoryConditionDto::PacksMissing, true),
+        ConditionAlert {
+            said: msg::UI_PACKS_MISSING,
+            next: Some(msg::UI_PACKS_MISSING_CHECK),
+            check: true,
+            guide: true,
+        }
+    );
+    assert_eq!(
+        condition_alert(RepositoryConditionDto::PacksMissing, false),
+        ConditionAlert {
+            said: msg::UI_PACKS_MISSING,
+            next: Some(msg::UI_PACKS_MISSING_MAINTAIN),
+            check: false,
+            guide: true,
+        }
+    );
+}
+
+/// Decision 231: the check is offered when any condition a check here ends
+/// stands, and never when none does or this machine doesn't maintain it.
+#[test]
+fn the_check_is_offered_once_for_any_condition_a_check_here_ends() {
+    use RepositoryConditionDto::{IndexIncomplete, PacksMissing, Unknown};
+    assert!(offers_check(&[IndexIncomplete, PacksMissing], true));
+    assert!(offers_check(&[Unknown, PacksMissing], true));
+    assert!(!offers_check(&[Unknown], true));
+    assert!(!offers_check(&[], true));
+    assert!(!offers_check(&[IndexIncomplete, PacksMissing], false));
+}
+
 // I11: a condition a later daemon names is still never shown as healthy.
 #[test]
 fn a_condition_this_page_cannot_name_says_to_reload_and_offers_nothing_else() {

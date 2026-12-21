@@ -542,6 +542,7 @@ async fn every_result_is_stored_as_json_of_its_type() {
                     incomplete: 2,
                     awaiting_recovery: 1,
                     trees_walked: true,
+                    packs_missing: None,
                 },
                 read: domain::planning::DataRead::Structure,
                 repository: repository(),

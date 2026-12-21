@@ -262,6 +262,15 @@ ui-dashboard-attention-index-incomplete = { $clears ->
    *[owner] The { -index } of { $repository } on { $hostname } doesn't list data a { -snapshot } uses, so that { -snapshot } may not restore whole. For now, only a check on { $hostname } ends this: set the maintenance of { $repository } to { "local" } there, then run a check that finds the { -index } whole.
 }
 
+# A link after ui-dashboard-summary to the page of a machine some of whose repositories' pack files are gone from storage or aren't the size the index says, as ui-machine-card-packs-missing says it, beside any other reason the machine needs attention (§16, decision 231). Also said on its own, assertively, through the screen reader's announcer, after ui-dashboard-news-attention.
+# $hostname (string): the machine's name.
+# $repository (string): the repository's alias on the machine.
+# $clears (string): "here" when the machine's settings say it maintains the repository (maintenance "local"), so a check it runs ends this; "owner" otherwise (maintenance "hub" or "none"): no other machine's check ends this yet, only one this machine runs once its maintenance of the repository is "local".
+ui-dashboard-attention-packs-missing = { $clears ->
+    [here] Some { -pack(form: "other") } of { $repository } on { $hostname } are gone from its storage or aren't the size its { -index } says; { -snapshot(form: "other") } that use them may not restore whole until a check there finds them all.
+   *[owner] Some { -pack(form: "other") } of { $repository } on { $hostname } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole. For now, only a check on { $hostname } ends this: set the maintenance of { $repository } to { "local" } there, then run a check that finds them all.
+}
+
 # A link after ui-dashboard-summary to the page of a machine one of whose repositories needs attention for a reason this page, older than the hub, can't name (§16, decision 231). Also said on its own, assertively, through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $repository (string): the repository's alias on the machine.
@@ -341,6 +350,14 @@ ui-machine-card-failed = The last run of { $plan } failed.
 ui-machine-card-index-incomplete = { $clears ->
     [here] The { -index } of { $repository } doesn't list data a { -snapshot } uses; that { -snapshot } may not restore whole until a check here finds the { -index } whole.
    *[owner] The { -index } of { $repository } doesn't list data a { -snapshot } uses, so that { -snapshot } may not restore whole. For now, only a check on this { -machine } ends this: set the maintenance of { $repository } to { "local" } here, then run a check that finds the { -index } whole.
+}
+
+# Why a card needs attention, beside any other reason (§16, decision 231): pack files the repository's index lists are gone from its storage or aren't the size the index says, counted by a check or met by a refused prune, and no check since found them all (#2234). Only such a check ends it.
+# $repository (string): the repository's alias on the machine.
+# $clears (string): "here" when this machine's settings say it maintains the repository (maintenance "local"), so a check it runs ends this; "owner" otherwise (maintenance "hub" or "none"): no other machine's check ends this yet, only one this machine runs once its maintenance of the repository is "local".
+ui-machine-card-packs-missing = { $clears ->
+    [here] Some { -pack(form: "other") } of { $repository } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole until a check here finds them all.
+   *[owner] Some { -pack(form: "other") } of { $repository } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole. For now, only a check on this { -machine } ends this: set the maintenance of { $repository } to { "local" } here, then run a check that finds them all.
 }
 
 # Why a card needs attention, beside any other reason: one of its repositories needs it for a reason this page, older than the hub, can't name (§16, decision 231).

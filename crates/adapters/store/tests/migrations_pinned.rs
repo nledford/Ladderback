@@ -152,6 +152,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "pairing attempt",
         "a5b8cbb18b43e0ffd2d596ef413f42f337f472d85859deed70e440acc0ccd737a4f0e46bd948226d5985919dc068bbc9",
     ),
+    (
+        28,
+        "packs missing lookups",
+        "adcc0621dde4009a8073a56f61da2e1cb2e58f6994f6f3f8c78221619fe420daf2635038eec50f796548253a5a35f336",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

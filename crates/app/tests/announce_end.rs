@@ -204,10 +204,11 @@ impl Held {
 
 #[async_trait]
 impl OperationStore for Held {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
@@ -450,10 +451,11 @@ struct RefusesTheStart(InMemoryOperationStore);
 
 #[async_trait]
 impl OperationStore for RefusesTheStart {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
@@ -562,10 +564,11 @@ struct NotesWrites {
 
 #[async_trait]
 impl OperationStore for NotesWrites {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn recover(
