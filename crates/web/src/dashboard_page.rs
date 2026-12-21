@@ -34,7 +34,7 @@ use leptos_router::components::Redirect;
 use crate::components::card::{CARD_ITEM, CARDS};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{State, first_load, paced, say_when_shown};
-use crate::dashboard::{card_facts, needs_attention};
+use crate::dashboard::{card_facts, needs_attention, once_per_repository};
 use crate::routes::{NotFound, PageHeading};
 use crate::settings::agents::hub_known;
 use crate::start_page::notices;
@@ -98,16 +98,23 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
     let counted = Memo::new(move |_| {
         let now = now.get();
         shown.with(|machines| {
+            // A condition several machines report on one repository is
+            // linked once (decision 231, point 2); each machine still
+            // counts.
+            let listed: Vec<&[api::RepositoryAttentionDto]> = machines
+                .iter()
+                .map(|machine| machine.repository_attention.as_slice())
+                .collect();
             let needing = machines
                 .iter()
-                .filter(|machine| needs_attention(machine))
-                .map(|machine| {
-                    let facts = card_facts(machine, now);
+                .zip(once_per_repository(&listed))
+                .filter(|(machine, _)| needs_attention(machine))
+                .map(|(machine, repositories)| {
                     (
                         machine.machine_id.clone(),
                         machine.hostname.clone(),
-                        facts.attention,
-                        facts.repositories,
+                        card_facts(machine, now).attention,
+                        repositories,
                     )
                 })
                 .collect::<Vec<Needing>>();

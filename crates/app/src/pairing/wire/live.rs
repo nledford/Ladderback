@@ -7,13 +7,15 @@
 
 use super::{WireRefused, encoded, uuid};
 use api::sync::{
-    AgentFrame, HeartbeatAckPayload, HeartbeatPayload, LastRunPayload, MAX_FRAME_BYTES,
-    PlanPayload, PlansAckPayload, PlansPayload, ProgressPayload, RunningOpPayload, SkippedPayload,
+    AgentFrame, ConditionPayload, HeartbeatAckPayload, HeartbeatPayload, LastRunPayload,
+    MAX_FRAME_BYTES, PlanPayload, PlansAckPayload, PlansPayload, ProgressPayload, RunningOpPayload,
+    SkippedPayload,
 };
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
-    EpochSeconds, LastRun, LastRunOutcome, MAX_PLANS_REPORTED, OverdueAt, PlansReport,
-    ReportedPlan, ReportedProgress, ReportedSkips, SIGNATURE_BYTES, WireName, plans_kind,
+    EpochSeconds, LastRun, LastRunOutcome, MAX_CONDITIONS_REPORTED, MAX_PLANS_REPORTED, OverdueAt,
+    PlansReport, ReportedPlan, ReportedProgress, ReportedSkips, RepositoryAttention,
+    RepositoryCondition, SIGNATURE_BYTES, WireName, plans_kind,
 };
 use domain::maintenance::{MAX_RUNNING_BACKUPS, RunningBackup};
 use domain::planning::ScheduledMaintenance;
@@ -50,8 +52,17 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
                 at: skips.skipped_at.seconds(),
             })
             .collect(),
-        repos: Vec::new(),
-        repos_total: 0,
+        repos: report
+            .conditions()
+            .iter()
+            .map(|attention| ConditionPayload {
+                repo: attention.repository.as_str().to_owned(),
+                id: attention.id.as_ref().map(|id| id.as_str().to_owned()),
+                condition: attention.condition.wire_name().to_owned(),
+                here: attention.clears_here,
+            })
+            .collect(),
+        repos_total: report.conditions_total(),
     }
     .to_bytes()
 }
@@ -59,7 +70,8 @@ pub fn plans_payload(report: &PlansReport) -> Vec<u8> {
 /// `report` as one frame carries it: its plans in the configuration's
 /// order while the frame that signs them fits [`MAX_FRAME_BYTES`], and the
 /// rest counted with those it left out already (#1698); its skips in a row
-/// whole, which at their largest leave room for more than half a frame.
+/// and its repositories' conditions whole, which at their largest leave
+/// room for more than half a frame.
 pub fn plans_in_one_frame(report: PlansReport) -> PlansReport {
     plans_within(report, MAX_FRAME_BYTES)
 }
@@ -90,11 +102,15 @@ fn frame_bytes(report: &PlansReport) -> usize {
     .len()
 }
 
-/// The snapshot a payload's bytes hold: more plans or skips in a row than
-/// a snapshot holds, a plan ID or an alias that isn't one, an outcome, a
-/// kind of run or a reason this build doesn't know, a number past
-/// `i64::MAX`, which the hub's store can't hold, or a time past year 9999,
-/// which no timestamp holds, refuses it.
+/// The snapshot a payload's bytes hold: more plans, skips in a row or
+/// repositories' conditions than a snapshot holds, fewer conditions in all
+/// than it names, a plan ID, an alias or a repository ID that isn't one,
+/// an outcome, a kind of run or a reason this build doesn't know, a number
+/// past `i64::MAX`, which the hub's store can't hold, or a time past year
+/// 9999, which no timestamp holds, refuses it. A condition this build
+/// doesn't know, from a later release, is counted with those the snapshot
+/// left out, so the hub still counts the machine as needing attention for
+/// it (I11; #2235).
 pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
     let payload = PlansPayload::from_bytes(bytes).map_err(|_| WireRefused)?;
     let plans = payload
@@ -129,9 +145,47 @@ pub fn read_plans(bytes: &[u8]) -> Result<PlansReport, WireRefused> {
         .iter()
         .map(skips_of)
         .collect::<Result<Vec<_>, WireRefused>>()?;
+    if payload.repos.len() > MAX_CONDITIONS_REPORTED {
+        return Err(WireRefused);
+    }
+    let conditions = payload
+        .repos
+        .iter()
+        .map(condition_of)
+        .collect::<Result<Vec<_>, WireRefused>>()?;
     PlansReport::from_parts(plans, held(payload.left_out)?)
         .and_then(|report| report.with_skipped_parts(skipped))
+        .and_then(|report| {
+            let total = held(payload.repos_total).ok()?;
+            // Each condition named but not known here still counts, as one
+            // left out (the total), so it is never read as cleared.
+            if total < u64::try_from(payload.repos.len()).ok()? {
+                return None;
+            }
+            report.with_conditions_parts(conditions.into_iter().flatten().collect(), total)
+        })
         .ok_or(WireRefused)
+}
+
+/// A repository's condition as a snapshot relays it: none for a condition
+/// this build doesn't know.
+fn condition_of(relayed: &ConditionPayload) -> Result<Option<RepositoryAttention>, WireRefused> {
+    let repository = RepositoryAlias::parse(&relayed.repo).map_err(|_| WireRefused)?;
+    let id = relayed
+        .id
+        .as_deref()
+        .map(|id| RepositoryId::parse(id).map_err(|_| WireRefused))
+        .transpose()?;
+    Ok(
+        RepositoryCondition::from_wire_name(&relayed.condition).map(|condition| {
+            RepositoryAttention {
+                repository,
+                id,
+                condition,
+                clears_here: relayed.here,
+            }
+        }),
+    )
 }
 
 /// A repository's runs skipped in a row as a snapshot tells them.

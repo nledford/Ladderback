@@ -1107,7 +1107,9 @@ pub(crate) fn attention_count(machines: &[HubMachineDto]) -> usize {
 /// names a reason, or one of its repositories needs attention. Neither
 /// stands for the other.
 pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
-    attention_of(machine).is_some() || !machine.repository_attention.is_empty()
+    attention_of(machine).is_some()
+        || !machine.repository_attention.is_empty()
+        || machine.repository_attention_left_out > 0
 }
 
 /// Of each machine's repositories that need attention, in `listed`'s
@@ -1121,8 +1123,44 @@ pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
 pub(crate) fn once_per_repository(
     listed: &[&[RepositoryAttentionDto]],
 ) -> Vec<Vec<RepositoryAttentionDto>> {
-    let _ = listed;
-    todo!()
+    // Where each (ID, condition) is named: the machine and its entry.
+    let same = |a: &RepositoryAttentionDto, b: &RepositoryAttentionDto| {
+        a.repository_id.is_some()
+            && a.repository_id == b.repository_id
+            && a.condition == b.condition
+    };
+    let named_on = |attention: &RepositoryAttentionDto| {
+        // A machine ends it when any of its entries naming it does.
+        let mut reporting = listed.iter().enumerate().filter_map(|(machine, own)| {
+            let mut matching = own.iter().filter(|other| same(other, attention)).peekable();
+            matching.peek()?;
+            Some((machine, matching.any(|other| other.clears_here)))
+        });
+        let first = reporting.clone().next().map(|(machine, _)| machine);
+        reporting
+            .find(|(_, clears_here)| *clears_here)
+            .map(|(machine, _)| machine)
+            .or(first)
+    };
+    listed
+        .iter()
+        .enumerate()
+        .map(|(machine, own)| {
+            own.iter()
+                .filter(|attention| {
+                    attention.repository_id.is_none()
+                        || (named_on(attention) == Some(machine)
+                            // One entry of the machine's own, when two of its
+                            // aliases name the repository.
+                            && own
+                                .iter()
+                                .find(|other| same(other, attention))
+                                .is_some_and(|first| std::ptr::eq(first, *attention)))
+                })
+                .cloned()
+                .collect()
+        })
+        .collect()
 }
 
 /// Why the repository of `attention` needs attention, in words: on its

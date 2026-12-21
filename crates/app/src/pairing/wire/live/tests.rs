@@ -768,6 +768,17 @@ fn a_snapshot_with_too_many_conditions_or_one_that_isnt_one_is_refused() {
         with(r#"{"repo":"nas","condition":"packs-missing"}"#, 1),
         with(r#"{"condition":"packs-missing","here":true}"#, 1),
         with(nas, 9_223_372_036_854_775_808),
+        with(
+            r#"{"repo":"nas","condition":"pruned-later","here":true}"#,
+            0,
+        ),
+        with(
+            &(0..=MAX_CONDITIONS_REPORTED)
+                .map(|n| format!(r#"{{"repo":"r{n}","condition":"pruned-later","here":true}}"#))
+                .collect::<Vec<_>>()
+                .join(","),
+            9,
+        ),
         r#"{"plans":[],"left_out":0,"repos":{},"repos_total":1}"#.to_owned(),
     ];
     for text in refused {

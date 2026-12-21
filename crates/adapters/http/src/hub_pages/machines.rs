@@ -104,10 +104,17 @@ fn machine_dto(machine: &Machine) -> api::HubMachineDto {
             })
             .collect(),
         coverage: Some(app::status::coverage_dto(&machine.coverage)),
-        // A paired machine's report doesn't carry its repositories'
-        // conditions yet (M17, a later slice): its own status does.
-        repository_attention: Vec::new(),
-        repository_attention_left_out: 0,
+        // Its repositories' conditions as its plans relay them (#2235); a
+        // machine before them relays none, and its coverage reads as before.
+        repository_attention: machine
+            .plans
+            .as_ref()
+            .map(|plans| app::status::repository_attention_dto(plans.conditions()))
+            .unwrap_or_default(),
+        repository_attention_left_out: machine
+            .plans
+            .as_ref()
+            .map_or(0, PlansReport::conditions_left_out),
         refused_claims: machine.refused.iter().map(refused_claim_dto).collect(),
     }
 }

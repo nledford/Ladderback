@@ -24,7 +24,8 @@ pub const PROGRESS_EVERY: SignedDuration = SignedDuration::from_secs(5);
 /// Reads the agent's plans as its hub is told them: each plan's last run
 /// and its next planned run, as the status summary tells them; and its
 /// repositories' scheduled runs skipped three times in a row, as the
-/// summary tells them (decision 184, point 6).
+/// summary tells them (decision 184, point 6); and its repositories'
+/// conditions, as the summary lists them (decision 231; #2235).
 pub struct ReadPlans {
     status: ReadStatus,
 }
@@ -36,8 +37,9 @@ impl ReadPlans {
 
     /// The agent's plans as they stand now, in its configuration's order:
     /// as many as one report holds and its frame fits, the rest left out;
-    /// and the first skips in a row one report holds, by alias, the check
-    /// before the prune.
+    /// the first skips in a row one report holds, by alias, the check
+    /// before the prune; and the first repositories' conditions one report
+    /// names, in the summary's order, counted all.
     pub async fn read(&self) -> Result<PlansReport, StatusError> {
         let status = self.status.read().await?;
         let plans = status.plans.into_iter().map(reported_plan).collect();
@@ -48,7 +50,9 @@ impl ReadPlans {
             .filter_map(ReportedSkips::of)
             .collect();
         Ok(plans_in_one_frame(
-            PlansReport::of(plans).with_skipped(skipped),
+            PlansReport::of(plans)
+                .with_skipped(skipped)
+                .with_conditions(status.repository_attention),
         ))
     }
 }

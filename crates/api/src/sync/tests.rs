@@ -149,6 +149,23 @@ fn every_frame_reads_back_as_written() {
     }
 }
 
+/// A machine's plans write how many conditions it counts only when it
+/// counts some, so a hub reads the count it wrote, and a machine with none
+/// writes its plans as a release before conditions did (#2235).
+#[test]
+fn a_plans_count_of_conditions_is_written_only_when_there_are_some() {
+    let plans = |repos_total| PlansPayload {
+        plans: Vec::new(),
+        left_out: 0,
+        skipped: Vec::new(),
+        repos: Vec::new(),
+        repos_total,
+    };
+    let counted = plans(3).to_bytes();
+    assert_eq!(PlansPayload::from_bytes(&counted), Ok(plans(3)));
+    assert_eq!(plans(0).to_bytes(), br#"{"plans":[],"left_out":0}"#);
+}
+
 /// A later hub may add a field; this build reads the message without it.
 #[test]
 fn a_field_this_build_does_not_know_is_ignored() {

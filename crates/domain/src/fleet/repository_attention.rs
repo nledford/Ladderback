@@ -32,14 +32,18 @@ impl RepositoryCondition {
     /// Its name on the wire, in a machine's report to its hub and in the
     /// hub's store, as the status summary names it.
     pub const fn wire_name(self) -> &'static str {
-        todo!()
+        match self {
+            Self::IndexIncomplete => "index-incomplete",
+            Self::PacksMissing => "packs-missing",
+        }
     }
 
     /// The condition `name` names; none for a name this build doesn't
     /// know.
     pub fn from_wire_name(name: &str) -> Option<Self> {
-        let _ = name;
-        todo!()
+        [Self::IndexIncomplete, Self::PacksMissing]
+            .into_iter()
+            .find(|condition| condition.wire_name() == name)
     }
 }
 

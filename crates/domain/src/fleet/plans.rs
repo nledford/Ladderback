@@ -233,21 +233,28 @@ impl PlansReport {
     /// The report naming the first [`MAX_CONDITIONS_REPORTED`] of
     /// `conditions`, the machine's repositories' conditions in its status
     /// summary's order, and counting them all.
-    pub fn with_conditions(self, conditions: Vec<RepositoryAttention>) -> Self {
-        let _ = conditions;
-        todo!()
+    pub fn with_conditions(mut self, mut conditions: Vec<RepositoryAttention>) -> Self {
+        self.conditions_total = u64::try_from(conditions.len()).unwrap_or(u64::MAX);
+        conditions.truncate(MAX_CONDITIONS_REPORTED);
+        self.conditions = conditions;
+        self
     }
 
     /// The report naming `conditions` of `total`, as a snapshot holds
     /// them: none for more than [`MAX_CONDITIONS_REPORTED`], or for a total
     /// below those named, which no machine sends.
     pub fn with_conditions_parts(
-        self,
+        mut self,
         conditions: Vec<RepositoryAttention>,
         total: u64,
     ) -> Option<Self> {
-        let _ = (conditions, total);
-        todo!()
+        let named = u64::try_from(conditions.len()).ok()?;
+        if conditions.len() > MAX_CONDITIONS_REPORTED || total < named {
+            return None;
+        }
+        self.conditions = conditions;
+        self.conditions_total = total;
+        Some(self)
     }
 
     /// The repositories' conditions it names, in the machine's order.
@@ -255,16 +262,17 @@ impl PlansReport {
         &self.conditions
     }
 
-    /// How many of the machine's repositories' conditions it counts but
-    /// doesn't name.
-    pub const fn conditions_left_out(&self) -> u64 {
-        todo!()
-    }
-
     /// How many repositories' conditions the machine has in all, named or
     /// not.
     pub const fn conditions_total(&self) -> u64 {
-        todo!()
+        self.conditions_total
+    }
+
+    /// How many of the machine's repositories' conditions it counts but
+    /// doesn't name.
+    pub fn conditions_left_out(&self) -> u64 {
+        let named = u64::try_from(self.conditions.len()).unwrap_or(u64::MAX);
+        self.conditions_total.saturating_sub(named)
     }
 
     /// The plans reported, in the machine's order.
