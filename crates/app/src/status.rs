@@ -589,7 +589,6 @@ impl ReadStatus {
         now: Timestamp,
     ) -> Result<PlanStanding, StatusError> {
         let mut page = self.page(Some(&plan.id), None).await?;
-        let last = page.operations.first().cloned();
         // A backup that hasn't ended is among the newest: the overlap policy
         // runs one of a plan's backups at a time, with at most one waiting.
         let activity = PlanActivity::of(
@@ -598,6 +597,26 @@ impl ReadStatus {
                 .filter(|record| record.kind == OperationKind::Backup)
                 .map(|record| &record.status),
         );
+        // A backup waiting on a keyring that stayed locked past a scheduled
+        // run's bound makes up for nothing until the keyring is unlocked
+        // (decision 135, #1398): it isn't the plan's last run either, so the
+        // run refused at that bound is, and the plan needs attention for it
+        // as for any failed run, here and on its hub (decision 198).
+        let waited_out = activity == PlanActivity::Waiting
+            && waited_out_a_locked_keyring(
+                page.operations
+                    .iter()
+                    .filter(|record| record.kind == OperationKind::Backup),
+            );
+        let last = page
+            .operations
+            .iter()
+            .find(|record| {
+                !waited_out
+                    || record.kind != OperationKind::Backup
+                    || record.status != OperationStatus::Queued
+            })
+            .cloned();
         // Back through the plan's history, a page at a time, until a
         // successful backup: a run of failures however long doesn't hide it.
         // The newest backup that ran to an end is that one or newer, so it is
@@ -648,9 +667,10 @@ impl ReadStatus {
         };
         // A plan whose own backup waits or runs isn't overdue while it does,
         // as coverage holds it off (decision 198, point 3): that run is the
-        // one making up for the missed one.
+        // one making up for the missed one; one waiting on a keyring past a
+        // scheduled run's bound holds it off no longer (above).
         let overdue = since.is_some()
-            && activity == PlanActivity::Idle
+            && (activity == PlanActivity::Idle || waited_out)
             && matches!(
                 cadence,
                 PlanCadence::Scheduled { overdue_at: Some(at) } if at <= now
@@ -974,6 +994,39 @@ struct Checks {
 struct RunsSince {
     last_run: Option<Timestamp>,
     refused: usize,
+}
+
+/// Whether, among `backups` newest first that ran to an end, one the
+/// schedule started — on time, to catch up, or owed by a stop — was refused
+/// because the keyring holding its password was locked, with no success of
+/// any trigger since. Such a run waited for the keyring until its bound,
+/// the plan's next run, or couldn't wait at all (decision 135), so a backup
+/// of the plan waiting now waits on the same keyring (#1398). A success,
+/// started by hand or not, shows the keyring was unlocked since; a retry or
+/// a run started by hand that failed never waits, so it says nothing of a
+/// bound and is passed over; a scheduled run that failed otherwise ran.
+fn waited_out_a_locked_keyring<'a>(backups: impl IntoIterator<Item = &'a OperationRecord>) -> bool {
+    backups
+        .into_iter()
+        .filter(|record| BackupEnd::of(&record.status).is_some())
+        .find(|record| {
+            is_success(record)
+                || matches!(
+                    record.trigger,
+                    Trigger::Schedule | Trigger::CatchUp | Trigger::Owed
+                )
+        })
+        .is_some_and(|record| {
+            matches!(
+                &record.status,
+                OperationStatus::Failed {
+                    reason: FailureReason::SecretRefused {
+                        refusal: domain::execution::refusal::SettingRefusal::SecretKeyringLocked { .. },
+                        ..
+                    }
+                }
+            )
+        })
 }
 
 /// Whether `record` was refused at its turn or, for a prune while restic

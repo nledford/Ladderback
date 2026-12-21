@@ -423,6 +423,36 @@ async fn an_operation_of_the_plan_that_isnt_a_backup_is_neither_its_end_nor_its_
     assert_eq!(status.plans[0].activity, PlanActivity::Idle);
 }
 
+/// Past a scheduled run refused for a locked keyring, only the backup
+/// waiting on that keyring is passed over for the plan's last run: an
+/// operation of the plan that isn't a backup, queued after it, is still it.
+#[tokio::test]
+async fn a_queued_operation_that_isnt_a_backup_stays_last_past_a_waited_out_keyring() {
+    let mut log = Log::default();
+    log.failed(
+        Some("home"),
+        None,
+        FailureReason::SecretRefused {
+            field: "password".to_owned(),
+            refusal: domain::execution::refusal::SettingRefusal::SecretKeyringLocked {
+                source: "keyring ladderback/demo".to_owned(),
+                detail: None,
+            },
+        },
+    )
+    .await;
+    let waiting = log.queued(OperationKind::Backup, Trigger::Schedule, Some("home"), None);
+    log.keep(&waiting).await;
+    let adopt = log.queued(OperationKind::Adopt, Trigger::Schedule, Some("home"), None);
+    log.keep(&adopt).await;
+    let status = log.read(&daily_config()).await;
+    assert_eq!(status.plans[0].activity, PlanActivity::Waiting);
+    assert_eq!(
+        status.plans[0].last.as_ref().map(|last| last.id),
+        Some(adopt.id())
+    );
+}
+
 /// A plan given a schedule long after its last success missed no run
 /// before it had one: it counts from when it was first scheduled.
 #[tokio::test]

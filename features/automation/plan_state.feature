@@ -145,11 +145,13 @@ Feature: A plan's state
 
   Scenario: A plan isn't overdue while its own backup waits its turn
     Given the plan "home" last backed up successfully 3 hours ago
+    And the plan "work" last backed up successfully 20 minutes ago
     And a backup of the plan "home" is waiting its turn
     When an AI agent reads the status summary
     Then the state of the plan "home" is OK
     And the plan "home" is not overdue
     And the plan "home" has a backup waiting its turn
+    And the summary says this machine needs no attention
 
   Scenario Outline: A backup waiting on a keyring locked past a scheduled run's bound doesn't hold the plan off overdue
     Given the plan "home" last backed up successfully 3 hours ago
@@ -167,6 +169,39 @@ Feature: A plan's state
       | scheduled run |
       | catch-up run  |
       | owed run      |
+
+  Scenario: A backup started by hand that succeeded after a scheduled run refused for a locked keyring shows the keyring was unlocked
+    Given the plan "home" last backed up successfully 3 hours ago
+    And the scheduled run of the plan "home" was refused 30 minutes ago because its keyring is locked
+    And the plan "home" last backed up successfully 10 minutes ago by hand
+    And the plan "work" last backed up successfully 20 minutes ago
+    And a backup of the plan "home" is waiting its turn
+    When an AI agent reads the status summary
+    Then the plan "home" is not overdue
+    And the summary says this machine needs no attention
+
+  Scenario: A backup running after a scheduled run refused for a locked keyring holds the plan off overdue
+    Given the plan "home" last backed up successfully 3 hours ago
+    And the scheduled run of the plan "home" was refused 10 minutes ago because its keyring is locked
+    And a backup of the plan "home" is running
+    When an AI agent reads the status summary
+    Then the plan "home" is not overdue
+
+  Scenario: A backup waiting after a scheduled run that failed otherwise holds the plan off overdue
+    Given the plan "home" last backed up successfully 3 hours ago
+    And the scheduled run of the plan "home" was refused 30 minutes ago because its keyring is locked
+    And the plan "home" last failed 10 minutes ago
+    And a backup of the plan "home" is waiting its turn
+    When an AI agent reads the status summary
+    Then the state of the plan "home" is Failed
+    And the plan "home" is not overdue
+
+  Scenario: A retry refused for a locked keyring says nothing of a bound, so a waiting backup still holds the plan off overdue
+    Given the plan "home" last backed up successfully 3 hours ago
+    And the retry of the plan "home" was refused 10 minutes ago because its keyring is locked
+    And a backup of the plan "home" is waiting its turn
+    When an AI agent reads the status summary
+    Then the plan "home" is not overdue
 
   Scenario: A backup that gave way to a newer run doesn't change how the plan stands
     Given the plan "home" last backed up successfully 20 minutes ago

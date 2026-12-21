@@ -128,11 +128,27 @@ fn the_plans(agent: &mut Agent, first: String, on: String, second: String, other
     );
 }
 
-#[given(regex = r#"^the plan "([^"]+)" last backed up successfully (\d+) (minutes?|hours?) ago$"#)]
-async fn backed_up(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+/// A successful backup of the plan, run by its schedule or, `by hand`,
+/// started by the person.
+#[given(
+    regex = r#"^the plan "([^"]+)" last backed up successfully (\d+) (minutes?|hours?) ago( by hand)?$"#
+)]
+async fn backed_up(agent: &mut Agent, plan: String, amount: i64, unit: String, by_hand: String) {
     let finished = now() - ago(amount, &unit);
     let started = finished - SignedDuration::from_mins(1);
     let mut backup = agent.status.backup(&plan, started);
+    if !by_hand.is_empty() {
+        backup = Operation::queue(
+            backup.id(),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(plan_id(&plan)),
+                repository: None,
+            },
+            started,
+        );
+    }
     backup.start(started).expect("a queued backup starts");
     backup.succeed(finished).expect("a running backup succeeds");
     agent.status.keep(&backup).await;
