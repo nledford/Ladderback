@@ -16,9 +16,15 @@
 
 - A freshly paired machine, or one just restarted, lists each `local` repository before its first sync, and is granted its lease at that sync when the listing shows none. The listing delays that session by up to a listing's read time.
 - Each `local` repository is read once a day for this, beside the listings a person opens.
-- A listing that fails (the repository unreachable, its password not saved) leaves the repository reported as holding another agent's snapshots, so its lease isn't granted or renewed; the daemon warns once until a listing succeeds, and lists it again at every sync, which may be every few seconds while reports flow.
+- A listing that fails (the repository unreachable, its password not saved) leaves the repository reported as holding another agent's snapshots, so its lease isn't granted or renewed; the daemon warns once until a listing succeeds, and lists it again at the first sync after a wait that doubles from 5 minutes to at most 6 hours, or at once when its entry in the configuration changes (amended below).
 - A snapshot whose tags were cut short (`tags_truncated`) is judged on the tags it kept, as the other-hosts warning judges it.
 - Within a day of a listing the value can be stale: another agent's backup made since the last listing isn't seen until the next. The hub's other check, another agent's report of the repository, still refuses a claim on a repository that agent reports.
 - Decision 151's consequence that `ReposSnapshot` always says `others_snapshots: false` no longer holds; decision 151 says so.
 
 **Amended by [decision 163](163-the-wire-and-stored-names-say-machine.md)** (2026-11-25, #1220): the tag it reads is `ladderback-machine:`, where it was `ladderback-agent:`.
+
+**Amended 2026-12-21 (#2217):** a failed listing is no longer tried again at every sync. The machine waits 5 minutes after the first failure of a streak, then twice the wait before it after each later one, at most 6 hours, before it lists the repository again; any listing of it that succeeds, the Snapshots page's too, ends the streak. The wait is judged on the machine's clock either way, so a clock set back counts as time passed and never holds a repository back for good. While it waits, no listing stands, so the repository is still reported as holding another agent's snapshots and its claim is refused (I1).
+
+A repository whose entry in the configuration changed since its last failure, a reference to where its password is included, is listed at the next sync without waiting, since the change may mend what failed. A password changed behind the same reference shows nowhere, so it waits, or a person opens the repository's Snapshots page.
+
+Why: a held connection exchanges leases every 15 minutes and a reconnect exchanges at once, so without the wait an unreachable repository was opened that often, for as long as it stayed unreachable. The wait is kept in memory with the listings, and a restart starts it over.

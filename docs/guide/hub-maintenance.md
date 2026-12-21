@@ -16,7 +16,7 @@ A lease runs out on the hub's clock, never the machine's, so a machine whose clo
 
 The hub grants a lease only on a repository no other machine uses. When a second approved machine reports the same repository, or the repository holds a snapshot another machine made in the last 30 days, the hub grants it to no machine. A machine that held its lease before keeps it until it runs out, unrenewed; after that, no machine maintains the repository.
 
-To tell, a machine lists each repository it asks to maintain at most once a day, before it reports to the hub; until a listing succeeds, the hub counts the repository as used by another machine. Snapshots the machine's earlier installation made, under another machine ID, count as another machine's until you adopt them into one of its plans.
+To tell, a machine lists each repository it asks to maintain at most once a day, before it reports to the hub; until a listing succeeds, the hub counts the repository as used by another machine. When a listing fails, because the repository can't be reached or its password is wrong, the machine tries again 5 minutes later, then waits twice as long after each failure, up to 6 hours. After you fix the cause, maintenance resumes at the next sync once you change the repository's entry in `config.toml`, or at once when you open the repository's **Snapshots** page; a password you change in the keyring, a file or an environment variable the entry already names waits for the machine's next try otherwise. Snapshots the machine's earlier installation made, under another machine ID, count as another machine's until you adopt them into one of its plans.
 
 ## When maintenance is paused
 
