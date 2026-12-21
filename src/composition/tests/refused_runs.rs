@@ -76,6 +76,7 @@ async fn a_backup_started_by_hand_and_refused_for_its_secret_says_why_in_the_log
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),
         schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
+        parked: Arc::default(),
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,
@@ -415,6 +416,7 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),
         schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
+        parked: Arc::default(),
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,
@@ -627,6 +629,294 @@ async fn resumed_run_waits_for_the_keyring(trigger: Trigger) {
     );
 }
 
+/// A run the schedule starts while the keyring is locked is recorded
+/// queued as it parks, so its plan shows a backup waiting, which holds the
+/// plan off overdue (decision 252, point 7); once the keyring is unlocked
+/// that same operation runs (#1221).
+#[tokio::test]
+async fn a_scheduled_run_parked_for_the_keyring_shows_as_queued_while_it_waits() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(60),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, heard, scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    let unlock = app::secrets::UnlockWait::new(
+        clock.clone(),
+        started + domain::SignedDuration::from_secs(600),
+    );
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        PlanRuns::start(&runner, &home, Trigger::CatchUp, place, Some(unlock)),
+    )
+    .await
+    .expect("start returns without waiting for the keyring");
+    let history = store
+        .list(&app::ports::HistoryQuery::default())
+        .await
+        .expect("the log reads");
+    let [record] = history.operations.as_slice() else {
+        panic!("the parked run is recorded: {history:?}")
+    };
+    assert_eq!(
+        (&record.status, &record.trigger),
+        (
+            &domain::execution::OperationStatus::Queued,
+            &Trigger::CatchUp
+        ),
+        "the parked run shows as a queued catch-up: {history:?}"
+    );
+    let parked = record.id;
+
+    clock.advance(domain::SignedDuration::from_secs(60));
+    let end = tokio::time::timeout(std::time::Duration::from_secs(5), heard.next())
+        .await
+        .expect("the parked run ends")
+        .expect("an end");
+    assert_eq!(
+        (end.plan, end.operation),
+        (home, parked),
+        "the same operation ran"
+    );
+    assert_eq!(jobs(&scripted), 1, "the parked run reached the engine");
+}
+
+/// The operations the log holds, newest first.
+async fn history_of(
+    store: &app::fakes::InMemoryOperationStore,
+) -> Vec<app::ports::OperationRecord> {
+    store
+        .list(&app::ports::HistoryQuery::default())
+        .await
+        .expect("the log reads")
+        .operations
+}
+
+/// A run the schedule starts to catch up, beside a queued backup of its
+/// plan taken up again at the start and parked for the same locked
+/// keyring, is skipped and records nothing: a plan has one run waiting
+/// (decision 75, point 4), and the run taken up is it (#1398).
+#[tokio::test]
+async fn a_catch_up_beside_a_resumed_run_waiting_for_the_keyring_is_skipped() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(60),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, heard, scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
+    let queued = queued_home_backup(0x1398, Some(repository_id()));
+    store
+        .save(&queued, None)
+        .await
+        .expect("the queued backup is saved");
+    let bound = started + domain::SignedDuration::from_secs(600);
+    PlanRuns::resume(
+        &runner,
+        queued.clone(),
+        Some(app::secrets::UnlockWait::new(clock.clone(), bound)),
+    )
+    .await;
+    until_it_waits(&clock).await;
+
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    PlanRuns::start(
+        &runner,
+        &home,
+        Trigger::CatchUp,
+        place,
+        Some(app::secrets::UnlockWait::new(clock.clone(), bound)),
+    )
+    .await;
+    let infos = captured_log::infos();
+    assert!(
+        infos.iter().any(|line| {
+            line.contains("the catch-up run of plan home was skipped")
+                && line.contains("already waiting for its keyring")
+        }),
+        "the skip is said in the daemon's log: {infos:?}"
+    );
+    let history = history_of(&store).await;
+    let [record] = history.as_slice() else {
+        panic!("the plan has one run waiting: {history:?}")
+    };
+    assert_eq!(
+        record.id,
+        queued.id(),
+        "the run taken up waits: {history:?}"
+    );
+
+    clock.advance(domain::SignedDuration::from_secs(60));
+    let end = tokio::time::timeout(std::time::Duration::from_secs(5), heard.next())
+        .await
+        .expect("the run taken up ends")
+        .expect("an end");
+    assert_eq!(end.operation, queued.id(), "the run taken up ran");
+    assert_eq!(jobs(&scripted), 1, "one run reached the engine");
+}
+
+/// The run due at the bound of a parked run of its plan parks in its
+/// stead: that run's wait is over, and it is refused as locked, so it is
+/// no run waiting, and the plan's next run waits for the keyring in turn
+/// (decision 135, #1398).
+#[tokio::test]
+async fn a_run_due_at_a_parked_run_s_bound_parks_in_its_stead() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(900),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, _heard, scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
+    let bound = started + domain::SignedDuration::from_secs(600);
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    PlanRuns::start(
+        &runner,
+        &home,
+        Trigger::Schedule,
+        place,
+        Some(app::secrets::UnlockWait::new(clock.clone(), bound)),
+    )
+    .await;
+    let history = history_of(&store).await;
+    let [first] = history.as_slice() else {
+        panic!("the first run is recorded: {history:?}")
+    };
+    let first = first.id;
+    until_it_waits(&clock).await;
+
+    clock.advance(domain::SignedDuration::from_secs(600));
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    PlanRuns::start(
+        &runner,
+        &home,
+        Trigger::Schedule,
+        place,
+        Some(app::secrets::UnlockWait::new(
+            clock.clone(),
+            bound + domain::SignedDuration::from_secs(600),
+        )),
+    )
+    .await;
+    let history = history_of(&store).await;
+    let Some(next) = history.iter().find(|record| record.id != first) else {
+        panic!("the run due at the bound is recorded: {history:?}")
+    };
+    let next = next.id;
+    let status = until_ended(&store, first).await;
+    assert!(
+        matches!(
+            &status,
+            domain::execution::OperationStatus::Failed {
+                reason: domain::execution::FailureReason::SecretRefused {
+                    refusal: domain::execution::refusal::SettingRefusal::SecretKeyringLocked { .. },
+                    ..
+                },
+            }
+        ),
+        "the first run is refused as locked at its bound: {status:?}"
+    );
+
+    until_it_waits(&clock).await;
+    clock.advance(domain::SignedDuration::from_secs(300));
+    until_ended(&store, next).await;
+    assert_eq!(
+        jobs(&scripted),
+        1,
+        "the run due at the bound, and it alone, ran once the keyring was unlocked"
+    );
+}
+
+/// A parked run canceled while it waits is no longer its plan's waiting
+/// run: the plan's next run parks, recorded queued (decision 75, #1398).
+#[tokio::test]
+async fn a_run_after_a_parked_run_was_canceled_parks() {
+    capture();
+    let started = domain::Timestamp::from_second(1_800_000_000).expect("a timestamp");
+    let clock = Arc::new(FakeClock::new(started));
+    let secrets = Arc::new(FakeSecrets::new());
+    keyring_locked_until(
+        &secrets,
+        &clock,
+        started + domain::SignedDuration::from_secs(3600),
+    );
+    let store = Arc::new(app::fakes::InMemoryOperationStore::new());
+    let (runner, _heard, _scripted, home) =
+        keyring_parked_runner(secrets, clock.clone(), store.clone()).await;
+    let bound = started + domain::SignedDuration::from_secs(600);
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    PlanRuns::start(
+        &runner,
+        &home,
+        Trigger::Schedule,
+        place,
+        Some(app::secrets::UnlockWait::new(clock.clone(), bound)),
+    )
+    .await;
+    let history = history_of(&store).await;
+    let [first] = history.as_slice() else {
+        panic!("the first run is recorded: {history:?}")
+    };
+    let first = first.id;
+    until_it_waits(&clock).await;
+    let cancel = runner
+        .cancel(
+            first.as_uuid().hyphenated().to_string(),
+            http_adapter::Canceller::Session,
+        )
+        .await;
+    assert_eq!(cancel, Ok(()), "the parked run can be canceled");
+    assert_eq!(
+        until_ended(&store, first).await,
+        domain::execution::OperationStatus::Canceled
+    );
+
+    let place = runner
+        .queue
+        .push(&home, domain::planning::Concurrency::default());
+    PlanRuns::start(
+        &runner,
+        &home,
+        Trigger::CatchUp,
+        place,
+        Some(app::secrets::UnlockWait::new(clock.clone(), bound)),
+    )
+    .await;
+    let history = history_of(&store).await;
+    assert!(
+        history.iter().any(|record| record.id != first
+            && record.status == domain::execution::OperationStatus::Queued),
+        "the next run parks, recorded queued: {history:?}"
+    );
+}
+
 /// A queued backup of a plan whose planner kept no next run — the plan
 /// left the schedule while it sat queued — is refused at once when its
 /// keyring is locked: there is no run to wait within (#1221, decision
@@ -730,11 +1020,7 @@ async fn a_waiting_run_gives_way_to_a_newer_run_of_its_plan() {
     // The waiting run asks at its next tick, finds the keyring unlocked,
     // and gives way to the newer run.
     clock.advance(domain::SignedDuration::from_secs(5));
-    until_logged(&[
-        "the scheduled run of plan home didn't start",
-        "plan-run-waiting",
-    ])
-    .await;
+    until_logged(&["can't run again", "superseded"]).await;
     assert_eq!(jobs(&scripted), 1, "only the newer run reached the engine");
 }
 
@@ -1004,7 +1290,7 @@ async fn a_run_whose_plan_was_deleted_while_it_waited_does_not_start() {
         .await
         .expect("the configuration saves");
     clock.advance(domain::SignedDuration::from_secs(60));
-    until_logged(&["home", "didn't start", "isn't configured"]).await;
+    until_logged(&["can't run again", "plan-removed"]).await;
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
 }
 
@@ -1215,7 +1501,7 @@ async fn a_run_whose_plan_moved_while_it_waited_does_not_start() {
 
     move_home_to_other(&runner, &secrets).await;
     clock.advance(domain::SignedDuration::from_secs(60));
-    until_logged(&["home", "didn't start", "another repository"]).await;
+    until_logged(&["can't run again", "plan-moved"]).await;
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
     assert_eq!(
         secrets.read_count(&SecretRef::Keyring(other_entry())),
@@ -1438,8 +1724,8 @@ async fn a_parked_resumed_run_whose_plan_was_deleted_ends_plan_removed_past_its_
 /// A scheduled run parked for its keyring whose plan was deleted before
 /// its task looked doesn't start, even when its bound has already
 /// passed: the plan is looked for before the bound, as a queued backup's
-/// is, so nothing is recorded of a refusal for a secret of a plan nobody
-/// has (#1317).
+/// is, so the run recorded queued as it parked ends as its plan removed,
+/// never refused for a secret of a plan nobody has (#1317).
 #[tokio::test]
 async fn a_parked_run_whose_plan_was_deleted_does_not_start_past_its_bound() {
     capture();
@@ -1466,14 +1752,23 @@ async fn a_parked_run_whose_plan_was_deleted_does_not_start_past_its_bound() {
     let unlock = app::secrets::UnlockWait::new(clock.clone(), started);
     PlanRuns::start(&runner, &home, Trigger::Schedule, place, Some(unlock)).await;
 
-    until_logged(&["home", "didn't start", "isn't configured"]).await;
+    until_logged(&["can't run again", "plan-removed"]).await;
     let history = store
         .list(&app::ports::HistoryQuery::default())
         .await
         .expect("the log reads");
+    let [record] = history.operations.as_slice() else {
+        panic!("the parked run is recorded once: {history:?}")
+    };
+    let status = until_ended(&store, record.id).await;
     assert!(
-        history.operations.is_empty(),
-        "nothing is recorded: {history:?}"
+        matches!(
+            status,
+            domain::execution::OperationStatus::Failed {
+                reason: domain::execution::FailureReason::PlanRemoved,
+            }
+        ),
+        "the parked run ends plan-removed, never refused for its secret: {status:?}"
     );
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
 }
@@ -1534,7 +1829,7 @@ async fn a_run_whose_alias_now_names_another_repository_reads_no_new_password() 
     let config = runner.config.load().await.expect("the configuration reads");
     save_config(&runner, &with_demo(&config, demo_now_other)).await;
     clock.advance(domain::SignedDuration::from_secs(60));
-    until_logged(&["home", "didn't start", "another repository"]).await;
+    until_logged(&["can't run again", "plan-moved"]).await;
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
     assert_eq!(
         secrets.read_count(&SecretRef::Keyring(other_entry())),
@@ -1627,7 +1922,7 @@ async fn a_run_whose_repository_no_longer_records_its_id_once_it_waited_does_not
     let config = runner.config.load().await.expect("the configuration reads");
     save_config(&runner, &with_demo(&config, |entry| entry.id = None)).await;
     clock.advance(domain::SignedDuration::from_secs(60));
-    until_logged(&["home", "didn't start", "another repository"]).await;
+    until_logged(&["can't run again", "plan-moved"]).await;
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
 }
 
@@ -1717,7 +2012,7 @@ async fn a_parked_run_whose_plan_moved_before_it_waited_reads_no_new_password() 
     );
     PlanRuns::start(&runner, &home, Trigger::Schedule, place, Some(unlock)).await;
 
-    until_logged(&["home", "didn't start", "another repository"]).await;
+    until_logged(&["can't run again", "plan-moved"]).await;
     assert_eq!(jobs(&scripted), 0, "the engine was never asked");
     assert_eq!(
         secrets.read_count(&SecretRef::Keyring(other_entry())),
@@ -2322,6 +2617,7 @@ async fn refused_runner(
         runs: crate::composition::runs::Runs::default(),
         readings: Arc::new(app::fakes::InMemoryStatsStore::new()),
         schedules: Arc::new(app::fakes::InMemoryScheduleStore::new()),
+        parked: Arc::default(),
         full_disk_access: None,
         machine: Arc::default(),
         leases: None,

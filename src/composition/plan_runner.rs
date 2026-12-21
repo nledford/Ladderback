@@ -33,6 +33,7 @@ use secrets::SystemSecrets;
 use uuid::Uuid;
 
 use super::key_files::{KeyFilesLeftOut, left_out_of};
+use super::parked_runs::ParkedRuns;
 use super::{
     CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
 };
@@ -127,6 +128,9 @@ pub(super) struct PlanRunner {
     /// Where a scheduled run that waited until its next one was due is
     /// recorded as skipped (decision 184, point 6).
     pub(super) schedules: Arc<dyn app::ports::ScheduleStore>,
+    /// The backups parked waiting for their keyring, one per plan
+    /// (decision 75, point 4; decision 135).
+    pub(super) parked: Arc<ParkedRuns>,
 }
 
 impl PlanRunner {

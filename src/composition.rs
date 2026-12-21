@@ -52,6 +52,7 @@ mod dry_runs;
 pub(crate) mod front_door;
 mod key_files;
 mod maintenance;
+mod parked_runs;
 pub(crate) mod mcp_server;
 mod plan_runner;
 mod plans;
