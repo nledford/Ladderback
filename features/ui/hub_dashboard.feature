@@ -398,6 +398,18 @@ Feature: The hub's dashboard of its machines
     And the page links to the hub's own page with words starting "The index of demo on"
     And the page has no accessibility violations
 
+  # I11 (decisions 223 and 231, #2234): a repository missing packs
+  # needs attention until a check finds them all, and nothing dismisses it.
+  Scenario: The hub's own card is marked when packs of one of its repositories are missing
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And the daemon says packs of "demo" are missing
+    When I open the web UI
+    Then the page says "This machine needs attention:"
+    And the hub's own card is marked as needing attention, its words starting "Some packs of demo are gone from its storage or aren't the size its index says, so snapshots that use them may not restore whole until a check here finds them all."
+    And the page links to the hub's own page with words starting "Some packs of demo on"
+    And the page has no accessibility violations
+
   # Decision 231: a repository's condition is said beside the machine's
   # coverage, never in its place: neither hides the other.
   Scenario: The hub's own card says both a failed plan and an incomplete index

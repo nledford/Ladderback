@@ -156,6 +156,7 @@ async fn a_check_counts_a_tree_and_a_files_data_no_index_file_lists_once_each() 
             incomplete: 2,
             awaiting_recovery: 0,
             trees_walked: false,
+            packs_missing: Some(0),
         }
     );
     let first = warnings.first().unwrap();
@@ -381,6 +382,7 @@ async fn a_check_of_a_snapshot_whose_root_tree_no_index_lists_says_the_walk_stop
             incomplete: 1,
             awaiting_recovery: 0,
             trees_walked: false,
+            packs_missing: Some(0),
         }
     );
     assert_eq!(
@@ -529,6 +531,7 @@ async fn a_whole_repositorys_check_walks_every_tree_and_finds_nothing_missing() 
             incomplete: 0,
             awaiting_recovery: 0,
             trees_walked: true,
+            packs_missing: Some(0),
         }
     );
 }

@@ -74,6 +74,10 @@ pub(crate) enum Summary {
         awaiting_recovery: u64,
         #[serde(default)]
         trees_walked: bool,
+        /// The pack files missing it counted (#2234). Absent from a summary
+        /// an earlier build wrote, and read as `None`: not counted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        packs_missing: Option<u64>,
     },
     Forget {
         repository: RepositoryId,
@@ -223,6 +227,7 @@ impl From<&EngineResult> for Summary {
                 index_incomplete: summary.index.incomplete,
                 awaiting_recovery: summary.index.awaiting_recovery,
                 trees_walked: summary.index.trees_walked,
+                packs_missing: summary.index.packs_missing,
             },
             EngineResult::Snapshots(snapshots) => Self::Snapshots {
                 snapshots: snapshots
@@ -351,6 +356,7 @@ impl From<Summary> for EngineResult {
                 index_incomplete,
                 awaiting_recovery,
                 trees_walked,
+                packs_missing,
             } => Self::Check(CheckSummary {
                 repository,
                 errors,
@@ -360,6 +366,7 @@ impl From<Summary> for EngineResult {
                     incomplete: index_incomplete,
                     awaiting_recovery,
                     trees_walked,
+                    packs_missing,
                 },
             }),
             Summary::Stats {

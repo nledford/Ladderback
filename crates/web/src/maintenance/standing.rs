@@ -136,9 +136,17 @@ pub(crate) struct ConditionAlert {
     pub(crate) guide: bool,
 }
 
+/// Whether the repository's page offers the check that ends its
+/// `conditions`: once, whatever how many of them a check here ends
+/// (decision 231), so no two buttons share its id.
+pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bool) -> bool {
+    todo!("{conditions:?} {maintained}")
+}
+
 /// The alert of a repository in `condition`, which this agent `maintained`
 /// or not: only a check here ends an incomplete index, so a repository
-/// maintained elsewhere says to maintain it here first.
+/// maintained elsewhere says to maintain it here first. Missing packs
+/// alike: only a check here counts them all again.
 pub(crate) fn condition_alert(
     condition: RepositoryConditionDto,
     maintained: bool,
@@ -154,6 +162,7 @@ pub(crate) fn condition_alert(
             check: maintained,
             guide: true,
         },
+        RepositoryConditionDto::PacksMissing => todo!(),
         RepositoryConditionDto::Unknown => ConditionAlert {
             said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
             next: None,

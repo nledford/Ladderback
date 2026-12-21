@@ -1,4 +1,5 @@
 mod index_noticed;
+mod packs_noticed;
 mod recovery;
 mod serialization;
 
@@ -60,6 +61,7 @@ async fn history_cases(store: &dyn OperationStore, fx: &Fixtures) {
     a_plan_ever_succeeded_only_if_one_of_its_own_operations_did(store).await;
     a_plans_unfinished_backup_is_found_however_far_back(store).await;
     index_noticed::run(store).await;
+    packs_noticed::run(store).await;
 }
 
 /// The cases for ending what a stopped daemon left behind: every queued or

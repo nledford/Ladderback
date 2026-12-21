@@ -19,6 +19,12 @@ pub enum RepositoryCondition {
     /// operation that noticed it until a check that began after it walked
     /// every tree and found the index whole (§16, decisions 223 and 231).
     IndexIncomplete,
+    /// Packs the index lists as live or marked for recovery are gone from
+    /// the repository's storage or of another size, from the first check
+    /// that counted one or prune refused for one until a check that began
+    /// after it ran to its end and counted none (#2234; §16, decisions 223
+    /// and 231).
+    PacksMissing,
 }
 
 /// A configured repository and what it needs attention for.

@@ -154,7 +154,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
         versions,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27
+            25, 26, 27, 28
         ],
         "the baseline, then each after it: {first:?}"
     );
@@ -287,7 +287,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         versions,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27
+            25, 26, 27, 28
         ]
     );
     let trigger = async |n| {
@@ -417,7 +417,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
         applied,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27
+            25, 26, 27, 28
         ],
         "0006 and each after it are applied"
     );
@@ -436,7 +436,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
         .collect();
     assert_eq!(dump(&mut raw, "operations").await, operations);
     assert_eq!(dump(&mut raw, "op_warnings").await, warnings);
-    // 0006 keeps every index; 0010 and 0024 add one each.
+    // 0006 keeps every index; 0010, 0024 and 0028 add one each.
     let mut expected = operation_indexes;
     expected.push((
         "ops_by_repository".to_owned(),
@@ -447,6 +447,15 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
         Some(
             "CREATE INDEX ops_index_damage ON operations (repo_uuid) WHERE error_code IN \
              ('repository-index-incomplete', 'prune-refused-repository-damaged')"
+                .to_owned(),
+        ),
+    ));
+    expected.push((
+        "ops_packs_missing".to_owned(),
+        Some(
+            "CREATE INDEX ops_packs_missing ON operations (repo_uuid) WHERE error_code = \
+             'prune-refused-pack-missing' OR CASE WHEN json_valid(summary_json) THEN \
+             json_extract(summary_json, '$.packs_missing') END > 0"
                 .to_owned(),
         ),
     ));

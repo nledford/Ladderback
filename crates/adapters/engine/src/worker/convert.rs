@@ -332,6 +332,7 @@ pub(crate) fn check_result(
         index_incomplete: report.index_incomplete,
         awaiting_recovery: report.awaiting_recovery,
         trees_walked: report.trees_walked,
+        packs_missing: report.packs_missing,
     }
 }
 

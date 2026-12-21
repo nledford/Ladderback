@@ -44,7 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::{
-    EngineResult, HistoryPage, HistoryQuery, IndexNoticed, OperationDetail, OperationStore, Owing,
+    EngineResult, HistoryPage, HistoryQuery, Noticed, OperationDetail, OperationStore, Owing,
     PendingRetry, PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, RepositoryKey,
     ScheduleStore, Start, StoreError, maintained_repository,
 };
@@ -57,6 +57,7 @@ use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::execution::{
     FailureReason, MAX_STORED_WARNINGS, Operation, OperationStatus, Trigger, warning_kinds,
 };
+use domain::fleet::RepositoryCondition;
 use domain::planning::ScheduledMaintenance;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
@@ -949,14 +950,21 @@ impl OperationStore for SqliteStore {
             .map_err(unavailable)
     }
 
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        condition: RepositoryCondition,
         repository: RepositoryKey<'_>,
-    ) -> Result<Option<IndexNoticed>, StoreError> {
+    ) -> Result<Option<Noticed>, StoreError> {
         let _call = self.call().await;
+        let (by_id, by_alias) = match condition {
+            RepositoryCondition::IndexIncomplete => {
+                (sql::INDEX_NOTICED_BY_ID, sql::INDEX_NOTICED_BY_ALIAS)
+            }
+            RepositoryCondition::PacksMissing => todo!(),
+        };
         let (ended, named) = match repository {
             RepositoryKey::Id(id) => {
-                let ended = sqlx::query_scalar::<_, Option<i64>>(sql::INDEX_NOTICED_BY_ID)
+                let ended = sqlx::query_scalar::<_, Option<i64>>(by_id)
                     .bind(id.as_str())
                     .fetch_one(&self.pool)
                     .await
@@ -964,12 +972,11 @@ impl OperationStore for SqliteStore {
                 (ended, Some(id.clone()))
             }
             RepositoryKey::Alias(alias) => {
-                let (ended, named) =
-                    sqlx::query_as::<_, (Option<i64>, Option<String>)>(sql::INDEX_NOTICED_BY_ALIAS)
-                        .bind(alias.as_str())
-                        .fetch_one(&self.pool)
-                        .await
-                        .map_err(unavailable)?;
+                let (ended, named) = sqlx::query_as::<_, (Option<i64>, Option<String>)>(by_alias)
+                    .bind(alias.as_str())
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(unavailable)?;
                 let named = named
                     .map(|id| {
                         RepositoryId::parse(&id).map_err(|_| StoreError::Corrupt {
@@ -992,7 +999,7 @@ impl OperationStore for SqliteStore {
                 })?,
             )
         };
-        Ok(Some(IndexNoticed {
+        Ok(Some(Noticed {
             at,
             repository: named,
         }))

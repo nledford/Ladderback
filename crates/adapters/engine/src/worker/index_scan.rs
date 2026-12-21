@@ -31,6 +31,8 @@ struct Listing {
     pack: Id,
     time: Option<Timestamp>,
     marked: bool,
+    /// Marked for deletion, not for recovery.
+    deleted: bool,
 }
 
 /// A blob a marked listing lists, while the index files are read.
@@ -56,6 +58,9 @@ struct Kept {
 pub(crate) struct IndexScan {
     /// Sorted by blob, then pack, each pair once.
     kept: Vec<Kept>,
+    /// The packs prune deletes, sorted: those whose listings prune may keep
+    /// all mark them for deletion.
+    deleted: Vec<Id>,
     /// How many index files couldn't be read, and why the first couldn't.
     unread: Option<(u64, String)>,
 }
@@ -69,12 +74,13 @@ struct Fold {
 }
 
 impl Fold {
-    fn add(&mut self, pack: &IndexPack, marked: bool) {
+    fn add(&mut self, pack: &IndexPack, marked: bool, deleted: bool) {
         let listing = self.listings.len();
         self.listings.push(Listing {
             pack: *pack.id,
             time: pack.time,
             marked,
+            deleted,
         });
         if marked {
             self.listed.extend(pack.blobs.iter().map(|blob| Listed {
@@ -106,6 +112,8 @@ impl Fold {
         // For each listing prune may keep, how many it chooses among; 0 for
         // any other.
         let mut choices = vec![0_usize; listings.len()];
+        // Sorted, since the groups come in the packs' order.
+        let mut deleted = Vec::new();
         for group in
             order.chunk_by(|a, b| key(a).map(|(pack, _)| pack) == key(b).map(|(pack, _)| pack))
         {
@@ -120,6 +128,12 @@ impl Fold {
             let all_marked = earliest
                 .iter()
                 .all(|at| listings.get(*at).is_some_and(|listing| listing.marked));
+            let all_deleted = earliest
+                .iter()
+                .all(|at| listings.get(*at).is_some_and(|listing| listing.deleted));
+            if all_deleted && let Some((pack, _)) = group.first().and_then(key) {
+                deleted.push(pack);
+            }
             if all_marked {
                 for at in &earliest {
                     if let Some(choice) = choices.get_mut(*at) {
@@ -144,7 +158,11 @@ impl Fold {
                 });
             }
         }
-        IndexScan { kept, unread }
+        IndexScan {
+            kept,
+            deleted,
+            unread,
+        }
     }
 }
 
@@ -181,10 +199,13 @@ impl IndexScan {
             match file {
                 Ok(file) => {
                     for pack in &file.packs {
-                        fold.add(pack, false);
+                        fold.add(pack, false, false);
                     }
-                    for pack in file.packs_to_delete.iter().chain(&file.packs_to_recover) {
-                        fold.add(pack, true);
+                    for pack in &file.packs_to_delete {
+                        fold.add(pack, true, true);
+                    }
+                    for pack in &file.packs_to_recover {
+                        fold.add(pack, true, false);
                     }
                 }
                 Err(error) => {
@@ -201,6 +222,13 @@ impl IndexScan {
         self.unread
             .as_ref()
             .map(|(count, first)| (*count, first.as_str()))
+    }
+
+    /// Whether prune deletes `pack`: the listings of it prune may keep, the
+    /// earliest, all mark it for deletion. A pack no index file lists, or
+    /// only one that couldn't be read, is not one prune deletes.
+    pub(crate) fn deletes(&self, pack: &Id) -> bool {
+        todo!("{pack:?}")
     }
 
     /// The marked packs prune keeps that list the blob `id`.
@@ -259,7 +287,22 @@ impl IndexScan {
             })
             .collect();
         kept.sort_unstable_by_key(|kept| (kept.blob, kept.pack));
-        IndexScan { kept, unread: None }
+        IndexScan {
+            kept,
+            deleted: Vec::new(),
+            unread: None,
+        }
+    }
+
+    /// This scan, with prune deleting the packs `packs`, by their full IDs.
+    #[cfg(test)]
+    pub(crate) fn deleting(mut self, packs: &[&str]) -> IndexScan {
+        self.deleted = packs
+            .iter()
+            .map(|pack| pack.parse::<Id>().unwrap())
+            .collect();
+        self.deleted.sort_unstable();
+        self
     }
 }
 
@@ -439,6 +482,53 @@ mod tests {
         ]);
         assert_eq!(scan.unread(), Some((2, "first")));
         assert_eq!(holders(&scan, 0x22), [id(0x02)]);
+    }
+
+    /// Prune deletes a pack whose listing it keeps, the earliest, marks it
+    /// for deletion; any other pack it needs (#2234).
+    #[test]
+    fn prune_deletes_a_pack_only_when_the_listing_it_keeps_marks_it_for_deletion() {
+        let scan = IndexScan::of([
+            file(
+                vec![pack(0x01, &[0x11])],
+                vec![
+                    at(pack(0x02, &[0x22]), "2026-12-01T00:00:00Z"),
+                    at(pack(0x04, &[0x44]), "2026-12-02T00:00:00Z"),
+                ],
+                vec![at(pack(0x03, &[0x33]), "2026-12-01T00:00:00Z")],
+            ),
+            // Recovered after it was marked: the earlier listing is kept.
+            file(
+                vec![],
+                vec![],
+                vec![at(pack(0x04, &[0x44]), "2026-12-01T00:00:00Z")],
+            ),
+            // Marked for deletion, and listed live elsewhere: kept live.
+            file(
+                vec![pack(0x05, &[0x55])],
+                vec![at(pack(0x05, &[0x55]), "2026-12-01T00:00:00Z")],
+                vec![],
+            ),
+        ]);
+        assert!(scan.deletes(&id(0x02)));
+        for kept in [0x01, 0x03, 0x04, 0x05, 0x06] {
+            assert!(!scan.deletes(&id(kept)), "{kept:x}");
+        }
+    }
+
+    /// Listings of one time are a tie prune breaks either way: a pack is
+    /// deleted only when every one of them marks it for deletion.
+    #[test]
+    fn a_tie_deletes_a_pack_only_when_every_listing_marks_it_for_deletion() {
+        let time = "2026-12-01T00:00:00Z";
+        let scan = IndexScan::of([
+            file(vec![], vec![at(pack(0x02, &[0x22]), time)], vec![]),
+            file(vec![], vec![at(pack(0x02, &[0x22]), time)], vec![]),
+            file(vec![], vec![at(pack(0x03, &[0x33]), time)], vec![]),
+            file(vec![], vec![], vec![at(pack(0x03, &[0x33]), time)]),
+        ]);
+        assert!(scan.deletes(&id(0x02)));
+        assert!(!scan.deletes(&id(0x03)));
     }
 
     /// A repository's index file that can't be decrypted is counted and

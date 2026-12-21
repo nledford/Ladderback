@@ -86,7 +86,7 @@ pub use notifier::{
     Credentials, DELIVERY_TIMEOUT, Destination, Message, Notification, Notifier, NotifyError,
 };
 pub use operation_store::{
-    DEFAULT_PAGE_SIZE, HistoryPage, HistoryQuery, IndexNoticed, MAX_PAGE_SIZE, OperationDetail,
+    DEFAULT_PAGE_SIZE, HistoryPage, HistoryQuery, MAX_PAGE_SIZE, Noticed, OperationDetail,
     OperationRecord, OperationStore, Owing, PageSize, Recovered, RepositoryKey, RunsOf, Start,
     StoreError, maintained_repository,
 };

@@ -310,7 +310,19 @@ pub(crate) const INDEX_NOTICED_BY_ALIAS: &str = concat!(
     "AND repo_alias = ?1)"
 );
 
-/// What [`INDEX_NOTICED_BY_ID`] and [`INDEX_NOTICED_BY_ALIAS`] read for a
+/// When the operation that last noticed packs of a repository missing
+/// ended (#2234): a check whose result counts one or more, or a prune
+/// refused for one, read through the partial index `ops_packs_missing`
+/// alone. [`STILL_RUNNING`] for one still running. Parameter: the
+/// repository ID.
+pub(crate) const PACKS_NOTICED_BY_ID: &str = "";
+
+/// [`PACKS_NOTICED_BY_ID`] for an entry that recorded no ID, by the alias
+/// the operations recorded, with the repository ID the last to end named,
+/// if any. Parameter: the alias.
+pub(crate) const PACKS_NOTICED_BY_ALIAS: &str = "";
+
+/// What the `*_NOTICED_BY_ID` and `*_NOTICED_BY_ALIAS` lookups read for a
 /// noticing operation still running, which has no end yet: the literal
 /// they write, the largest integer SQLite holds.
 pub(crate) const STILL_RUNNING: i64 = i64::MAX;

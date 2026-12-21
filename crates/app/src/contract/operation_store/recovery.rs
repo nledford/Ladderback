@@ -18,7 +18,7 @@ use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId};
 use super::index_noticed::answer;
 use super::{applied, at, failed, id, listing, queued, read, save, started, succeeded, unreadable};
 use crate::ports::{
-    EngineResult, IndexNoticed, OperationDetail, OperationRecord, OperationStore, Owing, Recovered,
+    EngineResult, Noticed, OperationDetail, OperationRecord, OperationStore, Owing, Recovered,
     RepositoryKey, Start,
 };
 
@@ -274,7 +274,7 @@ async fn what_an_operation_recovery_ended_noticed_dates_from_the_start_that_ende
         },
     )
     .await;
-    let dated = Some(IndexNoticed {
+    let dated = Some(Noticed {
         at: Some(at(70)),
         repository: Some(repository.clone()),
     });

@@ -1118,21 +1118,20 @@ pub(crate) fn repository_words(
     let text = |value: &str| MsgArg::Text(value.to_owned());
     let pick = |card, link| if hostname.is_some() { link } else { card };
     let mut args = vec![("repository", text(&attention.repository))];
+    let clears = text(if attention.clears_here {
+        "here"
+    } else {
+        "owner"
+    });
     let id = match attention.condition {
         RepositoryConditionDto::IndexIncomplete => {
-            args.push((
-                "clears",
-                text(if attention.clears_here {
-                    "here"
-                } else {
-                    "owner"
-                }),
-            ));
+            args.push(("clears", clears));
             pick(
                 msg::UI_MACHINE_CARD_INDEX_INCOMPLETE,
                 msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
             )
         }
+        RepositoryConditionDto::PacksMissing => todo!(),
         RepositoryConditionDto::Unknown => pick(
             msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
             msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,

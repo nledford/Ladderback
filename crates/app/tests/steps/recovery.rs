@@ -804,10 +804,11 @@ struct UnwritableLog(Arc<InMemoryOperationStore>);
 
 #[async_trait]
 impl OperationStore for UnwritableLog {
-    async fn index_noticed(
+    async fn noticed(
         &self,
+        _condition: domain::fleet::RepositoryCondition,
         _repository: app::ports::RepositoryKey<'_>,
-    ) -> Result<Option<app::ports::IndexNoticed>, app::ports::StoreError> {
+    ) -> Result<Option<app::ports::Noticed>, app::ports::StoreError> {
         Ok(None)
     }
     async fn save(

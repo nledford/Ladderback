@@ -866,6 +866,9 @@ pub struct CheckResult {
     pub awaiting_recovery: u64,
     /// Whether the walk through the snapshots' trees ran to its end.
     pub trees_walked: bool,
+    /// The cold half's packs the index lists as live or marked for recovery
+    /// that the storage doesn't hold as it lists them (#2234).
+    pub packs_missing: u64,
 }
 
 /// What a [`JobKind::Stats`] read: the snapshots, counted and their sources'
