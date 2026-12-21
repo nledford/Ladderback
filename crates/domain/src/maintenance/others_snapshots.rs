@@ -47,16 +47,22 @@ impl FailedListings {
     /// The streak a listing failing `at` starts: the next waits
     /// [`LISTING_RETRY_FIRST`].
     pub fn first(at: Timestamp) -> Self {
-        let _ = at;
-        todo!()
+        Self {
+            since: at,
+            last: at,
+            wait: LISTING_RETRY_FIRST,
+        }
     }
 
     /// The streak once another listing failed `at`: the next waits twice as
     /// long as this one did, at most [`LISTING_RETRY_MOST`].
     #[must_use]
     pub fn again(self, at: Timestamp) -> Self {
-        let _ = at;
-        todo!()
+        Self {
+            since: self.since,
+            last: at,
+            wait: self.wait.saturating_mul(2).min(LISTING_RETRY_MOST),
+        }
     }
 
     /// When the first listing of the streak failed.
@@ -69,8 +75,7 @@ impl FailedListings {
     /// a clock set back counts as time passed: it never holds a repository
     /// back longer than the wait and twice the time it went back.
     pub fn retry_due(&self, now: Timestamp) -> bool {
-        let _ = (now, self.last, self.wait);
-        todo!()
+        now.duration_since(self.last).abs() >= self.wait
     }
 }
 

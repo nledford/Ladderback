@@ -16,14 +16,18 @@
 //! snapshot stops counting 30 days after it was made without another
 //! listing. A repository with no listing standing is reported as holding
 //! another agent's snapshots: the hub then refuses the claim, which only
-//! ever keeps a lease from being granted or renewed.
+//! ever keeps a lease from being granted or renewed. A repository whose
+//! listing failed is listed again only once its wait has passed: 5
+//! minutes after the first failure, twice as long after each one after,
+//! at most 6 hours ([`FailedListings`], #2217); while it waits it has no
+//! listing standing, so it is still reported as holding them.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use domain::maintenance::{OtherAgentsSnapshots, RepositoryReport, listing_stands};
-use domain::planning::Maintenance;
+use domain::maintenance::{FailedListings, OtherAgentsSnapshots, RepositoryReport, listing_stands};
+use domain::planning::{Maintenance, RepositoryConfig};
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
 use futures::StreamExt;
 
@@ -34,15 +38,24 @@ use crate::ports::{
 use crate::snapshots::ListSnapshots;
 
 /// What the daemon's listings showed of other agents' snapshots, by
-/// repository, and since when each repository whose listings fail has
-/// failed.
+/// repository, and each repository's streak of failed listings, while its
+/// listings fail.
 #[derive(Debug, Default)]
 pub struct OthersSnapshots {
     seen: Mutex<BTreeMap<RepositoryId, Seen>>,
-    /// The repositories whose last listing failed, each since the first
-    /// failure of its streak, until any listing of it succeeds: the
-    /// Snapshots page's as well as one before a sync (decision 210).
-    failing: Mutex<BTreeMap<RepositoryId, Timestamp>>,
+    /// The repositories whose last listing failed, each with its streak of
+    /// failures, until any listing of it succeeds: the Snapshots page's as
+    /// well as one before a sync (decision 210, #2217).
+    failing: Mutex<BTreeMap<RepositoryId, Failing>>,
+}
+
+/// A repository's streak of failed listings, and its entry in the
+/// configuration as the last of them read it: an entry changed since may
+/// mend what failed, so it is listed again without waiting (#2217).
+#[derive(Debug)]
+struct Failing {
+    streak: FailedListings,
+    entry: RepositoryConfig,
 }
 
 /// One repository's last listing: the machine ID it was judged for, when
@@ -83,13 +96,48 @@ impl OthersSnapshots {
             .remove(&repository);
     }
 
-    /// Notes that a listing of `repository` failed at `now`; whether it
-    /// starts a streak, as one whose last listing succeeded does.
-    fn failed(&self, repository: &RepositoryId, now: Timestamp) -> bool {
+    /// Notes that a listing of `repository`, its entry in the configuration
+    /// `entry`, failed at `now`, which doubles the wait before the next;
+    /// whether it starts a streak, as one whose last listing succeeded
+    /// does.
+    fn failed(&self, repository: &RepositoryId, entry: &RepositoryConfig, now: Timestamp) -> bool {
         let mut failing = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
-        let first = !failing.contains_key(repository);
-        failing.entry(repository.clone()).or_insert(now);
-        first
+        match failing.get_mut(repository) {
+            Some(known) => {
+                known.streak = known.streak.again(now);
+                known.entry.clone_from(entry);
+                false
+            }
+            None => {
+                failing.insert(
+                    repository.clone(),
+                    Failing {
+                        streak: FailedListings::first(now),
+                        entry: entry.clone(),
+                    },
+                );
+                true
+            }
+        }
+    }
+
+    /// Whether a listing of `repository`, its entry in the configuration
+    /// now `entry`, may run at `now`: none of it failed since one last
+    /// succeeded, its entry changed since the last failure, a reference
+    /// to where its password is included, or the wait after that failure
+    /// has passed (#2217). A secret that changed behind the same reference
+    /// waits.
+    fn retry_due(
+        &self,
+        repository: &RepositoryId,
+        entry: &RepositoryConfig,
+        now: Timestamp,
+    ) -> bool {
+        self.failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(repository)
+            .is_none_or(|failing| failing.entry != *entry || failing.streak.retry_due(now))
     }
 
     /// The listing of `repository` that stands for the machine `agent` at
@@ -267,7 +315,8 @@ impl ListingsDue {
     /// or one older than
     /// [`LISTING_LASTS`](domain::maintenance::LISTING_LASTS). None is
     /// listed while a maintenance of it runs here. A listing that fails is
-    /// tried again at the next call; nothing here fails the sync, whose
+    /// tried again at the first call once its wait has passed
+    /// ([`FailedListings`], #2217); nothing here fails the sync, whose
     /// report then says the repository holds another agent's snapshots.
     pub async fn list(&self) {
         let config = match self.config.load().await {
@@ -278,8 +327,10 @@ impl ListingsDue {
         };
         for (alias, entry) in config.repositories() {
             let Some(id) = &entry.id else { continue };
+            let now = self.clock.now();
             if entry.maintenance != Maintenance::Local
-                || !self.seen.due(id, &self.agent, self.clock.now())
+                || !self.seen.due(id, &self.agent, now)
+                || !self.seen.retry_due(id, entry, now)
             {
                 continue;
             }
@@ -289,7 +340,7 @@ impl ListingsDue {
                 Ok(None) => {}
                 Ok(Some(_)) => continue,
                 Err(error) => {
-                    self.failed(id, &format!("{error:?}"));
+                    self.failed(id, entry, &format!("{error:?}"));
                     continue;
                 }
             }
@@ -302,7 +353,7 @@ impl ListingsDue {
                     OperationId::from_uuid(Uuid::from_bytes(bytes))
                 }
                 Err(error) => {
-                    self.failed(id, &format!("{error:?}"));
+                    self.failed(id, entry, &format!("{error:?}"));
                     continue;
                 }
             };
@@ -310,7 +361,7 @@ impl ListingsDue {
             // failures as the engine notes it in `seen`, as any other
             // listing does.
             if let Err(error) = self.listing.list(op, alias, entry).await {
-                self.failed(id, &format!("{error:?}"));
+                self.failed(id, entry, &format!("{error:?}"));
             }
         }
     }
@@ -324,13 +375,16 @@ impl ListingsDue {
             .failing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .iter()
+            .map(|(repository, failing)| (repository.clone(), failing.streak.since()))
+            .collect()
     }
 
-    /// Warns that the listing of `repository` failed for `why`, unless its
-    /// last listing failed too.
-    fn failed(&self, repository: &RepositoryId, why: &str) {
-        if self.seen.failed(repository, self.clock.now()) {
+    /// Warns that the listing of `repository`, its entry in the
+    /// configuration `entry`, failed for `why`, unless its last listing
+    /// failed too.
+    fn failed(&self, repository: &RepositoryId, entry: &RepositoryConfig, why: &str) {
+        if self.seen.failed(repository, entry, self.clock.now()) {
             log::warn!(
                 "repository {} couldn't be listed before the sync with the hub, which is told \
                  that it may hold another machine's snapshots until a listing succeeds: {why}",
