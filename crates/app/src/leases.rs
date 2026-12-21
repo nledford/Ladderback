@@ -191,6 +191,12 @@ impl MaintenanceLeases {
         })
     }
 
+    /// Holds back the release of the lease on `repository` at `epoch`
+    /// (#2561).
+    pub fn hold_back(&self, _repository: &RepositoryId, _epoch: LeaseEpoch) {
+        todo!("#2561")
+    }
+
     /// [`Self::permits`], with when the lease it permits under ends on the
     /// machine's wall clock: `None` when the machine needs no lease. A wall
     /// clock set back since the lease was taken moves the end back with it
@@ -459,6 +465,11 @@ impl MaintenanceLeases {
             .leases()
             .map(|(repository, lease)| (repository.clone(), lease.epoch))
             .collect())
+    }
+
+    /// Every lease the machine may release, by repository (#2561).
+    pub async fn to_release(&self) -> Result<Vec<(RepositoryId, LeaseEpoch)>, StoreError> {
+        todo!("#2561")
     }
 
     /// Lets go of the lease on `repository` at `epoch`, once the hub has the
