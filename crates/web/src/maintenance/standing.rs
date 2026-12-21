@@ -140,7 +140,9 @@ pub(crate) struct ConditionAlert {
 /// `conditions`: once, whatever how many of them a check here ends
 /// (decision 231), so no two buttons share its id.
 pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bool) -> bool {
-    todo!("{conditions:?} {maintained}")
+    conditions
+        .iter()
+        .any(|condition| condition_alert(*condition, maintained).check)
 }
 
 /// The alert of a repository in `condition`, which this agent `maintained`

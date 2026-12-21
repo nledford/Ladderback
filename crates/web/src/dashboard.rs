@@ -1131,7 +1131,13 @@ pub(crate) fn repository_words(
                 msg::UI_DASHBOARD_ATTENTION_INDEX_INCOMPLETE,
             )
         }
-        RepositoryConditionDto::PacksMissing => todo!(),
+        RepositoryConditionDto::PacksMissing => {
+            args.push(("clears", clears));
+            pick(
+                msg::UI_MACHINE_CARD_PACKS_MISSING,
+                msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING,
+            )
+        }
         RepositoryConditionDto::Unknown => pick(
             msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
             msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,

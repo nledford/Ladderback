@@ -315,12 +315,24 @@ pub(crate) const INDEX_NOTICED_BY_ALIAS: &str = concat!(
 /// refused for one, read through the partial index `ops_packs_missing`
 /// alone. [`STILL_RUNNING`] for one still running. Parameter: the
 /// repository ID.
-pub(crate) const PACKS_NOTICED_BY_ID: &str = "";
+pub(crate) const PACKS_NOTICED_BY_ID: &str = concat!(
+    "SELECT MAX(COALESCE(finished_at, recovered_at, 9223372036854775807)) ",
+    "FROM operations INDEXED BY ops_packs_missing ",
+    "WHERE (error_code = 'prune-refused-pack-missing' ",
+    "OR CASE WHEN json_valid(summary_json) THEN json_extract(summary_json, '$.packs_missing') END > 0) ",
+    "AND repo_uuid = ?1"
+);
 
 /// [`PACKS_NOTICED_BY_ID`] for an entry that recorded no ID, by the alias
 /// the operations recorded, with the repository ID the last to end named,
 /// if any. Parameter: the alias.
-pub(crate) const PACKS_NOTICED_BY_ALIAS: &str = "";
+pub(crate) const PACKS_NOTICED_BY_ALIAS: &str = concat!(
+    "SELECT MAX(COALESCE(finished_at, recovered_at, 9223372036854775807)), repo_uuid ",
+    "FROM operations INDEXED BY ops_packs_missing ",
+    "WHERE (error_code = 'prune-refused-pack-missing' ",
+    "OR CASE WHEN json_valid(summary_json) THEN json_extract(summary_json, '$.packs_missing') END > 0) ",
+    "AND repo_alias = ?1"
+);
 
 /// What the `*_NOTICED_BY_ID` and `*_NOTICED_BY_ALIAS` lookups read for a
 /// noticing operation still running, which has no end yet: the literal

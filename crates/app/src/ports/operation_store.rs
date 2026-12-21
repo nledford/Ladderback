@@ -451,7 +451,18 @@ impl OperationRecord {
                         }
                     )
             }
-            RepositoryCondition::PacksMissing => todo!(),
+            RepositoryCondition::PacksMissing => {
+                matches!(
+                    &self.result,
+                    Some(EngineResult::Check(summary))
+                        if summary.index.packs_missing.is_some_and(|count| count > 0)
+                ) || matches!(
+                    &self.status,
+                    OperationStatus::Failed {
+                        reason: FailureReason::PruneRefusedPackMissing { .. }
+                    }
+                )
+            }
         }
     }
 

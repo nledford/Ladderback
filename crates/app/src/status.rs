@@ -832,7 +832,7 @@ pub fn repository_attention_dto(
                 RepositoryCondition::IndexIncomplete => {
                     api::RepositoryConditionDto::IndexIncomplete
                 }
-                RepositoryCondition::PacksMissing => todo!(),
+                RepositoryCondition::PacksMissing => api::RepositoryConditionDto::PacksMissing,
             },
             clears_here: attention.clears_here,
         })
@@ -885,7 +885,7 @@ fn ends(
             RepositoryCondition::IndexIncomplete => {
                 summary.index.trees_walked && summary.index.incomplete == 0
             }
-            RepositoryCondition::PacksMissing => todo!(),
+            RepositoryCondition::PacksMissing => summary.index.packs_missing == Some(0),
         }
 }
 

@@ -960,7 +960,9 @@ impl OperationStore for SqliteStore {
             RepositoryCondition::IndexIncomplete => {
                 (sql::INDEX_NOTICED_BY_ID, sql::INDEX_NOTICED_BY_ALIAS)
             }
-            RepositoryCondition::PacksMissing => todo!(),
+            RepositoryCondition::PacksMissing => {
+                (sql::PACKS_NOTICED_BY_ID, sql::PACKS_NOTICED_BY_ALIAS)
+            }
         };
         let (ended, named) = match repository {
             RepositoryKey::Id(id) => {
