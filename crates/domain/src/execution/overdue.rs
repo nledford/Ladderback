@@ -39,8 +39,13 @@ impl OverdueTurn {
         overdue: Option<Timestamp>,
         succeeded: Option<OperationId>,
     ) -> Self {
-        let _ = (told, overdue, succeeded);
-        todo!()
+        let over = told.is_some_and(|against| succeeded.is_some_and(|last| Some(last) != against));
+        match (told, overdue) {
+            (None, Some(at)) => Self::Tell(at),
+            (Some(_), Some(at)) if over => Self::Tell(at),
+            (Some(_), None) if over => Self::End,
+            _ => Self::Nothing,
+        }
     }
 }
 
@@ -116,10 +121,7 @@ mod tests {
         // told, at hour 30; set right, a success ends at hour 6, before the
         // instant told. It is another operation, so the episode ends.
         let told = Some(Some(op(1)));
-        assert_eq!(
-            OverdueTurn::of(told, None, Some(op(2))),
-            OverdueTurn::End
-        );
+        assert_eq!(OverdueTurn::of(told, None, Some(op(2))), OverdueTurn::End);
         assert_eq!(
             OverdueTurn::of(told, Some(at(30)), Some(op(2))),
             OverdueTurn::Tell(at(30))

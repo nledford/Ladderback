@@ -380,8 +380,12 @@ impl Notify {
             .matching(&event)
             .filter(|matched| rules.is_none_or(|rules| rules.contains(matched.rule)))
             .map(|matched| self.send(matched, &event, locale));
-        let undelivered: Vec<Undelivered> = join_all(deliveries).await.into_iter().flatten().collect();
-        let untold = undelivered.iter().map(|unsent| unsent.rule.clone()).collect();
+        let undelivered: Vec<Undelivered> =
+            join_all(deliveries).await.into_iter().flatten().collect();
+        let untold = undelivered
+            .iter()
+            .map(|unsent| unsent.rule.clone())
+            .collect();
         (
             Some(untold),
             undelivered.into_iter().map(Report::Undelivered).collect(),

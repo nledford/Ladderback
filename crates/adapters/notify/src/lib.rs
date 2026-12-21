@@ -344,7 +344,19 @@ fn default_message(localizer: &Localizer, event: &Event) -> String {
                 ),
             ],
         ),
-        EventKind::BackupOverdue => todo!(),
+        EventKind::BackupOverdue => (
+            msg::NOTIFY_BACKUP_OVERDUE,
+            vec![
+                ("plan", MsgArg::Text(plan)),
+                (
+                    "at",
+                    MsgArg::Timestamp {
+                        utc_ms: event.at.as_millisecond(),
+                        zone: None,
+                    },
+                ),
+            ],
+        ),
         EventKind::ForgetFailed => (
             msg::NOTIFY_FORGET_FAILED,
             vec![

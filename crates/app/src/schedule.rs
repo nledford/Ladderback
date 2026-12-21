@@ -997,8 +997,13 @@ fn same_runs(held: &Schedule, read: &Schedule) -> bool {
 
 /// What a look for plans overdue couldn't do, as the daemon's log says it.
 fn overdue_report(error: OverdueError) -> ScheduleReport {
-    let _ = error;
-    todo!()
+    match error {
+        OverdueError::Status(StatusError::Config(error)) => ScheduleReport::Config(*error),
+        OverdueError::Status(StatusError::Store(error)) | OverdueError::Store(error) => {
+            ScheduleReport::Store(error)
+        }
+        OverdueError::Told(report) => ScheduleReport::Overdue(report),
+    }
 }
 
 #[cfg(test)]
@@ -2016,7 +2021,9 @@ mod tests {
             ScheduleReport::Store(store())
         );
         assert_eq!(
-            overdue_report(OverdueError::Told(Report::ConfigUnavailable(config.clone()))),
+            overdue_report(OverdueError::Told(Report::ConfigUnavailable(
+                config.clone()
+            ))),
             ScheduleReport::Overdue(Report::ConfigUnavailable(config))
         );
     }

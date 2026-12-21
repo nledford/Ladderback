@@ -342,7 +342,6 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn overdue_told(&self) -> Result<Vec<OverdueTold>, StoreError> {
-        todo!();
         if self
             .unreadable_told
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -365,17 +364,18 @@ impl ScheduleStore for InMemoryScheduleStore {
     }
 
     async fn keep_overdue_told(&self, told: &OverdueTold) -> Result<(), StoreError> {
-        todo!();
         self.refusing_planned()?;
         self.overdue_told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(told.plan.clone(), (to_the_millisecond(told.at), told.against));
+            .insert(
+                told.plan.clone(),
+                (to_the_millisecond(told.at), told.against),
+            );
         Ok(())
     }
 
     async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError> {
-        todo!();
         self.refusing_planned()?;
         self.overdue_told
             .lock()

@@ -16,7 +16,12 @@
 //!
 //! A look reads the plans' history, so it is skipped while nothing it reads
 //! can have changed: no backup ended, the configuration is the one the last
-//! look read, and no plan's overdue instant, nor a retry, has come since.
+//! look read, no plan's overdue instant, nor a retry, has come since, and
+//! no plan is held off overdue past its instant by a backup that waits or
+//! runs. A backup that waits or runs doesn't end an episode, nor what it
+//! still owes: only a success does. What it owes is held in memory, so a
+//! restart while a channel keeps failing tells every rule again (decision
+//! 252, known limits).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -131,8 +136,6 @@ impl TellOverdue {
     /// scheduled. `ended` says a backup ended since the last look. Returns
     /// what couldn't be done, for the daemon's log.
     pub async fn look(&self, ended: bool) -> Vec<OverdueError> {
-        let _ = ended;
-        todo!();
         let now = self.clock.now();
         let config = match self.config.load().await {
             Ok(config) => config,
@@ -214,13 +217,16 @@ impl Look<'_> {
         let mut next = None;
         for standing in &scheduled {
             self.plan(standing, told.remove(&standing.plan), owed).await;
+            // A plan held off by a backup that waits or runs, its instant
+            // passed, is looked at again at the next pass: that backup can
+            // end with no end the scheduler hears of, as a parked run the
+            // configuration no longer runs does.
             if let PlanCadence::Scheduled {
                 overdue_at: Some(at),
             } = standing.cadence
                 && !standing.overdue
-                && at > self.now
             {
-                next = earliest(next, at);
+                next = earliest(next, at.max(self.now));
             }
         }
         // What is left was told of a plan no longer configured or
@@ -228,7 +234,8 @@ impl Look<'_> {
         for plan in told.into_keys() {
             self.forget(&plan).await;
         }
-        owed.values().fold(next, |next, owed| earliest(next, owed.due))
+        owed.values()
+            .fold(next, |next, owed| earliest(next, owed.due))
     }
 
     /// Acts on `standing`'s episode, `stored` as the store keeps it.
@@ -243,44 +250,23 @@ impl Look<'_> {
             .last_success
             .as_ref()
             .map(|success| success.operation.id);
-        // An episode every rule took, whose mark the store refused, is told.
-        let marking = owed
+        // An episode told to some rules, or to all and its mark refused, is
+        // told: a backup that waits or runs, holding the plan off overdue,
+        // doesn't end it; only a success does.
+        let episode = owed
             .get(plan)
-            .filter(|owed| matches!(owed.stage, Stage::Mark))
-            .map(|owed| owed.told.against);
-        let episode = marking.or(stored.as_ref().map(|told| told.against));
-        match OverdueTurn::of(episode, overdue_since(standing), last) {
+            .map(|owed| owed.told.against)
+            .or(stored.as_ref().map(|told| told.against));
+        let overdue = overdue_since(standing);
+        match OverdueTurn::of(episode, overdue, last) {
             OverdueTurn::Tell(at) => {
-                let (tries, rules) = match owed.remove(plan) {
-                    Some(left) if left.told.at == at => match left.stage {
-                        Stage::Tell(_) if self.now < left.due => {
-                            owed.insert(plan.clone(), left);
-                            return;
-                        }
-                        Stage::Tell(rules) => (left.tries, rules),
-                        Stage::Mark => (0, None),
-                    },
-                    _ => (0, None),
-                };
+                owed.remove(plan);
                 let told = OverdueTold {
                     plan: plan.clone(),
                     at,
                     against: last,
                 };
-                let (untold, reports) = self
-                    .tell
-                    .notify
-                    .tell_overdue(plan, at, rules.as_ref())
-                    .await;
-                self.errors
-                    .extend(reports.into_iter().map(OverdueError::Told));
-                match untold {
-                    Some(untold) if untold.is_empty() => self.mark(told, 0, owed).await,
-                    untold => {
-                        let stage = Stage::Tell(untold.or(rules));
-                        owed.insert(plan.clone(), self.later(told, stage, tries));
-                    }
-                }
+                self.tell(told, None, 0, owed).await;
             }
             OverdueTurn::End => {
                 owed.remove(plan);
@@ -289,18 +275,53 @@ impl Look<'_> {
                 }
             }
             OverdueTurn::Nothing => {
-                if let Some(left) = owed.remove(plan) {
-                    match left.stage {
-                        Stage::Mark if self.now >= left.due => {
-                            self.mark(left.told, left.tries, owed).await;
-                        }
-                        Stage::Mark => {
-                            owed.insert(plan.clone(), left);
-                        }
-                        // The plan isn't overdue any more: nothing is owed.
-                        Stage::Tell(_) => {}
+                let Some(left) = owed.remove(plan) else {
+                    return;
+                };
+                if self.now < left.due {
+                    owed.insert(plan.clone(), left);
+                    return;
+                }
+                match (left.stage, overdue) {
+                    (Stage::Mark, _) => self.mark(left.told, left.tries, owed).await,
+                    // Overdue: only the rules not told yet are, the
+                    // instant the episode was first told.
+                    (Stage::Tell(rules), Some(_)) => {
+                        self.tell(left.told, rules, left.tries, owed).await;
+                    }
+                    // Held off by a backup that waits or runs: the rules not
+                    // told yet are once it is overdue again.
+                    (stage, None) => {
+                        owed.insert(plan.clone(), Owed { stage, ..left });
                     }
                 }
+            }
+        }
+    }
+
+    /// Tells `told` to `rules`, every rule that sends it if `None`, after
+    /// `tries` that failed before; keeps it as told once every rule took it,
+    /// or owes it to the rules that didn't.
+    async fn tell(
+        &mut self,
+        told: OverdueTold,
+        rules: Option<BTreeSet<RuleName>>,
+        tries: u32,
+        owed: &mut BTreeMap<PlanId, Owed>,
+    ) {
+        let (untold, reports) = self
+            .tell
+            .notify
+            .tell_overdue(&told.plan, told.at, rules.as_ref())
+            .await;
+        self.errors
+            .extend(reports.into_iter().map(OverdueError::Told));
+        match untold {
+            Some(untold) if untold.is_empty() => self.mark(told, 0, owed).await,
+            untold => {
+                let plan = told.plan.clone();
+                let stage = Stage::Tell(untold.or(rules));
+                owed.insert(plan, self.later(told, stage, tries));
             }
         }
     }
@@ -346,8 +367,9 @@ impl Look<'_> {
 /// How long the retry after `tries` failed tries waits: 5 minutes,
 /// doubling, up to 6 hours.
 fn backoff(tries: u32) -> SignedDuration {
-    let _ = (tries, FIRST_RETRY, LONGEST_RETRY);
-    todo!()
+    FIRST_RETRY
+        .checked_mul(1_i32 << tries.min(7))
+        .map_or(LONGEST_RETRY, |wait| wait.min(LONGEST_RETRY))
 }
 
 /// The earlier of `next` and `at`.

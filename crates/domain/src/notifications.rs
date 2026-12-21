@@ -395,8 +395,10 @@ impl Event {
     /// here, overdue since `at` (decision 252, point 7): no operation tells
     /// it, as it is about the runs that didn't make up for the missed one.
     pub fn overdue(plan: PlanId, repository: Option<RepositoryAlias>, at: Timestamp) -> Self {
-        let _ = (plan, repository, at);
-        todo!()
+        Self {
+            kind: EventKind::BackupOverdue,
+            ..Self::missed(plan, repository, at)
+        }
     }
 
     /// The event of a paired machine's maintenance of `repository`, by its

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use domain::execution::{FailureReason, Operation, OperationKind, Target, Trigger};
+use domain::fleet::RepositoryCondition;
 use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
@@ -16,7 +17,6 @@ use domain::planning::{
     AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, Schedule, Source,
 };
-use domain::fleet::RepositoryCondition;
 use domain::secrets::{KeyringEntry, SecretRef, SecretValue};
 use domain::{
     OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
@@ -706,17 +706,23 @@ async fn a_look_with_nothing_changed_reads_no_history() {
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(tell.look(false).await.is_empty());
     let after_a_change = world.lists();
-    assert!(after_a_change > after_an_end, "a changed configuration is read");
-    // Up to the minute before the plan turns overdue, nothing is read.
-    world.clock.advance(
-        at("2027-01-11T03:59:00Z").duration_since(world.clock.now()),
+    assert!(
+        after_a_change > after_an_end,
+        "a changed configuration is read"
     );
+    // Up to the minute before the plan turns overdue, nothing is read.
+    world
+        .clock
+        .advance(at("2027-01-11T03:59:00Z").duration_since(world.clock.now()));
     assert!(tell.look(false).await.is_empty());
     assert_eq!(world.lists(), after_a_change);
     assert_eq!(world.sent(), Vec::new());
     world.advance(1);
     assert!(tell.look(false).await.is_empty());
-    assert!(world.lists() > after_a_change, "the instant it turns overdue");
+    assert!(
+        world.lists() > after_a_change,
+        "the instant it turns overdue"
+    );
     assert_eq!(
         world.sent(),
         vec![(OPS.to_owned(), at("2027-01-11T04:00:00Z"))]

@@ -1253,7 +1253,6 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn overdue_told(&self) -> Result<Vec<OverdueTold>, StoreError> {
-        todo!();
         let _call = self.call().await;
         let rows = sqlx::query(sql::OVERDUE_TOLD)
             .fetch_all(&self.pool)
@@ -1263,7 +1262,6 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn keep_overdue_told(&self, told: &OverdueTold) -> Result<(), StoreError> {
-        todo!();
         let _call = self.call().await;
         sqlx::query(sql::KEEP_OVERDUE_TOLD)
             .bind(told.plan.as_str())
@@ -1276,7 +1274,6 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError> {
-        todo!();
         let _call = self.call().await;
         sqlx::query(sql::FORGET_OVERDUE_TOLD)
             .bind(plan.as_str())

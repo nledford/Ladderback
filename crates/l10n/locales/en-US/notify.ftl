@@ -35,10 +35,10 @@ notify-backup-retrying = The backup of { $plan } failed ({ $code }). Retry { $at
 # $at (instant): when the backup was to run, read in UTC; the zone's name follows it.
 notify-backup-missed = The backup of { $plan } that was to run at { DATETIME($at) } { DATETIME($at, timeZoneName: "short") } was missed, and won't be made up for.
 
-# A plan turned overdue: it missed a scheduled backup, and no backup made up for it within an hour. Sent once until a backup of the plan succeeds.
+# A plan turned overdue: it missed a scheduled backup, and no backup made up for it within an hour. Sent once until a backup of the plan succeeds; a restart before it is noted that every channel took it sends it once more.
 # $plan (text): the plan's ID, such as home.
 # $at (instant): when the plan turned overdue, read in UTC; the zone's name follows it.
-notify-backup-overdue = { $plan } has been overdue since { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }: it missed a scheduled backup, and no backup has made up for it. You won't be told again until a backup of it succeeds.
+notify-backup-overdue = { $plan } has been overdue since { DATETIME($at) } { DATETIME($at, timeZoneName: "short") }: it missed a scheduled backup, and no backup has made up for it. You won't be told again until a backup of it succeeds, unless { -brand-name } restarts before it has noted that every channel took this.
 
 # A forget of old snapshots failed.
 # $repository (text): the repository's alias, such as nas, or the operation's ID when the machine has none for it.
