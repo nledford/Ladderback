@@ -13,6 +13,8 @@ A check reads the repository and says what it found on the **Snapshots** page, u
 
 From the first backup, check, restore, download or prune that meets data no index lists, the repository needs attention on the machine whose operation met it: on that machine's **Snapshots** page, in a warning under **Maintenance of** the repository that says what to do next, in that machine's status, as its AI agent reads it, and, when that machine is a hub, on its own card in the dashboard. Nothing dismisses it: only a check that starts after that, runs to its end and finds the index whole ends it, and the warning's **Check** *repository* **now** button opens the review of one. On a machine whose maintenance of the repository isn't `local`, the attention says so: for now, only setting it to `local` there and running a check ends it.
 
+A check that finds packs the index lists gone from storage, or not the size the index says, and a prune refused for one, make the repository need attention the same way, in the same places, with its own words. Packs only marked for deletion don't count. Nothing dismisses it either: first check that the disk or the service the repository is on still holds its files, then check the repository. Only a check that starts after that, runs to its end and finds every pack ends it, even if it couldn't read every snapshot's folders.
+
 ## What to do about damage
 
 Keep the repository's files as they are, and keep its backups running: a backup saves again any data the index doesn't list, so new snapshots don't depend on what is damaged.
@@ -25,6 +27,7 @@ Instead, [open an issue](https://github.com/nledford/Ladderback/issues/new/choos
 
 - **A machine that only backs up to a damaged repository keeps its attention after the repository is whole again.** It can't check the repository itself, and the hub doesn't yet pass on the clean check of the machine that maintains it. Until then the attention ends there only once maintenance moves to that machine and its own check is clean.
 - **Only the machine whose operation met the damage shows it.** Other machines that back up to the repository don't, and another machine's card on the hub doesn't say yet that one of its repositories is damaged; that machine's status does, as its AI agent reads it. A paired machine has no dashboard.
+- **A check from an earlier release doesn't end missing packs.** Checks before this release didn't count the packs gone from storage, so a check run since the update is the one that ends the attention.
 - **A refused prune preview doesn't count.** The preview's dialog says the prune is refused, but nothing is logged, so the repository doesn't need attention for it. Reading a snapshot's folders and listing snapshots don't count either. A backup, check, restore, download or prune that meets the damage does.
 - **Renaming the repository's entry brings the attention back** after a clean check, since the checks are read under the new name. Run a check again to end it.
 - **Ladderback can't repair a repository yet.** A guarded repair run by the repository's maintenance owner, with its backups and maintenance held, is planned ([#2172](https://github.com/nledford/Ladderback/issues/2172)), and this page will then say how to run it ([#2166](https://github.com/nledford/Ladderback/issues/2166)).
