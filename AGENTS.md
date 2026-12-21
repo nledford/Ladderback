@@ -177,6 +177,7 @@ Several agents may share the repository; how many at once, and the reasons behin
 - stops only processes it started, by PID: `pkill` and `pgrep -f` patterns match other agents' runs, and their own command line;
 - doesn't build the UI (`just build`, `just web-test`, `trunk`) in a worktree while `@ui` scenarios run there: it replaces the built UI under them;
 - passes `--jobs` to `just mutants`, and `--no-cache` or a scratch `--cache-dir` to the `rustic` CLI;
+- labels an issue `in-progress` when it starts on it, skips an issue that already carries the label, and removes it when the pull request that closes the issue opens (not a `Part of #N` one) or when the work stops, with a comment on what was learned;
 - files a decision as `docs/design/decisions/NN-<slug>.md`, never as a row in §16, and numbers it when it rebases before merging.
 
 ## Conventions
