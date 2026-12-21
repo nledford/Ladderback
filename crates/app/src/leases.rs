@@ -85,19 +85,26 @@ pub struct MaintenanceLeases {
     hub_reads_pages: AtomicBool,
     /// The repositories whose lease a running backup took a long budget
     /// from, and those whose lease a sync is releasing now: one excludes
-    /// the other (§7.3, the long-backup guard's first layer; #2185).
+    /// the other (§7.3, the long-backup guard's first layer; #2185); and
+    /// the releases a sync held back.
     leans: Arc<Mutex<Leans>>,
     /// Where a write that turns a pause is announced; none where nothing
     /// shows the status.
     events: Option<Arc<dyn EventBus>>,
 }
 
-/// The backups that lean on a lease, by repository, and the releases under
-/// way.
+/// The backups that lean on a lease, by repository, the releases under
+/// way, and the epoch of each lease whose release a sync held back.
 #[derive(Debug, Default)]
 struct Leans {
     backups: BTreeMap<RepositoryId, usize>,
     releasing: BTreeSet<RepositoryId>,
+    /// A held-back lease is out of the cache once a hub's grants leave it
+    /// out, so nothing runs under it; it is kept here only to be released,
+    /// and a daemon that stops forgets it, leaving it to run out at the hub
+    /// (#2561). A hub that withholds its grants, or an older hub, leaves it
+    /// in the cache, as before.
+    held_back: BTreeMap<RepositoryId, LeaseEpoch>,
 }
 
 /// A running backup's lean on the lease of its repository, which no sync
@@ -191,10 +198,17 @@ impl MaintenanceLeases {
         })
     }
 
-    /// Holds back the release of the lease on `repository` at `epoch`
+    /// Holds back the release of the lease on `repository` at `epoch`, which
+    /// a running backup leans on or a running maintenance keeps: the first
+    /// sync after it ends sends it ([`Self::to_release`]), so the hub can
+    /// grant the repository at once rather than when the lease runs out
     /// (#2561).
-    pub fn hold_back(&self, _repository: &RepositoryId, _epoch: LeaseEpoch) {
-        todo!("#2561")
+    pub fn hold_back(&self, repository: &RepositoryId, epoch: LeaseEpoch) {
+        self.leans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held_back
+            .insert(repository.clone(), epoch);
     }
 
     /// [`Self::permits`], with when the lease it permits under ends on the
@@ -467,9 +481,32 @@ impl MaintenanceLeases {
             .collect())
     }
 
-    /// Every lease the machine may release, by repository (#2561).
+    /// Every lease the machine may release, by repository: those it holds,
+    /// live or not, and those whose release a sync held back since this
+    /// process started ([`Self::hold_back`]). A repository it holds a lease
+    /// on is named once, with the epoch it holds: a lease held back at an
+    /// earlier epoch ended at the hub when that one was granted.
     pub async fn to_release(&self) -> Result<Vec<(RepositoryId, LeaseEpoch)>, StoreError> {
-        todo!("#2561")
+        let mut leases = self
+            .leans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held_back
+            .clone();
+        leases.extend(self.held().await?);
+        Ok(leases.into_iter().collect())
+    }
+
+    /// Forgets the release of `repository` held back, once the hub answered
+    /// a release of it: until then a sync that fails keeps it for the next
+    /// (#2561). One held back at an earlier epoch than the one released
+    /// ended at the hub when that one was granted.
+    pub fn forget_held_back(&self, repository: &RepositoryId) {
+        self.leans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held_back
+            .remove(repository);
     }
 
     /// Lets go of the lease on `repository` at `epoch`, once the hub has the
