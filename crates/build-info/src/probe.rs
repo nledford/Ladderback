@@ -1,8 +1,8 @@
 //! What the build script makes of what it found (decision 90). The build
 //! script compiles this file too (`build.rs`), so it needs nothing but `std`;
-//! the program's tests test it.
+//! the crate's tests test it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What `git` answered about the work tree the build runs in.
 pub struct Checkout<'a> {
@@ -39,14 +39,35 @@ pub fn line(answer: &str) -> &str {
     answer.strip_suffix('\n').unwrap_or(answer)
 }
 
-/// The build of `version` from the package folder `package`: the commit a
-/// packager `named`, when it is one, built as between releases and without
-/// changes; otherwise what `git` said of the `checkout`, when that is the
-/// package's own work tree and not one around it (a source archive unpacked
-/// inside another repository); otherwise nothing known.
+/// The workspace root holding `package`: `package` itself or its nearest
+/// ancestor whose manifest holds a `[workspace]` table (`manifest` returns a
+/// folder's `Cargo.toml` text, when it has one).
+pub fn workspace_root(package: &Path, manifest: impl Fn(&Path) -> Option<String>) -> PathBuf {
+    package
+        .ancestors()
+        .find(|folder| {
+            manifest(folder).is_some_and(|text| {
+                text.lines().any(|line| {
+                    line.split('#')
+                        .next()
+                        .is_some_and(|table| table.trim() == "[workspace]")
+                })
+            })
+        })
+        .unwrap_or(package)
+        .to_path_buf()
+}
+
+/// The build of `version` from the crate folder `package` in its workspace
+/// `workspace`: the commit a packager `named`, when it is one, built as
+/// between releases and without changes; otherwise what `git` said of the
+/// `checkout`, when that is a work tree of the workspace and not one around it
+/// (a source archive unpacked inside another repository); otherwise nothing
+/// known.
 pub fn found(
     version: &str,
     package: &Path,
+    workspace: &Path,
     named: Option<&str>,
     checkout: Option<&Checkout<'_>>,
 ) -> Found {
@@ -66,7 +87,10 @@ pub fn found(
         return unknown;
     };
     let head = checkout.head.trim();
-    if Path::new(line(checkout.top)) != package || !is_commit(head) {
+    if Path::new(line(checkout.top)) != workspace
+        || !package.starts_with(workspace)
+        || !is_commit(head)
+    {
         return unknown;
     }
     let tag = format!("v{version}");
@@ -172,7 +196,7 @@ pub fn watched(version: &str, branch: Option<&str>, tag: ReleaseTag) -> Vec<Vec<
 /// What the build script learned of its own run of `git`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Probed {
-    /// Whether the package folder holds `.git` (a folder, or a file in a
+    /// Whether the workspace folder holds `.git` (a folder, or a file in a
     /// linked work tree). Without it the build is from a source archive,
     /// whose commit is unknown and stays so: it never asks again or warns.
     pub checkout: bool,
@@ -253,7 +277,8 @@ mod tests {
     use super::*;
 
     const HEAD: &str = "3f937cf0a1b2c3d4e5f60718293a4b5c6d7e8f90\n";
-    const PACKAGE: &str = "/home/demo/ladderback";
+    const PACKAGE: &str = "/home/demo/ladderback/crates/build-info";
+    const WORKSPACE: &str = "/home/demo/ladderback";
 
     fn checkout<'a>(tags: &'a str, changes: &'a str) -> Checkout<'a> {
         Checkout {
@@ -265,7 +290,13 @@ mod tests {
     }
 
     fn at(named: Option<&str>, checkout: Option<&Checkout<'_>>) -> Found {
-        found("0.3.0", Path::new(PACKAGE), named, checkout)
+        found(
+            "0.3.0",
+            Path::new(PACKAGE),
+            Path::new(WORKSPACE),
+            named,
+            checkout,
+        )
     }
 
     fn between_releases(commit: &str) -> Found {
@@ -326,13 +357,45 @@ mod tests {
     }
 
     #[test]
-    fn a_work_tree_around_the_package_is_not_its_checkout() {
+    fn a_crate_inside_its_workspace_uses_the_workspaces_work_tree() {
+        let inside = checkout("v0.3.0\n", "");
+        assert_eq!(
+            at(None, Some(&inside)),
+            Found {
+                commit: Some("3f937cf0a1b2c3d4e5f60718293a4b5c6d7e8f90".to_owned()),
+                dirty: false,
+                release: true,
+            }
+        );
+    }
+
+    #[test]
+    fn a_work_tree_around_the_workspace_is_not_its_checkout() {
         let around = Checkout {
             top: "/home/demo\n",
             ..checkout("v0.3.0\n", "")
         };
         assert_eq!(
             at(None, Some(&around)),
+            Found {
+                commit: None,
+                dirty: false,
+                release: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_package_outside_its_workspace_is_unknown() {
+        let inside = checkout("v0.3.0\n", "");
+        assert_eq!(
+            found(
+                "0.3.0",
+                Path::new("/home/demo/other/crates/build-info"),
+                Path::new(WORKSPACE),
+                None,
+                Some(&inside)
+            ),
             Found {
                 commit: None,
                 dirty: false,
@@ -350,11 +413,42 @@ mod tests {
         assert_eq!(
             found(
                 "0.3.0",
+                Path::new("/home/demo/ladderback /crates/build-info"),
                 Path::new("/home/demo/ladderback "),
                 None,
                 Some(&spaced)
             ),
             between_releases("3f937cf0a1b2c3d4e5f60718293a4b5c6d7e8f90")
+        );
+    }
+
+    #[test]
+    fn the_workspace_root_is_the_nearest_ancestor_that_is_a_workspace() {
+        let manifest = |folder: &Path| match folder.to_str() {
+            Some("/home/demo/ladderback") => Some("[workspace]\nmembers = []\n".to_owned()),
+            Some("/home/demo/ladderback/crates/build-info") => {
+                Some("[package]\nname = \"build-info\"\n".to_owned())
+            }
+            _ => None,
+        };
+        assert_eq!(
+            workspace_root(
+                Path::new("/home/demo/ladderback/crates/build-info"),
+                manifest
+            ),
+            PathBuf::from("/home/demo/ladderback")
+        );
+    }
+
+    #[test]
+    fn a_package_without_a_workspace_around_it_is_its_own_root() {
+        let manifest = |folder: &Path| {
+            (folder == Path::new("/home/demo/build-info"))
+                .then(|| "[package]\nname = \"build-info\"\n".to_owned())
+        };
+        assert_eq!(
+            workspace_root(Path::new("/home/demo/build-info"), manifest),
+            PathBuf::from("/home/demo/build-info")
         );
     }
 

@@ -1,17 +1,18 @@
 //! Finds the build this program comes from (§16, decision 90) and hands it to
 //! the program as `LADDERBACK_BUILT_COMMIT`, `LADDERBACK_BUILT_DIRTY` and
-//! `LADDERBACK_BUILT_RELEASE` (`src/build_info.rs`). A packager names the
-//! commit in `LADDERBACK_BUILD_COMMIT`; otherwise `git` is asked about the
-//! package's work tree. No `git`, or no work tree of the package's own, is a
-//! build whose commit is unknown, never a failed build. What the answers mean
-//! is `src/build_info/probe.rs`, which the program's tests test.
+//! `LADDERBACK_BUILT_RELEASE` (`src/lib.rs`). A packager names the commit in
+//! `LADDERBACK_BUILD_COMMIT`; otherwise `git` is asked about the workspace's
+//! work tree. No `git`, or no work tree of the workspace's own, is a build
+//! whose commit is unknown, never a failed build. What the answers mean is
+//! `src/probe.rs`, which the crate's tests test.
 
 use std::env;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-#[path = "src/build_info/probe.rs"]
+#[path = "src/probe.rs"]
 mod probe;
 
 /// The variable a packager names the commit in.
@@ -21,34 +22,39 @@ fn main() {
     // At least one path, always: with none, Cargo reruns the script whenever
     // any file of the package changes.
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/build_info/probe.rs");
+    println!("cargo:rerun-if-changed=src/probe.rs");
     println!("cargo:rerun-if-env-changed={NAMED}");
-    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let named = env::var(NAMED).ok().filter(|named| !named.is_empty());
     if let Some(named) = named.as_deref().filter(|named| !probe::is_commit(named)) {
         println!(
             "cargo:warning={NAMED}={named:?} is not a commit hash (7 to 64 hex digits); it is ignored"
         );
     }
-    // No `.git` in the package folder (a folder, or a file in a linked work
+    let canonical = manifest.canonicalize().ok();
+    let package = canonical.as_deref().unwrap_or(manifest);
+    // The crate sits inside the workspace, whose folder is the work tree's
+    // top, so the probe looks for the workspace from the crate's folder up.
+    let workspace = probe::workspace_root(package, |folder| {
+        fs::read_to_string(folder.join("Cargo.toml")).ok()
+    });
+    // No `.git` in the workspace folder (a folder, or a file in a linked work
     // tree) is a source archive's build: its commit is unknown, and `git`
     // failing there is no news (decision 90).
-    let checkout = package.join(".git").exists();
-    let canonical = package.canonicalize().ok();
+    let checkout = workspace.join(".git").exists();
     // A packager's commit wins: `git` isn't asked.
     let asked = if named.as_deref().is_some_and(probe::is_commit) {
         None
     } else {
-        canonical.as_deref().and_then(|package| {
-            // Found before `git` answers, so a change made while it answers
-            // lands in a file watched and the next build runs the script.
-            let watch = Watch::of(package);
-            Answers::of(package, checkout).map(|answers| (answers, watch))
-        })
+        // Found before `git` answers, so a change made while it answers
+        // lands in a file watched and the next build runs the script.
+        let watch = Watch::of(&workspace);
+        Answers::of(&workspace, checkout).map(|answers| (answers, watch))
     };
     let found = probe::found(
         env!("CARGO_PKG_VERSION"),
-        canonical.as_deref().unwrap_or(package),
+        package,
+        &workspace,
         named.as_deref(),
         asked
             .as_ref()
@@ -90,7 +96,7 @@ fn main() {
     }
 }
 
-/// What `git` answered about the work tree around `package`, its top folder
+/// What `git` answered about the work tree around the workspace, its top folder
 /// canonical.
 struct Answers {
     top: String,

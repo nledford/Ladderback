@@ -59,6 +59,10 @@ git_release_draft = true
 # `vX.Y.Z` tag holds the crate: from then on it would look unreleased, and its
 # own feat commits would bump only the patch version.
 [[package]]
+name = "build-info"
+git_tag_name = "unreleased-build-info-v{{ version }}"
+
+[[package]]
 name = "mcp"
 git_tag_name = "unreleased-mcp-v{{ version }}"
 

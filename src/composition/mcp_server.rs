@@ -122,7 +122,7 @@ pub(crate) fn connect(
     let backend = Arc::new(backend);
     Ok(::mcp::Server::new(
         Arc::clone(&backend) as Arc<dyn ::mcp::Backend>,
-        crate::build_info::running(),
+        build_info::running(),
         localizer(),
     )
     .proposing(backend, Arc::new(FileTables)))
@@ -403,7 +403,7 @@ fn in_process(daemon: Daemon, scratch: Option<Scratch>) -> (::mcp::Server, Held)
     } = daemon;
     let server = ::mcp::Server::new(
         Arc::new(InProcess::over(&state)),
-        crate::build_info::running(),
+        build_info::running(),
         localizer(),
     );
     let held = Held {

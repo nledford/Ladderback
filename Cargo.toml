@@ -22,6 +22,7 @@ members = [
     "crates/lifeline",
     "crates/spawn-gate",
     "crates/testkit",
+    "crates/build-info",
 ]
 # `web` only builds for wasm32 with trunk; host commands skip it unless asked.
 default-members = [
@@ -46,6 +47,7 @@ default-members = [
     "crates/lifeline",
     "crates/spawn-gate",
     "crates/testkit",
+    "crates/build-info",
 ]
 
 [workspace.package]
@@ -85,6 +87,8 @@ spawn-gate = { path = "crates/spawn-gate" }
 # A guard per child that must not outlive its starter (§16, decision 221).
 lifeline = { path = "crates/lifeline" }
 testkit = { path = "crates/testkit" }
+# The build stamp both binaries name (decision 90, amended by decision 242).
+build-info = { path = "crates/build-info" }
 
 # The admin password's hash, argon2id (security §10.1, decision 70).
 # `zeroize` wipes the memory a hash is worked out in (security §10.2).
@@ -433,6 +437,7 @@ pseudo = ["l10n/pseudo"]
 [dependencies]
 api.workspace = true
 app.workspace = true
+build-info.workspace = true
 async-trait.workspace = true
 engine.workspace = true
 futures.workspace = true
