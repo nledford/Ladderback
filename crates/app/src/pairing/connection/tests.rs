@@ -8,6 +8,7 @@ mod held_connection;
 mod hub_commands;
 mod intake;
 mod leases;
+mod listing_once_approved;
 mod pages;
 mod peer_reads;
 mod recovery;
