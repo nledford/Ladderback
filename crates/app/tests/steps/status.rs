@@ -128,11 +128,27 @@ fn the_plans(agent: &mut Agent, first: String, on: String, second: String, other
     );
 }
 
-#[given(regex = r#"^the plan "([^"]+)" last backed up successfully (\d+) (minutes?|hours?) ago$"#)]
-async fn backed_up(agent: &mut Agent, plan: String, amount: i64, unit: String) {
+/// A successful backup of the plan, run by its schedule or, `by hand`,
+/// started by the person.
+#[given(
+    regex = r#"^the plan "([^"]+)" last backed up successfully (\d+) (minutes?|hours?) ago( by hand)?$"#
+)]
+async fn backed_up(agent: &mut Agent, plan: String, amount: i64, unit: String, by_hand: String) {
     let finished = now() - ago(amount, &unit);
     let started = finished - SignedDuration::from_mins(1);
     let mut backup = agent.status.backup(&plan, started);
+    if !by_hand.is_empty() {
+        backup = Operation::queue(
+            backup.id(),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(plan_id(&plan)),
+                repository: None,
+            },
+            started,
+        );
+    }
     backup.start(started).expect("a queued backup starts");
     backup.succeed(finished).expect("a running backup succeeds");
     agent.status.keep(&backup).await;
@@ -175,6 +191,47 @@ async fn failed(agent: &mut Agent, plan: String, amount: i64, unit: String, why:
         backup.start(started).expect("a queued backup starts");
     }
     backup.fail(reason, finished).expect("the backup fails");
+    agent.status.keep(&backup).await;
+}
+
+/// A run of the plan's schedule — on time, to catch up, or owed by a
+/// stop — or a retry, refused before it started because the keyring
+/// holding the repository's password was locked: the schedule's run
+/// waited for it until its bound (decision 135), and the retry was refused
+/// at once.
+#[given(
+    regex = r#"^the (scheduled run|catch-up run|owed run|retry) of the plan "([^"]+)" was refused (\d+) minutes ago because its keyring is locked$"#
+)]
+async fn refused_for_a_locked_keyring(agent: &mut Agent, run: String, plan: String, minutes: i64) {
+    let ended = now() - SignedDuration::from_mins(minutes);
+    let trigger = match run.as_str() {
+        "retry" => Trigger::Retry,
+        "catch-up run" => Trigger::CatchUp,
+        "owed run" => Trigger::Owed,
+        _ => Trigger::Schedule,
+    };
+    let mut backup = Operation::queue(
+        agent.status.id_at(ended),
+        OperationKind::Backup,
+        trigger,
+        Target {
+            plan: Some(plan_id(&plan)),
+            repository: None,
+        },
+        ended,
+    );
+    backup
+        .fail(
+            FailureReason::SecretRefused {
+                field: "password".to_owned(),
+                refusal: domain::execution::refusal::SettingRefusal::SecretKeyringLocked {
+                    source: "keyring ladderback/demo".to_owned(),
+                    detail: None,
+                },
+            },
+            ended,
+        )
+        .expect("the refused backup fails");
     agent.status.keep(&backup).await;
 }
 
@@ -356,6 +413,25 @@ fn last_success(agent: &mut Agent, plan: String, amount: i64, unit: String) {
         .unwrap_or_else(|| panic!("the plan {plan} has no successful backup in the summary"));
     assert_eq!(success.ago, ago(amount, &unit));
     assert_eq!(success.operation.status, OperationStatus::Succeeded);
+}
+
+/// The plan's last run, as the summary and its hub show it, is the one
+/// that failed `minutes` ago.
+#[then(regex = r#"^the plan "([^"]+)" last ran (\d+) minutes ago and failed$"#)]
+fn last_failed(agent: &mut Agent, plan: String, minutes: i64) {
+    let last = standing(agent, &plan)
+        .last
+        .as_ref()
+        .unwrap_or_else(|| panic!("the plan {plan} has no last run in the summary"));
+    assert!(
+        matches!(last.status, OperationStatus::Failed { .. }),
+        "{plan}: {:?}",
+        last.status
+    );
+    assert_eq!(
+        last.finished_at,
+        Some(now() - SignedDuration::from_mins(minutes))
+    );
 }
 
 #[then(expr = "the plan {string} has no successful backup")]

@@ -53,6 +53,7 @@ pub(crate) mod front_door;
 mod key_files;
 mod maintenance;
 pub(crate) mod mcp_server;
+mod parked_runs;
 mod plan_runner;
 mod plans;
 pub(crate) mod profile_refusals;

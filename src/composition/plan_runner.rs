@@ -33,6 +33,7 @@ use secrets::SystemSecrets;
 use uuid::Uuid;
 
 use super::key_files::{KeyFilesLeftOut, left_out_of};
+use super::parked_runs::{Parked, ParkedRuns};
 use super::{
     CancelRegistry, maintenance, new_operation, refusal_redactor, refusal_with, runs, summary,
 };
@@ -127,6 +128,9 @@ pub(super) struct PlanRunner {
     /// Where a scheduled run that waited until its next one was due is
     /// recorded as skipped (decision 184, point 6).
     pub(super) schedules: Arc<dyn app::ports::ScheduleStore>,
+    /// The backups parked waiting for their keyring, one per plan
+    /// (decision 75, point 4; decision 135).
+    pub(super) parked: Arc<ParkedRuns>,
 }
 
 impl PlanRunner {
@@ -464,71 +468,6 @@ impl PlanRunner {
         }
     }
 
-    /// A run parked waiting for its keyring to be unlocked, on a task of
-    /// its own so the schedule and the queue went on: it resolves again
-    /// with that wait armed, is built again from the configuration as it
-    /// stands once the keyring is unlocked, runs in a place it takes then,
-    /// or is refused as any run of the schedule is (#1221). `refused` is
-    /// the refusal that parked it, on the repository it was refused for as
-    /// the configuration it started under named it: a plan deleted by now
-    /// doesn't start, whatever its bound, as a queued backup's doesn't
-    /// (#1317), and one that backs up to another repository by now doesn't
-    /// either, told as a queued backup's is ([`Target::plan_lost`],
-    /// #1711), with none of its secrets resolved to find out (#1247 is
-    /// whether it should run on the new one). A plan whose next run is due
-    /// by the time the parked task looks stays refused as it was: no read
-    /// taken after that bound lets the run go on.
-    async fn start_parked(
-        &self,
-        plan: PlanId,
-        trigger: Trigger,
-        unlock: UnlockWait,
-        refused: SecretUnbuilt,
-    ) {
-        let Some(config) = self.config_for_a_run(&plan, &trigger).await else {
-            return;
-        };
-        match refused.target.plan_lost(&config) {
-            Some(PlanLost::Gone) => {
-                log_not_started(&plan, &trigger, &StartError::UnknownPlan);
-                return;
-            }
-            Some(PlanLost::Moved) => {
-                log_moved(&plan, &trigger);
-                return;
-            }
-            None => {}
-        }
-        if unlock.has_passed() {
-            self.refused_for_secret(&plan, &trigger, refused).await;
-            return;
-        }
-        // The place it waited in was given up, and nothing is taken while
-        // it waits: one of its own may have run meanwhile.
-        let rebuilt = match self.backup_of(&config, &plan, &trigger, Some(unlock)).await {
-            Ok(waited) => self.rebuilt_after_wait(&waited, &plan, &trigger).await,
-            Err(unbuilt) => Err(unbuilt),
-        };
-        match rebuilt {
-            Ok(Some((built, limit))) => {
-                // A newer run of the plan may be going — running, or
-                // waiting for its turn — since this run waited with no
-                // place: it gives way to it.
-                match self.queue.unless_going(&plan, limit) {
-                    Ok(place) => {
-                        self.run_built(built, trigger, place).await;
-                    }
-                    Err(RunWaiting) => log_not_started(&plan, &trigger, &StartError::RunWaiting),
-                }
-            }
-            Ok(None) => log_moved(&plan, &trigger),
-            Err(Unbuilt::Secret(secret)) => {
-                self.refused_for_secret(&plan, &trigger, *secret).await;
-            }
-            Err(Unbuilt::Refused(error)) => log_not_started(&plan, &trigger, &error),
-        }
-    }
-
     /// The backup of `plan` built again once its wait for the keyring
     /// ended unlocked, from the configuration as it stands now, with the
     /// queue's limit it says: the wait can last hours, and the plan may
@@ -562,34 +501,41 @@ impl PlanRunner {
     }
 
     /// A queued backup parked waiting for its keyring to be unlocked, on a
-    /// task of its own so the queue's other leftovers went on: it resolves
-    /// again with that wait armed — its operation shows as queued until
-    /// the keyring is — is built again from the configuration as it
-    /// stands then, and runs in a place it takes once it is, giving way to
-    /// a newer run of its plan that is going, as the schedule's parked run
-    /// does. Whatever else it answers, or a keyring that never unlocks by
-    /// the plan's next kept run, ends it as the queued run it is (#1221).
+    /// task of its own so the queue's other leftovers, or the schedule,
+    /// went on: one taken up again at the start, or a run the schedule
+    /// started, recorded queued as it parked. It resolves again with that
+    /// wait armed — its operation shows as queued until the keyring is —
+    /// is built again from the configuration as it stands then, and runs
+    /// in a place it takes once it is, giving way to a newer run of its
+    /// plan that is going. Whatever else it answers, or a keyring that
+    /// never unlocks by the plan's next kept run, ends it as the queued run
+    /// it is (#1221).
     /// `cancel` is its cancel switch, parked before it waits: a cancel
     /// while it waits ends it canceled at once, as a queued backup
     /// waiting for its turn is (§5, decision 75). `refused` is the refusal
     /// that parked it: a plan whose next run is due by the time the
-    /// parked task looks stays refused as it was.
+    /// parked task looks stays refused as it was. `parked` is its entry
+    /// among the plans' parked runs, with the bound it waits within, given
+    /// up as its wait ends, however it ends, so it skips no later run of
+    /// its plan (decision 75).
     async fn resume_parked(
         &self,
         operation: domain::execution::Operation,
         plan: PlanId,
         trigger: Trigger,
-        unlock: UnlockWait,
         refused: SecretUnbuilt,
         cancel: impl Future<Output = ()> + Send + 'static,
+        parked: Parked,
     ) {
         let id = operation.id();
         let mut cancel = Box::pin(cancel);
+        let unlock = parked.unlock().clone();
         let waited = tokio::select! {
             biased;
             () = &mut cancel => None,
             waited = self.resumed_after_wait(&operation, &plan, &trigger, unlock, refused) => Some(waited),
         };
+        drop(parked);
         match waited {
             Some(waited) => self.after_wait(operation, &plan, waited, cancel).await,
             None => {
@@ -883,18 +829,6 @@ pub(super) enum Waited {
     Unrunnable(FailureReason, String),
 }
 
-/// Logs that plan `plan`'s parked run didn't start: the plan backs up to
-/// another repository than the one whose keyring it waited for, or to one
-/// whose ID isn't recorded, which can't be told to be that one (#1711).
-fn log_moved(plan: &PlanId, trigger: &Trigger) {
-    log::warn!(
-        "{} of plan {} didn't start: the plan now backs up to another repository than \
-         the one whose keyring it waited for, or to one whose ID isn't recorded",
-        run_named(trigger),
-        plan.as_str()
-    );
-}
-
 /// Why a plan's backup couldn't be built, so its run doesn't start.
 pub(super) enum Unbuilt {
     /// Refused as a request to start it is, and nothing is recorded.
@@ -1052,25 +986,58 @@ impl PlanRuns for PlanRunner {
             Ok(built) => {
                 self.run_built(built, trigger, place).await;
             }
-            Err(Unbuilt::Secret(secret)) => match (unlock, secret.waits_for_unlock) {
+            Err(Unbuilt::Secret(secret)) => match (
+                unlock,
+                secret.waits_for_unlock,
+                config.plan(plan).map(|planned| planned.repository.clone()),
+            ) {
                 // A run whose repository's ID isn't recorded yet can't be
                 // told, once the wait is over, to be on the repository whose
                 // keyring it waited for, so it would never run: it is
                 // refused at once, as a run that can't wait is (#1711).
-                (Some(unlock), true)
+                (Some(unlock), true, Some(alias))
                     if trigger.is_unattended() && secret.target.plan_lost(&config).is_none() =>
                 {
                     // The wait can outlast the scheduler's turn and the
                     // run's place in the queue: both go on without it, and
                     // the run takes a new place once the keyring is
-                    // unlocked. The daemon's stop ends the wait with the
-                    // run, never started.
+                    // unlocked. It is recorded queued first, as a queued
+                    // run taken up again waits (`resume_parked`), so its
+                    // plan's activity shows it waiting, which holds the
+                    // plan off overdue for that one bound (decision 252,
+                    // point 7; #1398), and a cancel finds it. The daemon's
+                    // stop leaves it queued, for the next start to take up
+                    // (decision 73).
                     drop(place);
+                    let id = new_operation();
+                    // A run of the plan parked already, within a bound that
+                    // hasn't passed, is the plan's one waiting run: this
+                    // one is skipped, recording nothing, as a scheduled run
+                    // is while one of its plan waits for its turn
+                    // (decision 75, points 4 and 5).
+                    let Some(parked) = self.parked.park(plan, id, unlock) else {
+                        log::info!(
+                            "{} of plan {} was skipped: a run of it is already waiting for its keyring to be unlocked",
+                            run_named(&trigger),
+                            plan.as_str()
+                        );
+                        return;
+                    };
+                    let cancel = self.cancel_switch(id);
+                    let (operation, refused) = self
+                        .queued_ends()
+                        .queue_backup(id, trigger.clone(), secret.target.clone(), alias)
+                        .await;
+                    if let Some(refused) = &refused {
+                        log_refused_write(id, refused);
+                    }
                     let runner = self.clone();
                     let plan = plan.clone();
                     let frozen = self.runs.clone();
                     tokio::spawn(frozen.until_frozen(async move {
-                        runner.start_parked(plan, trigger, unlock, *secret).await;
+                        runner
+                            .resume_parked(operation, plan, trigger, *secret, cancel, parked)
+                            .await;
                     }));
                 }
                 _ => {
@@ -1118,11 +1085,12 @@ impl PlanRuns for PlanRunner {
                     && operation.target().is_on(secret.target.repository.as_ref()) =>
             {
                 let cancel = self.cancel_switch(operation.id());
+                let parked = self.parked.hold(&plan, operation.id(), unlock);
                 let runner = self.clone();
                 let frozen = self.runs.clone();
                 tokio::spawn(frozen.until_frozen(async move {
                     runner
-                        .resume_parked(operation, plan, trigger, unlock, *secret, cancel)
+                        .resume_parked(operation, plan, trigger, *secret, cancel, parked)
                         .await;
                 }));
                 return;

@@ -6,6 +6,8 @@
 
 **Amended by [decision 243](243-a-plan-is-overdue-once-it-missed-a-run.md)** (2026-12-18, #1456): a plan is overdue once it missed a run and no backup made up for it within an hour, no longer a whole run of its schedule behind (point 2), counted from when its last success ended rather than started (an interval plan's moments from when it was queued, as its scheduler counts them), or from when it was first scheduled if that is later; a scheduled plan never backed up gets its first run and that hour as its grace (point 3). A daily plan is flagged a day and an hour after its last good backup, not two days.
 
+**Amended by [decision 135](135-keyring-unlock-wait.md)** (2026-12-21, #1398): a plan's run waiting on a keyring holds it off for one bound only (point 3); once a scheduled, catch-up or owed run was refused as locked, with no success since, the next one's wait holds nothing off.
+
 ## Why
 
 Decision 175 flagged a machine for a failed run or a run a few minutes late, so the riskiest machines passed as fine: one whose plan never ran, one with nothing scheduled, one whose last good backup was months old. A machine switched off in the evening was flagged at its next planned run (#1750). And **Last good backup** told the newest of its plans' backups, so a plan that backed up yesterday hid a sibling that never had. The dashboard's question is whether each machine is covered, and attention now answers exactly that.
