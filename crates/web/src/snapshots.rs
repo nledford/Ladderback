@@ -850,7 +850,8 @@ fn Repository(
     Effect::new(move |said: Option<Vec<RepositoryConditionDto>>| {
         let now = conditions.get();
         for condition in maintenance::newly_needed(&said.unwrap_or_default(), &now) {
-            let alert = maintenance::condition_alert(condition, page.maintained.get_untracked());
+            let alert =
+                maintenance::condition_alert(condition, page.maintained.get_untracked(), false);
             say(Politeness::Assertive, &page.plain(alert.said));
         }
         now
@@ -1073,7 +1074,7 @@ fn condition_alert_view(
     condition: RepositoryConditionDto,
     maintained: bool,
 ) -> impl IntoView {
-    let alert = maintenance::condition_alert(condition, maintained);
+    let alert = maintenance::condition_alert(condition, maintained, false);
     let guide = alert
         .guide
         .then(|| Destination::outside(DAMAGE_GUIDE_URL))

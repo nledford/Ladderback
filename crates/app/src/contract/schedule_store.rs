@@ -9,12 +9,13 @@ use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkipReason, SkippedRun};
 use domain::execution::{Operation, OperationKind, OperationStatus, Target, Trigger};
 use domain::planning::ScheduledMaintenance;
+use domain::repository_activity::{ResticActivity, ResticJudgment, restic_writing};
 use domain::updates::Version;
-use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, Timestamp, Uuid};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
 
 use crate::ports::{
     OperationStore, OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck,
-    ScheduleStore,
+    RepositoryKey, ScheduleStore,
 };
 
 /// Opens a schedule store: a new, empty one, or the one before opened again
@@ -675,6 +676,151 @@ pub async fn run_overdue_told(harness: &dyn ScheduleHarness) {
         store.overdue_told().await,
         Ok(vec![told(&docs, at(600), None)]),
         "a forgotten episode is gone, and only it"
+    );
+}
+
+/// The checks of what scheduled prunes found of restic (decision 255,
+/// point 10): the last judgment of each kind, of each repository under each
+/// alias, in the order recorded.
+pub async fn run_restic_judgments(harness: &dyn ScheduleHarness) {
+    let ids = (
+        RepositoryId::parse(&"c1".repeat(32)),
+        RepositoryId::parse(&"c2".repeat(32)),
+    );
+    assert!(
+        ids.0.is_ok() && ids.1.is_ok(),
+        "the suite's own IDs are valid"
+    );
+    let ((Ok(nas), Ok(usb)), Some(vault), Some(shed)) =
+        (ids, alias("demo-vault"), alias("demo-shed"))
+    else {
+        return;
+    };
+    let store = harness.empty().await;
+    let (by_id, by_alias) = (RepositoryKey::Id(&nas), RepositoryKey::Alias(&vault));
+    assert_eq!(
+        store.restic_judgments(by_id).await,
+        Ok(Vec::new()),
+        "a new store keeps no judgment"
+    );
+
+    let judged = |activity, began, ended| ResticJudgment {
+        activity,
+        began: at(began),
+        ended: at(ended),
+    };
+    let first = judged(ResticActivity::Active, 60, 70);
+    let unseen = judged(ResticActivity::LocksUnchecked, 80, 90);
+    // The clock was set back, then restic was found writing again: the last
+    // recorded replaces the first, and comes last.
+    let again = judged(ResticActivity::Active, 10, 20);
+    // Neither began after that one ended, so neither ends the condition.
+    let quiet = judged(ResticActivity::Quiet, 15, 40);
+    let renamed = judged(ResticActivity::Quiet, 20, 55);
+    let other = judged(ResticActivity::Active, 100, 110);
+    for (repository, alias, judgment) in [
+        (&nas, &vault, first),
+        (&nas, &vault, unseen),
+        (&nas, &vault, again),
+        (&nas, &vault, quiet),
+        (&nas, &shed, renamed),
+        (&usb, &vault, other),
+    ] {
+        let kept = store
+            .record_restic_judgment(repository, alias, &judgment)
+            .await;
+        assert!(kept.is_ok(), "the store keeps the judgment: {kept:?}");
+    }
+    assert_eq!(
+        store.restic_judgments(by_id).await,
+        Ok(vec![unseen, again, quiet, renamed]),
+        "by its ID, under each alias it had, the last of each kind, in the order recorded"
+    );
+    assert_eq!(
+        store.restic_judgments(by_alias).await,
+        Ok(vec![unseen, again, quiet, other]),
+        "by its alias, whichever repository it named"
+    );
+    assert_eq!(
+        harness.reopened().await.restic_judgments(by_id).await,
+        Ok(vec![unseen, again, quiet, renamed]),
+        "a judgment outlives the daemon"
+    );
+
+    let finer = ResticJudgment {
+        activity: ResticActivity::Active,
+        began: at(200) + SignedDuration::from_micros(1_999),
+        ended: at(201) + SignedDuration::from_micros(2_999),
+    };
+    let kept = store.record_restic_judgment(&usb, &shed, &finer).await;
+    assert!(kept.is_ok(), "the store keeps the judgment: {kept:?}");
+    let cut = ResticJudgment {
+        activity: ResticActivity::Active,
+        began: at(200) + SignedDuration::from_millis(1),
+        ended: at(201) + SignedDuration::from_millis(2),
+    };
+    assert_eq!(
+        store.restic_judgments(RepositoryKey::Id(&usb)).await,
+        Ok(vec![other, cut]),
+        "kept to the millisecond, cut, never rounded up"
+    );
+}
+
+/// The checks of a quiet judgment that ends restic writing (decision 255,
+/// point 11): no later one, as after the clock was set back, brings it back.
+pub async fn run_restic_quiet(harness: &dyn ScheduleHarness) {
+    let ids = (
+        RepositoryId::parse(&"c1".repeat(32)),
+        RepositoryId::parse(&"c2".repeat(32)),
+    );
+    assert!(
+        ids.0.is_ok() && ids.1.is_ok(),
+        "the suite's own IDs are valid"
+    );
+    let ((Ok(nas), Ok(usb)), Some(vault), Some(shed)) =
+        (ids, alias("demo-vault"), alias("demo-shed"))
+    else {
+        return;
+    };
+    let store = harness.empty().await;
+    let judged = |activity, began, ended| ResticJudgment {
+        activity,
+        began: at(began),
+        ended: at(ended),
+    };
+    let other = judged(ResticActivity::Active, 10, 20);
+    let ending = judged(ResticActivity::Quiet, 25, 26);
+    for (repository, alias, judgment) in [
+        (&nas, &shed, judged(ResticActivity::Active, 1, 2)),
+        (&nas, &vault, judged(ResticActivity::Active, 10, 20)),
+        (&usb, &vault, other),
+        (&nas, &vault, ending),
+    ] {
+        let kept = store
+            .record_restic_judgment(repository, alias, &judgment)
+            .await;
+        assert!(kept.is_ok(), "the store keeps the judgment: {kept:?}");
+    }
+    assert_eq!(
+        store.restic_judgments(RepositoryKey::Id(&nas)).await,
+        Ok(vec![ending]),
+        "what it ended is gone, under each alias the repository had"
+    );
+    assert_eq!(
+        store.restic_judgments(RepositoryKey::Id(&usb)).await,
+        Ok(vec![other]),
+        "another repository the alias named keeps its own"
+    );
+
+    let set_back = judged(ResticActivity::Quiet, 5, 6);
+    let kept = store.record_restic_judgment(&nas, &vault, &set_back).await;
+    assert!(kept.is_ok(), "the store keeps the judgment: {kept:?}");
+    let known = store.restic_judgments(RepositoryKey::Id(&nas)).await;
+    assert_eq!(known, Ok(vec![set_back]));
+    assert_eq!(
+        known.map(|known| restic_writing(&known)),
+        Ok(None),
+        "what ended stays ended"
     );
 }
 

@@ -65,7 +65,13 @@ fn each_condition_reads_back_from_its_wire_name_and_no_other_name_reads() {
         RepositoryCondition::IndexIncomplete => {
             ("index-incomplete", Some(RepositoryCondition::PacksMissing))
         }
-        RepositoryCondition::PacksMissing => ("packs-missing", None),
+        RepositoryCondition::PacksMissing => (
+            "packs-missing",
+            Some(RepositoryCondition::ResticWriting(ResticWriting {
+                locks_unseen: false,
+            })),
+        ),
+        RepositoryCondition::ResticWriting(_) => ("restic-writing", None),
     };
     let mut next = Some(RepositoryCondition::IndexIncomplete);
     while let Some(condition) = next {
@@ -77,4 +83,17 @@ fn each_condition_reads_back_from_its_wire_name_and_no_other_name_reads() {
     for name in ["", "unknown", "Index-Incomplete", "packs_missing"] {
         assert_eq!(RepositoryCondition::from_wire_name(name), None, "{name}");
     }
+}
+
+/// #2446: a machine's report has no place for whether restic's locks went
+/// unseen, so its hub is told the general condition under the same name.
+#[test]
+fn a_hub_reads_restic_writing_whether_or_not_its_locks_went_unseen() {
+    let unseen = RepositoryCondition::ResticWriting(ResticWriting { locks_unseen: true });
+    assert_eq!(
+        RepositoryCondition::from_wire_name(unseen.wire_name()),
+        Some(RepositoryCondition::ResticWriting(ResticWriting {
+            locks_unseen: false
+        }))
+    );
 }

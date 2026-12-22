@@ -122,6 +122,16 @@ async fn in_memory_schedule_store_keeps_each_plan_s_told_overdue_episode() {
 }
 
 #[tokio::test]
+async fn in_memory_schedule_store_keeps_what_scheduled_prunes_found_of_restic() {
+    contract::schedule_store::run_restic_judgments(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
+async fn in_memory_schedule_store_lets_no_later_look_bring_back_restic_writing() {
+    contract::schedule_store::run_restic_quiet(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
 async fn in_memory_schedule_store_keeps_the_newest_skipped_runs() {
     contract::schedule_store::run_skipped(&InMemorySchedules::default()).await;
 }

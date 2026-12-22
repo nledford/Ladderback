@@ -10,6 +10,7 @@
 //! repository's condition. Rules only.
 
 use crate::planning::{Maintenance, RepositoryConfig};
+use crate::repository_activity::ResticWriting;
 use crate::{RepositoryAlias, RepositoryId};
 
 /// What a repository needs attention for. Each condition M17 adds is a
@@ -26,6 +27,10 @@ pub enum RepositoryCondition {
     /// after it ran to its end and counted none (#2234; §16, decisions 223
     /// and 231).
     PacksMissing,
+    /// Restic still writes to it, so its scheduled prunes are refused, from
+    /// the first one that found so until a later one finds restic quiet
+    /// (#2446; §16, decision 255).
+    ResticWriting(ResticWriting),
 }
 
 impl RepositoryCondition {
@@ -35,6 +40,7 @@ impl RepositoryCondition {
         match self {
             Self::IndexIncomplete => "index-incomplete",
             Self::PacksMissing => "packs-missing",
+            Self::ResticWriting(_) => todo!(),
         }
     }
 

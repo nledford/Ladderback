@@ -5,12 +5,13 @@ use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
-use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
+use domain::repository_activity::ResticJudgment;
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 
 use crate::fakes::InMemoryOperationStore;
 use crate::ports::{
-    OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
-    StoreError,
+    OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, RepositoryKey,
+    ScheduleStore, StoreError,
 };
 
 /// The planned runs and pending retries, kept in memory, for use-case tests
@@ -69,6 +70,11 @@ impl InMemoryScheduleStore {
     pub fn refuse_skips(&self) {
         self.refusing_skips
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, refuses to keep a judgment of restic.
+    pub fn refuse_restic_judgments(&self) {
+        todo!("#2446")
     }
 
     /// From now on, refuses to keep or forget a planned run, a plan's or a
@@ -391,5 +397,21 @@ impl ScheduleStore for InMemoryScheduleStore {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(plan);
         Ok(())
+    }
+
+    async fn record_restic_judgment(
+        &self,
+        _repository: &RepositoryId,
+        _alias: &RepositoryAlias,
+        _judgment: &ResticJudgment,
+    ) -> Result<(), StoreError> {
+        todo!("#2446")
+    }
+
+    async fn restic_judgments(
+        &self,
+        _repository: RepositoryKey<'_>,
+    ) -> Result<Vec<ResticJudgment>, StoreError> {
+        todo!("#2446")
     }
 }

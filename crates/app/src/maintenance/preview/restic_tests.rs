@@ -8,7 +8,7 @@ use domain::execution::{FailureReason, PackFault};
 use domain::planning::{
     AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
-use domain::repository_activity::LockCheck;
+use domain::repository_activity::{LockCheck, ResticJudgment};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{AgentId, OperationId, RepositoryId, SnapshotId, Timestamp, Uuid};
 use futures::stream;
@@ -18,7 +18,7 @@ use crate::fakes::{
     FakeClock, FakeRetention, FakeSecrets, FakeSources, InMemoryConfigStore,
     InMemoryOperationStore, InMemoryScheduleStore,
 };
-use crate::ports::{JobControl, PrunePlanSummary};
+use crate::ports::{JobControl, PrunePlanSummary, RepositoryKey};
 
 const DAY: i64 = 24 * 60 * 60;
 const NOW: i64 = 1_000 * DAY;
@@ -52,6 +52,8 @@ struct Repository {
     writes: Mutex<Option<Arc<ConfigWrites>>>,
     listed_with_writes_free: Mutex<Vec<bool>>,
     sent: Mutex<Vec<&'static str>>,
+    /// The clock each listing moves on by a minute, once a test gives it.
+    listing_takes_a_minute: Mutex<Option<Arc<FakeClock>>>,
 }
 
 impl Repository {
@@ -71,6 +73,7 @@ impl Repository {
             writes: Mutex::default(),
             listed_with_writes_free: Mutex::default(),
             sent: Mutex::default(),
+            listing_takes_a_minute: Mutex::default(),
         })
     }
 
@@ -152,6 +155,14 @@ impl Engine for Repository {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push("ls");
+                if let Some(clock) = self
+                    .listing_takes_a_minute
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                {
+                    clock.advance(SignedDuration::from_mins(1));
+                }
                 if let Some(writes) = self
                     .writes
                     .lock()
@@ -460,6 +471,75 @@ async fn a_fresh_restic_lock_refuses_the_preview_and_the_run() {
     assert!(
         !sent.contains(&"prune-plan") && !sent.contains(&"prune"),
         "{sent:?}"
+    );
+}
+
+/// What a scheduled prune's assessment of `engine`'s repository, each
+/// listing of which takes a minute, keeps of restic.
+async fn kept_of_restic(engine: Arc<Repository>) -> Vec<ResticJudgment> {
+    let clock = clock();
+    *engine
+        .listing_takes_a_minute
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(clock.clone());
+    let schedules = InMemoryScheduleStore::new();
+    let _ = maintaining_on(engine, clock)
+        .await
+        .assess_scheduled(
+            op(),
+            &alias(),
+            ScheduledMaintenance::Prune,
+            Trigger::Schedule,
+            &schedules,
+        )
+        .await;
+    schedules
+        .restic_judgments(RepositoryKey::Id(&repository_id()))
+        .await
+        .expect("the judgments are read")
+}
+
+/// Decision 255, point 10: a scheduled prune's assessment keeps what it
+/// found of restic, with when its look began and ended.
+#[tokio::test]
+async fn a_scheduled_assessment_keeps_what_it_found_of_restic_and_when() {
+    for (locks, activity) in [
+        (LockCheck::Fresh, ResticActivity::Active),
+        (LockCheck::Absent, ResticActivity::Quiet),
+        (LockCheck::Unchecked, ResticActivity::LocksUnchecked),
+    ] {
+        let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], locks);
+        assert_eq!(
+            kept_of_restic(engine).await,
+            [ResticJudgment {
+                activity,
+                began: Timestamp::from_second(NOW).expect("a time"),
+                ended: Timestamp::from_second(NOW + 60).expect("a time"),
+            }],
+            "{locks:?}"
+        );
+    }
+}
+
+/// A listing that fails found nothing of restic, unless it saw a lock that
+/// restic holds before it failed.
+#[tokio::test]
+async fn a_listing_that_fails_keeps_a_judgment_only_when_it_saw_restics_lock() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Absent);
+    engine.fails_listing();
+    assert_eq!(kept_of_restic(engine).await, []);
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+    engine.fails_listing();
+    let kept = kept_of_restic(engine).await;
+    assert!(
+        matches!(
+            kept.as_slice(),
+            [ResticJudgment {
+                activity: ResticActivity::Active,
+                ..
+            }]
+        ),
+        "{kept:?}"
     );
 }
 

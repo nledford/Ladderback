@@ -75,6 +75,9 @@ pub(crate) struct Standing {
     /// (§16, decision 231), one entry each: empty until read, and while it
     /// needs none.
     pub(crate) conditions: Vec<RepositoryConditionDto>,
+    /// Whether restic's locks on it can't be read, while it needs attention
+    /// for restic writing to it (§16, decision 255).
+    pub(crate) restic_locks_unseen: bool,
     /// How many reads were sent.
     looks: u64,
 }
@@ -142,7 +145,7 @@ pub(crate) struct ConditionAlert {
 pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bool) -> bool {
     conditions
         .iter()
-        .any(|condition| condition_alert(*condition, maintained).check)
+        .any(|condition| condition_alert(*condition, maintained, false).check)
 }
 
 /// The alert of a repository in `condition`, which this agent `maintained`
@@ -152,6 +155,7 @@ pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bo
 pub(crate) fn condition_alert(
     condition: RepositoryConditionDto,
     maintained: bool,
+    _restic_locks_unseen: bool,
 ) -> ConditionAlert {
     match condition {
         RepositoryConditionDto::IndexIncomplete => ConditionAlert {
@@ -174,6 +178,7 @@ pub(crate) fn condition_alert(
             check: maintained,
             guide: true,
         },
+        RepositoryConditionDto::ResticWriting => todo!("#2446"),
         RepositoryConditionDto::Unknown => ConditionAlert {
             said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
             next: None,

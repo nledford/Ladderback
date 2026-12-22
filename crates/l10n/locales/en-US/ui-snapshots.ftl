@@ -371,6 +371,18 @@ ui-packs-missing-check = Check that the disk or the service the { -repository } 
 # What to do, after ui-packs-missing, when this machine doesn't maintain the repository: only a check this machine runs once it maintains the repository ends this (decision 231). The link ui-index-incomplete-guide follows it.
 ui-packs-missing-maintain = For now, only a check on this { -machine } ends this: maintain the { -repository } from this { -machine }, then check it. Until then, keep the { -repository }'s files as they are and keep its backups running, and don't repair it with another program.
 
+# A warning in a repository's maintenance section, also said assertively when the page first shows it: a scheduled prune found the separate backup program restic writing to the repository and was refused, and none since found restic quiet (§16, decision 255). ui-restic-writing-next follows it in the same alert. Keep "restic" as it is.
+ui-restic-writing = Needs attention: a scheduled prune found { "restic" } writing to this { -repository } and was refused. Nothing dismisses this.
+
+# What ends it, after ui-restic-writing: restic counts as stopped 7 days after its last snapshot, once it holds no lock.
+ui-restic-writing-next = A later scheduled prune ends this once { "restic" } has stopped: 7 days after its last snapshot, and once its lock on the { -repository } is gone.
+
+# A warning in a repository's maintenance section, in place of ui-restic-writing: a later scheduled prune found no snapshot restic made in the last 7 days, but couldn't see restic's locks, which a storage such as a REST server never shows. ui-restic-locks-unseen-next follows it in the same alert. Keep "restic" as it is.
+ui-restic-locks-unseen = Needs attention: a scheduled prune found { "restic" } writing to this { -repository }, and { -brand-name } can't see { "restic" }'s locks there now, so it can't tell whether { "restic" } has stopped.
+
+# What to do, then what ends it, after ui-restic-locks-unseen: the prunes may go ahead while restic writes, and the warning goes once the repository has no prune schedule on this machine or is no longer maintained from it. Keep "REST" and "rclone" as they are.
+ui-restic-locks-unseen-next = Make sure { "restic" } isn't running against the { -repository } while it's pruned. While its locks can't be seen, as on a REST server or through { "rclone" }, this ends only once this { -machine } no longer prunes the { -repository } on a schedule.
+
 # The button in that alert that reviews a check of the repository, as ui-maintenance-check does.
 # $alias (string): the repository's alias.
 ui-index-incomplete-check-button = Check { $alias } now

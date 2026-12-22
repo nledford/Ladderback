@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use app::fakes::{FakeRetention, FakeSecrets, InMemoryConfigStore};
+use app::fakes::{FakeRetention, FakeSecrets, InMemoryConfigStore, InMemoryScheduleStore};
 use app::maintenance::{MaintenanceError, MaintenanceKind, Queued, RunMaintenance};
 use app::ports::{
     CheckSummary, ConfigStore, Engine, EngineError, EngineEvent, EngineResult, Job, JobControl,
@@ -383,6 +383,7 @@ async fn start(agent: &mut Agent, kind: String, repository: String, scheduled: O
                     &alias(&repository),
                     ScheduledMaintenance::Check,
                     trigger,
+                    &InMemoryScheduleStore::new(),
                 )
                 .await
         }

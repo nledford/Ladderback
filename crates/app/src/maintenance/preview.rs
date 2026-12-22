@@ -1,5 +1,6 @@
 use super::read::{in_listing_turn, list_with_activity};
 use super::*;
+use crate::ports::ScheduleStore;
 use domain::fleet::{DeletionMarker, PairingUnderway};
 use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
 
@@ -40,6 +41,7 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: ScheduledMaintenance,
         trigger: Trigger,
+        _judgments: &dyn ScheduleStore,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
         self.scheduled_assessment(op, alias, kind, trigger)
             .await

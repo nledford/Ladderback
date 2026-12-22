@@ -875,8 +875,10 @@ pub fn repository_attention_dto(
                     api::RepositoryConditionDto::IndexIncomplete
                 }
                 RepositoryCondition::PacksMissing => api::RepositoryConditionDto::PacksMissing,
+                RepositoryCondition::ResticWriting(_) => todo!("#2446"),
             },
             clears_here: attention.clears_here,
+            restic_locks_unseen: false,
         })
         .collect()
 }
@@ -928,6 +930,7 @@ fn ends(
                 summary.index.trees_walked && summary.index.incomplete == 0
             }
             RepositoryCondition::PacksMissing => summary.index.packs_missing == Some(0),
+            RepositoryCondition::ResticWriting(_) => todo!("#2446"),
         }
 }
 

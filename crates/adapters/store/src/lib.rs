@@ -60,6 +60,7 @@ use domain::execution::{
 };
 use domain::fleet::RepositoryCondition;
 use domain::planning::ScheduledMaintenance;
+use domain::repository_activity::ResticJudgment;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -964,6 +965,7 @@ impl OperationStore for SqliteStore {
             RepositoryCondition::PacksMissing => {
                 (sql::PACKS_NOTICED_BY_ID, sql::PACKS_NOTICED_BY_ALIAS)
             }
+            RepositoryCondition::ResticWriting(_) => todo!("#2446"),
         };
         let (ended, named) = match repository {
             RepositoryKey::Id(id) => {
@@ -1293,6 +1295,22 @@ impl ScheduleStore for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_restic_judgment(
+        &self,
+        _repository: &RepositoryId,
+        _alias: &RepositoryAlias,
+        _judgment: &ResticJudgment,
+    ) -> Result<(), StoreError> {
+        todo!("#2446")
+    }
+
+    async fn restic_judgments(
+        &self,
+        _repository: RepositoryKey<'_>,
+    ) -> Result<Vec<ResticJudgment>, StoreError> {
+        todo!("#2446")
     }
 }
 

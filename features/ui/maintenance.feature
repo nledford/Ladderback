@@ -553,6 +553,38 @@ Feature: Maintenance of a repository on the Snapshots page
     And the link "What to do about damage, in the guide on GitHub (goes to another site)" leads to the section "What to do about damage" of "docs/guide/check-finds-damage.md" in this release
     And the page offers no button "Check demo now"
 
+  # #2446 (decision 255, points 11 and 12): a scheduled prune ends it, never
+  # a check or a person, so the alert says what ends it and offers nothing.
+  Scenario: A repository restic is writing to says its scheduled prunes are refused and what ends that, and offers no check
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says restic is writing to "demo"
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: a scheduled prune found restic writing to this repository and was refused. Nothing dismisses this."
+    And the page shows a warning alert containing "A later scheduled prune ends this once restic has stopped: 7 days after its last snapshot, and once its lock on the repository is gone."
+    And the assertive region comes to contain "a scheduled prune found restic writing to this repository and was refused"
+    And the page offers no button "Check demo now"
+    And the page has no accessibility violations
+
+  # Such a storage never shows that restic stopped, so the alert names the
+  # one thing that ends it there.
+  Scenario: A repository restic was writing to whose locks can't be seen says so, and what ends that
+    Given a demo plan "home" with a tiny scratch repository
+    And the plan "home" has been backed up 1 times
+    And the daemon says restic was writing to "demo", whose locks can't be seen now
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Enter
+    Then the page shows a warning alert containing "Needs attention: a scheduled prune found restic writing to this repository, and Ladderback can't see restic's locks there now, so it can't tell whether restic has stopped."
+    And the page shows a warning alert containing "Make sure restic isn't running against the repository while it's pruned. While its locks can't be seen, as on a REST server or through rclone, this ends only once this machine no longer prunes the repository on a schedule."
+    And the assertive region comes to contain "it can't tell whether restic has stopped"
+    And the page offers no button "Check demo now"
+    And the page has no accessibility violations
+
   Scenario: A forget whose plan would keep nothing is refused when it is reviewed, in an error alert said assertively
     Given a demo plan "home" with a tiny scratch repository
     And the plan "home" has been backed up 1 times

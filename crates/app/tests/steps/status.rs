@@ -24,6 +24,7 @@ use domain::planning::{
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune,
 };
+use domain::repository_activity::{ResticActivity, ResticJudgment, ResticWriting};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{
     OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
@@ -71,6 +72,13 @@ impl StatusWorld {
             .save(operation, None)
             .await
             .expect("the log keeps the operation");
+    }
+
+    /// Takes `status`, read over `config` by another feature's steps, as
+    /// the summary the steps here speak of.
+    pub(super) fn was_read(&mut self, config: AgentConfig, status: Status) {
+        self.config = Some(config);
+        self.status = Some(status);
     }
 
     fn status(&self) -> &Status {
@@ -1364,6 +1372,85 @@ fn says_no_pack_missing(agent: &mut Agent, repository: String) {
         !status.repository_attention.iter().any(|attention| {
             attention.repository == repository_alias(&repository)
                 && attention.condition == RepositoryCondition::PacksMissing
+        }),
+        "{:?}",
+        status.repository_attention
+    );
+}
+
+/// What a scheduled prune found of restic in the repository `name`, whose
+/// look at it lasted from one time to another. `named`, when set, is the
+/// alias the repository had then, or another repository that had `name`.
+#[given(
+    regex = r#"^a scheduled prune of the repository "([^"]+)"(, (?:then named|then another repository) "([^"]+)",)? (found restic writing|found restic quiet|couldn't look at restic's locks), looking from (\d+) to (\d+) minutes ago$"#
+)]
+async fn found_of_restic(
+    agent: &mut Agent,
+    name: String,
+    differing: String,
+    named: String,
+    found: String,
+    from: i64,
+    to: i64,
+) {
+    let (id, alias) = match differing.as_str() {
+        "" => (&name, &name),
+        renamed if renamed.contains("then named") => (&name, &named),
+        _ => (&named, &name),
+    };
+    let judgment = ResticJudgment {
+        activity: match found.as_str() {
+            "found restic writing" => ResticActivity::Active,
+            "found restic quiet" => ResticActivity::Quiet,
+            _ => ResticActivity::LocksUnchecked,
+        },
+        began: now() - SignedDuration::from_mins(from),
+        ended: now() - SignedDuration::from_mins(to),
+    };
+    agent
+        .status
+        .schedules
+        .record_restic_judgment(&repository_id(id), &repository_alias(alias), &judgment)
+        .await
+        .expect("the judgment is kept");
+}
+
+#[given(expr = "the maintenance of the repository {string} is now {string}")]
+fn maintenance_is_now(agent: &mut Agent, name: String, maintenance: String) {
+    let maintenance = match maintenance.as_str() {
+        "local" => Maintenance::Local,
+        "hub" => Maintenance::Hub,
+        "none" => Maintenance::None,
+        other => panic!("the scenario names a maintenance that isn't one: {other}"),
+    };
+    agent.status.change_repositories(|repositories| {
+        repositories
+            .get_mut(&repository_alias(&name))
+            .expect("the repository is configured")
+            .maintenance = maintenance;
+    });
+}
+
+#[then(
+    regex = r#"^the summary says the repository "([^"]+)" needs attention because restic is writing to it, (its scheduled prunes refused|its prunes running again but restic's locks unseen)$"#
+)]
+fn says_restic_writing(agent: &mut Agent, repository: String, how: String) {
+    let condition = RepositoryCondition::ResticWriting(ResticWriting {
+        locks_unseen: how.ends_with("unseen"),
+    });
+    assert_eq!(
+        agent.status.status().repository_attention,
+        [attention_of(agent, &repository, condition, true)]
+    );
+}
+
+#[then(expr = "the summary says nothing of restic writing to the repository {string}")]
+fn says_nothing_of_restic(agent: &mut Agent, repository: String) {
+    let status = agent.status.status();
+    assert!(
+        !status.repository_attention.iter().any(|attention| {
+            attention.repository == repository_alias(&repository)
+                && matches!(attention.condition, RepositoryCondition::ResticWriting(_))
         }),
         "{:?}",
         status.repository_attention

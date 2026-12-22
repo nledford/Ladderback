@@ -4,10 +4,11 @@ use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::MAX_SKIPPED_KEPT;
 use domain::execution::skipped::{ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
+use domain::repository_activity::ResticJudgment;
 use domain::updates::Version;
-use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
+use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 
-use crate::ports::StoreError;
+use crate::ports::{RepositoryKey, StoreError};
 
 /// A plan's planned run, as the agent keeps it while it is off or asleep
 /// (technical design §5, §9 `schedule_state`): when the plan runs next,
@@ -114,6 +115,13 @@ pub struct ReleaseCheck {
 ///   [`forget_overdue_told`](Self::forget_overdue_told) do for each plan's
 ///   told overdue episode what the first three do for its planned run, its
 ///   time cut to the millisecond, apart from every other thing kept.
+/// - [`record_restic_judgment`](Self::record_restic_judgment) keeps what a
+///   scheduled prune's look at restic found of a repository (decision 255,
+///   point 10), its times cut to the millisecond, in place of the last one
+///   that found the same of that repository under that alias;
+///   [`restic_judgments`](Self::restic_judgments) returns those kept of one
+///   repository, by its ID under whatever alias, or by its alias whatever
+///   its ID, in the order they were recorded, whatever their times.
 /// - What is kept outlives the handle: a store opened again on the same
 ///   place returns it.
 #[async_trait]
@@ -198,4 +206,19 @@ pub trait ScheduleStore: Send + Sync {
     /// Forgets `plan`'s told episode: it ended, or the plan is gone. A plan
     /// with none is no error.
     async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError>;
+
+    /// Keeps `judgment` of the repository `repository`, configured as
+    /// `alias` when it was made, in place of the last that found the same.
+    async fn record_restic_judgment(
+        &self,
+        repository: &RepositoryId,
+        alias: &RepositoryAlias,
+        judgment: &ResticJudgment,
+    ) -> Result<(), StoreError>;
+
+    /// The judgments kept of `repository`, in the order recorded.
+    async fn restic_judgments(
+        &self,
+        repository: RepositoryKey<'_>,
+    ) -> Result<Vec<ResticJudgment>, StoreError>;
 }

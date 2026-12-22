@@ -463,6 +463,7 @@ impl OperationRecord {
                     }
                 )
             }
+            RepositoryCondition::ResticWriting(_) => todo!("#2446"),
         }
     }
 

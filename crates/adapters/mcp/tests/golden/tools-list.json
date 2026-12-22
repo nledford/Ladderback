@@ -965,6 +965,9 @@
                 "string",
                 "null"
               ]
+            },
+            "restic-locks-unseen": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -982,6 +985,10 @@
             },
             {
               "const": "packs-missing",
+              "type": "string"
+            },
+            {
+              "const": "restic-writing",
               "type": "string"
             },
             {

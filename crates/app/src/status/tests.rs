@@ -1779,7 +1779,40 @@ async fn the_status_answer_carries_each_repository_that_needs_attention() {
             repository_id: Some("a".repeat(64)),
             condition: api::RepositoryConditionDto::IndexIncomplete,
             clears_here: true,
+            restic_locks_unseen: false,
         }]
+    );
+}
+
+/// #2446: the wire form says restic is writing, and that its locks went
+/// unseen only where they did, so a reader that finds nothing of it says
+/// that the prunes are refused.
+#[test]
+fn the_status_answer_says_whether_restics_locks_went_unseen_only_where_they_did() {
+    let written = |locks_unseen| {
+        let attention = domain::fleet::RepositoryAttention {
+            repository: alias("nas"),
+            id: None,
+            condition: domain::fleet::RepositoryCondition::ResticWriting(
+                domain::repository_activity::ResticWriting { locks_unseen },
+            ),
+            clears_here: true,
+        };
+        serde_json::to_value(super::repository_attention_dto(&[attention]))
+            .unwrap_or_else(|e| panic!("the answer is written: {e:?}"))
+    };
+    assert_eq!(
+        written(false),
+        json!([{ "repository": "nas", "condition": "restic-writing", "clears-here": true }])
+    );
+    assert_eq!(
+        written(true),
+        json!([{
+            "repository": "nas",
+            "condition": "restic-writing",
+            "clears-here": true,
+            "restic-locks-unseen": true,
+        }])
     );
 }
 

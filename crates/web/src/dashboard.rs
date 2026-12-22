@@ -1197,6 +1197,7 @@ pub(crate) fn repository_words(
                 msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING,
             )
         }
+        RepositoryConditionDto::ResticWriting => todo!("#2446"),
         RepositoryConditionDto::Unknown => pick(
             msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
             msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,

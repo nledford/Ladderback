@@ -413,6 +413,42 @@ Feature: The hub's dashboard of its machines
     And the page links to the hub's own page with words starting "Some packs of demo on"
     And the page has no accessibility violations
 
+  # #2446 (decision 255): its scheduled prunes are refused while restic
+  # writes, and only a later scheduled prune ends it.
+  Scenario: The hub's own card is marked when restic is writing to one of its repositories
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And the daemon says restic is writing to "demo"
+    When I open the web UI
+    Then the page says "This machine needs attention:"
+    And the hub's own card is marked as needing attention, its words starting "A scheduled prune of demo found restic writing to it and was refused. One that finds restic has stopped ends this."
+    And the page links to the hub's own page with words starting "A scheduled prune of demo on"
+    And the page has no accessibility violations
+
+  Scenario: The hub's own card says when restic's locks on one of its repositories can't be seen
+    Given a hub with sign-in off and a demo plan "demo-home" with a tiny scratch repository
+    And the plan "demo-home" has been backed up 1 times
+    And the daemon says restic was writing to "demo", whose locks can't be seen now
+    When I open the web UI
+    Then the hub's own card is marked as needing attention, its words starting "A scheduled prune of demo found restic writing to it, and Ladderback can't see restic's locks there now, so it can't tell whether restic has stopped."
+    And the page links to the hub's own page with words starting "A scheduled prune of demo on"
+
+  # The report has no place for unseen locks, so the hub's words of another
+  # machine are true whether or not they are (#2446).
+  Scenario: A paired machine's card says restic is writing to its repository, and the sentence links to its page
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+    And "demo-laptop" reported these repository conditions to the hub, and 0 more it left out:
+      | repository | recorded ID | condition      | ended by a check there |
+      | nas        | a           | restic-writing | yes                    |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention, its words starting "A scheduled prune of nas found restic writing to it and was refused. One that finds restic has stopped ends this."
+    And the page links to the page of the machine "demo-laptop" with words starting "A scheduled prune of nas on demo-laptop"
+    And the page has no accessibility violations
+
   # Decision 231: a repository's condition is said beside the machine's
   # coverage, never in its place: neither hides the other.
   Scenario: The hub's own card says both a failed plan and an incomplete index
