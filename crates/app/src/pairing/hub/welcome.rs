@@ -86,6 +86,7 @@ impl HubPairing {
                     held_after_leaving: None,
                     refused_connection: None,
                     intake: Some(flags),
+                    summary: None,
                 }),
         );
         Ok(listed)

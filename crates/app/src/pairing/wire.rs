@@ -312,6 +312,7 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
             .as_ref()
             .and_then(held_after_leaving),
         reads: reads_of(payload.reads.as_ref()),
+        summary: None,
     })
 }
 

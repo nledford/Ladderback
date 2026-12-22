@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -138,6 +139,35 @@ export function table(world: BrowserWorld, name: string): Locator {
 Given("a machine named {string} waits for approval on the hub", async function (this: BrowserWorld, hostname: string) {
   await pairMachine(this, hostname);
 });
+
+Given(
+  "a machine named {string} waits for approval on the hub and says what pairing changes on it",
+  async function (this: BrowserWorld, hostname: string) {
+    await pairMachine(this, hostname);
+    const scratch = machineScratch(this, hostname);
+    const config = path.join(scratch, "config");
+    await mkdir(config, { recursive: true });
+    const id = "0101010101010101010101010101010101010101010101010101010101010101";
+    await writeFile(
+      path.join(config, "config.toml"),
+      [
+        "schema = 1",
+        "",
+        "[repositories.photos]",
+        'repository = "/srv/photos"',
+        `repository-id = "${id}"`,
+        'password-env = "DEMO_PASSWORD"',
+        'maintenance = "local"',
+        "",
+        "[repositories.spare]",
+        'repository = "/srv/spare"',
+        'password-env = "DEMO_PASSWORD"',
+        "",
+      ].join("\n"),
+    );
+    await onMachine(this, hostname, ["hub-status"]);
+  },
+);
 
 /** The agent ID and key the hub lists for the machine named `hostname`. */
 export async function listedMachine(world: BrowserWorld, hostname: string): Promise<{ "machine-id": string; key: string }> {

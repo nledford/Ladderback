@@ -262,6 +262,7 @@ fn hello(n: u8) -> domain::fleet::Hello {
         accepts: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        summary: None,
     }
 }
 

@@ -295,6 +295,51 @@ fn machine_holds_no_pin(agent: &mut Agent) {
     std::fs::remove_file(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
 }
 
+const PHOTOS_ID: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
+#[given(expr = "the machine's config.toml asks to maintain {string} itself and leaves {string} out")]
+fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
+    let folder = testkit::daemon::config_dir(&machine_root(agent));
+    std::fs::create_dir_all(&folder).expect("the machine's config folder");
+    std::fs::write(
+        folder.join("config.toml"),
+        format!(
+            "schema = 1\n\n[repositories.{photos}]\nrepository = \"/srv/{photos}\"\n\
+             repository-id = \"{PHOTOS_ID}\"\npassword-env = \"DEMO_PASSWORD\"\n\
+             maintenance = \"local\"\n\n[repositories.{spare}]\nrepository = \"/srv/{spare}\"\n\
+             password-env = \"DEMO_PASSWORD\"\n"
+        ),
+    )
+    .expect("the machine's config.toml");
+}
+
+#[then(
+    expr = "the terminal says approving pauses maintenance from the machine on {string}, leaves {string} out, and takes the hub's commands"
+)]
+fn says_summary(agent: &mut Agent, photos: String, spare: String) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    for expected in [
+        format!("Pairing pauses maintenance from the machine on: {photos}."),
+        format!("Pairing leaves {spare} out of the machine's report to this hub."),
+        "This hub may run and cancel backups on the machine and read their run logs.".to_owned(),
+    ] {
+        assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
+    }
+}
+
+#[then("the terminal says the machine hasn't said what pairing changes on it")]
+fn says_summary_unknown(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    assert!(
+        said
+            .stderr
+            .contains("The machine hasn't said what pairing changes on it."),
+        "{said:?}"
+    );
+}
+
 #[given(expr = "the machine's config.toml names it {string}")]
 fn machine_config_names_it(agent: &mut Agent, hostname: String) {
     let folder = testkit::daemon::config_dir(&machine_root(agent));

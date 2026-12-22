@@ -470,6 +470,43 @@ async fn listed_waiting(agent: &mut Agent, hostname: String) {
 }
 
 #[then(
+    regex = r#"^the hub lists "([^"]+)" as pausing "([^"]+)" and "([^"]+)", with hub commands on, and leaving "([^"]+)" out$"#
+)]
+async fn lists_summary(
+    agent: &mut Agent,
+    hostname: String,
+    first: String,
+    second: String,
+    left: String,
+) {
+    let listed = agent
+        .pairing
+        .hub()
+        .pairing
+        .agents()
+        .await
+        .expect("the hub lists its machines");
+    let machine = listed
+        .into_iter()
+        .find(|listed| listed.record.hostname.as_str() == hostname)
+        .unwrap_or_else(|| panic!("the hub lists {hostname}"));
+    let summary = machine
+        .summary
+        .unwrap_or_else(|| panic!("the hub heard no summary"));
+    assert!(summary.hub_commands, "hub commands are on");
+    let names = |aliases: &[domain::RepositoryAlias]| -> Vec<String> {
+        aliases
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&summary.pausing), [first, second]);
+    assert_eq!(summary.pausing_more, 0);
+    assert_eq!(names(&summary.left_out), [left]);
+    assert_eq!(summary.left_out_more, 0);
+}
+
+#[then(
     regex = r#"^the hub refuses the approval (as a step-up that failed|and says to set an admin password|because no such machine waits|because "[^"]+" is approved already)$"#
 )]
 fn approval_refused(agent: &mut Agent, why: String) {

@@ -15,6 +15,7 @@ mod page;
 mod proven;
 mod session;
 mod state;
+mod summary;
 pub(crate) mod wire;
 
 pub use agent::{
@@ -50,6 +51,7 @@ pub use session::{
     SEQUENCE_ERROR, VERSION_MISMATCH,
 };
 pub use state::PairingState;
+pub use summary::pairing_summary;
 pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage, page_fits, weighs_most};
 pub(crate) use wire::{fitted, plans_in_one_frame};
 

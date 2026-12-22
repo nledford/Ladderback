@@ -4,7 +4,8 @@ use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
     FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
     HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineVersion,
-    MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof,
+    MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PairingSummary, PayloadDigest,
+    PinRefused, Proof,
     PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, ShapesRead, SignedMessage,
     SigningSeed, Welcome, WelcomeRefused, follow_recoveries, fork_between, hello_kind,
     welcome_kind,
@@ -205,6 +206,8 @@ struct Introduction {
     accepts: Option<Accepts>,
     /// What it tells of the hub the machine left (#2078).
     leaving: AfterLeaving,
+    /// What pairing changes on the machine (#2218).
+    summary: Option<PairingSummary>,
 }
 
 impl ConnectToHub {
@@ -247,9 +250,30 @@ impl ConnectToHub {
         hostname: Hostname,
         zone: Option<MachineZone>,
     ) -> Result<Connected, ConnectFailure> {
-        self.connect_channel(agent_id, hostname, zone, None)
+        self.connect_with_summary(agent_id, hostname, zone, None)
             .await
-            .map(|(connected, _)| connected)
+    }
+
+    /// [`Self::connect`], its `Hello` carrying `summary` of what pairing
+    /// changes on the machine (#2218).
+    pub async fn connect_with_summary(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        summary: Option<PairingSummary>,
+    ) -> Result<Connected, ConnectFailure> {
+        self.connect_stating_with_summary(
+            agent_id,
+            hostname,
+            zone,
+            None,
+            None,
+            AfterLeaving::default(),
+            summary,
+        )
+        .await
+        .map(|(connected, _)| connected)
     }
 
     /// [`Self::connect`], keeping the connection after the `Welcome` for
@@ -300,6 +324,24 @@ impl ConnectToHub {
         outbox: Option<OutboxPosition>,
         accepts: Option<Accepts>,
         leaving: AfterLeaving,
+    ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        self.connect_stating_with_summary(
+            agent_id, hostname, zone, outbox, accepts, leaving, None,
+        )
+        .await
+    }
+
+    /// [`Self::connect_stating`], its `Hello` carrying `summary` of what
+    /// pairing changes on the machine (#2218).
+    pub async fn connect_stating_with_summary(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        outbox: Option<OutboxPosition>,
+        accepts: Option<Accepts>,
+        leaving: AfterLeaving,
+        summary: Option<PairingSummary>,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
         let (pin, seed) = self.paired().await?;
         let mut first = None;
@@ -354,6 +396,7 @@ impl ConnectToHub {
                 outbox,
                 accepts,
                 leaving,
+                summary,
             },
             None,
         )
@@ -384,6 +427,7 @@ impl ConnectToHub {
                 outbox: None,
                 accepts: None,
                 leaving: AfterLeaving::default(),
+                summary: None,
             },
             Some(address),
         )
@@ -605,6 +649,7 @@ impl ConnectToHub {
             old_hub_gone: introduction.leaving.old_hub_gone,
             held_after_leaving: introduction.leaving.held,
             reads: ShapesRead::OWN_SESSION,
+            summary: introduction.summary,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

@@ -174,6 +174,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 held_after_leaving: None,
                 refused_connection: None,
                 intake: None,
+                summary: None,
             },
             ListedAgent {
                 record: lookalike,
@@ -187,6 +188,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 held_after_leaving: None,
                 refused_connection: None,
                 intake: None,
+                summary: None,
             },
             ListedAgent {
                 record: other_script,
@@ -196,6 +198,7 @@ fn a_pending_lookalike_is_flagged_with_the_agent_it_looks_like() {
                 held_after_leaving: None,
                 refused_connection: None,
                 intake: None,
+                summary: None,
             },
         ]
     );

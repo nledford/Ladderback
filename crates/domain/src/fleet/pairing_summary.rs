@@ -1,0 +1,73 @@
+//! What a machine tells its hub pairing changes on it (#2218): the
+//! repositories whose maintenance from it pauses until its hub approves it
+//! and grants leases, whether it takes its hub's commands, and the
+//! repositories its report to its hub leaves out. The hub keeps it on the
+//! waiting machine's row and shows it before a person approves the machine.
+
+use serde::{Deserialize, Serialize};
+
+use crate::RepositoryAlias;
+
+/// The most repository names a summary carries for each of its lists.
+/// A machine with more carries this many and counts the rest, so a `Hello`
+/// stays within its frame limit.
+pub const MAX_SUMMARY_REPOSITORIES: usize = 4;
+
+/// What pairing changes on a machine, as its `Hello` tells its hub.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingSummary {
+    /// Repositories whose maintenance from this machine pauses, in alias
+    /// order: at most [`MAX_SUMMARY_REPOSITORIES`], the first named.
+    pub pausing: Vec<RepositoryAlias>,
+    /// How many more repositories pause beyond those named.
+    #[serde(default)]
+    pub pausing_more: u64,
+    /// Whether this machine takes its hub's commands (`allow-hub-commands`
+    /// on).
+    pub hub_commands: bool,
+    /// Repositories the machine's report to its hub leaves out: those with
+    /// no recorded ID and those past the most pages a report may take, in
+    /// alias order, at most [`MAX_SUMMARY_REPOSITORIES`] named.
+    pub left_out: Vec<RepositoryAlias>,
+    /// How many more repositories are left out beyond those named.
+    #[serde(default)]
+    pub left_out_more: u64,
+}
+
+impl PairingSummary {
+    /// The summary of `pausing` repositories, whether `hub_commands` are
+    /// on, and `left_out` repositories, keeping the first
+    /// [`MAX_SUMMARY_REPOSITORIES`] of each list and counting the rest.
+    pub fn new(
+        pausing: Vec<RepositoryAlias>,
+        hub_commands: bool,
+        left_out: Vec<RepositoryAlias>,
+    ) -> Self {
+        let (pausing, pausing_more) = bounded(pausing);
+        let (left_out, left_out_more) = bounded(left_out);
+        Self {
+            pausing,
+            pausing_more,
+            hub_commands,
+            left_out,
+            left_out_more,
+        }
+    }
+
+    /// Whether both lists are within [`MAX_SUMMARY_REPOSITORIES`]: what a
+    /// frame and a stored row must hold.
+    pub fn within_bounds(&self) -> bool {
+        self.pausing.len() <= MAX_SUMMARY_REPOSITORIES
+            && self.left_out.len() <= MAX_SUMMARY_REPOSITORIES
+    }
+}
+
+fn bounded(mut names: Vec<RepositoryAlias>) -> (Vec<RepositoryAlias>, u64) {
+    if names.len() <= MAX_SUMMARY_REPOSITORIES {
+        return (names, 0);
+    }
+    let more = names.len().saturating_sub(MAX_SUMMARY_REPOSITORIES);
+    names.truncate(MAX_SUMMARY_REPOSITORIES);
+    (names, u64::try_from(more).unwrap_or(u64::MAX))
+}

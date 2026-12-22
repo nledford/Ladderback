@@ -397,6 +397,7 @@ async fn welcomed(
         old_hub_gone: None,
         held_after_leaving: None,
         reads,
+        summary: None,
     });
     let step = hub
         .pairing

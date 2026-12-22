@@ -498,7 +498,25 @@ fn hello() -> Hello {
         accepts: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        summary: None,
     }
+}
+
+#[test]
+fn a_hello_carries_the_summary_of_what_pairing_changes_on_the_machine() {
+    use domain::fleet::PairingSummary;
+    use domain::RepositoryAlias;
+
+    let summary = PairingSummary::new(
+        vec![RepositoryAlias::parse("photos").unwrap()],
+        true,
+        vec![RepositoryAlias::parse("spare").unwrap()],
+    );
+    let told = Hello {
+        summary: Some(summary),
+        ..hello()
+    };
+    assert_eq!(read_hello(&hello_payload(&told)), Ok(told));
 }
 
 #[test]
@@ -977,6 +995,7 @@ fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
             hold_until: Some(last),
         }),
         held_after_leaving: ReportedHold::heard(hold_seconds(), Some(key(0x32))),
+        summary: None,
     };
     let payload = hello_payload(&largest);
     let text = String::from_utf8(payload.clone()).unwrap();

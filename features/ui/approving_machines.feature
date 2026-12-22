@@ -53,6 +53,28 @@ Feature: Approving a waiting machine on the hub's page
     Then the table "Approved machines" lists "demo-laptop" with the key fingerprint the machine showed
     And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
 
+  Scenario: The approve dialog says what approving the machine changes on it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub and says what pairing changes on it
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "What pairing changes on it"
+    And the dialog "Approve demo-laptop?" says "Pairing pauses maintenance from this machine on photos."
+    And the dialog "Approve demo-laptop?" says "Pairing leaves spare out of its report to this hub."
+    And the dialog "Approve demo-laptop?" says "This hub may run and cancel backups on this machine and read their run logs."
+    And the page has no accessibility violations
+
+  Scenario: An older machine's row says it hasn't said what approving changes on it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    When I open the address "/settings#machines"
+    Then the table "Waiting for approval" says "Hasn't said what pairing changes on it"
+    When I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "This machine hasn't said what pairing changes on it."
+
   Scenario: A wrong fingerprint approves nothing, and the review says so
     Given a hub with sign-in off
     And a machine named "demo-laptop" waits for approval on the hub

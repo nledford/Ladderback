@@ -4,6 +4,8 @@
 
 use app::ports::{AgentRegistry, Clock};
 use cucumber::{given, when};
+use domain::fleet::PairingSummary;
+use domain::RepositoryAlias;
 
 use super::{Agent, Machine};
 
@@ -43,6 +45,23 @@ async fn approved(agent: &mut Agent) {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[given(
+    regex = r#"^the agent will tell its hub that pairing pauses "([^"]+)" and "([^"]+)", hub commands are on, and "([^"]+)" is left out$"#
+)]
+async fn will_summarize(agent: &mut Agent, first: String, second: String, left: String) {
+    let world = &mut agent.pairing;
+    let alias = |name: &str| RepositoryAlias::parse(name).expect("an alias");
+    let machine = Machine {
+        summary: Some(PairingSummary::new(
+            vec![alias(&first), alias(&second)],
+            true,
+            vec![alias(&left)],
+        )),
+        ..world.first().clone()
+    };
+    world.first = Some(machine);
 }
 
 #[when(regex = r"^the agent connects to its hub( twice)?$")]
