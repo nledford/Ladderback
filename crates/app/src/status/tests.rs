@@ -577,6 +577,31 @@ async fn a_scheduled_plan_with_nothing_to_count_from_counts_with_no_grace() {
     );
 }
 
+/// What an edit of a plan's schedule is judged by is what its status counts
+/// from, however many failures came since.
+#[tokio::test]
+async fn a_plan_s_last_success_is_found_behind_a_long_run_of_failures() {
+    let mut log = Log::default();
+    let home = plan_id("home");
+    let none = super::last_success(log.store.as_ref(), &home).await;
+    assert_eq!(none, Ok(None));
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+            .await;
+    }
+    log.succeeded(OperationKind::Backup, Some("photos"), None)
+        .await;
+    let found = super::last_success(log.store.as_ref(), &home).await;
+    let shown = log.read(&daily_config()).await.plans[0]
+        .last_success
+        .as_ref()
+        .map(super::LastSuccess::counted_from);
+    assert!(shown.is_some());
+    assert_eq!(found, Ok(shown));
+}
+
 /// Planned runs the store can't read cost only what they tell, as planned
 /// maintenance does: the summary still answers, and a planned run it can't
 /// read makes no plan overdue.

@@ -27,6 +27,44 @@ Feature: Creating, changing and deleting a plan
     And the agent serves until "2026-06-10 04:30+00:00"
     Then the plan "home" ran once, on schedule, at "2026-06-10 04:00+00:00"
 
+  Scenario: A plan changed to run more often isn't overdue at once, and turns overdue an hour after the new schedule's first missed run
+    Given the agent starts at "2026-06-07 01:50+00:00"
+    And the plan "home" is scheduled "0 2 * * 0"
+    And the runs of the plan "home" end "succeeded, failed"
+    When the agent serves until "2026-06-10 02:10+00:00"
+    And a person changes the schedule of the plan "home" to "0 2 * * *"
+    And the agent serves until "2026-06-10 02:40+00:00"
+    Then the agent's status says the plan "home" is not overdue
+    When the agent serves until "2026-06-11 04:00+00:00"
+    Then the runs of the plan "home" started at "2026-06-07 02:00+00:00, 2026-06-11 02:00+00:00"
+    And the agent's status says the plan "home" is overdue
+
+  Scenario: A plan overdue when its schedule moves to another hour stays overdue until a backup succeeds
+    Given the agent starts at "2026-06-07 01:50+00:00"
+    And the plan "home" is scheduled "0 2 * * *"
+    And the runs of the plan "home" end "succeeded, failed, failed, failed, succeeded"
+    When the agent serves until "2026-06-10 12:00+00:00"
+    Then the agent's status says the plan "home" is overdue
+    When a person changes the schedule of the plan "home" to "0 3 * * *"
+    And the agent serves until "2026-06-10 12:10+00:00"
+    Then the agent's status says the plan "home" is overdue
+    When the agent serves until "2026-06-11 03:10+00:00"
+    Then the agent's status says the plan "home" is not overdue
+
+  Scenario: A plan whose runs keep being skipped stays overdue however often its schedule moves, while the new one missed a run too
+    Given the agent starts at "2026-06-10 01:50+00:00"
+    And the plan "home" is scheduled "0 2 * * *"
+    And the plan "home" runs only on AC power
+    And the machine runs on battery
+    When the agent serves until "2026-06-10 12:00+00:00"
+    Then the agent's status says the plan "home" is overdue
+    When a person changes the schedule of the plan "home" to "0 3 * * *"
+    And the agent serves until "2026-06-10 12:10+00:00"
+    Then the agent's status says the plan "home" is overdue
+    When a person changes the schedule of the plan "home" to "0 3,11 * * *"
+    And the agent serves until "2026-06-10 12:20+00:00"
+    Then the agent's status says the plan "home" is overdue
+
   Scenario: A plan a person deletes doesn't run again
     Given the agent starts at "2026-06-10 02:30+00:00"
     And the plan "home" is scheduled "0 3 * * *"

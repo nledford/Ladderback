@@ -43,6 +43,68 @@ pub async fn run(harness: &dyn ScheduleHarness) {
     a_planned_run_outlives_the_daemon(harness).await;
 }
 
+/// The checks of a run planned again for an edit that moved the plan's runs
+/// (decision 243, point 2; #2472).
+pub async fn run_replan(harness: &dyn ScheduleHarness) {
+    a_plan_with_no_planned_run_can_be_replanned(harness).await;
+    a_replanned_run_replaces_since_too(harness).await;
+}
+
+async fn replan(store: &dyn ScheduleStore, run: &PlannedRun) {
+    let replanned = store.replan_run(run).await;
+    assert!(
+        replanned.is_ok(),
+        "the store replans the run: {replanned:?}"
+    );
+}
+
+/// A plan whose first planned run the store refused has nothing kept when its
+/// schedule is edited.
+async fn a_plan_with_no_planned_run_can_be_replanned(harness: &dyn ScheduleHarness) {
+    let Some(home) = run_of("demo-home", 60) else {
+        return;
+    };
+    let store = harness.empty().await;
+    replan(store.as_ref(), &home).await;
+    assert_eq!(planned(store.as_ref()).await, vec![home]);
+}
+
+async fn a_replanned_run_replaces_since_too(harness: &dyn ScheduleHarness) {
+    let Some(home) = plan("demo-home") else {
+        return;
+    };
+    let run = |seconds, since| PlannedRun {
+        plan: home.clone(),
+        at: at(seconds),
+        since: at(since),
+    };
+    let store = harness.empty().await;
+    keep(store.as_ref(), &run(60, 0)).await;
+    keep(store.as_ref(), &run(120, 60)).await;
+    assert_eq!(planned(store.as_ref()).await, vec![run(120, 0)]);
+
+    replan(store.as_ref(), &run(240, 180)).await;
+    assert_eq!(planned(store.as_ref()).await, vec![run(240, 180)]);
+
+    let cut = PlannedRun {
+        plan: home.clone(),
+        at: Timestamp::constant(1_800_000_300, 123_999_999),
+        since: Timestamp::constant(1_800_000_180, 456_999_999),
+    };
+    replan(store.as_ref(), &cut).await;
+    let expected = PlannedRun {
+        plan: home,
+        at: Timestamp::constant(1_800_000_300, 123_000_000),
+        since: Timestamp::constant(1_800_000_180, 456_000_000),
+    };
+    assert_eq!(planned(store.as_ref()).await, vec![expected.clone()]);
+    assert_eq!(
+        harness.reopened().await.planned_runs().await,
+        Ok(vec![expected]),
+        "the replanned run and its new since outlive the daemon"
+    );
+}
+
 /// The checks of the last release check (decision 107), apart from the
 /// planned runs.
 pub async fn run_release_check(harness: &dyn ScheduleHarness) {

@@ -19,7 +19,8 @@ pub struct PlannedRun {
     /// Kept to the millisecond.
     pub at: Timestamp,
     /// Kept to the millisecond from the first run kept for the plan, until
-    /// it is unplanned.
+    /// it is unplanned, or from an edit that moved its runs while it was on
+    /// time.
     pub since: Timestamp,
 }
 
@@ -80,6 +81,10 @@ pub struct ReleaseCheck {
 /// - [`plan_run`](Self::plan_run) keeps a run for its plan, replacing the
 ///   one kept before but keeping the `since` kept with the plan's first
 ///   run: a plan scheduled anew keeps when it was first scheduled.
+/// - [`replan_run`](Self::replan_run) keeps a run for its plan, replacing
+///   both when it runs next and its `since`, whether or not a run was kept:
+///   an edit that moved the plan's runs decides what its overdue instant
+///   counts from (decision 243, point 2; #2472).
 /// - [`unplan`](Self::unplan) forgets a plan's planned run, and its
 ///   `since` with it; a plan with none is no error.
 /// - [`pending_retries`](Self::pending_retries),
@@ -119,6 +124,10 @@ pub trait ScheduleStore: Send + Sync {
     /// Keeps `run` as its plan's planned run, in place of any kept before,
     /// and its `since` only when none is kept for the plan.
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError>;
+
+    /// Keeps `run` as its plan's planned run, replacing both `at` and
+    /// `since`, as when its schedule's runs changed.
+    async fn replan_run(&self, run: &PlannedRun) -> Result<(), StoreError>;
 
     /// Forgets `plan`'s planned run: the plan has no schedule any more.
     async fn unplan(&self, plan: &PlanId) -> Result<(), StoreError>;

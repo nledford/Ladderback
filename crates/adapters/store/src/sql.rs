@@ -153,6 +153,14 @@ pub(crate) const PLAN_RUN: &str = concat!(
     "ON CONFLICT(plan_id) DO UPDATE SET next_run = excluded.next_run"
 );
 
+/// Keeps a plan's planned run and when it was first scheduled, replacing both
+/// when its schedule's runs changed. Parameters: `plan_id`, `next_run`,
+/// `since`.
+pub(crate) const REPLAN_RUN: &str = concat!(
+    "INSERT INTO schedule_state (plan_id, next_run, since) VALUES (?, ?, ?) ",
+    "ON CONFLICT(plan_id) DO UPDATE SET next_run = excluded.next_run, since = excluded.since"
+);
+
 /// Forgets a plan's planned run. Parameter: `plan_id`.
 pub(crate) const UNPLAN: &str = "DELETE FROM schedule_state WHERE plan_id = ?";
 

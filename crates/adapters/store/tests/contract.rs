@@ -187,6 +187,16 @@ async fn sqlite_store_meets_the_schedule_store_contract() {
 }
 
 #[tokio::test]
+async fn sqlite_store_replans_a_changed_schedule() {
+    within(
+        120,
+        "the replanned schedule contract suite",
+        contract::schedule_store::run_replan(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_keeps_each_plans_pending_retry() {
     within(
         120,

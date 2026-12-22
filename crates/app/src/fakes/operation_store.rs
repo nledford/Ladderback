@@ -22,6 +22,8 @@ pub struct InMemoryOperationStore {
     recovered: Mutex<BTreeMap<OperationId, Timestamp>>,
     /// Whether `get` fails, as a database that can't be read does.
     failing_get: AtomicBool,
+    /// Whether `list` fails, as a database that can't be read does.
+    failing_list: AtomicBool,
     /// Whether `save` refuses, as a locked database does.
     refusing_saves: AtomicBool,
 }
@@ -35,6 +37,12 @@ impl InMemoryOperationStore {
     /// does.
     pub fn fails_to_get(&self) {
         self.failing_get.store(true, Ordering::SeqCst);
+    }
+
+    /// Makes each `list` fail from now on, as a database that can't be read
+    /// does.
+    pub fn fails_to_list(&self) {
+        self.failing_list.store(true, Ordering::SeqCst);
     }
 
     /// Makes each `save` refuse from now on, as a locked database does.
@@ -156,6 +164,11 @@ impl OperationStore for InMemoryOperationStore {
     }
 
     async fn list(&self, query: &HistoryQuery) -> Result<HistoryPage, StoreError> {
+        if self.failing_list.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable {
+                detail: "the operation log can't be read".to_owned(),
+            });
+        }
         let stored = self.stored();
         let mut matching = stored
             .iter()

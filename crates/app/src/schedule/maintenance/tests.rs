@@ -75,6 +75,10 @@ impl ScheduleStore for LockedSchedules {
         Err(locked())
     }
 
+    async fn replan_run(&self, _: &PlannedRun) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
     async fn skip_queued(
         &self,
         _: OperationId,
@@ -177,6 +181,7 @@ fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
         changes: super::super::config_changes().1,
         pulse: Arc::new(crate::pulse::Pulse::new(clock)),
         overdue: None,
+        operations: Arc::new(crate::fakes::InMemoryOperationStore::new()),
     }
 }
 

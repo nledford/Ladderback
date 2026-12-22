@@ -1066,6 +1066,21 @@ impl OperationStore for SqliteStore {
     }
 }
 
+impl SqliteStore {
+    /// Keeps a plan's planned run with `statement`, in one statement.
+    async fn write_run(&self, statement: &'static str, run: &PlannedRun) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(statement)
+            .bind(run.plan.as_str())
+            .bind(run.at.as_millisecond())
+            .bind(run.since.as_millisecond())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl ScheduleStore for SqliteStore {
     async fn planned_runs(&self) -> Result<Vec<PlannedRun>, StoreError> {
@@ -1078,15 +1093,11 @@ impl ScheduleStore for SqliteStore {
     }
 
     async fn plan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
-        let _call = self.call().await;
-        sqlx::query(sql::PLAN_RUN)
-            .bind(run.plan.as_str())
-            .bind(run.at.as_millisecond())
-            .bind(run.since.as_millisecond())
-            .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
-        Ok(())
+        self.write_run(sql::PLAN_RUN, run).await
+    }
+
+    async fn replan_run(&self, run: &PlannedRun) -> Result<(), StoreError> {
+        self.write_run(sql::REPLAN_RUN, run).await
     }
 
     async fn unplan(&self, plan: &PlanId) -> Result<(), StoreError> {
