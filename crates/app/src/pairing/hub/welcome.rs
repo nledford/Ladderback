@@ -86,9 +86,18 @@ impl HubPairing {
                     held_after_leaving: None,
                     refused_connection: None,
                     intake: Some(flags),
+                    summary: None,
                 }),
         );
         Ok(listed)
+    }
+
+    /// What `agent`'s latest `Hello` said pairing changes on it (#2218).
+    pub async fn summary_of(
+        &self,
+        _agent: &AgentRecord,
+    ) -> Result<Option<domain::fleet::PairingSummary>, HubPairingError> {
+        todo!()
     }
 
     /// When the hold after leaving `agent` told the hub of ends, while it

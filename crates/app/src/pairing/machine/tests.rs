@@ -527,6 +527,7 @@ async fn follow(
             asked.map(str::to_owned),
             || own_name(None, || own),
             None,
+            None,
         )
         .await
 }

@@ -38,6 +38,14 @@ async fn gives_new_address(agent: &mut Agent) {
     give_address(agent, address).await;
 }
 
+#[when("the person gives the machine the hub's address again from its terminal")]
+async fn gives_address_again(agent: &mut Agent) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let said = on_machine(agent, &["pair", &format!("http://{address}")], None).await;
+    assert!(said.success, "{said:?}");
+    agent.pairing_terminal.said = Some(said);
+}
+
 #[when("the person gives the machine the other hub's address from its terminal")]
 async fn gives_other_address(agent: &mut Agent) {
     let address = agent
@@ -293,6 +301,63 @@ fn says_approved_held(agent: &mut Agent, held: String, asked: String) {
 fn machine_holds_no_pin(agent: &mut Agent) {
     let pin = testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin");
     std::fs::remove_file(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
+}
+
+const PHOTOS_ID: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
+#[given(
+    expr = "the machine's config.toml asks to maintain {string} itself and leaves {string} out"
+)]
+fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
+    let folder = testkit::daemon::config_dir(&machine_root(agent));
+    std::fs::create_dir_all(&folder).expect("the machine's config folder");
+    std::fs::write(
+        folder.join("config.toml"),
+        format!(
+            "schema = 1\n\n[repositories.{photos}]\nrepository = \"/srv/{photos}\"\n\
+             repository-id = \"{PHOTOS_ID}\"\npassword-env = \"DEMO_PASSWORD\"\n\
+             maintenance = \"local\"\n\n[repositories.{spare}]\nrepository = \"/srv/{spare}\"\n\
+             password-env = \"DEMO_PASSWORD\"\n"
+        ),
+    )
+    .expect("the machine's config.toml");
+}
+
+#[then(
+    expr = "the terminal says maintenance of {string} waits for the hub's grant, {string} is left out, and the machine takes the hub's commands"
+)]
+fn says_summary(agent: &mut Agent, photos: String, spare: String) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    for expected in [
+        "When it last connected, the machine said what pairing changes on it:".to_owned(),
+        format!(
+            "Maintenance of {photos} from the machine is paused until this hub grants it. \
+             Once the machine is approved, the hub can grant it for each repository its report \
+             names."
+        ),
+        format!(
+            "The machine leaves {spare} out of its report to this hub. The hub grants no \
+             maintenance of a repository while it is left out."
+        ),
+        "Once approved, the machine lets this hub run and cancel its backups and read their run \
+         logs. To stop that, set allow-hub-commands = false in the [agent] table of the machine's \
+         config.toml."
+            .to_owned(),
+    ] {
+        assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
+    }
+}
+
+#[then("the terminal says the machine hasn't said what pairing changes on it")]
+fn says_summary_unknown(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    assert!(
+        said.stderr
+            .contains("The machine hasn't said what pairing changes on it."),
+        "{said:?}"
+    );
 }
 
 #[given(expr = "the machine's config.toml names it {string}")]

@@ -53,6 +53,70 @@ Feature: Approving a waiting machine on the hub's page
     Then the table "Approved machines" lists "demo-laptop" with the key fingerprint the machine showed
     And focus is on the heading "Waiting for approval" before the dialog's held close event comes, and stays there
 
+  Scenario: The approve dialog says what approving the machine changes on it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub and says what pairing changes on it
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "What pairing changes on demo-laptop"
+    And the dialog "Approve demo-laptop?" says "Maintenance of photos from this machine is paused until this hub grants it. Once the machine is approved, the hub can grant it for each repository its report names."
+    And the dialog "Approve demo-laptop?" says "Once approved, this machine lets this hub run and cancel its backups and read their run logs. To stop that, set allow-hub-commands = false in the [agent] table of the machine's config.toml."
+    And the dialog "Approve demo-laptop?" says "This machine leaves spare out of its report to this hub. The hub grants no maintenance of a repository while it is left out."
+    And the page has no accessibility violations
+
+  # The hub lists a machine as it pairs, before the machine first connects and
+  # says what pairing changes on it.
+  Scenario: A machine that first says what pairing changes on it while its review is open says it there and on its row
+    Given a hub with sign-in off
+    When I open the address "/settings#machines"
+    Then the page lists no machine waiting for approval
+    When a machine named "demo-laptop" waits for approval on the hub
+    Then the table "Waiting for approval" says "Hasn't said what pairing changes on it"
+    When I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "This machine hasn't said what pairing changes on it."
+    When the machine "demo-laptop" says what pairing changes on it
+    Then the dialog "Approve demo-laptop?" says "Maintenance of photos from this machine is paused until this hub grants it."
+    And the dialog "Approve demo-laptop?" doesn't say "hasn't said"
+    And the dialog "Approve demo-laptop?" politely says "What pairing changes on demo-laptop has changed. Read it again before you approve."
+    And the dialog "Approve demo-laptop?" says "Changed once since this review opened."
+    And focus stays on the button "Cancel"
+    And the table "Waiting for approval" doesn't say "Hasn't said what pairing changes on it"
+    When I listen to what the dialog "Approve demo-laptop?" politely says
+    And the machine "demo-laptop" says it maintains "docs" itself too
+    Then the dialog "Approve demo-laptop?" says "Maintenance of docs, photos from this machine is paused until this hub grants it."
+    And the dialog "Approve demo-laptop?" says "Changed 2 times since this review opened. Read it again before you approve."
+    And since I listened, the dialog politely said "What pairing changes on demo-laptop has changed. Read it again before you approve." once
+    And focus stays on the button "Cancel"
+    And the page has no accessibility violations
+
+  Scenario: The most a machine can say pairing changes on it fits a small window with large text
+    Given a viewport of 320 by 256 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub and says the most of what pairing changes on it
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "and 2 more repositories from this machine is paused until this hub grants it."
+    And the dialog "Approve demo-laptop?" says "and 2 more repositories out of its report to this hub."
+    And the page doesn't scroll sideways
+    And the dialog "Approve demo-laptop?" doesn't scroll sideways
+
+  Scenario: An older machine's row says it hasn't said what approving changes on it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub
+    When I open the address "/settings#machines"
+    And I skip to the content
+    Then the table "Waiting for approval" says "Hasn't said what pairing changes on it"
+    When I press Tab until focus is on the button "Approve demo-laptop"
+    And I press Enter
+    Then the dialog "Approve demo-laptop?" says "This machine hasn't said what pairing changes on it."
+
   Scenario: A wrong fingerprint approves nothing, and the review says so
     Given a hub with sign-in off
     And a machine named "demo-laptop" waits for approval on the hub

@@ -213,6 +213,50 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
     .collect()
 }
 
+/// What `rows` say pairing changes on `machine` now, which its open review
+/// follows (#2218).
+pub(crate) fn summary_now(
+    _machine: &HubAgentDto,
+    _rows: &[HubAgentDto],
+) -> Option<Option<api::PairingSummaryDto>> {
+    todo!()
+}
+
+/// What an open review shows of what pairing changes on its machine, and how
+/// many times that changed since the review opened (#2218).
+pub(crate) struct ReviewedSummary {
+    pub(crate) said: Option<api::PairingSummaryDto>,
+    pub(crate) changes: u64,
+}
+
+impl ReviewedSummary {
+    /// What a review opens on.
+    pub(crate) fn opened(_machine: &HubAgentDto) -> Self {
+        todo!()
+    }
+
+    /// What the review shows once the list reads `rows`.
+    pub(crate) fn followed(&self, _machine: &HubAgentDto, _rows: &[HubAgentDto]) -> Self {
+        todo!()
+    }
+
+    /// Whether the reader is told of a change since `before` changes.
+    pub(crate) fn tells(&self, _before: Option<u64>) -> bool {
+        todo!()
+    }
+
+    /// What the review says of how often the words changed.
+    pub(crate) fn changed(&self) -> Option<Words> {
+        todo!()
+    }
+}
+
+/// The sentences an approval review says of what pairing changes on a
+/// machine (#2218).
+pub(crate) fn summary_paragraphs(_summary: Option<&api::PairingSummaryDto>) -> Vec<Words> {
+    todo!()
+}
+
 /// The name of `row`'s checkbox in the review of approving several machines
 /// in one list (decision 185), told apart beside the waiting `rows` as its
 /// Approve button is, so no two boxes, and no box and its row's button,

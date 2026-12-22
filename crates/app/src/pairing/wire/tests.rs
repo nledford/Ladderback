@@ -1,4 +1,6 @@
-use api::sync::{AgentFrame, HelloPayload, HolderFrame, HubFrame, WelcomePayload};
+use api::sync::{
+    AgentFrame, HelloPayload, HolderFrame, HubFrame, PairingSummaryPayload, WelcomePayload,
+};
 use domain::fleet::{
     BindingKind, Challenge, Connect, EpochSeconds, Handshakes, Holder, Hostname, KEY_BYTES,
     MAX_READS, MAX_READS_NAME_BYTES, MachineZone, Nonce, Pair, PairAnswer, Paired, PublicKey,
@@ -498,6 +500,103 @@ fn hello() -> Hello {
         accepts: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        summary: None,
+    }
+}
+
+#[test]
+fn a_hello_carries_the_summary_of_what_pairing_changes_on_the_machine() {
+    use domain::RepositoryAlias;
+    use domain::fleet::PairingSummary;
+
+    let summary = PairingSummary::new(
+        vec![RepositoryAlias::parse("photos").unwrap()],
+        true,
+        vec![RepositoryAlias::parse("spare").unwrap()],
+    );
+    let told = Hello {
+        summary: Some(summary),
+        ..hello()
+    };
+    assert_eq!(read_hello(&hello_payload(&told)), Ok(told));
+}
+
+/// A summary this hub can't take as one never refuses the `Hello`, which
+/// would cut the machine off: a longer list, as a later build may send, up
+/// to all a frame holds, is cut and the rest counted; a count beside fewer
+/// names than a list gives, or a name that isn't an alias, is no summary.
+#[test]
+fn a_hello_with_a_summary_out_of_shape_is_read_without_it_or_cut() {
+    let read = |pausing: Vec<String>, pausing_more, left_out: Vec<String>, left_out_more| {
+        let mut payload = HelloPayload::from_bytes(&hello_payload(&hello())).unwrap();
+        payload.summary = Some(PairingSummaryPayload {
+            pausing,
+            pausing_more,
+            hub_commands: true,
+            left_out,
+            left_out_more,
+        });
+        read_hello(&payload.to_bytes()).unwrap().summary
+    };
+    let names =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    let four = ["a", "b", "c", "d"];
+    let kept = |list: &domain::fleet::FirstRepositories| -> (Vec<String>, u64) {
+        let names = list.names().iter().map(|name| name.as_str().to_owned());
+        (names.collect(), list.more())
+    };
+    let exact = read(names(&four), 0, names(&four), 3).unwrap();
+    assert_eq!(kept(&exact.pausing), (names(&four), 0));
+    assert_eq!(kept(&exact.left_out), (names(&four), 3));
+    let most = MAX_FRAME_BYTES / r#""a","#.len();
+    let longest: Vec<String> = four
+        .iter()
+        .chain(std::iter::repeat_n(&"a", most - four.len()))
+        .map(|name| (*name).to_owned())
+        .collect();
+    let cut = read(longest.clone(), 1, longest, u64::MAX).unwrap();
+    assert_eq!(
+        kept(&cut.pausing),
+        (names(&four), u64::try_from(most - four.len()).unwrap() + 1)
+    );
+    assert_eq!(
+        kept(&cut.left_out),
+        (names(&four), domain::fleet::MAX_COUNTED)
+    );
+    for (pausing, pausing_more, left_out, left_out_more) in [
+        (names(&[]), 7, names(&[]), 0),
+        (names(&[]), 0, names(&["a", "b", "c"]), 1),
+        (names(&["bad/alias"]), 0, names(&[]), 0),
+        (names(&[]), 0, names(&["bad/alias"]), 0),
+    ] {
+        assert_eq!(read(pausing, pausing_more, left_out, left_out_more), None);
+    }
+}
+
+/// A summary of the wrong type, as from a build that reshaped it, is no
+/// summary, and the rest of the `Hello` stands (#2218).
+#[test]
+fn a_hello_with_a_summary_of_the_wrong_type_is_read_without_it() {
+    let plain = String::from_utf8(hello_payload(&hello())).unwrap();
+    let with = |summary: &str| {
+        let fields = plain.strip_suffix('}').unwrap();
+        read_hello(format!(r#"{fields},"summary":{summary}}}"#).as_bytes())
+    };
+    assert!(
+        with(r#"{"pausing":[],"hub_commands":true,"left_out":[]}"#)
+            .unwrap()
+            .summary
+            .is_some(),
+        "one that reads"
+    );
+    for summary in [
+        r#"{"pausing":null,"hub_commands":true,"left_out":[]}"#,
+        r#"{"pausing":[],"hub_commands":true}"#,
+        r#"{"pausing":[],"left_out":[]}"#,
+        r#"{"pausing":[],"pausing_more":-1,"hub_commands":true,"left_out":[]}"#,
+        "7",
+    ] {
+        assert_eq!(with(summary), Ok(hello()), "{summary}");
     }
 }
 
@@ -952,11 +1051,16 @@ fn a_statement_made_after_its_hello_reads_as_no_statement() {
 #[test]
 fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
     use domain::fleet::{
-        Accepts, AgentEnvelope, MAX_HOSTNAME_BYTES, MAX_ZONE_BYTES, MachineFingerprint,
-        OutboxEpoch, OutboxPosition, ReportSeq,
+        Accepts, AgentEnvelope, FirstRepositories, MAX_HOSTNAME_BYTES, MAX_SUMMARY_REPOSITORIES,
+        MAX_ZONE_BYTES, MachineFingerprint, OutboxEpoch, OutboxPosition, PairingSummary, ReportSeq,
     };
     use domain::maintenance::{OldHubGone, ReportedHold};
 
+    // An alias holds at most 64 bytes.
+    let longest_list = || {
+        let names = vec!["a".repeat(64); MAX_SUMMARY_REPOSITORIES];
+        FirstRepositories::told(&names, u64::MAX).unwrap()
+    };
     let last = domain::Timestamp::from_second(domain::Timestamp::MAX.as_second()).unwrap();
     let largest = Hello {
         reads: domain::fleet::ShapesRead::of(domain::fleet::Shape::ALL),
@@ -977,11 +1081,18 @@ fn the_largest_hello_with_a_statement_and_a_hold_fits_a_frame() {
             hold_until: Some(last),
         }),
         held_after_leaving: ReportedHold::heard(hold_seconds(), Some(key(0x32))),
+        summary: Some(PairingSummary {
+            pausing: longest_list(),
+            hub_commands: false,
+            left_out: longest_list(),
+        }),
     };
     let payload = hello_payload(&largest);
+    assert_eq!(read_hello(&payload), Ok(largest));
     let text = String::from_utf8(payload.clone()).unwrap();
     assert!(text.contains("old_hub_gone"), "the statement is sent");
     assert!(text.contains("held_after_leaving"), "the hold is sent");
+    assert!(text.contains("left_out_more"), "the summary is sent");
     let sent = agent_envelope_frame(&AgentEnvelope {
         kind: domain::fleet::hello_kind(),
         seq: u64::MAX,

@@ -14,13 +14,14 @@ use domain::fleet::{
     RemovalRefused, SecondMachine, TokenRecord, TokenUse, Tombstone,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
-use domain::{AgentId, Timestamp, Uuid};
+use domain::{AgentId, RepositoryAlias, Timestamp, Uuid};
 
 use crate::ports::{Added, AgentRegistry};
 
 mod intake;
 mod intake_approval;
 mod intake_approvals;
+mod summaries;
 
 /// Opens a registry: a new, empty one, or the one before opened again on
 /// the same place.
@@ -49,6 +50,10 @@ pub trait AgentRegistryHarness: Send + Sync {
     /// machine's entry and its approval, as no write through the port
     /// leaves it, since a pairing drops the entries under its machine ID.
     async fn plant_agent(&self, agent: &AgentRecord);
+    /// Makes the pairing summary of the row under `agent_id` and `key`, in
+    /// the registry [`empty`](Self::empty) last gave, one this build can't
+    /// read, as a later build may have written it (#2218).
+    async fn plant_unreadable_summary(&self, agent_id: AgentId, key: PublicKey);
 }
 
 pub async fn run(harness: &dyn AgentRegistryHarness) {
@@ -59,6 +64,7 @@ pub async fn run(harness: &dyn AgentRegistryHarness) {
     intake::intake(harness).await;
     intake_approval::intake_approval(harness).await;
     intake_approvals::intake_approvals(harness).await;
+    summaries::summaries(harness).await;
 }
 
 async fn removals_and_lapses(harness: &dyn AgentRegistryHarness) {
@@ -204,6 +210,10 @@ fn zone(name: &str) -> Option<MachineZone> {
 
 fn version(text: &str) -> Option<MachineVersion> {
     ok(MachineVersion::parse(text), "a test version")
+}
+
+fn alias(name: &str) -> Option<RepositoryAlias> {
+    ok(RepositoryAlias::parse(name), "a test repository alias")
 }
 
 /// The token whose pairing key is `key(byte)`, made at `made` and lapsing

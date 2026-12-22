@@ -2,17 +2,17 @@
 //! `pairing_tokens`; decision 120, "Pairing" and "Pending approval"): the
 //! `AgentRegistry` port on the store's own file.
 
-use app::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
+use app::ports::{Added, AgentRegistry, IntakeTaken, KeptSummary, StoreError};
 use async_trait::async_trait;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
     HostnameKey, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView,
     IntakeEntry, IntakeRead, IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck,
     MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest,
-    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
-    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
-    decide_intake, decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof,
-    decide_removal, voids_tokens_for_new_key,
+    Pairing, PairingSummary, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey,
+    RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token,
+    decide_approval, decide_intake, decide_intake_approval, decide_intake_approvals,
+    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -502,6 +502,35 @@ impl AgentRegistry for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_summary(
+        &self,
+        _agent_id: AgentId,
+        _summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError> {
+        todo!()
+    }
+
+    async fn record_intake_summary(
+        &self,
+        _agent_id: AgentId,
+        _key: &PublicKey,
+        _summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError> {
+        todo!()
+    }
+
+    async fn summary(
+        &self,
+        _agent_id: AgentId,
+        _key: &PublicKey,
+    ) -> Result<Option<KeptSummary>, StoreError> {
+        todo!()
+    }
+
+    async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, KeptSummary)>, StoreError> {
+        todo!()
     }
 
     async fn record_seen(&self, agent_id: AgentId, now: Timestamp) -> Result<(), StoreError> {

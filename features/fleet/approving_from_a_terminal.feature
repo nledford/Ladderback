@@ -21,6 +21,37 @@ Feature: Approving a machine from the hub's terminal
     Then the machine says the hub approved it
 
   @e2e
+  Scenario: The hub's terminal says what approving a machine changes on it
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When the machine checks its link to the hub from its terminal
+    And the hub has stopped
+    When the person approves "e2e-laptop" at the hub's terminal with --yes
+    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine takes the hub's commands
+
+  @e2e
+  Scenario: A machine given its hub's address again still says what approving it changes
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When the person gives the machine the hub's address again from its terminal
+    And the hub has stopped
+    And the person approves "e2e-laptop" at the hub's terminal with --yes
+    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine takes the hub's commands
+
+  @e2e
+  Scenario: The hub's terminal says an older machine hasn't said what approving changes
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the hub has stopped
+    When the person approves "e2e-laptop" at the hub's terminal with --yes
+    Then the terminal says the machine hasn't said what pairing changes on it
+
+  @e2e
   Scenario: The hub's terminal lists the machines waiting for approval
     Given a hub with a pairing token made at its terminal
     And the hub is serving on loopback

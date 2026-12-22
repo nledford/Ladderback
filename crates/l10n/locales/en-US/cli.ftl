@@ -794,6 +794,36 @@ cli-pairing-token-approve-hostname-taken = { $hostname } waits for approval afte
 # $hostname (text): the hostname as given. It is shown as it came.
 cli-pairing-token-approve-shared = more than one { -machine } named { $hostname } waits for approval, at least one of them since the { -hub }'s rebuild, so nothing was approved. Start the { -hub }'s daemon again and approve the right one on the { -hub }'s page, in Settings on the Machines tab, where each shows its machine ID and key.
 
+# What `ladderback pairing-token --approve` says next, before it asks, when the machine said what pairing changes on it (#2218): the lines below follow, one for each thing.
+cli-pairing-token-approve-summary-said = When it last connected, the { -machine } said what pairing changes on it:
+# The repositories the machine asks to maintain itself. A paired machine maintains one only while its hub grants it, and the hub grants nothing before the approval.
+# $names (text): repository aliases joined by commas.
+cli-pairing-token-approve-summary-pauses = Maintenance of { $names } from the { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+# The same when the machine maintains more repositories than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories.
+cli-pairing-token-approve-summary-pauses-more = { $more ->
+    [one] Maintenance of { $names } and { $more } more { -repository } from the { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+   *[other] Maintenance of { $names } and { $more } more repositories from the { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+  }
+cli-pairing-token-approve-summary-pauses-none = The { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
+# `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
+cli-pairing-token-approve-summary-commands-on = Once approved, the { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
+cli-pairing-token-approve-summary-commands-off = The { -machine } refuses this { -hub }'s commands.
+# The repositories the machine's report to its hub leaves out: the hub knows of none of them, so it grants none.
+# $names (text): repository aliases joined by commas.
+cli-pairing-token-approve-summary-left-out = The { -machine } leaves { $names } out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+# The same when more repositories are left out than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories are left out.
+cli-pairing-token-approve-summary-left-out-more = { $more ->
+    [one] The { -machine } leaves { $names } and { $more } more { -repository } out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+   *[other] The { -machine } leaves { $names } and { $more } more repositories out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+  }
+cli-pairing-token-approve-summary-left-out-none = The { -machine } leaves no { -repository } out of its report to this { -hub }.
+# Said instead of those lines when the hub holds no word from the machine: it hasn't connected since it paired, its release is older, it couldn't read its settings, or this hub can't read what it said.
+cli-pairing-token-approve-summary-unknown = The { -machine } hasn't said what pairing changes on it.
+
 # `ladderback pairing-token --forget-computer` forgot the computer the hub took under the machine: the next computer to connect as it is the one the hub takes from then on (the way back for a machine refused as a second computer under one machine ID).
 # $hostname (text): the machine's hostname as it paired. It is shown as it came.
 cli-pairing-token-forgot-computer = The { -hub } forgot the computer it took as { $hostname }: the next computer to connect as that { -machine } is the one it takes from then on.

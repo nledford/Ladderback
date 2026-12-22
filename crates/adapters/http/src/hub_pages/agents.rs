@@ -97,6 +97,7 @@ pub(super) async fn approve(
                 held_after_leaving,
                 refused_connection,
                 intake: None,
+                summary: None,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -193,6 +194,7 @@ pub(super) async fn approve_list(State(state): State<AppState>, request: Request
                         // connection for it.
                         refused_connection: None,
                         intake: None,
+                        summary: None,
                     };
                     agent_dto(&listed, at)
                 })
@@ -382,6 +384,7 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
             .refused_connection
             .as_ref()
             .map(super::machines::refused_connection_dto),
+        summary: None,
         recovered: listed.intake.is_some(),
         shares_name: listed
             .intake

@@ -16,7 +16,7 @@ use super::{
     AgentRegistryHarness, add, agent_id, agents, approve, at, hostname, key, machine, ok, pair,
     remove, request, token, used,
 };
-use crate::ports::{AgentRegistry, IntakeTaken};
+use crate::ports::{AgentRegistry, IntakeTaken, KeptSummary};
 
 pub(super) async fn intake(harness: &dyn AgentRegistryHarness) {
     a_machine_waits_apart_from_the_registry_and_outlives_the_hub(harness).await;
@@ -673,6 +673,17 @@ async fn a_token_pairing_drops_the_entries_under_its_id(harness: &dyn AgentRegis
     take(registry.as_ref(), &own, at(1)).await;
     take(registry.as_ref(), &stranger, at(2)).await;
     take(registry.as_ref(), &nas, at(3)).await;
+    let Some(summary) = super::summaries::leaving_out("spare") else {
+        return;
+    };
+    for entry in [&own, &stranger, &nas] {
+        ok(
+            registry
+                .record_intake_summary(entry.agent_id, &entry.key, Some(&summary))
+                .await,
+            "recording a waiting machine's summary",
+        );
+    }
     add(registry.as_ref(), &spent).await;
     assert!(matches!(
         pair(registry.as_ref(), &paired, at(5)).await,
@@ -681,6 +692,10 @@ async fn a_token_pairing_drops_the_entries_under_its_id(harness: &dyn AgentRegis
     assert_eq!(
         listed(registry.as_ref(), at(5)).await.entries,
         [entered(&nas, at(3))]
+    );
+    assert_eq!(
+        ok(registry.summaries().await, "listing summaries"),
+        Some(vec![(nas.agent_id, nas.key, KeptSummary::Read(summary))])
     );
 }
 

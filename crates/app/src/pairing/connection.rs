@@ -4,10 +4,10 @@ use domain::fleet::{
     Accepts, AgentEnvelope, Approval, Binding, BindingKind, Challenge, Connect, EpochSeconds,
     FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
     HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineVersion,
-    MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PayloadDigest, PinRefused, Proof,
-    PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, ShapesRead, SignedMessage,
-    SigningSeed, Welcome, WelcomeRefused, follow_recoveries, fork_between, hello_kind,
-    welcome_kind,
+    MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PairingSummary, PayloadDigest,
+    PinRefused, Proof, PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile,
+    ShapesRead, SignedMessage, SigningSeed, Welcome, WelcomeRefused, follow_recoveries,
+    fork_between, hello_kind, welcome_kind,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, SignedDuration};
@@ -196,15 +196,17 @@ pub struct AfterLeaving {
 /// zone, none when its zone has no IANA name, and where its outbox stands,
 /// none when the connection carries no reports or the outbox holds none
 /// yet.
-struct Introduction {
-    hostname: Hostname,
-    zone: Option<MachineZone>,
-    outbox: Option<OutboxPosition>,
+pub(crate) struct Introduction {
+    pub(crate) hostname: Hostname,
+    pub(crate) zone: Option<MachineZone>,
+    pub(crate) outbox: Option<OutboxPosition>,
     /// The commands it takes from its hub; none said when the caller takes
     /// none (decision 176).
-    accepts: Option<Accepts>,
+    pub(crate) accepts: Option<Accepts>,
     /// What it tells of the hub the machine left (#2078).
-    leaving: AfterLeaving,
+    pub(crate) leaving: AfterLeaving,
+    /// What pairing changes on the machine (#2218).
+    pub(crate) summary: Option<PairingSummary>,
 }
 
 impl ConnectToHub {
@@ -247,9 +249,32 @@ impl ConnectToHub {
         hostname: Hostname,
         zone: Option<MachineZone>,
     ) -> Result<Connected, ConnectFailure> {
-        self.connect_channel(agent_id, hostname, zone, None)
+        self.connect_with_summary(agent_id, hostname, zone, None)
             .await
-            .map(|(connected, _)| connected)
+    }
+
+    /// [`Self::connect`], its `Hello` carrying `summary` of what pairing
+    /// changes on the machine (#2218).
+    pub async fn connect_with_summary(
+        &self,
+        agent_id: AgentId,
+        hostname: Hostname,
+        zone: Option<MachineZone>,
+        summary: Option<PairingSummary>,
+    ) -> Result<Connected, ConnectFailure> {
+        self.connect_introducing(
+            agent_id,
+            Introduction {
+                hostname,
+                zone,
+                outbox: None,
+                accepts: None,
+                leaving: AfterLeaving::default(),
+                summary,
+            },
+        )
+        .await
+        .map(|(connected, _)| connected)
     }
 
     /// [`Self::connect`], keeping the connection after the `Welcome` for
@@ -301,6 +326,35 @@ impl ConnectToHub {
         accepts: Option<Accepts>,
         leaving: AfterLeaving,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        self.connect_introducing(
+            agent_id,
+            Introduction {
+                hostname,
+                zone,
+                outbox,
+                accepts,
+                leaving,
+                summary: None,
+            },
+        )
+        .await
+    }
+
+    /// [`Self::connect_stating`], its `Hello` saying what `introduction`
+    /// gives, including what pairing changes on the machine (#2218).
+    pub(crate) async fn connect_introducing(
+        &self,
+        agent_id: AgentId,
+        introduction: Introduction,
+    ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        let Introduction {
+            hostname,
+            zone,
+            outbox,
+            accepts,
+            leaving,
+            summary,
+        } = introduction;
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;
@@ -354,6 +408,7 @@ impl ConnectToHub {
                 outbox,
                 accepts,
                 leaving,
+                summary,
             },
             None,
         )
@@ -363,13 +418,16 @@ impl ConnectToHub {
     /// Connects this machine to its hub at `address`, the one the person
     /// gave it (`ladderback pair <address>`), and keeps the address in the
     /// pin only once the hub there proved the key the machine pinned and
-    /// its `Welcome` holds. It tries no other address.
+    /// its `Welcome` holds. It tries no other address. Its `Hello` carries
+    /// `summary` of what pairing changes on the machine: one without it
+    /// would clear the one the hub keeps (#2218).
     pub async fn connect_at(
         &self,
         agent_id: AgentId,
         hostname: Hostname,
         zone: Option<MachineZone>,
         address: HubAddress,
+        summary: Option<PairingSummary>,
     ) -> Result<Connected, ConnectFailure> {
         let (pin, seed) = self.paired().await?;
         let opened = self.open(&pin, &address, agent_id).await?;
@@ -384,6 +442,7 @@ impl ConnectToHub {
                 outbox: None,
                 accepts: None,
                 leaving: AfterLeaving::default(),
+                summary,
             },
             Some(address),
         )
@@ -605,6 +664,7 @@ impl ConnectToHub {
             old_hub_gone: introduction.leaving.old_hub_gone,
             held_after_leaving: introduction.leaving.held,
             reads: ShapesRead::OWN_SESSION,
+            summary: introduction.summary,
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

@@ -473,12 +473,30 @@ pub struct HubAgentDto {
     /// hub sends its `Welcome`) (#2031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_connection: Option<RefusedConnectionDto>,
+    /// What the machine's latest `Hello` said pairing changes on it
+    /// (#2218); absent when it didn't say, or before it connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PairingSummaryDto>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovered: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_name: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_id: bool,
+}
+
+/// What a machine's `Hello` said pairing changes on it (#2218): the first
+/// repositories whose maintenance from it is paused until its hub grants it,
+/// whether it takes its hub's commands, and the first repositories its report to the hub leaves out,
+/// each list at most four names with how many more it has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairingSummaryDto {
+    pub pausing: Vec<String>,
+    pub pausing_more: u64,
+    pub hub_commands: bool,
+    pub left_out: Vec<String>,
+    pub left_out_more: u64,
 }
 
 /// The hold after leaving a machine told its next hub of, as that hub keeps

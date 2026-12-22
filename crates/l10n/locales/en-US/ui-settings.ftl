@@ -792,6 +792,56 @@ ui-machines-review-shares-name = Another { -machine } of this { -hub } has this 
 # $hostname (text): the other machine's hostname.
 ui-machines-review-lookalike-recovered = This hostname looks like { $hostname }, another { -machine } on this page. Approve it only if its fingerprint is the one this { -machine } shows on its own screen.
 
+# The heading, in the review of approving a waiting machine, or several, of what the machine said pairing changes on it (#2218).
+# $hostname (text): the machine's hostname.
+ui-machines-summary-heading = What pairing changes on { $hostname }
+
+# The repositories the waiting machine asks to maintain itself, up to four by name (#2218). A paired machine maintains one only while its hub grants it, and the hub grants nothing before the approval.
+# $names (text): repository aliases joined by commas.
+ui-machines-summary-pauses = Maintenance of { $names } from this { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+# The same when the machine maintains more repositories than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories.
+ui-machines-summary-pauses-more = { $more ->
+    [one] Maintenance of { $names } and { $more } more { -repository } from this { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+   *[other] Maintenance of { $names } and { $more } more repositories from this { -machine } is paused until this { -hub } grants it. Once the { -machine } is approved, the { -hub } can grant it for each { -repository } its report names.
+  }
+# Said when the waiting machine asks to maintain no repository itself.
+ui-machines-summary-pauses-none = This { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
+
+# What approving allows the hub to do on a waiting machine that takes its hub's commands (#2218).
+# `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
+ui-machines-summary-commands-on = Once approved, this { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
+# Said when the waiting machine refuses its hub's commands.
+ui-machines-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
+
+# The repositories the waiting machine's report to the hub leaves out, up to four by name (#2218): the hub knows of none of them, so it grants none.
+# $names (text): repository aliases joined by commas.
+ui-machines-summary-left-out = This { -machine } leaves { $names } out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+# The same when more repositories are left out than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories are left out.
+ui-machines-summary-left-out-more = { $more ->
+    [one] This { -machine } leaves { $names } and { $more } more { -repository } out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+   *[other] This { -machine } leaves { $names } and { $more } more repositories out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+  }
+# Said when the report to the hub leaves nothing out.
+ui-machines-summary-left-out-none = This { -machine } leaves no { -repository } out of its report to this { -hub }.
+
+# Said of a waiting machine the hub holds no word from of what pairing changes on it (#2218): it hasn't connected since it paired, its release is older, it couldn't read its settings, or this hub can't read what it said.
+ui-machines-summary-unknown = This { -machine } hasn't said what pairing changes on it.
+# The short note in such a machine's row.
+ui-machines-summary-unknown-note = Hasn't said what pairing changes on it
+# Said politely when what a waiting machine says pairing changes on it changed under its open review (#2218).
+# $hostname (text): the machine's hostname.
+ui-machines-summary-changed = What pairing changes on { $hostname } has changed. Read it again before you approve.
+# Shown above those words, under the heading that names the machine, once they changed while the review is open.
+# $count (count): how many times they changed since the review opened.
+ui-machines-summary-changes = { $count ->
+    [one] Changed once since this review opened. Read it again before you approve.
+   *[other] Changed { $count } times since this review opened. Read it again before you approve.
+  }
+
 # Said on the page once a machine is approved.
 # $hostname (text): the machine's hostname.
 ui-machines-approved = { $hostname } is approved.

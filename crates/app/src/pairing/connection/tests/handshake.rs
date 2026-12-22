@@ -894,7 +894,7 @@ async fn an_address_the_person_gave_is_kept_once_the_hub_proves_itself_there() {
         || Arc::new(LoopbackHubConnector::to(hub.pairing.clone()).only_at("hub-new.example", 9443));
     let given = moved();
     let connected = connecting(identity.clone(), given.clone())
-        .connect_at(agent_id(1), hostname(1), None, new_address())
+        .connect_at(agent_id(1), hostname(1), None, new_address(), None)
         .await
         .unwrap();
     assert_eq!(connected.approval, Approval::Pending);
@@ -931,7 +931,7 @@ async fn an_address_where_the_pinned_hub_doesnt_prove_itself_is_not_kept() {
         identity.clone(),
         Arc::new(LoopbackHubConnector::to(other.pairing.clone())),
     )
-    .connect_at(agent_id(1), hostname(1), None, new_address())
+    .connect_at(agent_id(1), hostname(1), None, new_address(), None)
     .await;
     assert_eq!(
         failure,
@@ -939,7 +939,7 @@ async fn an_address_where_the_pinned_hub_doesnt_prove_itself_is_not_kept() {
     );
     let unanswered = Arc::new(LoopbackHubConnector::unanswered());
     let failure = connecting(identity.clone(), unanswered.clone())
-        .connect_at(agent_id(1), hostname(1), None, new_address())
+        .connect_at(agent_id(1), hostname(1), None, new_address(), None)
         .await;
     assert!(
         matches!(
@@ -963,7 +963,7 @@ async fn once_the_pinned_hub_proves_itself_its_answer_stands() {
         identity.clone(),
         Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
     )
-    .connect_at(agent_id(1), hostname(1), None, new_address())
+    .connect_at(agent_id(1), hostname(1), None, new_address(), None)
     .await
     .unwrap();
     let stranger = with_pin_of(&identity).await;
@@ -992,7 +992,7 @@ async fn when_no_address_reaches_the_hub_the_first_failure_is_said() {
         identity.clone(),
         Arc::new(LoopbackHubConnector::to(pinned.pairing.clone())),
     )
-    .connect_at(agent_id(1), hostname(1), None, new_address())
+    .connect_at(agent_id(1), hostname(1), None, new_address(), None)
     .await
     .unwrap();
     let other = hub(2);
@@ -1028,7 +1028,7 @@ async fn an_address_where_the_hub_refuses_the_proof_is_not_kept() {
         stranger.clone(),
         Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
     )
-    .connect_at(agent_id(9), hostname(9), None, new_address())
+    .connect_at(agent_id(9), hostname(9), None, new_address(), None)
     .await;
     assert!(
         matches!(failure, Err(ConnectFailure::Refused(_))),

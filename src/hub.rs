@@ -730,6 +730,13 @@ async fn approve(
     }
 }
 
+/// The lines `pairing-token --approve` says of `summary` before it asks.
+fn pairing_summary_lines(
+    _summary: Option<&domain::fleet::PairingSummary>,
+) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    todo!()
+}
+
 /// `pairing-token --forget-computer`: forgets the computer the hub took
 /// under the machine named `hostname`, so the next one to connect as it is
 /// taken in its place: the way back for a machine refused as a second
@@ -1126,6 +1133,7 @@ fn follow(
         hostname,
         own_name,
         machine_zone(),
+        None,
     ));
     match followed {
         Followed::NeedsToken => Ok(None),
@@ -2168,6 +2176,66 @@ mod tests {
         );
         let (id, _) = start_refusal(&HubPairingError::TokenLife);
         assert_eq!(id, msg::CLI_HUB_KEYS_FAILED);
+    }
+
+    /// Approving a machine says each part of its pairing summary, with
+    /// counts past the first four, or that it hasn't said (#2218).
+    #[test]
+    fn approving_says_each_part_of_the_summary_or_that_the_machine_hasnt_said() {
+        let summary = |pausing: &[&str], hub_commands, left_out: &[&str]| {
+            let aliases = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|name| domain::RepositoryAlias::parse(name).expect("an alias"))
+                    .collect()
+            };
+            domain::fleet::PairingSummary::new(aliases(pausing), hub_commands, aliases(left_out))
+        };
+        let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
+        assert_eq!(
+            pairing_summary_lines(None),
+            [(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, vec![])]
+        );
+        assert_eq!(
+            pairing_summary_lines(Some(&summary(&["photos", "docs"], false, &["spare"]))),
+            [
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+                    vec![names("photos, docs")],
+                ),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+                    vec![names("spare")],
+                ),
+            ]
+        );
+        let six = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(
+            pairing_summary_lines(Some(&summary(&six, true, &six[..5]))),
+            [
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(2))],
+                ),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(1))],
+                ),
+            ]
+        );
+        assert_eq!(
+            pairing_summary_lines(Some(&summary(&[], true, &[]))),
+            [
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, vec![]),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE, vec![]),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE, vec![]),
+            ]
+        );
     }
 
     /// A registry the hub can't read stops its start with the message that

@@ -261,6 +261,19 @@ impl contract::agent_registry::AgentRegistryHarness for InMemoryRegistries {
             .expect("a registry was opened")
             .hold(agent.clone());
     }
+
+    async fn plant_unreadable_summary(
+        &self,
+        agent_id: domain::AgentId,
+        key: domain::fleet::PublicKey,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("a registry was opened")
+            .plant_unreadable_summary(agent_id, key);
+    }
 }
 
 #[tokio::test]

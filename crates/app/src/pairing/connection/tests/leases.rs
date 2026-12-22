@@ -31,6 +31,90 @@ fn losing_released(leasing: &Leasing) -> crate::sync::SyncWithHub {
     )
 }
 
+/// A sync says in its `Hello` what pairing changes on the machine, from
+/// its configuration (#2218).
+#[tokio::test]
+async fn a_sync_says_what_pairing_changes_in_its_hello() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let hellos = sent_of(&leasing.connector, &domain::fleet::hello_kind());
+    let hello = api::sync::HelloPayload::from_bytes(hellos.last().unwrap()).unwrap();
+    assert_eq!(
+        hello.summary,
+        Some(api::sync::PairingSummaryPayload {
+            pausing: vec!["photos".to_owned()],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![],
+            left_out_more: 0,
+        })
+    );
+}
+
+/// What a sync's `Hello` says the report leaves out is what the report
+/// then does: a repository given to the hub that the machine keeps a floor
+/// on, as after its hub's recovery, weighs with its floor, so fewer fit the
+/// pages than without (#2218).
+#[tokio::test]
+async fn a_syncs_hello_leaves_out_what_its_report_does() {
+    use crate::ports::{ConfigStore as _, LeaseCache as _};
+    use domain::fleet::{SIGNATURE_BYTES, Signature};
+    use domain::maintenance::{EpochFloor, FloorProof, HeldLeases, LeaseEpoch};
+
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let photos_only = leasing.configs.load().await.unwrap();
+    let (_, photos) = photos_only.repositories().iter().next().unwrap();
+    let ids: Vec<_> = (0..73_u8)
+        .map(|n| domain::RepositoryId::parse(&format!("{:02x}", n + 1).repeat(32)).unwrap())
+        .collect();
+    let repositories = ids
+        .iter()
+        .enumerate()
+        .map(|(n, id)| {
+            let name = domain::RepositoryAlias::parse(&format!("repo-{n:02}")).unwrap();
+            let entry = domain::planning::RepositoryConfig {
+                id: Some(id.clone()),
+                maintenance: domain::planning::Maintenance::Hub,
+                ..photos.clone()
+            };
+            (name, entry)
+        })
+        .collect();
+    let config = domain::planning::AgentConfig::new(
+        photos_only.agent().clone(),
+        domain::planning::Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .unwrap();
+    leasing.configs.save(&config).await.unwrap();
+    let said = async || {
+        leasing.sync.sync_once().await.unwrap();
+        let hellos = sent_of(&leasing.connector, &domain::fleet::hello_kind());
+        let hello = api::sync::HelloPayload::from_bytes(hellos.last().unwrap()).unwrap();
+        hello.summary.map(|summary| summary.left_out)
+    };
+    assert_eq!(said().await, Some(vec![]), "all fit with no floor");
+    let floor = EpochFloor {
+        recovery_number: 0,
+        generation: 1,
+        epoch: LeaseEpoch::new(1).unwrap(),
+    };
+    let mut signature = [0; SIGNATURE_BYTES];
+    signature[..KEY_BYTES].fill(7);
+    let proof = FloorProof {
+        expires_at: Timestamp::from_second(1_800_604_800).unwrap(),
+        signature: Signature::from_bytes(signature).unwrap(),
+    };
+    let floors = HeldLeases::from_parts(
+        [],
+        ids.iter().map(|id| (id.clone(), floor)),
+        ids.iter().map(|id| (id.clone(), proof)),
+    );
+    leasing.cache.save(&floors).await.unwrap();
+    assert_eq!(said().await, Some(vec!["repo-72".to_owned()]));
+}
+
 /// A machine lets go of a lease before it sends its release, so a release
 /// the hub took but whose answer was lost leaves the machine holding
 /// nothing: were the entry to ask to maintain the repository again, it

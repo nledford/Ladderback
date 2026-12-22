@@ -21,6 +21,7 @@ mod one_hub;
 mod outbox;
 mod own_address;
 mod pairing_guard;
+mod pairing_summary;
 mod pin;
 mod plans;
 mod presence;
@@ -95,6 +96,9 @@ pub use pairing_guard::{
     DELETION_HOLDS, DeletionMarker, PAIRING_ATTEMPT_LAPSES, PairBlocked, PairingAttempt,
     PairingAttemptId, PairingUnderway, decide_deletion, decide_pairing_start, decide_pin,
     deletion_hold_file,
+};
+pub use pairing_summary::{
+    FirstRepositories, MAX_COUNTED, MAX_SUMMARY_REPOSITORIES, PairingSummary,
 };
 pub use pin::{FRESH_PAIRING, ForkId, ForkedHubs, HubPin, KeptFork, MAX_PIN_BYTES, PinRefused};
 pub use plans::{

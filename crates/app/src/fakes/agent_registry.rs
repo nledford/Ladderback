@@ -8,18 +8,18 @@ use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, BindingKind, Fingerprint,
     HostnameKey, Intake, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView,
     IntakeEntry, IntakeRead, IntakeRequest, IntakeView, Leaving, MachineCheck, MachineFingerprint,
-    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingView,
-    ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused, SecondMachine,
-    TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval, decide_intake,
-    decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof, decide_removal,
-    voids_tokens_for_new_key,
+    MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest, Pairing, PairingSummary,
+    PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
+    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
+    decide_intake, decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof,
+    decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, SignedDuration, Timestamp};
 use futures::channel::oneshot;
 
 use super::FakeClock;
-use crate::ports::{Added, AgentRegistry, IntakeTaken, StoreError};
+use crate::ports::{Added, AgentRegistry, IntakeTaken, KeptSummary, StoreError};
 
 /// The hub's registry in memory, for use-case tests and acceptance
 /// scenarios. It keeps times to the millisecond, as the real store does.
@@ -143,6 +143,12 @@ impl InMemoryAgentRegistry {
             under: Some((agent_id, key)),
             entered_at: to_the_millisecond(entered_at),
         });
+    }
+
+    /// The summary the row under `agent_id` and `key` holds can't be read,
+    /// as one a later build wrote (#2218).
+    pub fn plant_unreadable_summary(&self, _agent_id: AgentId, _key: PublicKey) {
+        todo!()
     }
 
     /// Keeping a token takes `by` from now on: `clock`, the hub's, moves on
@@ -506,6 +512,35 @@ impl AgentRegistry for InMemoryAgentRegistry {
             agent.version = version.cloned();
         }
         Ok(())
+    }
+
+    async fn record_summary(
+        &self,
+        _agent_id: AgentId,
+        _summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError> {
+        todo!()
+    }
+
+    async fn record_intake_summary(
+        &self,
+        _agent_id: AgentId,
+        _key: &PublicKey,
+        _summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError> {
+        todo!()
+    }
+
+    async fn summary(
+        &self,
+        _agent_id: AgentId,
+        _key: &PublicKey,
+    ) -> Result<Option<KeptSummary>, StoreError> {
+        todo!()
+    }
+
+    async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, KeptSummary)>, StoreError> {
+        todo!()
     }
 
     async fn record_seen(&self, agent_id: AgentId, now: Timestamp) -> Result<(), StoreError> {

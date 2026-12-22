@@ -101,6 +101,7 @@ async fn the_hub_keeps_the_shapes_the_machines_signed_hello_lists() {
         old_hub_gone: None,
         held_after_leaving: None,
         reads: paged(),
+        summary: None,
     });
     let kind = hello_kind();
     let said = SignedMessage::AgentMessage {

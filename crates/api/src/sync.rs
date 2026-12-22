@@ -223,6 +223,30 @@ pub struct HelloPayload {
     /// before it, which reads none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reads: Option<Vec<String>>,
+    /// What pairing changes on the machine (#2218): repositories whose
+    /// maintenance from it is paused until its hub grants it, whether it takes its hub's commands,
+    /// and repositories its report to the hub leaves out; absent from a
+    /// build before summaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PairingSummaryPayload>,
+}
+
+/// What a machine's `Hello` says pairing changes on it (#2218).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingSummaryPayload {
+    /// The first `MAX_SUMMARY_REPOSITORIES` aliases of repositories whose
+    /// maintenance from the machine is paused until its hub grants it.
+    pub pausing: Vec<String>,
+    /// How many more repositories pause beyond those named.
+    #[serde(default)]
+    pub pausing_more: u64,
+    /// Whether the machine takes its hub's commands.
+    pub hub_commands: bool,
+    /// The first repositories the report to the hub leaves out.
+    pub left_out: Vec<String>,
+    /// How many more repositories are left out beyond those named.
+    #[serde(default)]
+    pub left_out_more: u64,
 }
 
 /// The person's statement that the hub a machine left is gone, in its

@@ -9,8 +9,8 @@ use std::cmp::Ordering;
 
 use api::{ErrorCode, MsgArg, OlderBuildDto};
 use domain::fleet::{
-    Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, PublicKey, RouteRefused,
-    WelcomeRefused,
+    Fingerprint, Hostname, HubAddress, HubPin, KeyFile, MachineZone, PairingSummary, PublicKey,
+    RouteRefused, WelcomeRefused,
 };
 use domain::{AgentId, Timestamp};
 
@@ -152,7 +152,8 @@ impl ConnectToHub {
     /// `pair <address>` before any token is read, at the terminal or in the
     /// machine's web UI: a machine that paired, `agent_id` its machine ID,
     /// follows its hub to `address` with no token, under `hostname`, or
-    /// else `own`, the machine's own name, in the machine zone `zone`. It
+    /// else `own`, the machine's own name, in the machine zone `zone`,
+    /// saying `summary` of what pairing changes on it (#2218). It
     /// follows once the machine holds a pin, one that can't be read
     /// included, as connecting then says why; it keeps `address` only once
     /// the hub there proved the pinned key.
@@ -163,6 +164,7 @@ impl ConnectToHub {
         hostname: Option<String>,
         own: impl FnOnce() -> Result<AskedName, NotAHostname> + Send,
         zone: Option<MachineZone>,
+        summary: Option<PairingSummary>,
     ) -> Followed {
         let Some(agent_id) = agent_id else {
             return Followed::NeedsToken;
@@ -179,7 +181,10 @@ impl ConnectToHub {
             Ok(hostname) => hostname.into_hostname(),
             Err(name) => return Followed::NotAHostname(name),
         };
-        followed(self.connect_at(agent_id, hostname, zone, address).await)
+        followed(
+            self.connect_at(agent_id, hostname, zone, address, summary)
+                .await,
+        )
     }
 }
 
