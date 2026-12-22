@@ -4,7 +4,7 @@
 //! `settings/machines.rs` draws it.
 
 use api::{AgentStatusDto, HubAgentDto, IanaZone, MsgArg, PairingSummaryDto};
-use l10n::msg;
+use l10n::{MessageId, msg};
 
 use super::shown_ms;
 use crate::components::fingerprint;
@@ -215,7 +215,7 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
 }
 
 /// The words of `id`, which takes no arguments.
-fn bare(id: l10n::MessageId) -> Words {
+fn bare(id: MessageId) -> Words {
     Words { id, args: vec![] }
 }
 
@@ -278,50 +278,83 @@ impl ReviewedSummary {
     }
 }
 
-/// The sentences an approval review says of what pairing changes on a
-/// machine (#2218): what its hub must grant, whether it takes hub commands,
-/// and what its report leaves out, or that the machine hasn't said.
-pub(crate) fn summary_paragraphs(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
-    let Some(summary) = summary else {
-        return vec![bare(msg::UI_MACHINES_SUMMARY_UNKNOWN)];
-    };
-    // A list is said with none of it, all of it, or the first of it and how
-    // many more.
-    let listed = |names: &[String], more, none, all, first| {
+/// The messages that say a pairing summary to one reader: the person at the
+/// hub (#2218), or at the machine that pairs (#2219).
+pub(crate) struct SummaryMessages {
+    /// Said when there is no summary to say.
+    pub(crate) unknown: MessageId,
+    pub(crate) pauses: ListMessages,
+    pub(crate) commands_on: MessageId,
+    pub(crate) commands_off: MessageId,
+    pub(crate) left_out: ListMessages,
+}
+
+/// The messages that say a list with none of it, all of it, or the first of
+/// it and how many more.
+pub(crate) struct ListMessages {
+    pub(crate) none: MessageId,
+    pub(crate) all: MessageId,
+    pub(crate) first: MessageId,
+}
+
+impl ListMessages {
+    fn say(&self, names: &[String], more: u64) -> Words {
         let joined = MsgArg::Text(names.join(", "));
         match (names.is_empty(), more) {
-            (true, _) => bare(none),
+            (true, _) => bare(self.none),
             (false, 0) => Words {
-                id: all,
+                id: self.all,
                 args: vec![("names", joined)],
             },
             (false, more) => Words {
-                id: first,
+                id: self.first,
                 args: vec![("names", joined), ("more", MsgArg::Count(more))],
             },
         }
-    };
-    vec![
-        listed(
-            &summary.pausing,
-            summary.pausing_more,
-            msg::UI_MACHINES_SUMMARY_PAUSES_NONE,
-            msg::UI_MACHINES_SUMMARY_PAUSES,
-            msg::UI_MACHINES_SUMMARY_PAUSES_MORE,
-        ),
-        bare(if summary.hub_commands {
-            msg::UI_MACHINES_SUMMARY_COMMANDS_ON
-        } else {
-            msg::UI_MACHINES_SUMMARY_COMMANDS_OFF
-        }),
-        listed(
-            &summary.left_out,
-            summary.left_out_more,
-            msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE,
-            msg::UI_MACHINES_SUMMARY_LEFT_OUT,
-            msg::UI_MACHINES_SUMMARY_LEFT_OUT_MORE,
-        ),
-    ]
+    }
+}
+
+impl SummaryMessages {
+    /// The sentences of `summary`, in order: what waits for the hub's
+    /// grant, whether the machine takes the hub's commands, and what its
+    /// report leaves out.
+    pub(crate) fn say(&self, summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+        let Some(summary) = summary else {
+            return vec![bare(self.unknown)];
+        };
+        vec![
+            self.pauses.say(&summary.pausing, summary.pausing_more),
+            bare(if summary.hub_commands {
+                self.commands_on
+            } else {
+                self.commands_off
+            }),
+            self.left_out.say(&summary.left_out, summary.left_out_more),
+        ]
+    }
+}
+
+/// What the hub's page says of a waiting machine.
+const OF_A_WAITING_MACHINE: SummaryMessages = SummaryMessages {
+    unknown: msg::UI_MACHINES_SUMMARY_UNKNOWN,
+    pauses: ListMessages {
+        none: msg::UI_MACHINES_SUMMARY_PAUSES_NONE,
+        all: msg::UI_MACHINES_SUMMARY_PAUSES,
+        first: msg::UI_MACHINES_SUMMARY_PAUSES_MORE,
+    },
+    commands_on: msg::UI_MACHINES_SUMMARY_COMMANDS_ON,
+    commands_off: msg::UI_MACHINES_SUMMARY_COMMANDS_OFF,
+    left_out: ListMessages {
+        none: msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE,
+        all: msg::UI_MACHINES_SUMMARY_LEFT_OUT,
+        first: msg::UI_MACHINES_SUMMARY_LEFT_OUT_MORE,
+    },
+};
+
+/// The sentences an approval review says of what pairing changes on a
+/// machine (#2218), or that the machine hasn't said.
+pub(crate) fn summary_paragraphs(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+    OF_A_WAITING_MACHINE.say(summary)
 }
 
 /// The name of `row`'s checkbox in the review of approving several machines

@@ -362,18 +362,11 @@ impl SyncWithHub {
             },
             None => crate::pairing::AfterLeaving::default(),
         };
-        // Nothing said when it can't be worked out, rather than a guess the
-        // person approving would read: the hub then shows none.
+        // Nothing said when it can't be worked out: the hub then shows none.
         let summary = match &self.leases {
-            Some(leasing) => match leasing.config.load().await {
-                Ok(config) => leasing
-                    .leases
-                    .report_plan(&config, true)
-                    .await
-                    .ok()
-                    .map(|plan| crate::pairing::pairing_summary(&config, &plan)),
-                Err(_) => None,
-            },
+            Some(leasing) => {
+                crate::pairing::summary_now(leasing.config.as_ref(), &leasing.leases).await
+            }
             None => None,
         };
         let connected = self

@@ -950,6 +950,8 @@ fn run_daemon(
             .with_page(Arc::new(hub::page_pairing(
                 &data_dir,
                 Arc::clone(&operation_log.store),
+                background.config(),
+                background.leases(),
                 &state.sign_in,
                 Arc::clone(&paired),
                 Arc::clone(&heard),

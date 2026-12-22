@@ -1,8 +1,13 @@
-//! What a machine tells its hub pairing changes on it (#2218).
+//! What pairing changes on a machine, which it tells its hub (#2218) and
+//! says itself before it pairs (#2219).
 
-use domain::fleet::PairingSummary;
+use api::PairingSummaryDto;
+use domain::fleet::{FirstRepositories, PairingSummary};
 use domain::maintenance::ReportPlan;
 use domain::planning::{AgentConfig, HubCommands, Maintenance};
+
+use crate::leases::MaintenanceLeases;
+use crate::ports::ConfigStore;
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it is paused until its hub grants
@@ -28,6 +33,38 @@ pub fn pairing_summary(config: &AgentConfig, plan: &ReportPlan) -> PairingSummar
         config.agent().hub_commands == HubCommands::On,
         left_out,
     )
+}
+
+/// The [`pairing_summary`] of this machine now, by its configuration and
+/// the floors `leases` keeps, so what it says is left out is what its report
+/// leaves out. None when either can't be read, rather than a guess a person
+/// would act on.
+pub(crate) async fn summary_now(
+    config: &dyn ConfigStore,
+    leases: &MaintenanceLeases,
+) -> Option<PairingSummary> {
+    let config = config.load().await.ok()?;
+    let plan = leases.report_plan(&config, true).await.ok()?;
+    Some(pairing_summary(&config, &plan))
+}
+
+/// `summary` as a page reads it, the hub's of a machine that waits or a
+/// machine's own.
+#[must_use]
+pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
+    let names = |list: &FirstRepositories| {
+        list.names()
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect()
+    };
+    PairingSummaryDto {
+        pausing: names(&summary.pausing),
+        pausing_more: summary.pausing.more(),
+        hub_commands: summary.hub_commands,
+        left_out: names(&summary.left_out),
+        left_out_more: summary.left_out.more(),
+    }
 }
 
 #[cfg(test)]

@@ -64,6 +64,28 @@ pub async fn hub_mode_allowed(identity: &dyn Identity) -> Result<(), HubModeRefu
     })
 }
 
+/// [`AgentPairing::pins_no_other`] of the machine whose key files
+/// `identity` keeps, by those alone: `ladderback pair` says a refusal
+/// before it asks the person, when it hasn't opened the database (#2219).
+pub async fn may_pair(
+    identity: &dyn Identity,
+    serving_as_hub: bool,
+    token: &PairingToken,
+) -> Result<(), AgentPairingError> {
+    // The pairing would leave this machine paired.
+    decide_one_hub(serving_as_hub, PinPresence::Paired)
+        .map_err(|_| AgentPairingError::ServingAsHub)?;
+    match identity.pin().await? {
+        Some(pin) if !pin.pairs_with(token.hub_key()) => {
+            Err(AgentPairingError::PinnedToAnotherHub {
+                pinned: pin.hub_key,
+                token: *token.hub_key(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What the agent keeps of a pairing between its `Connect` and the hub's
 /// `Challenge`: the token, its ID, hostname and machine zone, and its nonce.
 pub struct AgentHandshake {
@@ -525,18 +547,7 @@ impl AgentPairing {
     /// with `ladderback unpair` (decision 169), and with none while it
     /// serves as a hub (I10).
     pub async fn pins_no_other(&self, token: &PairingToken) -> Result<(), AgentPairingError> {
-        // The pairing would leave this machine paired.
-        decide_one_hub(self.serving_as_hub, PinPresence::Paired)
-            .map_err(|_| AgentPairingError::ServingAsHub)?;
-        match self.identity.pin().await? {
-            Some(pin) if !pin.pairs_with(token.hub_key()) => {
-                Err(AgentPairingError::PinnedToAnotherHub {
-                    pinned: pin.hub_key,
-                    token: *token.hub_key(),
-                })
-            }
-            _ => Ok(()),
-        }
+        may_pair(self.identity.as_ref(), self.serving_as_hub, token).await
     }
 
     /// The agent's `Pair`, once the hub's `Challenge` proves it holds the

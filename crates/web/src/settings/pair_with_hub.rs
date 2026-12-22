@@ -2,14 +2,15 @@
 //! decisions 121 and 193; #1665): a pairing token pasted here is read by the
 //! daemon, which answers the hub it names, by address, key fingerprint and
 //! certificate, before anything is sent to that hub. A review shows them
-//! and asks the person's word; confirming pairs this machine through the
-//! same use case as `ladderback pair`, and the section then says the
-//! machine waits for the hub's approval, with this machine's key
-//! fingerprint to compare on the hub's page; the announcer says how the
-//! pairing stands each time that changes (§4.5). "Pause live updates" holds
-//! what the section shows while the reads go on, and its resume shows every
-//! change at once and says once what changed (A3, decision 65; #2285). With
-//! sign-in on, the review
+//! with what pairing changes on this machine, or that it can't tell, when
+//! Pair can't be pressed (#2219), and asks the person's word; confirming
+//! pairs this machine through the same use case as `ladderback pair`, and
+//! the section then says the machine waits for the hub's approval, with this
+//! machine's key fingerprint to compare on the hub's page; the announcer
+//! says how the pairing stands each time that changes (§4.5). "Pause live
+//! updates" holds what the section shows while the reads go on, and its
+//! resume shows every change at once and says once what changed (A3,
+//! decision 65; #2285). With sign-in on, the review
 //! asks for the admin password; with it off, confirming the review sends
 //! the hub key fingerprint it showed as the step-up (decision 193,
 //! answer 2). The token is held only in its field and in the review's
@@ -39,8 +40,8 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::pairing::from_page::{
-    Standing, WAITING_READ_EVERY, certificate_said, fork_said, read_again, refused_said,
-    standing_said, step_up_failed_said,
+    Standing, WAITING_READ_EVERY, certificate_said, fork_said, held_said, read_again, refused_said,
+    standing_said, step_up_failed_said, summary_said,
 };
 use crate::pause;
 use crate::repositories::Sentence;
@@ -254,8 +255,8 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 match answer {
                     Some(Posted::Done(body)) => {
                         match serde_json::from_str::<PairingTokenReadDto>(&body) {
-                            Ok(hub) => {
-                                shown.set(Some((ask.token, hub)));
+                            Ok(read) => {
+                                shown.set(Some((ask.token, read)));
                                 password.set(String::new());
                                 step_up_error.set(None);
                                 dialog_problem.set(None);
@@ -287,7 +288,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         if pairing.get_untracked() {
             return;
         }
-        let Some((token, hub)) = shown.get_untracked() else {
+        let Some((token, read)) = shown.get_untracked() else {
             return;
         };
         dialog_problem.set(None);
@@ -297,7 +298,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         let confirmation = if on {
             password.get_untracked()
         } else {
-            hub.hub.fingerprint
+            read.hub.fingerprint
         };
         // The step-up is asked for again each time.
         password.set(String::new());
@@ -364,6 +365,13 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         });
     });
 
+    let held_localizer = Arc::clone(&localizer);
+    let held = Signal::derive(move || {
+        shown.with(|shown| {
+            let (_, read) = shown.as_ref()?;
+            held_said(read.summary.as_ref()).map(|id| text(&held_localizer, id))
+        })
+    });
     let problem_localizer = Arc::clone(&localizer);
     let dialog_localizer = Arc::clone(&localizer);
     let dialog_problem_localizer = Arc::clone(&localizer);
@@ -528,6 +536,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     active: pairing.into(),
                     status: t(msg::UI_PAIR_WITH_HUB_PAIRING),
                 }
+                held=held
             >
                 <p id=BODY_ID>{t(msg::UI_PAIR_WITH_HUB_REVIEW_BODY)}</p>
                 {move || {
@@ -535,7 +544,11 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     let name = fingerprint_name.clone();
                     shown
                         .get()
-                        .map(|(_, PairingTokenReadDto { hub, .. })| {
+                        .map(|(_, PairingTokenReadDto { hub, summary })| {
+                            let changes = summary_said(summary.as_ref())
+                                .iter()
+                                .map(|words| view! { <p>{worded(&localizer, words)}</p> })
+                                .collect_view();
                             view! {
                                 <dl>
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
@@ -547,6 +560,12 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                     <dt>{text(&localizer, msg::UI_PAIRING_CERTIFICATE_LABEL)}</dt>
                                     <dd>{text(&localizer, certificate_said(hub.certificate))}</dd>
                                 </dl>
+                                <div class="mt-4">
+                                    <h4 class="my-0 text-base font-semibold">
+                                        {text(&localizer, msg::UI_PAIR_WITH_HUB_SUMMARY_HEADING)}
+                                    </h4>
+                                    <div class="mt-2 flex flex-col gap-2 [&>p]:my-0">{changes}</div>
+                                </div>
                             }
                         })
                 }}
