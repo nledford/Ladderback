@@ -26,7 +26,7 @@ Instead, [open an issue](https://github.com/nledford/Ladderback/issues/new/choos
 ## Known limits
 
 - **A machine that only backs up to a damaged repository keeps its attention after the repository is whole again.** It can't check the repository itself, and the hub doesn't yet pass on the clean check of the machine that maintains it. Until then the attention ends there only once maintenance moves to that machine and its own check is clean.
-- **Only the machine whose operation met the damage shows it.** Other machines that back up to the repository don't, and another machine's card on the hub doesn't say yet that one of its repositories is damaged; that machine's status does, as its AI agent reads it. A paired machine has no dashboard.
+- **Only the machine whose operation met the damage shows it.** Other machines that back up to the repository don't. A paired machine has no dashboard: its card on the hub says it, and so does its status, as its AI agent reads it.
 - **A check from an earlier release doesn't end missing packs.** Checks before this release didn't count the packs gone from storage, so a check run since the update is the one that ends the attention.
 - **A refused prune preview doesn't count.** The preview's dialog says the prune is refused, but nothing is logged, so the repository doesn't need attention for it. Reading a snapshot's folders and listing snapshots don't count either. A backup, check, restore, download or prune that meets the damage does.
 - **Renaming the repository's entry brings the attention back** after a clean check, since the checks are read under the new name. Run a check again to end it.
