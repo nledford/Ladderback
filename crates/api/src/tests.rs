@@ -1231,6 +1231,38 @@ fn the_machines_pairing_dtos_name_themselves_and_hide_the_token_in_debug() {
     assert_eq!(format!("{pair:?}"), "PairWithHubDto { .. }");
 }
 
+/// The token read carries the hub and the offered default consent, and the
+/// pairing carries the person's answer, by their wire names (#2221).
+#[test]
+fn the_pairing_consent_fields_use_their_wire_names() {
+    let read = PairingTokenReadDto {
+        hub: PairedHubDto {
+            address: "https://hub.example:9443".to_owned(),
+            fingerprint: "7K3Q-M9XD-2RTV-8HFA-QW5N".to_owned(),
+            certificate: Some(TokenCertificateDto::Ca),
+            summary: None,
+        },
+        consent_default: false,
+    };
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        serde_json::json!({
+            "hub": {
+                "address": "https://hub.example:9443",
+                "fingerprint": "7K3Q-M9XD-2RTV-8HFA-QW5N",
+                "certificate": "ca",
+            },
+            "consent-default": false,
+        })
+    );
+    let pair = PairWithHubDto {
+        token: "canary-token".to_owned(),
+        confirmation: "canary-fingerprint".to_owned(),
+        consent: false,
+    };
+    assert_eq!(serde_json::to_value(&pair).unwrap()["consent"], false);
+}
+
 /// A machine's canceled operation keeps the British spelling on the wire:
 /// changing it would change what the hub's dashboard reads.
 #[test]

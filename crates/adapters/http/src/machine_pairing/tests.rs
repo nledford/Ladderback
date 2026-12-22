@@ -679,7 +679,8 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
     let sum = Sha256::digest(&bytes);
     bytes.extend_from_slice(sum.get(..4).unwrap());
     let later = format!("{TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes));
-    let body = serde_json::json!({ "token": later, "confirmation": "x" }).to_string();
+    let body =
+        serde_json::json!({ "token": later, "confirmation": "x", "consent": true }).to_string();
     for request in [
         read(LOOPBACK, &later),
         build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body),
@@ -689,6 +690,29 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
             (StatusCode::BAD_REQUEST, "token-unsupported".to_owned())
         );
     }
+}
+
+/// A pairing without the person's consent answer is refused 400, never taken
+/// as a silent yes or as the configured default (decision 259; #2221).
+#[tokio::test]
+async fn a_pairing_without_a_consent_answer_is_refused() {
+    let daemon = Daemon::machine(false);
+    let token = daemon.token().await;
+    let body = serde_json::json!({
+        "token": token.to_text().expose(),
+        "confirmation": fingerprint_of(&token),
+    })
+    .to_string();
+    assert_eq!(
+        refusal(
+            daemon
+                .send(build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body))
+                .await
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid-body".to_owned())
+    );
+    assert!(daemon.sent_nothing());
 }
 
 /// A body that isn't the route's is refused 400 as one, on both routes.

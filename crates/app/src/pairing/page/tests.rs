@@ -315,47 +315,6 @@ async fn a_token_for_another_hub_is_refused_when_read() {
     assert_eq!(world.connector.routes().len(), routes);
 }
 
-/// With sign-in off, on loopback, the token's hub key's fingerprint
-/// confirms the pairing: the machine pins the hub, the hub holds it
-/// waiting, and the machine's reports are told, to ask after it.
-#[tokio::test]
-async fn pairing_from_the_page_uses_the_configs_commands_default_for_consent() {
-    for (commands, expected) in [(HubCommands::On, true), (HubCommands::Off, false)] {
-        let world = world();
-        let store = Arc::new(InMemoryConfigStore::new());
-        let config = AgentConfig::new(
-            AgentSettings {
-                hub_commands: commands,
-                ..Default::default()
-            },
-            Hooks::default(),
-            Default::default(),
-            vec![],
-        )
-        .unwrap();
-        store.save(&config).await.unwrap();
-        let mut machine = laptop();
-        machine.config = Some(store);
-        let token = world.token().await;
-        let fingerprint = fingerprint_of(&token);
-        world
-            .page_as(machine)
-            .pair(on_loopback(token, &fingerprint))
-            .await
-            .unwrap();
-        assert_eq!(
-            world
-                .identity
-                .pin()
-                .await
-                .unwrap()
-                .unwrap()
-                .consents_to_commands(),
-            expected
-        );
-    }
-}
-
 /// The token read offers `allow-hub-commands` as the default answer, on
 /// unless the config says false; an unreadable config offers no consent
 /// (decision 259; #2221).
