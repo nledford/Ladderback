@@ -30,7 +30,10 @@ impl OverdueCount {
     /// The later of the two: no run was due before the plan had its
     /// schedule. `None` with neither.
     pub fn counted_from(&self) -> Option<CountedFrom> {
-        todo!()
+        match (self.succeeded, self.scheduled) {
+            (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),
+            (ran, scheduled) => ran.or(scheduled.map(CountedFrom::instant)),
+        }
     }
 
     /// When the plan counts as scheduled since, once an edit at `at` moved
@@ -40,8 +43,15 @@ impl OverdueCount {
     /// doesn't clear a missed run. A backup of the plan that waits or runs at
     /// the edit changes nothing here: it makes up for the run once it
     /// succeeds.
-    pub fn edited(&self, _held: &Schedule, _machine: &TimeZone, _at: Timestamp) -> Timestamp {
-        todo!()
+    pub fn edited(&self, held: &Schedule, machine: &TimeZone, at: Timestamp) -> Timestamp {
+        let overdue = self.counted_from().filter(|from| {
+            held.overdue_at(machine, *from)
+                .is_some_and(|overdue| overdue <= at)
+        });
+        match overdue {
+            Some(from) => self.scheduled.unwrap_or(from.started),
+            None => at,
+        }
     }
 }
 

@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain::execution::overdue::OverdueCount;
 use domain::execution::plan_state::{BackupEnd, PlanActivity, PlanState, ScheduleStanding};
 use domain::execution::skipped::{ScheduledRun, SkippedInARow, skipped_in_a_row};
 use domain::execution::{
@@ -172,18 +173,27 @@ impl LastSuccess {
     /// When it ended: its end, else its start, else when it was queued, as
     /// a hub is told it.
     pub fn ended_at(&self) -> Timestamp {
-        let run = &self.operation;
-        run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+        ended_at(&self.operation)
     }
 
-    /// The run its plan's overdue instant counts from: from when it was
-    /// queued, the instant the scheduler fired it and counts an interval
-    /// from, to when it ended.
+    /// The run its plan's overdue instant counts from.
     pub fn counted_from(&self) -> CountedFrom {
-        CountedFrom {
-            started: self.operation.queued_at,
-            ended: self.ended_at(),
-        }
+        counted_from(&self.operation)
+    }
+}
+
+/// When `run` ended: its end, else its start, else when it was queued.
+fn ended_at(run: &OperationRecord) -> Timestamp {
+    run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+}
+
+/// The successful backup `run` as its plan's overdue instant counts from it:
+/// from when it was queued, the instant the scheduler fired it and counts an
+/// interval from, to when it ended.
+fn counted_from(run: &OperationRecord) -> CountedFrom {
+    CountedFrom {
+        started: run.queued_at,
+        ended: ended_at(run),
     }
 }
 
@@ -663,11 +673,11 @@ impl ReadStatus {
         // one long past that never moves, rather than one counted from now
         // that would stay ahead of the clock. It isn't overdue (§3.1), which
         // needs a time to count from.
-        let ran = last_success.as_ref().map(LastSuccess::counted_from);
-        let since = match (ran, planned.map(|run| run.since)) {
-            (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),
-            (ran, scheduled) => ran.or(scheduled.map(CountedFrom::instant)),
-        };
+        let since = OverdueCount {
+            succeeded: last_success.as_ref().map(LastSuccess::counted_from),
+            scheduled: planned.map(|run| run.since),
+        }
+        .counted_from();
         let cadence = match (plan.schedule.as_ref(), since) {
             (Some(schedule), Some(since)) => PlanCadence::Scheduled {
                 overdue_at: schedule.overdue_at(&self.zone, since),
@@ -924,10 +934,27 @@ fn ends(
 /// The run `plan`'s overdue instant counts from: its last successful backup,
 /// however far back `operations` holds it.
 pub(crate) async fn last_success(
-    _operations: &dyn OperationStore,
-    _plan: &PlanId,
+    operations: &dyn OperationStore,
+    plan: &PlanId,
 ) -> Result<Option<CountedFrom>, StoreError> {
-    todo!()
+    let mut after = None;
+    loop {
+        let page = operations
+            .list(&HistoryQuery {
+                plan: Some(plan.clone()),
+                runs: None,
+                after,
+                limit: PageSize::new(PAGE),
+            })
+            .await?;
+        if let Some(record) = page.operations.iter().find(|record| is_success(record)) {
+            return Ok(Some(counted_from(record)));
+        }
+        let Some(next) = page.next else {
+            return Ok(None);
+        };
+        after = Some(next);
+    }
 }
 
 /// Whether `record` is a successful backup, with warnings or without.
