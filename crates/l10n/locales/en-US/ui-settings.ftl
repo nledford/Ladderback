@@ -1172,6 +1172,9 @@ ui-pair-with-hub-review-body = Check that the address and the key fingerprint be
 # The heading of what pairing changes on this machine, from its config, in the review before confirming (#2219).
 ui-pair-with-hub-summary-heading = What pairing changes on this machine
 
+# The pairing review's question whether this hub may run and cancel backups on this machine and read their run logs; offered the configured default (decision 259; #2221).
+ui-pair-with-hub-commands-label = Let this { -hub } run and cancel backups on this { -machine } and read their run logs
+
 # What the review lists as the certificate of a plain http address.
 ui-pair-with-hub-certificate-none = None: the address starts with { "http://" }, so the connection isn't encrypted. The { -hub } key still proves that what answers there is the { -hub }.
 

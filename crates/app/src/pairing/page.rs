@@ -46,14 +46,16 @@ pub struct PairingAs {
 
 /// A pairing the page asks for: the token pasted, the connection's address,
 /// whose sign-in waits a wrong password counts against, whether the request
-/// came from beyond loopback, and the step-up confirmation, `None` when
-/// nothing was typed. Its `Debug` shows neither the token nor the
-/// confirmation (I4).
+/// came from beyond loopback, the step-up confirmation, `None` when nothing
+/// was typed, and the person's answer to whether this hub may run and cancel
+/// backups on this machine and read their run logs (decision 259; #2221). Its
+/// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,
     pub peer: IpAddr,
     pub beyond_loopback: bool,
     pub confirmation: Option<StepUpConfirmation>,
+    pub consent: bool,
 }
 
 impl fmt::Debug for PageAsk {
@@ -138,8 +140,9 @@ impl PairFromPage {
     /// What the page shows of `token` before anything is sent: the hub it
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it;
-    /// and what pairing changes on this machine, from its config (#2219).
-    pub async fn read(&self, token: &PairingToken) -> Result<api::PairedHubDto, Unpaired> {
+    /// what pairing changes on this machine, from its config (#2219); and the
+    /// default answer offered to the consent question (decision 259; #2221).
+    pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         let mut hub = self
             .pair
             .check(token)
@@ -153,7 +156,10 @@ impl PairFromPage {
                 .ok()
                 .map(|config| pairing_summary_dto(&pairing_summary(&config)));
         }
-        Ok(hub)
+        Ok(api::PairingTokenReadDto {
+            hub,
+            consent_default: self.machine.config.is_none(),
+        })
     }
 
     /// Pairs this machine with the hub `ask`'s token names, once its

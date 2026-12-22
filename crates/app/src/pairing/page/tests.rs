@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use api::{ErrorCode, PairedHubDto, PairingSummaryDto, TokenCertificateDto};
+use api::{ErrorCode, PairedHubDto, PairingSummaryDto, PairingTokenReadDto, TokenCertificateDto};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
 use domain::planning::{
@@ -158,6 +158,34 @@ fn on_loopback(token: PairingToken, confirmation: &str) -> PageAsk {
         peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
         beyond_loopback: false,
         confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
+        consent: true,
+    }
+}
+
+/// A configuration store that can't be read, as a broken `config.toml`.
+struct BrokenConfig;
+
+#[async_trait::async_trait]
+impl ConfigStore for BrokenConfig {
+    async fn load(&self) -> Result<AgentConfig, crate::ports::ConfigError> {
+        Err(crate::ports::ConfigError::SchemaMissing {
+            file: "config.toml".to_owned(),
+        })
+    }
+
+    async fn save(&self, _: &AgentConfig) -> Result<(), crate::ports::ConfigError> {
+        self.load().await.map(|_| ())
+    }
+
+    async fn record_id(
+        &self,
+        _: &domain::RepositoryAlias,
+        _: &RepositoryConfig,
+        _: &RepositoryId,
+    ) -> Result<(), crate::ports::RecordError> {
+        Err(crate::ports::RecordError::Store(
+            self.load().await.unwrap_err(),
+        ))
     }
 }
 
@@ -170,11 +198,14 @@ async fn a_token_read_shows_its_hub_and_sends_nothing() {
     let shown = world.page().read(&token).await;
     assert_eq!(
         shown,
-        Ok(PairedHubDto {
-            address: "https://hub.example:9443".to_owned(),
-            fingerprint: fingerprint_of(&token),
-            certificate: Some(TokenCertificateDto::Ca),
-            summary: None,
+        Ok(PairingTokenReadDto {
+            hub: PairedHubDto {
+                address: "https://hub.example:9443".to_owned(),
+                fingerprint: fingerprint_of(&token),
+                certificate: Some(TokenCertificateDto::Ca),
+                summary: None,
+            },
+            consent_default: true,
         })
     );
     assert!(world.sent_nothing());
@@ -231,7 +262,7 @@ async fn a_token_read_says_what_pairing_changes_from_the_machines_config() {
     let token = world.token().await;
     let shown = world.page_as(machine).read(&token).await.unwrap();
     assert_eq!(
-        shown.summary,
+        shown.hub.summary,
         Some(PairingSummaryDto {
             pausing: vec!["photos".to_owned()],
             pausing_more: 0,
@@ -321,6 +352,119 @@ async fn pairing_from_the_page_uses_the_configs_commands_default_for_consent() {
                 .unwrap()
                 .consents_to_commands(),
             expected
+        );
+    }
+}
+
+/// The token read offers `allow-hub-commands` as the default answer, on
+/// unless the config says false; an unreadable config offers no consent
+/// (decision 259; #2221).
+#[tokio::test]
+async fn a_token_read_offers_the_configured_consent_default() {
+    let world = world();
+    let token = world.token().await;
+    assert!(world.page().read(&token).await.unwrap().consent_default);
+
+    for (commands, expected) in [(HubCommands::On, true), (HubCommands::Off, false)] {
+        let store = Arc::new(InMemoryConfigStore::new());
+        let config = AgentConfig::new(
+            AgentSettings {
+                hub_commands: commands,
+                ..Default::default()
+            },
+            Hooks::default(),
+            Default::default(),
+            vec![],
+        )
+        .unwrap();
+        store.save(&config).await.unwrap();
+        let mut machine = laptop();
+        machine.config = Some(store);
+        assert_eq!(
+            world
+                .page_as(machine)
+                .read(&token)
+                .await
+                .unwrap()
+                .consent_default,
+            expected,
+            "{commands:?}"
+        );
+    }
+
+    let mut machine = laptop();
+    machine.config = Some(Arc::new(BrokenConfig));
+    assert!(
+        !world
+            .page_as(machine)
+            .read(&token)
+            .await
+            .unwrap()
+            .consent_default
+    );
+}
+
+/// The person's answer on the page, not the configured default, is written
+/// to the pin as consent to this hub's commands (decision 259; #2221).
+#[tokio::test]
+async fn the_persons_answer_to_the_consent_question_writes_the_pin() {
+    for (commands, consent) in [(HubCommands::On, false), (HubCommands::Off, true)] {
+        let world = world();
+        let store = Arc::new(InMemoryConfigStore::new());
+        let config = AgentConfig::new(
+            AgentSettings {
+                hub_commands: commands,
+                ..Default::default()
+            },
+            Hooks::default(),
+            Default::default(),
+            vec![],
+        )
+        .unwrap();
+        store.save(&config).await.unwrap();
+        let mut machine = laptop();
+        machine.config = Some(store);
+        let token = world.token().await;
+        let fingerprint = fingerprint_of(&token);
+        let mut ask = on_loopback(token, &fingerprint);
+        ask.consent = consent;
+        world.page_as(machine).pair(ask).await.unwrap();
+        assert_eq!(
+            world
+                .identity
+                .pin()
+                .await
+                .unwrap()
+                .unwrap()
+                .consents_to_commands(),
+            consent,
+            "config {commands:?}, answer {consent}"
+        );
+    }
+}
+
+/// Pairing again with a token from the same hub updates the consent to the
+/// new answer (decision 259; #2221).
+#[tokio::test]
+async fn pairing_again_with_the_same_hub_updates_the_consent() {
+    let world = world();
+    let page = world.page();
+    for consent in [true, false, true] {
+        let token = world.token().await;
+        let fingerprint = fingerprint_of(&token);
+        let mut ask = on_loopback(token, &fingerprint);
+        ask.consent = consent;
+        page.pair(ask).await.unwrap();
+        assert_eq!(
+            world
+                .identity
+                .pin()
+                .await
+                .unwrap()
+                .unwrap()
+                .consents_to_commands(),
+            consent,
+            "answer {consent}"
         );
     }
 }

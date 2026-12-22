@@ -22,6 +22,36 @@ Feature: Pairing a machine from its own page
     Then the page says what pairing changes on this machine: pauses "photos", leaves "spare" out, and takes the hub's commands
     And the machine's page sent nothing to the hub
 
+  Scenario: The page offers the configured default and writes the person's answer to the pin
+    Given a hub with a pairing token
+    When the person pastes the token on the machine's page
+    Then the page offers consent to the hub's commands by default
+    When the person pastes the token on the machine's page and answers "no" to whether the hub may run commands
+    Then the machine's hub-pin holds no consent to its hub's commands
+
+  Scenario: A config that refuses hub commands offers no consent, and the person can still allow it
+    Given a hub with a pairing token
+    And the machine's config offers no consent to hub commands by default
+    When the person pastes the token on the machine's page
+    Then the page offers no consent to the hub's commands by default
+    When the person pastes the token on the machine's page and answers "yes" to whether the hub may run commands
+    Then the machine's hub-pin holds consent to its hub's commands
+
+  Scenario: An unreadable configuration offers no consent, and the person's answer still holds
+    Given a hub with a pairing token
+    And the machine's config can't be read
+    When the person pastes the token on the machine's page
+    Then the page offers no consent to the hub's commands by default
+    When the person pastes the token on the machine's page and answers "yes" to whether the hub may run commands
+    Then the machine's hub-pin holds consent to its hub's commands
+
+  Scenario: Pairing again with a token from the same hub updates the consent
+    Given a hub with a pairing token
+    When the person pastes the token on the machine's page and answers "yes" to whether the hub may run commands
+    Then the machine's hub-pin holds consent to its hub's commands
+    When the person pastes another token from the same hub on the machine's page and answers "no" to whether the hub may run commands
+    Then the machine's hub-pin holds no consent to its hub's commands
+
   Scenario: Confirming the hub pairs the machine, which waits for approval
     Given a hub with a pairing token
     When the person pastes the token on the machine's page and confirms the hub's key fingerprint
