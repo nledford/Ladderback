@@ -1014,3 +1014,62 @@ fn a_condition_several_machines_report_on_one_repository_is_told_once() {
         "{told:?}"
     );
 }
+
+/// #2236: a machine whose report comes to count conditions and name none is
+/// told assertively, by a sentence that already says it needs attention;
+/// more of them, ones left out beside a condition it names, or another
+/// machine's news while they stand, don't tell them again.
+#[test]
+fn conditions_a_report_counts_but_doesnt_name_are_told_once() {
+    let with = |named: &[&str], left_out| HubMachineDto {
+        repository_attention: named
+            .iter()
+            .map(|repository| api::RepositoryAttentionDto {
+                repository: (*repository).to_owned(),
+                repository_id: None,
+                condition: api::RepositoryConditionDto::PacksMissing,
+                clears_here: true,
+            })
+            .collect(),
+        repository_attention_left_out: left_out,
+        ..machine("demo-laptop", true)
+    };
+    let left_out = |count| {
+        Some(Told {
+            politeness: Politeness::Assertive,
+            sentences: vec![words(
+                msg::UI_DASHBOARD_ATTENTION_CONDITIONS_LEFT_OUT,
+                vec![
+                    ("hostname", text("demo-laptop")),
+                    ("count", MsgArg::Count(count)),
+                ],
+            )],
+        })
+    };
+    let mut news = first(&[with(&[], 0)]);
+    assert_eq!(tell(&mut news, &[with(&[], 2)]), left_out(2));
+    assert_eq!(tell(&mut news, &[with(&[], 3)]), None);
+
+    let desktop = |online| machine("demo-desktop", online);
+    let mut news = first(&[with(&[], 0), desktop(true)]);
+    assert_eq!(tell(&mut news, &[with(&[], 2), desktop(true)]), left_out(2));
+    assert_eq!(
+        tell(&mut news, &[with(&[], 2), desktop(false)]),
+        Some(Told {
+            politeness: Politeness::Polite,
+            sentences: vec![words(
+                msg::UI_DASHBOARD_NEWS_OFFLINE,
+                vec![("hostname", text("demo-desktop"))],
+            )],
+        }),
+        "another machine's news doesn't tell them again"
+    );
+
+    let mut news = first(&[with(&["nas"], 0)]);
+    assert_eq!(tell(&mut news, &[with(&["nas"], 1)]), None);
+    assert_eq!(
+        tell(&mut news, &[with(&[], 1)]),
+        left_out(1),
+        "the condition it named ended, and one its report doesn't name stands"
+    );
+}

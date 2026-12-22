@@ -50,6 +50,9 @@ pub(crate) enum What {
     /// One of the machine's repositories started needing attention for
     /// what it holds, beside any other reason (§16, decision 231).
     RepositoryNeedsAttention(RepositoryAttentionDto),
+    /// The machine's report came to count this many conditions of its
+    /// repositories and name none of them (#2236).
+    ConditionsLeftOut(u64),
     /// The plan's backup succeeded, with warnings or not.
     BackedUp { plan: String, warnings: bool },
     /// The hub let go of the machine's connection.
@@ -484,6 +487,7 @@ fn change_words(change: &Change, shown: impl Fn(&str) -> String) -> Vec<Words> {
             words(msg::UI_DASHBOARD_NEWS_ATTENTION, vec![hostname]),
             repository_words(attention, Some(&change.hostname)),
         ],
+        What::ConditionsLeftOut(_) => todo!(),
         What::Offline => vec![words(msg::UI_DASHBOARD_NEWS_OFFLINE, vec![hostname])],
         What::Online => vec![words(msg::UI_DASHBOARD_NEWS_ONLINE, vec![hostname])],
     }

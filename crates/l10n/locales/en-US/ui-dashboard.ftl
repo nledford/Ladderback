@@ -276,6 +276,22 @@ ui-dashboard-attention-packs-missing = { $clears ->
 # $repository (string): the repository's alias on the machine.
 ui-dashboard-attention-unknown-condition = { $repository } on { $hostname } needs attention for a reason this page, older than the { -hub }, can't name. Reload the page to read it.
 
+# A link after ui-dashboard-summary to the page of a machine whose repositories have conditions the hub counts but can't name, being past the four a report names or of a kind only a later release knows, while the links beside this one name none of its conditions; as ui-machine-card-conditions-left-out says it, beside any other reason the machine needs attention (§16, decision 231; #2236). Also said on its own, assertively, through the screen reader's announcer each time the machine comes to have such conditions and none the hub can name. It opens the hub's page for the machine, not the Snapshots page, which is in Ladderback on that machine. "Snapshots" is the page's name.
+# $hostname (string): the machine's name.
+# $count (number): how many reasons the hub can't name.
+ui-dashboard-attention-conditions-left-out = { $count ->
+    [one] The repositories on { $hostname } need attention for { $count } reason that isn't named here. To see it, open the Snapshots page in { -brand-name } on { $hostname }.
+   *[other] The repositories on { $hostname } need attention for { $count } reasons that aren't named here. To see them, open the Snapshots page in { -brand-name } on { $hostname }.
+}
+
+# A link after ui-dashboard-summary to the page of a machine whose repositories' conditions the links beside this one name on another machine, which has the same repositories; the machine's own card says each (§16, decision 231, point 2; #2236).
+# $hostname (string): the machine's name.
+# $count (number): how many reasons its repositories need attention for.
+ui-dashboard-attention-conditions-on-card = { $count ->
+    [one] The repositories on { $hostname } need attention for { $count } reason, which its card says.
+   *[other] The repositories on { $hostname } need attention for { $count } reasons, which its card says.
+}
+
 # A link after ui-dashboard-summary to the page of a machine of a release before decision 198 whose planned run is more than 5 minutes past while it is offline or nothing of it runs. Also said on its own through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $plan (string): the plan's ID.
@@ -363,6 +379,20 @@ ui-machine-card-packs-missing = { $clears ->
 # Why a card needs attention, beside any other reason: one of its repositories needs it for a reason this page, older than the hub, can't name (§16, decision 231).
 # $repository (string): the repository's alias on the machine.
 ui-machine-card-unknown-condition = { $repository } needs attention for a reason this page, older than the { -hub }, can't name. Reload the page to read it.
+
+# The last of the reasons a card needs attention, after the conditions of its machine's repositories that the hub names, four at most: how many more it counts (§16, decision 231; #2236). "Snapshots" is the page's name.
+# $count (number): how many more reasons there are.
+ui-machine-card-conditions-more = { $count ->
+    [one] { $count } more reason in its repositories isn't named here. To see it, open the Snapshots page in { -brand-name } on this { -machine }.
+   *[other] { $count } more reasons in its repositories aren't named here. To see them, open the Snapshots page in { -brand-name } on this { -machine }.
+}
+
+# Why a card needs attention, beside any other reason: the hub counts conditions of its machine's repositories and can name none of them, as when each is of a kind only a later release knows (§16, decision 231; #2236). "Snapshots" is the page's name.
+# $count (number): how many reasons its repositories need attention for.
+ui-machine-card-conditions-left-out = { $count ->
+    [one] Its repositories need attention for { $count } reason that isn't named here. To see it, open the Snapshots page in { -brand-name } on this { -machine }.
+   *[other] Its repositories need attention for { $count } reasons that aren't named here. To see them, open the Snapshots page in { -brand-name } on this { -machine }.
+}
 
 # Why a card needs attention: its machine runs a release before decision 198, and a planned run is more than 5 minutes past while it is offline or nothing of it runs.
 # $plan (string): the plan's ID.

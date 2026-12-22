@@ -9,7 +9,9 @@ Feature: A machine's repository conditions reach its hub
   attention while that count is above 0, so a condition the report left
   out still counts. A machine before this release relays none, and the
   hub reads the rest of its report as before; a hub before this release
-  reads past them (#2235).
+  reads past them (#2235). What the hub's dashboard shows of them, on each
+  machine's card and in the sentence above the cards, is in
+  features/ui/hub_dashboard.feature (#2236).
 
   Background:
     Given an agent paired with a hub

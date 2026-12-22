@@ -685,6 +685,52 @@ Given(
   },
 );
 
+/** Has the hub count `total` repository conditions in the machine's
+ *  snapshot of its plans (migration 0029), which a step before this one
+ *  wrote. */
+function countConditions(database: DatabaseSync, machine: string, total: number): void {
+  const counted = database.prepare("UPDATE sync_plan_snapshots SET conditions_total = ? WHERE machine_id = ?").run(total, machine);
+  assert.equal(counted.changes, 1, `the machine ${machine} reported no plans to the hub`);
+}
+
+// The conditions of the machine's repositories that its snapshot of its
+// plans names, as the hub keeps them (migration 0029; decision 231), in
+// their order, each recorded ID its digit 64 times and none where its cell
+// is empty, and how many more the snapshot counts.
+Given(
+  "{string} reported these repository conditions to the hub, and {int} more it left out:",
+  async function (this: BrowserWorld, hostname: string, leftOut: number, table: DataTable) {
+    const machine = (await listedMachine(this, hostname))["machine-id"];
+    const database = hubDatabase(this);
+    try {
+      const take = database.prepare(
+        "INSERT INTO sync_repository_conditions (machine_id, place, alias, repo_uuid, condition, clears_here) VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      const rows = table.hashes();
+      rows.forEach((row, place) => {
+        const id = row["recorded ID"] ? row["recorded ID"].repeat(64) : null;
+        take.run(machine, place, row.repository ?? "", id, row.condition ?? "", row["ended by a check there"] === "yes" ? 1 : 0);
+      });
+      countConditions(database, machine, rows.length + leftOut);
+    } finally {
+      database.close();
+    }
+  },
+);
+
+Given(
+  "{string} reported {int} repository conditions to the hub and named none",
+  async function (this: BrowserWorld, hostname: string, total: number) {
+    const machine = (await listedMachine(this, hostname))["machine-id"];
+    const database = hubDatabase(this);
+    try {
+      countConditions(database, machine, total);
+    } finally {
+      database.close();
+    }
+  },
+);
+
 // The latest progress of the machine's operation numbered `n`, as the hub
 // keeps it (migration 0025): a backup's bytes at the instant `at`.
 Given(
@@ -849,6 +895,17 @@ Then(
   "the card {string} is marked as needing attention, its words starting {string}",
   async function (this: BrowserWorld, hostname: string, words: string) {
     await markedWith(machineCard(this, hostname), words);
+  },
+);
+
+// Each row an attention mark of the card, in the card's order, and no other.
+Then(
+  "the card {string} is marked as needing attention for each of these, in order:",
+  async function (this: BrowserWorld, hostname: string, table: DataTable) {
+    await markedWithEach(
+      machineCard(this, hostname),
+      table.hashes().map((row) => row["words starting"] ?? ""),
+    );
   },
 );
 
@@ -1128,8 +1185,8 @@ Given("{string} is online on the hub", function (this: BrowserWorld, hostname: s
 
 /** One thing the hub hears of a machine, as a scenario words it: "went
  *  offline", "came online", "backup of <plan> failed" or "succeeded", or
- *  "operation <n> backing up <current> of <total> bytes at <instant>" or
- *  "operation <n> again". */
+ *  "operation <n> backing up <current> of <total> bytes at <instant>",
+ *  "operation <n> again", or "<n> repository conditions unnamed". */
 type Heard = { hostname: string; news: string };
 
 /** The hub hears each of `heard` at once, as one machine's report and
@@ -1149,6 +1206,7 @@ async function hear(world: BrowserWorld, heard: Heard[], untilRead = false): Pro
   for (const { hostname, news } of heard) {
     const machine = (await listedMachine(world, hostname))["machine-id"];
     const backup = /^backup of (.+) (failed|succeeded)$/.exec(news);
+    const unnamed = /^(\d+) repository conditions unnamed$/.exec(news);
     const progress = /^operation (\d+) (?:backing up (\d+) of (\d+) bytes at (.+)|again)$/.exec(news);
     if (news === "went offline" || news === "came online") {
       online.set(hostname, news === "came online");
@@ -1167,6 +1225,14 @@ async function hear(world: BrowserWorld, heard: Heard[], untilRead = false): Pro
           )
           .run(at, outcome ?? "", outcome === "succeeded" ? 1 : 0, at, machine, plan ?? "");
         assert.equal(changed.changes, 1, `"${hostname}" reported no plan "${plan}" to the hub`);
+      } finally {
+        database.close();
+      }
+      told.push({ type: "machine-plans", machine });
+    } else if (unnamed !== null) {
+      const database = hubDatabase(world);
+      try {
+        countConditions(database, machine, Number(unnamed[1]));
       } finally {
         database.close();
       }
@@ -1239,6 +1305,15 @@ When(
   "the hub hears that the backup of {string} on {string} {word}",
   async function (this: BrowserWorld, plan: string, hostname: string, outcome: string) {
     await hear(this, [{ hostname, news: `backup of ${plan} ${outcome}` }]);
+  },
+);
+
+// The machine's next report of its plans counts repository conditions and
+// names none of them.
+When(
+  "the hub hears that {string} has {int} repository conditions its report doesn't name",
+  async function (this: BrowserWorld, hostname: string, total: number) {
+    await hear(this, [{ hostname, news: `${total} repository conditions unnamed` }]);
   },
 );
 
