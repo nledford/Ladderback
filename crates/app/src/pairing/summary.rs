@@ -1,8 +1,13 @@
-//! What a machine tells its hub pairing changes on it (#2218).
+//! What pairing changes on a machine, which it tells its hub (#2218) and
+//! says itself before it pairs (#2219).
 
-use domain::fleet::PairingSummary;
+use api::PairingSummaryDto;
+use domain::fleet::{FirstRepositories, PairingSummary};
 use domain::maintenance::ReportPlan;
 use domain::planning::{AgentConfig, HubCommands, Maintenance};
+
+use crate::leases::MaintenanceLeases;
+use crate::ports::ConfigStore;
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it is paused until its hub grants
@@ -30,12 +35,45 @@ pub fn pairing_summary(config: &AgentConfig, plan: &ReportPlan) -> PairingSummar
     )
 }
 
+/// The [`pairing_summary`] of this machine now, by its configuration and
+/// the floors `leases` keeps, so what it says is left out is what its report
+/// leaves out. None when either can't be read, rather than a guess a person
+/// would act on.
+pub(crate) async fn summary_now(
+    config: &dyn ConfigStore,
+    leases: &MaintenanceLeases,
+) -> Option<PairingSummary> {
+    let config = config.load().await.ok()?;
+    let plan = leases.report_plan(&config, true).await.ok()?;
+    Some(pairing_summary(&config, &plan))
+}
+
+/// `summary` as a page reads it, the hub's of a machine that waits or a
+/// machine's own.
+#[must_use]
+pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
+    let names = |list: &FirstRepositories| {
+        list.names()
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect()
+    };
+    PairingSummaryDto {
+        pausing: names(&summary.pausing),
+        pausing_more: summary.pausing.more(),
+        hub_commands: summary.hub_commands,
+        left_out: names(&summary.left_out),
+        left_out_more: summary.left_out.more(),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use domain::RepositoryAlias;
     use domain::RepositoryId;
-    use domain::maintenance::HeldLeases;
+    use domain::fleet::{SIGNATURE_BYTES, Signature};
+    use domain::maintenance::{EpochFloor, FloorProof, HeldLeases, LeaseEpoch};
     use domain::planning::{
         AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
@@ -73,8 +111,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_summary_names_what_pauses_commands_and_what_is_left_out() {
+    /// A configuration that asks to maintain `photos` itself, and whose
+    /// `spare` records no ID, so the report leaves it out.
+    pub(in crate::pairing) fn photos_and_spare() -> AgentConfig {
         let id = RepositoryId::parse(&"01".repeat(32)).unwrap();
         let repositories = [
             (
@@ -85,6 +124,33 @@ mod tests {
         ]
         .into_iter()
         .collect();
+        AgentConfig::new(
+            AgentSettings::default(),
+            Hooks::default(),
+            repositories,
+            vec![],
+        )
+        .unwrap()
+    }
+
+    /// 73 repositories given to the hub, `repo-00` to `repo-72`, which all
+    /// fit the report's pages, and floors on each, with which the last
+    /// doesn't.
+    pub(in crate::pairing) fn filled_by_floors() -> (AgentConfig, HeldLeases) {
+        let ids: Vec<_> = (0..73_u8)
+            .map(|n| RepositoryId::parse(&format!("{:02x}", n + 1).repeat(32)).unwrap())
+            .collect();
+        let repositories = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| {
+                let name = format!("repo-{n:02}");
+                (
+                    alias(&name),
+                    entry(&name, Some(id.clone()), Maintenance::Hub),
+                )
+            })
+            .collect();
         let config = AgentConfig::new(
             AgentSettings::default(),
             Hooks::default(),
@@ -92,8 +158,29 @@ mod tests {
             vec![],
         )
         .unwrap();
+        let floor = EpochFloor {
+            recovery_number: 0,
+            generation: 1,
+            epoch: LeaseEpoch::new(1).unwrap(),
+        };
+        let mut signature = [0; SIGNATURE_BYTES];
+        signature[..domain::fleet::KEY_BYTES].fill(7);
+        let proof = FloorProof {
+            expires_at: domain::Timestamp::from_second(1_800_604_800).unwrap(),
+            signature: Signature::from_bytes(signature).unwrap(),
+        };
+        let floors = HeldLeases::from_parts(
+            [],
+            ids.iter().map(|id| (id.clone(), floor)),
+            ids.iter().map(|id| (id.clone(), proof)),
+        );
+        (config, floors)
+    }
+
+    #[test]
+    fn the_summary_names_what_pauses_commands_and_what_is_left_out() {
         assert_eq!(
-            summary_of(&config),
+            summary_of(&photos_and_spare()),
             PairingSummary::new(vec![alias("photos")], true, vec![alias("spare")])
         );
     }

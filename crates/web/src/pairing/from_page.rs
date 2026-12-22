@@ -6,10 +6,13 @@
 
 use std::time::Duration;
 
-use api::{IanaZone, MachineForkDto, MachinePairingDto, MsgArg, TokenCertificateDto};
+use api::{
+    IanaZone, MachineForkDto, MachinePairingDto, MsgArg, PairingSummaryDto, TokenCertificateDto,
+};
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
 
+use crate::machines_list::{ListMessages, SummaryMessages};
 use crate::wording::Words;
 
 /// How often the tab reads how the pairing stands while the machine waits
@@ -341,6 +344,35 @@ pub(crate) const fn certificate_said(certificate: Option<TokenCertificateDto>) -
         Some(TokenCertificateDto::Ca) => msg::UI_PAIRING_CERTIFICATE_CA,
         None => msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE,
     }
+}
+
+/// What the machine's own page says pairing changes on it.
+const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
+    unknown: msg::UI_PAIR_WITH_HUB_SUMMARY_UNKNOWN,
+    pauses: ListMessages {
+        none: msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES_NONE,
+        all: msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES,
+        first: msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES_MORE,
+    },
+    commands_on: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_ON,
+    commands_off: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF,
+    left_out: ListMessages {
+        none: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_NONE,
+        all: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT,
+        first: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_MORE,
+    },
+};
+
+/// The sentences the review says of what pairing changes on this machine
+/// (#2219), or that it can't tell, as when its configuration can't be read.
+pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+    OF_THIS_MACHINE.say(summary)
+}
+
+/// Why the review can't be confirmed: the machine can't tell what pairing
+/// changes on it, and nobody confirms what they weren't told (#2219).
+pub(crate) fn held_said(summary: Option<&PairingSummaryDto>) -> Option<MessageId> {
+    summary.is_none().then_some(msg::UI_PAIR_WITH_HUB_HELD)
 }
 
 /// What a refused step-up says, `on` when sign-in is on: the admin password

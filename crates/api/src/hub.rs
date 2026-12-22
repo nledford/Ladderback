@@ -26,8 +26,8 @@ pub const PAIRING_PATH: &str = "/api/v1/pairing";
 
 /// Where the machine's own page reads a pasted pairing token before
 /// anything is sent to the hub: `POST` a [`PairingTokenTextDto`], answered
-/// with the [`PairedHubDto`] the token names (§16, decision 193). The
-/// token goes in the body, never the address (I4).
+/// with a [`PairingTokenReadDto`] (§16, decision 193). The token goes in
+/// the body, never the address (I4).
 pub const PAIRING_TOKEN_PATH: &str = "/api/v1/pairing/token";
 
 /// Where the machine's own page reads how its pairing stands: `GET`,
@@ -134,6 +134,18 @@ impl std::fmt::Debug for PairingTokenTextDto {
         f.debug_struct("PairingTokenTextDto")
             .finish_non_exhaustive()
     }
+}
+
+/// What a pasted pairing token says before anything is sent to the hub: the
+/// hub it names, and what pairing with it changes on this machine (#2219).
+/// Without a summary, the machine can't tell, as when its configuration
+/// can't be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairingTokenReadDto {
+    pub hub: PairedHubDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PairingSummaryDto>,
 }
 
 /// The machine's page pairing it with the hub a token names, once the
