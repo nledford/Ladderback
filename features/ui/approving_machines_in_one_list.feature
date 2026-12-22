@@ -301,7 +301,8 @@ Feature: Approving several machines waiting after the hub's recovery in one list
     And I skip to the content
     And I press Tab until focus is on the button "Approve several machines"
     And I press Enter
-    Then the list's review says of "demo-laptop" "Maintenance of photos from this machine is paused until this hub grants it. Once the machine is approved, the hub can grant it for each repository its report names."
+    Then the dialog "Approve machines back after the recovery" has the heading "What pairing changes on demo-laptop" one level under its title
+    And the list's review says of "demo-laptop" "Maintenance of photos from this machine is paused until this hub grants it. Once the machine is approved, the hub can grant it for each repository its report names."
     And the list's review says of "demo-laptop" "This machine leaves spare out of its report to this hub."
     And the list's review says of "demo-desktop" "This machine hasn't said what pairing changes on it."
     And the page has no accessibility violations

@@ -25,6 +25,8 @@ use super::heard::HeardFromHub;
 use super::machine::{AskedName, NotAHostname, Unpaired};
 use super::state::hub_shown;
 use crate::access::{Access, StepUpRefused, confirm_step_up};
+use crate::leases::MaintenanceLeases;
+use crate::ports::ConfigStore;
 
 /// What this machine pairs as: its machine ID, read as it pairs, since a
 /// new one taken since the daemon started is the one a pairing uses; its
@@ -124,6 +126,17 @@ impl PairFromPage {
         Self { heard, ..self }
     }
 
+    /// The same, saying what pairing changes on this machine before it
+    /// pairs, by `config` and what `leases` keeps (#2219).
+    #[must_use]
+    pub fn with_summary(
+        self,
+        _config: Arc<dyn ConfigStore>,
+        _leases: Arc<MaintenanceLeases>,
+    ) -> Self {
+        todo!()
+    }
+
     /// What the machine's hub last said of it.
     pub(super) fn heard(&self) -> &HeardFromHub {
         &self.heard
@@ -132,11 +145,14 @@ impl PairFromPage {
     /// What the page shows of `token` before anything is sent: the hub it
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it.
-    pub async fn read(&self, token: &PairingToken) -> Result<api::PairedHubDto, Unpaired> {
+    pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         self.pair
             .check(token)
             .await
-            .map(|_| hub_shown(token.address(), token.tls(), token.hub_key()))
+            .map(|_| api::PairingTokenReadDto {
+                hub: hub_shown(token.address(), token.tls(), token.hub_key()),
+                summary: None,
+            })
             .map_err(|failure| failure.said(token.address().as_str()))
     }
 

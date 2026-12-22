@@ -152,6 +152,43 @@ When("the hub approves the machine", async function (this: BrowserWorld) {
   assert.equal(approved.status, 200, `the hub approved nothing: ${approved.text}`);
 });
 
+/** Writes `text` as the config.toml of the scenario's machine, whose daemon
+ *  reads the file again for each token it is asked to read (#2219). */
+function writeOwnConfig(world: BrowserWorld, text: string): void {
+  const own = world.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  const folder = path.join(own.scratch, "config");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "config.toml"), text);
+}
+
+Given("the machine's config.toml can't be read", function (this: BrowserWorld) {
+  writeOwnConfig(this, "schema = 1\n\n[agent\n");
+});
+
+Given(
+  "the machine's config.toml asks to maintain {string} itself and leaves {string} out",
+  function (this: BrowserWorld, photos: string, spare: string) {
+    writeOwnConfig(
+      this,
+      [
+        "schema = 1",
+        "",
+        `[repositories.${photos}]`,
+        `repository = "/srv/${photos}"`,
+        `repository-id = "${"01".repeat(32)}"`,
+        'password-env = "DEMO_PASSWORD"',
+        'maintenance = "local"',
+        "",
+        `[repositories.${spare}]`,
+        `repository = "/srv/${spare}"`,
+        'password-env = "DEMO_PASSWORD"',
+        "",
+      ].join("\n"),
+    );
+  },
+);
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);

@@ -530,6 +530,19 @@ Then("the dialog {string} says {string}", async function (this: BrowserWorld, na
   assert.ok(read.toLowerCase().includes(wanted), `the dialog "${name}" does not say "${text}" (it reads ${JSON.stringify(read)})`);
 });
 
+// A section of a dialog is found inside it by a reader who goes by headings.
+Then(
+  "the dialog {string} has the heading {string} one level under its title",
+  async function (this: BrowserWorld, name: string, heading: string) {
+    const dialog = dialogOf(this, name);
+    const level = async (named: string) =>
+      dialog
+        .getByRole("heading", { name: namePattern(named) })
+        .evaluate((element) => Number(element.tagName.slice(1)), undefined, { timeout: patienceMs() });
+    assert.equal(await level(heading), (await level(name)) + 1, `"${heading}" under "${name}"`);
+  },
+);
+
 // What a screen reader reads as the dialog opens, after its name: the text of
 // the elements its aria-describedby names, without bidi isolation marks.
 Then("the dialog {string} is described as saying {string}", async function (this: BrowserWorld, name: string, text: string) {

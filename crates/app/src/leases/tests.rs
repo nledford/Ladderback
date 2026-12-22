@@ -556,7 +556,7 @@ impl LeaseCache for Unreadable {
 
 /// A cache whose leases can't be read, but which reads that the machine
 /// never left a hub.
-struct LeasesUnreadable;
+pub(crate) struct LeasesUnreadable;
 
 #[async_trait::async_trait]
 impl LeaseCache for LeasesUnreadable {
@@ -603,7 +603,7 @@ impl LeaseCache for LeasesUnreadable {
 }
 
 /// A configuration that can't be read.
-struct ConfigUnreadable;
+pub(crate) struct ConfigUnreadable;
 
 fn config_error() -> crate::ports::ConfigError {
     crate::ports::ConfigError::Unavailable {

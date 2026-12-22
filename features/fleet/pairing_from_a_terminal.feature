@@ -18,6 +18,44 @@ Feature: Pairing a machine from a terminal
     And the hub's terminal lists no unused token
 
   @e2e
+  Scenario: The machine's terminal says what pairing changes on it before it asks, and pairs nothing once answered no
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When the person pastes the token at the machine's terminal and answers "n"
+    Then before it asks, the machine's terminal says it maintains "photos" only while the hub grants it, "spare" is left out, and the hub's commands are taken
+    And the machine's terminal says nothing was sent
+    And the machine pins no hub
+
+  # A pairing that can't go ahead is refused at once: nobody is told what it
+  # changes, or asked to confirm it (#2219).
+  @e2e
+  Scenario: A machine whose config.toml can't be used is refused before its terminal asks anything
+    Given a hub with a pairing token made at its terminal
+    And the machine's config.toml can't be used
+    When the person gives the machine's terminal the token, with nobody there to answer
+    Then the machine's terminal says to mend its config.toml, and that nothing was sent
+    And the machine's terminal neither said what pairing changes nor asked
+
+  @e2e
+  Scenario: A machine that serves as a hub is refused before its terminal asks anything
+    Given a hub with a pairing token made at its terminal
+    And the machine's config.toml turns hub mode on
+    When the person gives the machine's terminal the token, with nobody there to answer
+    Then the machine's terminal says a hub can't be paired with another hub
+    And the machine's terminal neither said what pairing changes nor asked
+
+  @e2e
+  Scenario: A machine paired with another hub is refused before its terminal asks anything
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And a machine named "e2e-laptop" paired with the token from its terminal
+    And the hub is lost, and a new hub with a pairing token for the same address made at its terminal takes its place
+    When the person gives the machine's terminal the token, with nobody there to answer
+    Then the machine refuses the token, since it pins the lost hub, naming both hubs' keys and "ladderback unpair"
+    And the machine's terminal neither said what pairing changes nor asked
+
+  @e2e
   Scenario: The hub's terminal writes a new token's lapse time in the person's own time zone
     Given the hub's terminal runs in the time zone "Asia/Kolkata"
     When the person asks the hub's terminal for a pairing token

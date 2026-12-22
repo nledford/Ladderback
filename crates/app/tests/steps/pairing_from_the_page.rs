@@ -5,14 +5,21 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use api::{ErrorCode, MachinePairedDto, MsgArg, PairedHubDto};
-use app::fakes::LoopbackHubConnector;
+use api::{ErrorCode, MachinePairedDto, MsgArg, PairingSummaryDto, PairingTokenReadDto};
+use app::fakes::{InMemoryConfigStore, LoopbackHubConnector};
+use app::leases::MaintenanceLeases;
 use app::pairing::{
     PageAsk, PageRefused, PairFromPage, PairWithHub, PairingAs, Unpaired, paired_shown,
 };
+use app::ports::ConfigStore;
 use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
+use domain::planning::{
+    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+};
+use domain::secrets::SecretRef;
+use domain::{RepositoryAlias, RepositoryId};
 
 use super::{Agent, Hub, Machine, PairingWorld};
 
@@ -21,8 +28,11 @@ use super::{Agent, Hub, Machine, PairingWorld};
 pub struct PageWorld {
     pub(super) machine: Option<Machine>,
     connector: Option<Arc<LoopbackHubConnector>>,
-    read: Option<Result<PairedHubDto, Unpaired>>,
+    read: Option<Result<PairingTokenReadDto, Unpaired>>,
     paired: Option<Result<MachinePairedDto, PageRefused>>,
+    /// The machine's configuration, when a scenario gives it one, from which
+    /// its page says what pairing changes on it (#2219).
+    config: Option<Arc<InMemoryConfigStore>>,
     /// The hub whose token the page read last, when it isn't the world's.
     other: Option<Hub>,
 }
@@ -44,7 +54,7 @@ impl PairingWorld {
         );
         let agent_id = machine.agent_id;
         let hostname = machine.hostname.as_str().to_owned();
-        PairFromPage::new(
+        let page = PairFromPage::new(
             PairWithHub::new(machine.pairing(), connector)
                 .with_version(MachineVersion::parse(&machine.version).ok()),
             PairingAs {
@@ -53,7 +63,18 @@ impl PairingWorld {
                 zone: None,
             },
             Arc::new(|| {}),
-        )
+        );
+        match &self.page.config {
+            Some(config) => page.with_summary(
+                Arc::clone(config) as Arc<dyn ConfigStore>,
+                Arc::new(MaintenanceLeases::new(
+                    machine.identity.clone(),
+                    machine.leases.clone(),
+                    machine.clock.clone(),
+                )),
+            ),
+            None => page,
+        }
     }
 
     async fn pair_from_page(&mut self, beyond_loopback: bool, confirmation: Option<String>) {
@@ -76,6 +97,44 @@ impl PairingWorld {
 
 fn hub_fingerprint(token: &PairingToken) -> String {
     Fingerprint::of_key(token.hub_key()).to_string()
+}
+
+#[given(expr = "the machine's config asks to maintain {string} itself and leaves {string} out")]
+async fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
+    let alias = |name: &str| RepositoryAlias::parse(name).expect("a repository alias");
+    let entry = |name: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id,
+        settings: RepositorySettings {
+            repository: format!("/srv/{name}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let id = RepositoryId::parse(&"01".repeat(32)).expect("a repository ID");
+    let repositories = [
+        (alias(&photos), entry(&photos, Some(id), Maintenance::Local)),
+        (alias(&spare), entry(&spare, None, Maintenance::Hub)),
+    ]
+    .into_iter()
+    .collect();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .expect("a config");
+    let store = InMemoryConfigStore::new();
+    store.save(&config).await.expect("the config saves");
+    agent.pairing.page.config = Some(Arc::new(store));
 }
 
 #[when("the person pastes the token on the machine's page")]
@@ -165,7 +224,8 @@ fn shows_the_hub(agent: &mut Agent) {
         .read
         .clone()
         .expect("a read")
-        .expect("the hub shown");
+        .expect("the hub shown")
+        .hub;
     assert_eq!(shown.address, token.address().as_str());
     assert_eq!(shown.fingerprint, hub_fingerprint(token));
 }
@@ -195,6 +255,23 @@ async fn waits(agent: &mut Agent) {
     assert_eq!(
         paired.fingerprint,
         Fingerprint::of_key(&listed.key).to_string()
+    );
+}
+
+#[then(
+    expr = "the page says the machine maintains {string} only while the hub grants it, {string} is left out, and the hub's commands are taken"
+)]
+fn says_what_pairing_changes(agent: &mut Agent, photos: String, spare: String) {
+    let read = agent.pairing.page.read.clone().expect("a read");
+    assert_eq!(
+        read.expect("the hub shown").summary,
+        Some(PairingSummaryDto {
+            pausing: vec![photos],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![spare],
+            left_out_more: 0,
+        })
     );
 }
 

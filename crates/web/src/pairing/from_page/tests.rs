@@ -19,6 +19,86 @@ fn heard(approved: bool, held_as: Option<&str>) -> Option<MachineHeardDto> {
     })
 }
 
+/// The review says, of this machine, what pauses, whether it takes the
+/// hub's commands and what its report leaves out, each list with none, all
+/// or the first of it; or that it can't tell (#2219).
+#[test]
+fn a_review_says_what_pairing_changes_on_this_machine_or_that_it_cant_tell() {
+    let said = |id, args: &[(&'static str, MsgArg)]| Words {
+        id,
+        args: args.to_vec(),
+    };
+    let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
+    let mut summary = PairingSummaryDto {
+        pausing: vec!["photos".to_owned(), "docs".to_owned()],
+        pausing_more: 0,
+        hub_commands: true,
+        left_out: vec!["spare".to_owned()],
+        left_out_more: 0,
+    };
+    assert_eq!(
+        summary_said(Some(&summary)),
+        [
+            said(
+                msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES,
+                &[names("photos, docs")]
+            ),
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_ON, &[]),
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT, &[names("spare")]),
+        ]
+    );
+    summary.pausing_more = 2;
+    summary.hub_commands = false;
+    summary.left_out_more = 3;
+    assert_eq!(
+        summary_said(Some(&summary)),
+        [
+            said(
+                msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES_MORE,
+                &[names("photos, docs"), ("more", MsgArg::Count(2))]
+            ),
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF, &[]),
+            said(
+                msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_MORE,
+                &[names("spare"), ("more", MsgArg::Count(3))]
+            ),
+        ]
+    );
+    let nothing = PairingSummaryDto {
+        pausing: vec![],
+        pausing_more: 0,
+        hub_commands: false,
+        left_out: vec![],
+        left_out_more: 0,
+    };
+    assert_eq!(
+        summary_said(Some(&nothing)),
+        [
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_PAUSES_NONE, &[]),
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF, &[]),
+            said(msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_NONE, &[]),
+        ]
+    );
+    assert_eq!(
+        summary_said(None),
+        [said(msg::UI_PAIR_WITH_HUB_SUMMARY_UNKNOWN, &[])]
+    );
+}
+
+/// Pair is offered only once the review says what pairing changes (#2219).
+#[test]
+fn a_review_that_cant_tell_what_pairing_changes_holds_pair() {
+    assert_eq!(held_said(None), Some(msg::UI_PAIR_WITH_HUB_HELD));
+    let nothing = PairingSummaryDto {
+        pausing: vec![],
+        pausing_more: 0,
+        hub_commands: false,
+        left_out: vec![],
+        left_out_more: 0,
+    };
+    assert_eq!(held_said(Some(&nothing)), None);
+}
+
 #[test]
 fn a_machine_that_hasnt_paired_is_said_nothing_of() {
     let pairing = MachinePairingDto {

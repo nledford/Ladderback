@@ -7,8 +7,8 @@ use app::ports::ThisMachine as _;
 use cucumber::{given, then, when};
 use platform::this_machine::SystemMachine;
 
-use super::{machine_root, on_machine, said};
-use crate::Agent;
+use super::{Said, machine_root, on_machine, said, token};
+use crate::{Agent, LADDERBACK, blocking};
 
 pub(super) async fn pair(agent: &mut Agent, hostname: &str, address: &str) {
     let token = agent.pairing_terminal.token.clone().expect("a token");
@@ -21,6 +21,109 @@ async fn pair_pasting(agent: &mut Agent, hostname: &str, address: &str, pasted: 
         &["pair", address, "--hostname", hostname, "--yes"],
         Some(pasted),
     )
+    .await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+/// What `pair` asks at a terminal.
+const ASKED: &str = "Pair? [y/N]";
+
+/// `ladderback pair` with the token on its standard input, a pipe, and no
+/// `--yes`: nobody can answer its question.
+#[when("the person gives the machine's terminal the token, with nobody there to answer")]
+async fn pairs_unanswered(agent: &mut Agent) {
+    let pasted = format!("{}\n", token(agent));
+    let said = on_machine(agent, &["pair", "--hostname", "e2e-laptop"], Some(pasted)).await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+/// `ladderback pair` at a terminal: the token is pasted once echo is off,
+/// as the prompt turns it off, and `answer` typed once it asks, since
+/// turning echo on again drops what was typed before.
+#[when(expr = "the person pastes the token at the machine's terminal and answers {string}")]
+async fn pastes_and_answers(agent: &mut Agent, answer: String) {
+    use std::io::{Read as _, Write as _};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use nix::sys::termios::{LocalFlags, tcgetattr};
+
+    let pty = match nix::pty::openpty(None, None) {
+        Ok(pty) => pty,
+        Err(error) => testkit::skip!("no pseudo-terminal can be opened here: {error}"),
+    };
+    let (root, pasted) = (machine_root(agent), token(agent).to_owned());
+    let said = blocking(move || {
+        let mut command = Command::new(LADDERBACK);
+        testkit::daemon::isolate(&mut command, &root);
+        command
+            .args(["pair", "--hostname", "e2e-laptop"])
+            .stdin(Stdio::from(
+                pty.slave.try_clone().expect("the terminal's other end"),
+            ))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .env("LC_ALL", "C")
+            .env_remove("LANGUAGE");
+        let child = testkit::children::Owned::spawn(&mut command).expect("ladderback runs");
+        let mut stderr = child.take_stderr().expect("its errors");
+        let (sent, heard) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut chunk = [0_u8; 256];
+            while let Ok(read) = stderr.read(&mut chunk) {
+                let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                    break;
+                };
+                if sent.send(bytes.to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let bound = Duration::from_secs(7);
+        let began = Instant::now();
+        let mut screen = std::fs::File::from(pty.master);
+        while tcgetattr(&pty.slave)
+            .expect("the terminal's settings")
+            .local_flags
+            .contains(LocalFlags::ECHO)
+        {
+            assert!(began.elapsed() < bound, "pair never asked for the token");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        screen
+            .write_all(format!("{pasted}\n").as_bytes())
+            .expect("the token is pasted");
+        // Read until it ends, which closes its standard error.
+        let (mut shown, mut answered) = (Vec::new(), false);
+        loop {
+            match heard.recv_timeout(bound.saturating_sub(began.elapsed())) {
+                Ok(bytes) => shown.extend(bytes),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(error) => panic!(
+                    "pair didn't end within {bound:?} ({error}): {}",
+                    String::from_utf8_lossy(&shown)
+                ),
+            }
+            if !answered && String::from_utf8_lossy(&shown).contains(ASKED) {
+                screen
+                    .write_all(format!("{answer}\n").as_bytes())
+                    .expect("the answer is typed");
+                answered = true;
+            }
+        }
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("its status") {
+                break status;
+            }
+            assert!(began.elapsed() < bound, "pair didn't end within {bound:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        Said {
+            success: status.success(),
+            stdout: String::new(),
+            stderr: String::from_utf8_lossy(&shown).into_owned(),
+        }
+    })
     .await;
     agent.pairing_terminal.said = Some(said);
 }
@@ -346,6 +449,54 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
             .to_owned(),
     ] {
         assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
+    }
+}
+
+#[then(
+    expr = "before it asks, the machine's terminal says it maintains {string} only while the hub grants it, {string} is left out, and the hub's commands are taken"
+)]
+fn says_own_summary(agent: &mut Agent, photos: String, spare: String) {
+    let said = said(agent);
+    let (before, _) = said
+        .stderr
+        .split_once(ASKED)
+        .unwrap_or_else(|| panic!("the machine's terminal asked: {said:?}"));
+    for expected in [
+        format!(
+            "Once paired, this machine maintains {photos} only while the hub grants it, which \
+             the hub does only for a machine a person approved there and a repository this \
+             machine's report names."
+        ),
+        format!(
+            "This machine leaves {spare} out of its report to the hub. The hub grants no \
+             maintenance of a repository while it is left out."
+        ),
+        "While this machine is approved on the hub, the hub can run and cancel its backups and \
+         read their run logs. To prevent that, set allow-hub-commands = false in the [agent] \
+         table of this machine's config.toml."
+            .to_owned(),
+    ] {
+        assert!(before.contains(&expected), "{expected}: {said:?}");
+    }
+}
+
+#[then("the machine's terminal says nothing was sent")]
+fn says_nothing_sent(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(!said.success, "{said:?}");
+    assert!(
+        said.stderr.contains("Not paired: nothing was sent."),
+        "{said:?}"
+    );
+}
+
+/// With nobody to answer, a `pair` that comes to its question says there is
+/// no terminal to ask on.
+#[then("the machine's terminal neither said what pairing changes nor asked")]
+fn neither_told_nor_asked(agent: &mut Agent) {
+    let said = said(agent);
+    for unwanted in ["out of its report", ASKED, "No terminal to ask on"] {
+        assert!(!said.stderr.contains(unwanted), "{unwanted}: {said:?}");
     }
 }
 

@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use api::{IanaZone, MachineForkDto, MachinePairingDto, MsgArg, TokenCertificateDto};
+use api::{
+    IanaZone, MachineForkDto, MachinePairingDto, MsgArg, PairingSummaryDto, TokenCertificateDto,
+};
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
 
@@ -341,6 +343,16 @@ pub(crate) const fn certificate_said(certificate: Option<TokenCertificateDto>) -
         Some(TokenCertificateDto::Ca) => msg::UI_PAIRING_CERTIFICATE_CA,
         None => msg::UI_PAIR_WITH_HUB_CERTIFICATE_NONE,
     }
+}
+
+/// What the review says pairing changes on this machine (#2219).
+pub(crate) fn summary_said(_summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+    todo!()
+}
+
+/// Why the review can't be confirmed (#2219).
+pub(crate) fn held_said(_summary: Option<&PairingSummaryDto>) -> Option<MessageId> {
+    todo!()
 }
 
 /// What a refused step-up says, `on` when sign-in is on: the admin password

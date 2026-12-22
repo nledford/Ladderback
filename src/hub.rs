@@ -798,6 +798,19 @@ fn pairing_summary_lines(
     ]
 }
 
+/// What `pair` says pairing changes on this machine, in order (#2219).
+fn own_summary_lines(
+    _summary: &domain::fleet::PairingSummary,
+) -> [(MessageId, Vec<(&'static str, MsgArg)>); 3] {
+    todo!()
+}
+
+/// Whether a machine is paired with this one by the database in `data_dir`
+/// as it stands (#2219).
+async fn known_to_serve_machines(_data_dir: &Path) -> bool {
+    todo!()
+}
+
 /// `pairing-token --forget-computer`: forgets the computer the hub took
 /// under the machine named `hostname`, so the next one to connect as it is
 /// taken in its place: the way back for a machine refused as a second
@@ -2312,6 +2325,53 @@ mod tests {
         );
     }
 
+    /// `pair` says each part of what pairing changes on this machine, with
+    /// counts past the first four (#2219).
+    #[test]
+    fn pairing_says_each_part_of_the_machines_own_summary() {
+        let summary = |pausing: &[&str], hub_commands, left_out: &[&str]| {
+            let aliases = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|name| domain::RepositoryAlias::parse(name).expect("an alias"))
+                    .collect()
+            };
+            domain::fleet::PairingSummary::new(aliases(pausing), hub_commands, aliases(left_out))
+        };
+        let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
+        assert_eq!(
+            own_summary_lines(&summary(&["photos", "docs"], false, &["spare"])),
+            [
+                (msg::CLI_PAIR_SUMMARY_PAUSES, vec![names("photos, docs")]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_OFF, vec![]),
+                (msg::CLI_PAIR_SUMMARY_LEFT_OUT, vec![names("spare")]),
+            ]
+        );
+        let six = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(
+            own_summary_lines(&summary(&six, true, &six[..5])),
+            [
+                (
+                    msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(2))],
+                ),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (
+                    msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(1))],
+                ),
+            ]
+        );
+        assert_eq!(
+            own_summary_lines(&summary(&[], true, &[])),
+            [
+                (msg::CLI_PAIR_SUMMARY_PAUSES_NONE, vec![]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE, vec![]),
+            ]
+        );
+    }
+
     /// A registry the hub can't read stops its start with the message that
     /// names the registry, not the keys, and the database's text escaped.
     #[test]
@@ -2406,6 +2466,22 @@ mod tests {
             serves_as_hub(&store, paired.path(), None).await.ok(),
             Some(true)
         );
+    }
+
+    /// Before it asks the person, `ladderback pair` knows a machine that
+    /// others are paired with by its database alone, which it neither makes
+    /// nor takes for one while it can't read it (I10; #2219).
+    #[tokio::test]
+    async fn i10_a_machine_others_are_paired_with_is_known_before_pair_asks() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(!known_to_serve_machines(data.path()).await, "no database");
+        assert!(!data.path().join(DATABASE_FILE).exists(), "none is made");
+        let _alone = store_holding(data.path(), None).await;
+        assert!(!known_to_serve_machines(data.path()).await, "none paired");
+        let paired = tempfile::tempdir().unwrap();
+        let _store =
+            store_holding(paired.path(), Some("00000000-0000-0000-0000-000000000001")).await;
+        assert!(known_to_serve_machines(paired.path()).await);
     }
 
     /// A machine whose registry of paired machines can't be read serves as

@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use api::{
     ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto,
-    PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairedHubDto, PairingTokenTextDto,
+    PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairingTokenReadDto, PairingTokenTextDto,
 };
 use l10n::{Localizer, msg};
 use leptos::prelude::*;
@@ -177,7 +177,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let reading = RwSignal::new(false);
     // The hub the review shows, with the token that named it: Pair sends
     // that token, never what the field holds by then.
-    let shown = RwSignal::new(None::<(String, PairedHubDto)>);
+    let shown = RwSignal::new(None::<(String, PairingTokenReadDto)>);
     let open = RwSignal::new(false);
     let password = RwSignal::new(String::new());
     let step_up_error = RwSignal::new(None::<String>);
@@ -252,16 +252,18 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     return;
                 }
                 match answer {
-                    Some(Posted::Done(body)) => match serde_json::from_str::<PairedHubDto>(&body) {
-                        Ok(hub) => {
-                            shown.set(Some((ask.token, hub)));
-                            password.set(String::new());
-                            step_up_error.set(None);
-                            dialog_problem.set(None);
-                            open.set(true);
+                    Some(Posted::Done(body)) => {
+                        match serde_json::from_str::<PairingTokenReadDto>(&body) {
+                            Ok(hub) => {
+                                shown.set(Some((ask.token, hub)));
+                                password.set(String::new());
+                                step_up_error.set(None);
+                                dialog_problem.set(None);
+                                open.set(true);
+                            }
+                            Err(_) => problem.set(Some(unanswered(&localizer))),
                         }
-                        Err(_) => problem.set(Some(unanswered(&localizer))),
-                    },
+                    }
                     Some(Posted::Refused(
                         code @ (ErrorCode::TokenMalformed | ErrorCode::TokenUnsupported),
                         args,
@@ -295,7 +297,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         let confirmation = if on {
             password.get_untracked()
         } else {
-            hub.fingerprint.clone()
+            hub.hub.fingerprint
         };
         // The step-up is asked for again each time.
         password.set(String::new());
@@ -533,7 +535,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     let name = fingerprint_name.clone();
                     shown
                         .get()
-                        .map(|(_, hub)| {
+                        .map(|(_, PairingTokenReadDto { hub, .. })| {
                             view! {
                                 <dl>
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
