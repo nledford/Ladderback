@@ -97,6 +97,11 @@ async fn in_memory_schedule_store_meets_the_schedule_store_contract() {
 }
 
 #[tokio::test]
+async fn in_memory_schedule_store_replans_a_changed_schedule() {
+    contract::schedule_store::run_replan(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
 async fn in_memory_schedule_store_keeps_each_plans_pending_retry() {
     contract::schedule_store::run_retries(&InMemorySchedules::default()).await;
 }

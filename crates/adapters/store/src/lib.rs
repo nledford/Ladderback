@@ -1089,6 +1089,10 @@ impl ScheduleStore for SqliteStore {
         Ok(())
     }
 
+    async fn replan_run(&self, _run: &PlannedRun) -> Result<(), StoreError> {
+        todo!()
+    }
+
     async fn unplan(&self, plan: &PlanId) -> Result<(), StoreError> {
         let _call = self.call().await;
         sqlx::query(sql::UNPLAN)

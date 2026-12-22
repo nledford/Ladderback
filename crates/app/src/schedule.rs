@@ -46,8 +46,8 @@ use crate::maintenance::DueMaintenance;
 use crate::notifications::Report;
 use crate::overdue::{OverdueError, TellOverdue};
 use crate::ports::{
-    Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
-    PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
+    Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, OperationStore, PendingRetry,
+    PlannedRun, PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
 };
 use crate::pulse::Pulse;
 use crate::queue::{MaintenanceQueue, Place, RunQueue};
@@ -274,6 +274,9 @@ pub struct Scheduler {
     /// What tells a plan overdue, once per episode, at each pass after the
     /// due runs started (decision 252, point 7); none tells nothing.
     pub overdue: Option<Arc<TellOverdue>>,
+    /// The operation log, whose last success of a plan says whether the plan
+    /// was overdue when an edit moved its runs (decision 243, point 2).
+    pub operations: Arc<dyn OperationStore>,
 }
 
 /// A scheduled plan, as the loop holds it.
@@ -463,7 +466,7 @@ impl Scheduler {
             // The run the store keeps for the plan now, which the status
             // reads until the new one is kept.
             let (before, next) = match plans.planned.get_mut(plan) {
-                Some(held) if same_runs(&held.schedule, schedule) => {
+                Some(held) if same_runs(&held.schedule, schedule, &self.zone) => {
                     // Its conditions, overlap policy and locations' rules may
                     // have changed; its runs haven't.
                     held.schedule = schedule.clone();
@@ -991,7 +994,7 @@ fn zone_of<'a>(schedule: &'a Schedule, machine: &'a TimeZone) -> &'a TimeZone {
 /// Whether two schedules put runs at the same times: the same cadence, time
 /// zone and jitter. Catch-up and the AC power condition don't move a planned
 /// run.
-fn same_runs(held: &Schedule, read: &Schedule) -> bool {
+fn same_runs(held: &Schedule, read: &Schedule, _machine: &TimeZone) -> bool {
     held.cadence() == read.cadence() && held.zone() == read.zone() && held.jitter() == read.jitter()
 }
 
@@ -1019,7 +1022,7 @@ mod tests {
     use domain::execution::wake::WAKE_CHECK_EVERY;
     use domain::execution::{Operation, Trigger};
     use domain::planning::{
-        AgentConfig, AgentSettings, Concurrency, CronExpression, Hooks, Overlap, Plan,
+        AgentConfig, AgentSettings, Concurrency, CronExpression, Hooks, Interval, Overlap, Plan,
         RepositoryConfig, RepositorySettings, RetryPolicy, Schedule, ScheduleZone, Source,
     };
     use domain::secrets::{FileRead, SecretRef};
@@ -1032,9 +1035,10 @@ mod tests {
         same_runs, zone_of,
     };
     use crate::fakes::{
-        FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
+        FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryOperationStore,
+        InMemoryScheduleStore, SeededRandom,
     };
-    use crate::ports::{PendingRetry, PlatformError};
+    use crate::ports::{Clock as _, PendingRetry, PlatformError, ScheduleStore as _, StoreError};
     use crate::pulse::Pulse;
     use crate::queue::{MaintenanceQueue, Place, RunQueue};
     use crate::retry::{RunEnd, RunOutcome};
@@ -1133,6 +1137,7 @@ mod tests {
             changes: super::config_changes().1,
             pulse: Arc::new(Pulse::new(clock)),
             overdue: None,
+            operations: Arc::new(InMemoryOperationStore::new()),
         }
     }
 
@@ -1789,6 +1794,185 @@ mod tests {
         assert_eq!(hints.told().await, Vec::<Vec<Topic>>::new(), "gone");
     }
 
+    /// The configuration, with the plan `home` run on `cron`.
+    fn home_on(cron: &str) -> AgentConfig {
+        let config = home_retries_docs_does_not();
+        let mut plan = config.plan(&home()).unwrap().clone();
+        plan.schedule = Some(Schedule::new(CronExpression::parse(cron).unwrap()));
+        config.change_plan(plan).unwrap()
+    }
+
+    /// The scheduler as a person edits the schedule of `home`, never backed
+    /// up, while the agent serves.
+    struct Edited {
+        scheduler: Scheduler,
+        clock: Arc<FakeClock>,
+        schedules: Arc<InMemoryScheduleStore>,
+        hints: crate::event_bus::HeardHints,
+        said: Arc<Started>,
+        plans: Plans,
+    }
+
+    impl Edited {
+        /// `home` was first scheduled on `cron` at `since`, and it is `now`.
+        async fn scheduled(cron: &str, since: &str, now: &str) -> Self {
+            let clock = Arc::new(FakeClock::new(at(since)));
+            let schedules = Arc::new(InMemoryScheduleStore::new());
+            let said = Arc::new(Started::default());
+            let mut hints = crate::event_bus::HeardHints::on(clock.clone()).await;
+            let scheduler = Scheduler {
+                clock: clock.clone(),
+                schedules: schedules.clone(),
+                events: hints.bus.clone(),
+                ..scheduler(since, said.clone())
+            };
+            let mut plans = Plans::default();
+            scheduler.config.save(&home_on(cron)).await.unwrap();
+            scheduler.refresh(&mut plans).await;
+            hints.told().await;
+            clock.advance(clock.now().duration_until(at(now)));
+            Self {
+                scheduler,
+                clock,
+                schedules,
+                hints,
+                said,
+                plans,
+            }
+        }
+
+        /// The scheduler reads `home` on `cron`, and returns when it did.
+        async fn to(&mut self, cron: &str) -> Timestamp {
+            self.scheduler.config.save(&home_on(cron)).await.unwrap();
+            let read = self.clock.now();
+            self.pass().await;
+            read
+        }
+
+        async fn pass(&mut self) {
+            self.scheduler.refresh(&mut self.plans).await;
+        }
+
+        /// What the store keeps for `home`: its next run, and since when it
+        /// counts as scheduled.
+        async fn kept(&self) -> (Timestamp, Timestamp) {
+            let runs = self.schedules.planned_runs().await.unwrap();
+            let [run] = runs.as_slice() else {
+                panic!("one planned run: {runs:?}");
+            };
+            (run.at, run.since)
+        }
+    }
+
+    /// An edit the store refuses is kept and tried again at each pass, so a
+    /// database locked during it doesn't keep the plan's old overdue count
+    /// for good (#2472). Clients hear of it once the store took it.
+    #[tokio::test]
+    async fn an_edit_the_store_refuses_is_tried_again_until_it_takes_it() {
+        let scheduled = "2026-06-09T12:00:00Z";
+        let mut home = Edited::scheduled("0 3 * * *", scheduled, "2026-06-10T02:40:00Z").await;
+        let locked = ScheduleReport::Store(StoreError::Unavailable {
+            detail: "the database is locked".to_owned(),
+        });
+        let before = (at("2026-06-10T03:00:00Z"), at(scheduled));
+
+        home.schedules.refuse_planned_runs();
+        let edit = home.to("0 4 * * *").await;
+        assert_eq!(home.said.reports(), vec![locked.clone()]);
+        assert_eq!(home.kept().await, before);
+        assert_eq!(home.hints.told().await, Vec::<Vec<Topic>>::new());
+
+        home.pass().await;
+        assert_eq!(home.said.reports(), vec![locked.clone(), locked.clone()]);
+        assert_eq!(home.kept().await, before);
+        assert_eq!(home.hints.told().await, Vec::<Vec<Topic>>::new());
+
+        home.schedules.accept_planned_runs();
+        home.pass().await;
+        assert_eq!(
+            home.kept().await,
+            (at("2026-06-10T04:00:00Z"), edit),
+            "counted from the edit, not from when the store took it"
+        );
+        assert_eq!(home.hints.told().await, vec![vec![Topic::Plans]]);
+
+        home.pass().await;
+        assert_eq!(home.hints.told().await, Vec::<Vec<Topic>>::new(), "done");
+        assert_eq!(home.said.reports().len(), 2);
+    }
+
+    /// The daily run of 03:00 is overdue at 04:00: edited at 03:50, the plan
+    /// was on time, though the store takes the edit after 04:00.
+    #[tokio::test]
+    async fn a_refused_edit_is_judged_by_when_it_was_made() {
+        let mut home =
+            Edited::scheduled("0 3 * * *", "2026-06-09T12:00:00Z", "2026-06-10T03:50:00Z").await;
+        home.schedules.refuse_planned_runs();
+        let edit = home.to("0 2 * * 0").await;
+        home.clock.advance(SignedDuration::from_mins(20));
+        home.schedules.accept_planned_runs();
+        home.pass().await;
+        assert_eq!(home.kept().await, (at("2026-06-14T02:00:00Z"), edit));
+    }
+
+    /// The first edit, on time, makes the plan hourly from 02:00, so it is
+    /// overdue at 04:00; the second, at 05:00, finds it so.
+    #[tokio::test]
+    async fn edits_the_store_refuses_are_judged_one_after_the_other() {
+        let mut home =
+            Edited::scheduled("0 3 * * *", "2026-06-09T12:00:00Z", "2026-06-10T02:00:00Z").await;
+        home.schedules.refuse_planned_runs();
+        let first = home.to("0 * * * *").await;
+        home.clock.advance(SignedDuration::from_hours(3));
+        home.to("0 2 * * 0").await;
+        home.schedules.accept_planned_runs();
+        home.pass().await;
+        assert_eq!(
+            home.kept().await,
+            (at("2026-06-14T02:00:00Z"), first),
+            "overdue at the second edit, it counts from the first"
+        );
+    }
+
+    /// The status changed though the next run stays Sunday's: the plan
+    /// counts from the edit (decision 251, rule 4).
+    #[tokio::test]
+    async fn an_edit_that_keeps_the_next_run_announces_the_plans() {
+        let mut home =
+            Edited::scheduled("0 2 * * 0", "2026-06-08T12:00:00Z", "2026-06-11T12:00:00Z").await;
+        let sunday = at("2026-06-14T02:00:00Z");
+        assert_eq!(home.kept().await.0, sunday);
+        let edit = home.to("0 2 * * 0,3").await;
+        assert_eq!(home.kept().await, (sunday, edit));
+        assert_eq!(home.hints.told().await, vec![vec![Topic::Plans]]);
+    }
+
+    /// Without the plan's last success the edit can't be judged: its new
+    /// next run is kept at once, the rest once the log can be read.
+    #[tokio::test]
+    async fn an_edit_while_the_log_can_t_be_read_keeps_the_next_run_and_is_judged_later() {
+        let scheduled = "2026-06-09T12:00:00Z";
+        let mut home = Edited::scheduled("0 3 * * *", scheduled, "2026-06-10T02:40:00Z").await;
+        let unreadable = InMemoryOperationStore::new();
+        unreadable.fails_to_list();
+        home.scheduler.operations = Arc::new(unreadable);
+        let next = at("2026-06-10T04:00:00Z");
+        let edit = home.to("0 4 * * *").await;
+        assert_eq!(
+            home.said.reports(),
+            vec![ScheduleReport::Store(StoreError::Unavailable {
+                detail: "the operation log can't be read".to_owned(),
+            })]
+        );
+        assert_eq!(home.kept().await, (next, at(scheduled)));
+        assert_eq!(home.hints.told().await, vec![vec![Topic::Plans]]);
+
+        home.scheduler.operations = Arc::new(InMemoryOperationStore::new());
+        home.pass().await;
+        assert_eq!(home.kept().await, (next, edit));
+        assert_eq!(home.said.reports().len(), 1);
+    }
+
     /// A planned run the store can't keep is not announced: the status
     /// still reads the run before it.
     #[tokio::test]
@@ -1973,24 +2157,59 @@ mod tests {
     #[test]
     fn a_change_of_time_zone_moves_the_runs() {
         let berlin = daily().with_zone(named("Europe/Berlin"));
-        assert!(!same_runs(&daily(), &berlin));
-        assert!(!same_runs(&berlin, &daily().with_zone(named("Asia/Tokyo"))));
+        assert!(!same_runs(&daily(), &berlin, &TimeZone::UTC));
+        assert!(!same_runs(
+            &berlin,
+            &daily().with_zone(named("Asia/Tokyo")),
+            &TimeZone::UTC
+        ));
         assert!(same_runs(
             &berlin,
-            &daily().with_zone(named("Europe/Berlin"))
+            &daily().with_zone(named("Europe/Berlin")),
+            &TimeZone::UTC
         ));
+    }
+
+    #[test]
+    fn naming_the_machine_s_own_time_zone_keeps_the_runs() {
+        let machine = TimeZone::get("Europe/Berlin").unwrap();
+        let berlin = daily().with_zone(named("Europe/Berlin"));
+        assert!(same_runs(&daily(), &berlin, &machine));
+        assert!(same_runs(&berlin, &daily(), &machine));
+        assert!(!same_runs(
+            &daily(),
+            &daily().with_zone(named("Asia/Tokyo")),
+            &machine
+        ));
+    }
+
+    #[test]
+    fn a_time_zone_plays_no_part_in_an_interval_s_runs() {
+        let every =
+            |hours| Schedule::new(Interval::new(SignedDuration::from_hours(hours)).unwrap());
+        let berlin = every(6).with_zone(named("Europe/Berlin"));
+        assert!(same_runs(&every(6), &berlin, &TimeZone::UTC));
+        assert!(!same_runs(&every(8), &berlin, &TimeZone::UTC));
+        assert!(!same_runs(&daily(), &berlin, &TimeZone::UTC));
+    }
+
+    #[test]
+    fn a_jitter_of_no_time_is_no_jitter() {
+        let none = daily().with_jitter(SignedDuration::ZERO).unwrap();
+        assert!(same_runs(&daily(), &none, &TimeZone::UTC));
+        assert!(same_runs(&none, &daily(), &TimeZone::UTC));
     }
 
     #[test]
     fn a_change_of_catch_up_or_power_keeps_the_runs() {
         let changed = daily().with_catch_up(false).with_on_ac_power(true);
-        assert!(same_runs(&daily(), &changed));
+        assert!(same_runs(&daily(), &changed, &TimeZone::UTC));
     }
 
     #[test]
     fn a_change_of_jitter_moves_the_runs() {
         let spread = daily().with_jitter(SignedDuration::from_mins(10)).unwrap();
-        assert!(!same_runs(&daily(), &spread));
+        assert!(!same_runs(&daily(), &spread, &TimeZone::UTC));
     }
 
     #[test]

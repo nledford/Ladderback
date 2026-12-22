@@ -206,6 +206,10 @@ impl ScheduleStore for InMemoryScheduleStore {
         Ok(())
     }
 
+    async fn replan_run(&self, _run: &PlannedRun) -> Result<(), StoreError> {
+        todo!()
+    }
+
     async fn unplan(&self, plan: &PlanId) -> Result<(), StoreError> {
         self.refusing_planned()?;
         self.kept().remove(plan);

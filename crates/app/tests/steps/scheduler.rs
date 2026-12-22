@@ -751,6 +751,7 @@ impl SchedulerWorld {
                 events: self.events.clone(),
                 // The scenarios' changes are read at the next wake check.
                 changes: app::schedule::config_changes().1,
+                operations: self.store.clone(),
                 pulse: Arc::new(app::pulse::Pulse::new(self.clock.clone())),
                 // Told by the scenario's notification rules, once the agent
                 // starts.
@@ -1144,6 +1145,29 @@ fn network_back(agent: &mut Agent, seconds: i64) {
 async fn schedule_removed(agent: &mut Agent, name: String) {
     agent.scheduler.plan(&name).schedule = None;
     agent.scheduler.save().await;
+}
+
+#[then(regex = r#"^the agent's status says the plan "([^"]+)" is (not )?overdue$"#)]
+async fn status_overdue(agent: &mut Agent, name: String, not: String) {
+    let world = &agent.scheduler;
+    let read = app::status::ReadStatus::new(
+        world.config.clone(),
+        world.store.clone(),
+        world.schedules.clone(),
+        world.clock.clone(),
+        world.zone.clone(),
+        Arc::new(app::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
+    );
+    let status = read.read().await.expect("the status summary is read");
+    let plan = plan_id(&name);
+    let standing = status
+        .plans
+        .iter()
+        .find(|standing| standing.plan == plan)
+        .unwrap_or_else(|| panic!("the summary has no plan {name}"));
+    assert_eq!(standing.overdue, not.is_empty(), "{name}");
 }
 
 #[then(expr = "the plan {string} ran once, on schedule, at {string}")]

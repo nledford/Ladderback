@@ -921,6 +921,15 @@ fn ends(
         }
 }
 
+/// The run `plan`'s overdue instant counts from: its last successful backup,
+/// however far back `operations` holds it.
+pub(crate) async fn last_success(
+    _operations: &dyn OperationStore,
+    _plan: &PlanId,
+) -> Result<Option<CountedFrom>, StoreError> {
+    todo!()
+}
+
 /// Whether `record` is a successful backup, with warnings or without.
 fn is_success(record: &OperationRecord) -> bool {
     record.kind == OperationKind::Backup
