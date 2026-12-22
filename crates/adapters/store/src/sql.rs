@@ -235,6 +235,34 @@ pub(crate) const KEEP_OVERDUE_TOLD: &str = concat!(
 /// Forgets a plan's told overdue episode. Parameter: `plan_id`.
 pub(crate) const FORGET_OVERDUE_TOLD: &str = "DELETE FROM overdue_told WHERE plan_id = ?";
 
+/// Keeps what a scheduled prune found of restic (decision 255, point 10),
+/// replacing the last that found the same of the repository under the alias:
+/// the new row takes the next `id`, so it comes after every one kept.
+/// Parameters: `repo_uuid`, `repo_alias`, `activity`, `began_at`,
+/// `ended_at`.
+pub(crate) const RECORD_RESTIC_JUDGMENT: &str = concat!(
+    "INSERT OR REPLACE INTO restic_judgments ",
+    "(repo_uuid, repo_alias, activity, began_at, ended_at) VALUES (?, ?, ?, ?, ?)"
+);
+
+/// Drops the judgments that found one thing of restic in a repository,
+/// under each alias it had. Parameters: `repo_uuid`, `activity`.
+pub(crate) const FORGET_RESTIC_JUDGMENTS: &str =
+    "DELETE FROM restic_judgments WHERE repo_uuid = ? AND activity = ?";
+
+/// What scheduled prunes found of restic in a repository, in the order
+/// recorded. Parameter: `repo_uuid`.
+pub(crate) const RESTIC_JUDGMENTS_BY_ID: &str = concat!(
+    "SELECT activity, began_at, ended_at FROM restic_judgments ",
+    "WHERE repo_uuid = ? ORDER BY id"
+);
+
+/// The same of whichever repository an alias named. Parameter: `repo_alias`.
+pub(crate) const RESTIC_JUDGMENTS_BY_ALIAS: &str = concat!(
+    "SELECT activity, began_at, ended_at FROM restic_judgments ",
+    "WHERE repo_alias = ? ORDER BY id"
+);
+
 /// Every plan's pending retry, in the order of the plans' IDs.
 pub(crate) const PENDING_RETRIES: &str =
     "SELECT plan_id, attempt, retry_at, until FROM retry_state ORDER BY plan_id";

@@ -28,6 +28,7 @@ use domain::planning::{
     ConfigRevision, ProposalId, ProposalStatus, Proposer, Rationale, RejectReason,
     ScheduledMaintenance,
 };
+use domain::repository_activity::{ResticActivity, ResticJudgment};
 use domain::run_log::RunCounts;
 use domain::updates::Version;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SnapshotId, Timestamp, Uuid};
@@ -336,6 +337,27 @@ pub(crate) fn overdue_told(row: &SqliteRow) -> Result<OverdueTold, StoreError> {
             .text("against")?
             .map(|text| reader.operation_id(&text))
             .transpose()?,
+    })
+}
+
+/// A row of `restic_judgments`: what a scheduled prune found of restic
+/// (decision 255, point 10).
+pub(crate) fn restic_judgment(row: &SqliteRow) -> Result<ResticJudgment, StoreError> {
+    let reader = Reader {
+        row,
+        scope: "a judgment of restic".to_owned(),
+    };
+    let activity = reader.required_text("activity")?;
+    let activity = ResticActivity::parse(&activity).ok_or_else(|| {
+        reader.corrupt(
+            "activity",
+            format!("{} is not what a prune finds of restic", shown(&activity)),
+        )
+    })?;
+    Ok(ResticJudgment {
+        activity,
+        began: reader.required_time("began_at")?,
+        ended: reader.required_time("ended_at")?,
     })
 }
 

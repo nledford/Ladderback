@@ -118,7 +118,11 @@ pub struct ReleaseCheck {
 /// - [`record_restic_judgment`](Self::record_restic_judgment) keeps what a
 ///   scheduled prune's look at restic found of a repository (decision 255,
 ///   point 10), its times cut to the millisecond, in place of the last one
-///   that found the same of that repository under that alias;
+///   that found the same of that repository under that alias. Once those
+///   kept of the repository, by its ID, no longer say that restic writes
+///   ([`restic_writing`](domain::repository_activity::restic_writing)), the
+///   same write drops all of them that found it active, under whatever
+///   alias, so no later quiet one brings that back;
 ///   [`restic_judgments`](Self::restic_judgments) returns those kept of one
 ///   repository, by its ID under whatever alias, or by its alias whatever
 ///   its ID, in the order they were recorded, whatever their times.

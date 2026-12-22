@@ -1,6 +1,7 @@
 use super::preview::{ResticRefusal, log_restic_active};
 use super::read::in_listing_turn;
 use super::*;
+use crate::ports::ScheduleStore;
 
 impl RunMaintenance {
     /// Takes the assessed run's repository slot (I7): the operation is stored
@@ -22,7 +23,7 @@ impl RunMaintenance {
         assessment: MaintenanceAssessment,
     ) -> Result<PreparedMaintenance, MaintenanceError> {
         let operation = self.queued(&assessment);
-        Ok(self.take_slot(assessment, operation, None).await?)
+        Ok(self.take_slot(assessment, operation, None, None).await?)
     }
 
     /// Takes the assessed run's place in the maintenance queue, under
@@ -93,33 +94,42 @@ impl RunMaintenance {
     /// does: restic went unjudged. Otherwise says the warning the run
     /// carries, if any: restic's locks couldn't be looked at, so the prune
     /// goes ahead without knowing. Logs nothing: the refusal is logged
-    /// where it is applied.
+    /// where it is applied. What it finds is kept in `judgments`, a scheduled
+    /// prune's, whatever refuses the prune after it (decision 255, point 10).
     async fn restic_still_quiet(
         &self,
         op: OperationId,
+        alias: &RepositoryAlias,
         job: &Job,
+        judgments: Option<&dyn ScheduleStore>,
     ) -> Result<Option<Warning>, ResticRefusal> {
         let Some(access) = job.access() else {
             return Ok(None);
         };
         // The listing reads the repository's whole index, so it takes its
         // turn with the daemon's other listings (#710).
-        in_listing_turn(self.clock.as_ref(), &self.listings, async {
-            Ok(self.restic_quiet(op, access).await)
+        let look = in_listing_turn(self.clock.as_ref(), &self.listings, async {
+            Ok(self.look_for_restic(op, access).await)
         })
         .await
-        .unwrap_or_else(|error| Err(ResticRefusal::Unlisted(error)))
-        .map(|(_, warning)| warning)
+        .map_err(ResticRefusal::Unlisted)?;
+        if let Some(judgments) = judgments {
+            self.keep_judgment(alias, access.id.as_ref(), &look, judgments)
+                .await;
+        }
+        look.quiet.map(|(_, warning)| warning)
     }
 
     /// Takes the repository's slot (I7) for `operation`, the assessed run
     /// as it was queued, and starts it, holding `place` until `execute`
-    /// ends.
+    /// ends. `judgments` keeps what a scheduled prune finds of restic; none
+    /// for a person's run.
     pub(super) async fn take_slot(
         &self,
         assessment: MaintenanceAssessment,
         mut operation: Operation,
         place: Option<Place>,
+        judgments: Option<&dyn ScheduleStore>,
     ) -> Result<PreparedMaintenance, SlotRefused> {
         let MaintenanceAssessment {
             operation: _,
@@ -141,7 +151,8 @@ impl RunMaintenance {
         // read of a forget, may keep it for up to `READ_TIMEOUT`, and the
         // lock isn't fair, so a lock restic takes meanwhile goes unseen.
         let restic = if prune {
-            self.restic_still_quiet(operation.id(), &job).await
+            self.restic_still_quiet(operation.id(), &alias, &job, judgments)
+                .await
         } else {
             Ok(None)
         };

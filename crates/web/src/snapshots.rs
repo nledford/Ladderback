@@ -847,11 +847,16 @@ fn Repository(
     // when it comes, as a condition is everywhere it is told, and not again
     // when another comes or goes beside it.
     let conditions = Memo::new(move |_| page.standing.with(|standing| standing.conditions.clone()));
+    let locks_unseen =
+        Memo::new(move |_| page.standing.with(|standing| standing.restic_locks_unseen));
     Effect::new(move |said: Option<Vec<RepositoryConditionDto>>| {
         let now = conditions.get();
         for condition in maintenance::newly_needed(&said.unwrap_or_default(), &now) {
-            let alert =
-                maintenance::condition_alert(condition, page.maintained.get_untracked(), false);
+            let alert = maintenance::condition_alert(
+                condition,
+                page.maintained.get_untracked(),
+                locks_unseen.get_untracked(),
+            );
             say(Politeness::Assertive, &page.plain(alert.said));
         }
         now
@@ -859,10 +864,14 @@ fn Repository(
     let condition_alerts = move || {
         let maintained = page.maintained.get();
         let now = conditions.get();
+        let unseen = locks_unseen.get();
         let check = maintenance::offers_check(&now, maintained).then(|| condition_check_view(page));
         let alerts = now
             .into_iter()
-            .map(|condition| condition_alert_view(page, condition, maintained))
+            .map(|condition| {
+                let alert = maintenance::condition_alert(condition, maintained, unseen);
+                condition_alert_view(page, alert)
+            })
             .collect::<Vec<_>>();
         view! {
             {alerts}
@@ -1064,17 +1073,12 @@ fn Repository(
     }
 }
 
-/// The alert of the repository's `condition`, as `maintenance::condition_alert`
-/// decides it for a repository this agent `maintained` or not: what is
-/// wrong, then, when there is one, the next step with the guide's section on
-/// damage. The check that ends a condition is offered once, after every
-/// alert, by [`condition_check_view`].
-fn condition_alert_view(
-    page: Page,
-    condition: RepositoryConditionDto,
-    maintained: bool,
-) -> impl IntoView {
-    let alert = maintenance::condition_alert(condition, maintained, false);
+/// The `alert` of one of the repository's conditions, as
+/// `maintenance::condition_alert` decides it: what is wrong, then, when
+/// there is one, the next step with the guide's section on damage. The check
+/// that ends a condition is offered once, after every alert, by
+/// [`condition_check_view`].
+fn condition_alert_view(page: Page, alert: maintenance::ConditionAlert) -> impl IntoView {
     let guide = alert
         .guide
         .then(|| Destination::outside(DAMAGE_GUIDE_URL))

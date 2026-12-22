@@ -172,6 +172,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "pairing summary",
         "a5e95b45300e623473d38d1125181988561b9ea23029c0f48aef49e131d6d6f8f2c7a84c10620805cba3e7da1736168f",
     ),
+    (
+        32,
+        "restic judgments",
+        "51d233a36b6c2a15c6a0421fc4e011b4e431986245f121418e046c353f9fa0b37c58a46f4f3c1b0caa03947a8b1c2003",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

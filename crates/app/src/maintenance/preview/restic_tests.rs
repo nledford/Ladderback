@@ -477,6 +477,11 @@ async fn a_fresh_restic_lock_refuses_the_preview_and_the_run() {
 /// What a scheduled prune's assessment of `engine`'s repository, each
 /// listing of which takes a minute, keeps of restic.
 async fn kept_of_restic(engine: Arc<Repository>) -> Vec<ResticJudgment> {
+    kept_by(ScheduledMaintenance::Prune, engine).await
+}
+
+/// [`kept_of_restic`], of a scheduled run of `kind`.
+async fn kept_by(kind: ScheduledMaintenance, engine: Arc<Repository>) -> Vec<ResticJudgment> {
     let clock = clock();
     *engine
         .listing_takes_a_minute
@@ -485,13 +490,7 @@ async fn kept_of_restic(engine: Arc<Repository>) -> Vec<ResticJudgment> {
     let schedules = InMemoryScheduleStore::new();
     let _ = maintaining_on(engine, clock)
         .await
-        .assess_scheduled(
-            op(),
-            &alias(),
-            ScheduledMaintenance::Prune,
-            Trigger::Schedule,
-            &schedules,
-        )
+        .assess_scheduled(op(), &alias(), kind, Trigger::Schedule, &schedules)
         .await;
     schedules
         .restic_judgments(RepositoryKey::Id(&repository_id()))
@@ -519,6 +518,16 @@ async fn a_scheduled_assessment_keeps_what_it_found_of_restic_and_when() {
             "{locks:?}"
         );
     }
+}
+
+/// A scheduled check runs whatever restic does, so it lists nothing to look
+/// for it and keeps nothing.
+#[tokio::test]
+async fn a_scheduled_check_looks_for_no_restic() {
+    let engine = Repository::holding(&[(30 * DAY, LADDERBACK)], LockCheck::Fresh);
+    let kept = kept_by(ScheduledMaintenance::Check, engine.clone()).await;
+    assert_eq!(kept, []);
+    assert_eq!(engine.listings(), 0);
 }
 
 /// A listing that fails found nothing of restic, unless it saw a lock that

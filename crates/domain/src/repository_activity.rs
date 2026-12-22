@@ -59,12 +59,21 @@ pub enum ResticActivity {
 impl ResticActivity {
     /// The name the store keeps it under.
     pub fn as_str(self) -> &'static str {
-        todo!("#2446")
+        match self {
+            Self::Quiet => "quiet",
+            Self::Active => "active",
+            Self::LocksUnchecked => "locks-unchecked",
+        }
     }
 
     /// Reads [`as_str`](Self::as_str)'s name back; `None` for any other.
-    pub fn parse(_text: &str) -> Option<Self> {
-        todo!("#2446")
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "quiet" => Some(Self::Quiet),
+            "active" => Some(Self::Active),
+            "locks-unchecked" => Some(Self::LocksUnchecked),
+            _ => None,
+        }
     }
 }
 
@@ -83,8 +92,8 @@ pub struct ResticJudgment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResticWriting {
     /// Whether a later scheduled prune couldn't look at restic's locks and
-    /// found no recent snapshot of it: the prunes run again, but nothing
-    /// tells whether restic still writes.
+    /// found no recent snapshot of it: restic no longer refuses the prunes,
+    /// but nothing tells whether it still writes.
     pub locks_unseen: bool,
 }
 
@@ -93,8 +102,28 @@ pub struct ResticWriting {
 /// one that began after that one ended finds it quiet. A judgment that
 /// couldn't see restic's locks ends nothing (§16, decision 255, point 11).
 #[must_use]
-pub fn restic_writing(_judgments: &[ResticJudgment]) -> Option<ResticWriting> {
-    todo!("#2446")
+pub fn restic_writing(judgments: &[ResticJudgment]) -> Option<ResticWriting> {
+    // When the newest judgment that found restic active ended, and what
+    // those since then make of it.
+    let mut standing: Option<(Timestamp, ResticWriting)> = None;
+    for judgment in judgments {
+        match (judgment.activity, &mut standing) {
+            (ResticActivity::Active, _) => {
+                let writing = ResticWriting {
+                    locks_unseen: false,
+                };
+                standing = Some((judgment.ended, writing));
+            }
+            (ResticActivity::Quiet, Some((ended, _))) if judgment.began > *ended => {
+                standing = None;
+            }
+            (ResticActivity::LocksUnchecked, Some((ended, writing))) if judgment.began > *ended => {
+                writing.locks_unseen = true;
+            }
+            _ => {}
+        }
+    }
+    standing.map(|(_, writing)| writing)
 }
 
 /// Whether restic still writes to a repository of `snapshots`, each its

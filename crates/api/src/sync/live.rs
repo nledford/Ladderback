@@ -33,7 +33,8 @@ pub struct PlansPayload {
 /// A repository's condition (decision 231) as a machine relays it: the
 /// repository's alias on the machine, its ID once the entry records one
 /// (`id`), the condition by its wire name (`index-incomplete`,
-/// `packs-missing`) and whether a check on the machine ends it (`here`).
+/// `packs-missing`, `restic-writing`) and whether the machine itself ends
+/// it (`here`).
 /// Keys are short so the conditions take little of the frame.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConditionPayload {

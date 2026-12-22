@@ -1197,7 +1197,18 @@ pub(crate) fn repository_words(
                 msg::UI_DASHBOARD_ATTENTION_PACKS_MISSING,
             )
         }
-        RepositoryConditionDto::ResticWriting => todo!("#2446"),
+        RepositoryConditionDto::ResticWriting => {
+            let locks = if attention.restic_locks_unseen {
+                "unseen"
+            } else {
+                "seen"
+            };
+            args.push(("locks", text(locks)));
+            pick(
+                msg::UI_MACHINE_CARD_RESTIC_WRITING,
+                msg::UI_DASHBOARD_ATTENTION_RESTIC_WRITING,
+            )
+        }
         RepositoryConditionDto::Unknown => pick(
             msg::UI_MACHINE_CARD_UNKNOWN_CONDITION,
             msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION,

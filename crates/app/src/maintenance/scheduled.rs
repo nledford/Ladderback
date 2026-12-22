@@ -63,7 +63,9 @@ impl RunMaintenance {
     /// the share to read the entry says then. A run its next occurrence
     /// finds still held is skipped, and the skip recorded in `skips`: a
     /// skip the store refuses is told back with the store's error, and the
-    /// run is skipped all the same.
+    /// run is skipped all the same. What a prune finds of restic, at its
+    /// assessment and again at its turn, is kept in `skips` too (decision
+    /// 255, point 10).
     pub async fn queue_scheduled<G: Send>(
         &self,
         op: OperationId,
@@ -115,7 +117,7 @@ impl RunMaintenance {
                 let alias = assessment.alias.clone();
                 let mut operation = self.queued(&assessment);
                 match self
-                    .take_slot(assessment, operation.clone(), Some(place))
+                    .take_slot(assessment, operation.clone(), Some(place), Some(skips))
                     .await
                 {
                     Ok(prepared) => {
@@ -213,7 +215,8 @@ impl RunMaintenance {
             }
         }
         ScheduledEnd::Finished(Box::new(
-            self.run_turn(assessment, operation, place, cancel).await,
+            self.run_turn(assessment, operation, place, Some(skips), cancel)
+                .await,
         ))
     }
 
@@ -259,7 +262,7 @@ impl RunMaintenance {
             .repository(alias)
             .is_some_and(|entry| entry.schedules.waits_for_backups(due.kind));
         let mut assessment = match self
-            .scheduled_assessment(op, alias, due.kind, due.trigger.clone())
+            .scheduled_assessment(op, alias, due.kind, due.trigger.clone(), skips)
             .await
         {
             Ok(assessment) => assessment,

@@ -88,8 +88,10 @@ struct Stuck(crate::event_bus::BroadcastEventBus);
 
 #[async_trait]
 impl EventBus for Stuck {
-    async fn publish(&self, _event: api::UiEvent) {
-        futures::future::pending::<()>().await;
+    async fn publish(&self, event: api::UiEvent) {
+        if !matches!(event, UiEvent::Changed { .. }) {
+            futures::future::pending::<()>().await;
+        }
     }
 
     async fn subscribe_from(&self, after: Option<api::EventCursor>) -> EventSubscription {

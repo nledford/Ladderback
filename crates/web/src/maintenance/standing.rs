@@ -107,10 +107,14 @@ impl Standing {
         self.shown = maintains
             .into_iter()
             .find(|maintained| maintained.repository == alias);
+        self.restic_locks_unseen = false;
         self.conditions = attention
             .into_iter()
             .filter(|attention| attention.repository == alias)
-            .map(|attention| attention.condition)
+            .map(|attention| {
+                self.restic_locks_unseen |= attention.restic_locks_unseen;
+                attention.condition
+            })
             .collect();
     }
 }
@@ -151,11 +155,13 @@ pub(crate) fn offers_check(conditions: &[RepositoryConditionDto], maintained: bo
 /// The alert of a repository in `condition`, which this agent `maintained`
 /// or not: only a check here ends an incomplete index, so a repository
 /// maintained elsewhere says to maintain it here first. Missing packs
-/// alike: only a check here counts them all again.
+/// alike: only a check here counts them all again. Restic writing to it is
+/// no damage and no check ends it, so it offers neither the check nor the
+/// guide; `restic_locks_unseen` picks its words (decision 255, point 12).
 pub(crate) fn condition_alert(
     condition: RepositoryConditionDto,
     maintained: bool,
-    _restic_locks_unseen: bool,
+    restic_locks_unseen: bool,
 ) -> ConditionAlert {
     match condition {
         RepositoryConditionDto::IndexIncomplete => ConditionAlert {
@@ -178,7 +184,22 @@ pub(crate) fn condition_alert(
             check: maintained,
             guide: true,
         },
-        RepositoryConditionDto::ResticWriting => todo!("#2446"),
+        RepositoryConditionDto::ResticWriting => {
+            let (said, next) = if restic_locks_unseen {
+                (
+                    msg::UI_RESTIC_LOCKS_UNSEEN,
+                    msg::UI_RESTIC_LOCKS_UNSEEN_NEXT,
+                )
+            } else {
+                (msg::UI_RESTIC_WRITING, msg::UI_RESTIC_WRITING_NEXT)
+            };
+            ConditionAlert {
+                said,
+                next: Some(next),
+                check: false,
+                guide: false,
+            }
+        }
         RepositoryConditionDto::Unknown => ConditionAlert {
             said: msg::UI_REPOSITORY_UNKNOWN_CONDITION,
             next: None,

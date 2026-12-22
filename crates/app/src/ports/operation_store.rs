@@ -437,7 +437,9 @@ impl OperationRecord {
     /// code (a restore, a download), or was refused as a prune over it
     /// (`prune-refused-repository-damaged`). Pack files missing (#2234): a
     /// check whose result counts one gone from storage or of another size,
-    /// or a prune refused for one (`prune-refused-pack-missing`).
+    /// or a prune refused for one (`prune-refused-pack-missing`). Restic
+    /// writing: never, as what scheduled prunes find of it is kept apart
+    /// (decision 255).
     pub fn notices(&self, condition: RepositoryCondition) -> bool {
         match condition {
             RepositoryCondition::IndexIncomplete => {
@@ -463,7 +465,8 @@ impl OperationRecord {
                     }
                 )
             }
-            RepositoryCondition::ResticWriting(_) => todo!("#2446"),
+            // Judged by scheduled prunes, not read from the log.
+            RepositoryCondition::ResticWriting(_) => false,
         }
     }
 

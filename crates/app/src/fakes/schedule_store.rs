@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use domain::execution::retry::RetryScheduled;
 use domain::execution::skipped::{MAX_SKIPPED_KEPT, ScheduledRun, SkippedRun};
 use domain::planning::ScheduledMaintenance;
-use domain::repository_activity::ResticJudgment;
+use domain::repository_activity::{ResticActivity, ResticJudgment, restic_writing};
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 
 use crate::fakes::InMemoryOperationStore;
@@ -43,6 +43,11 @@ pub struct InMemoryScheduleStore {
     /// Whether its planned runs can't be read, as a database that fails
     /// does.
     unreadable_runs: std::sync::atomic::AtomicBool,
+    /// What scheduled prunes found of restic, in the order recorded.
+    restic_judgments: Mutex<Vec<(RepositoryId, RepositoryAlias, ResticJudgment)>>,
+    /// Whether it refuses to keep a judgment of restic, as a locked database
+    /// does.
+    refusing_judgments: std::sync::atomic::AtomicBool,
     /// The operation log in the same database, whose queued scheduled runs
     /// a skip at their turn removes: one of its own, unless it shares one.
     operations: std::sync::Arc<InMemoryOperationStore>,
@@ -74,7 +79,8 @@ impl InMemoryScheduleStore {
 
     /// From now on, refuses to keep a judgment of restic.
     pub fn refuse_restic_judgments(&self) {
-        todo!("#2446")
+        self.refusing_judgments
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// From now on, refuses to keep or forget a planned run, a plan's or a
@@ -401,17 +407,58 @@ impl ScheduleStore for InMemoryScheduleStore {
 
     async fn record_restic_judgment(
         &self,
-        _repository: &RepositoryId,
-        _alias: &RepositoryAlias,
-        _judgment: &ResticJudgment,
+        repository: &RepositoryId,
+        alias: &RepositoryAlias,
+        judgment: &ResticJudgment,
     ) -> Result<(), StoreError> {
-        todo!("#2446")
+        if self
+            .refusing_judgments
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database is locked".to_owned(),
+            });
+        }
+        let kept = ResticJudgment {
+            activity: judgment.activity,
+            began: to_the_millisecond(judgment.began),
+            ended: to_the_millisecond(judgment.ended),
+        };
+        let mut all = self
+            .restic_judgments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        all.retain(|(id, named, before)| {
+            (id, named, before.activity) != (repository, alias, kept.activity)
+        });
+        all.push((repository.clone(), alias.clone(), kept));
+        let known: Vec<_> = all
+            .iter()
+            .filter(|(id, _, _)| id == repository)
+            .map(|(_, _, judgment)| *judgment)
+            .collect();
+        if restic_writing(&known).is_none() {
+            all.retain(|(id, _, judgment)| {
+                id != repository || judgment.activity != ResticActivity::Active
+            });
+        }
+        Ok(())
     }
 
     async fn restic_judgments(
         &self,
-        _repository: RepositoryKey<'_>,
+        repository: RepositoryKey<'_>,
     ) -> Result<Vec<ResticJudgment>, StoreError> {
-        todo!("#2446")
+        Ok(self
+            .restic_judgments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(id, alias, _)| match repository {
+                RepositoryKey::Id(asked) => id == asked,
+                RepositoryKey::Alias(asked) => alias == asked,
+            })
+            .map(|(_, _, judgment)| *judgment)
+            .collect())
     }
 }

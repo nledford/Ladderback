@@ -226,11 +226,12 @@ pub(super) async fn start(
 /// repository finds the check waiting (#1907). One held by backups to the
 /// repository, or by another run of it, waits on that task, and is
 /// skipped, and the skip recorded, once its next occurrence comes. A run
-/// refused, by I7, the lease, the owner or a restart that waits, stores
-/// nothing and is a line in the daemon's log naming the repository and the
-/// reason; a prune refused while restic still writes to the repository is
-/// stored as failed with its code, at its assessment or its turn alike
-/// (#2398).
+/// refused, by I7, the lease, the owner or a restart that waits, stores no
+/// operation and is a line in the daemon's log naming the repository and
+/// the reason; a prune refused while restic still writes to the repository
+/// is stored as failed with its code, at its assessment or its turn alike
+/// (#2398). What a prune's looks at restic found is kept whatever refuses
+/// it after them (decision 255, point 10).
 pub(super) fn start_scheduled(runner: &PlanRunner, due: DueMaintenance) {
     let use_case = runner.maintenance();
     let registry = Arc::clone(&runner.registry);
