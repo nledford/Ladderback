@@ -17,6 +17,10 @@ struct Stored<Name> {
     left_out: Vec<Name>,
     #[serde(default)]
     left_out_more: u64,
+    /// Absent in a row an earlier build wrote, whose machines it heard
+    /// without their `consent` (#2220).
+    #[serde(default)]
+    consent: bool,
 }
 
 fn names(list: &FirstRepositories) -> Vec<&str> {
@@ -31,6 +35,7 @@ pub(crate) fn encode(summary: &PairingSummary) -> Result<String, StoreError> {
         hub_commands: summary.hub_commands,
         left_out: names(&summary.left_out),
         left_out_more: summary.left_out.more(),
+        consent: summary.consent,
     })
     .map_err(|error| StoreError::Unavailable {
         detail: format!("a pairing summary can't be encoded: {error}"),
@@ -44,7 +49,7 @@ pub(crate) fn decode(text: &str) -> Option<PairingSummary> {
         pausing: FirstRepositories::told(&stored.pausing, stored.pausing_more)?,
         hub_commands: stored.hub_commands,
         left_out: FirstRepositories::told(&stored.left_out, stored.left_out_more)?,
-        consent: false,
+        consent: stored.consent,
     })
 }
 

@@ -21,6 +21,7 @@ use super::wire::{
     self, HubMessage, agent_envelope_frame, connect_frame, hello_payload, hub_message, proof_frame,
     read_welcome,
 };
+use crate::hub_commands::AnswerHubCommands;
 use crate::ports::{
     Clock, HubConnector, HubLink, Identity, IdentityError, LinkError, Random, RandomUnavailable,
     Signing, SigningError,
@@ -192,6 +193,15 @@ pub struct AfterLeaving {
     pub held: Option<domain::maintenance::ReportedHold>,
 }
 
+/// What the agent's `Hello` says it takes from its hub.
+pub(crate) enum Takes {
+    /// As given; none said when the caller takes none.
+    Said(Option<Accepts>),
+    /// What these answers take from the hub the connection proves, asked
+    /// once it has: the pin's consent is to one hub (decision 259).
+    AnsweredBy(Arc<AnswerHubCommands>),
+}
+
 /// What the agent's `Hello` says of the machine: its hostname, its machine
 /// zone, none when its zone has no IANA name, and where its outbox stands,
 /// none when the connection carries no reports or the outbox holds none
@@ -200,9 +210,8 @@ pub(crate) struct Introduction {
     pub(crate) hostname: Hostname,
     pub(crate) zone: Option<MachineZone>,
     pub(crate) outbox: Option<OutboxPosition>,
-    /// The commands it takes from its hub; none said when the caller takes
-    /// none (decision 176).
-    pub(crate) accepts: Option<Accepts>,
+    /// The commands it takes from its hub (decision 176).
+    pub(crate) takes: Takes,
     /// What it tells of the hub the machine left (#2078).
     pub(crate) leaving: AfterLeaving,
     /// What pairing changes on the machine (#2218).
@@ -268,7 +277,7 @@ impl ConnectToHub {
                 hostname,
                 zone,
                 outbox: None,
-                accepts: None,
+                takes: Takes::Said(None),
                 leaving: AfterLeaving::default(),
                 summary,
             },
@@ -332,7 +341,7 @@ impl ConnectToHub {
                 hostname,
                 zone,
                 outbox,
-                accepts,
+                takes: Takes::Said(accepts),
                 leaving,
                 summary: None,
             },
@@ -351,7 +360,7 @@ impl ConnectToHub {
             hostname,
             zone,
             outbox,
-            accepts,
+            takes,
             leaving,
             summary,
         } = introduction;
@@ -406,7 +415,7 @@ impl ConnectToHub {
                 hostname,
                 zone,
                 outbox,
-                accepts,
+                takes,
                 leaving,
                 summary,
             },
@@ -440,7 +449,7 @@ impl ConnectToHub {
                 hostname,
                 zone,
                 outbox: None,
-                accepts: None,
+                takes: Takes::Said(None),
                 leaving: AfterLeaving::default(),
                 summary,
             },
@@ -646,6 +655,13 @@ impl ConnectToHub {
             agent_proof,
         }))
         .await?;
+        // Asked of the hub the `Challenge` proved. A recovery this
+        // connection follows isn't in the pin on disk yet, so its hub is
+        // told the machine takes nothing.
+        let accepts = match &introduction.takes {
+            Takes::Said(accepts) => accepts.clone(),
+            Takes::AnsweredBy(answers) => Some(answers.accepts(&pin.hub_key).await),
+        };
         let hello = Hello {
             agent_version: self.version.clone(),
             // The name the machine paired under; the computer's own for a
@@ -660,11 +676,17 @@ impl ConnectToHub {
                 .as_ref()
                 .map(|identifier| MachineFingerprint::of(agent_id, identifier)),
             outbox: introduction.outbox,
-            accepts: introduction.accepts,
+            accepts,
             old_hub_gone: introduction.leaving.old_hub_gone,
             held_after_leaving: introduction.leaving.held,
             reads: ShapesRead::OWN_SESSION,
-            summary: introduction.summary,
+            // The answer the pin keeps for this hub, never the
+            // configuration's: an older hub shows it as what the machine
+            // takes (decision 259).
+            summary: introduction.summary.map(|summary| PairingSummary {
+                hub_commands: pin.consents_to_commands(),
+                ..summary
+            }),
         };
         let payload = hello_payload(&hello);
         let kind = hello_kind();

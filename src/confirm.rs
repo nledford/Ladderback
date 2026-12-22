@@ -3,7 +3,7 @@
 use std::io;
 
 use api::MsgArg;
-use l10n::{Localizer, MessageId};
+use l10n::{Localizer, MessageId, msg};
 
 use crate::output::to_stderr;
 use crate::say;
@@ -26,6 +26,32 @@ pub(crate) fn confirmed(
     yes: bool,
 ) -> io::Result<bool> {
     confirmed_with(localizer, question, &[], at_terminal, yes)
+}
+
+/// Asks the person at the terminal whether their hub may run commands on
+/// this machine, offered `default` as `allow-hub-commands` gives it (#2220).
+pub(crate) fn command_consent(localizer: &Localizer, default: bool) -> io::Result<bool> {
+    let ask = if default {
+        msg::CLI_PAIR_COMMANDS_ASK_ON
+    } else {
+        msg::CLI_PAIR_COMMANDS_ASK_OFF
+    };
+    to_stderr(&format!("{} ", localizer.message(ask, &[])))?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(consent_answer(&answer, default))
+}
+
+/// What an answer to [`command_consent`] means: an empty line takes the
+/// default, `y` or `yes` grants, and anything else refuses, the input's end
+/// before any line included: nobody answered.
+fn consent_answer(answer: &str, default: bool) -> bool {
+    match answer.trim().to_ascii_lowercase().as_str() {
+        _ if answer.is_empty() => false,
+        "" => default,
+        "y" | "yes" => true,
+        _ => false,
+    }
 }
 
 /// As [`confirmed`], with `args` in each of the question's messages.
@@ -51,11 +77,6 @@ pub(crate) fn confirmed_with(
         say(localizer, question.declined, args)?;
     }
     Ok(yes)
-}
-
-/// What an answer to whether the hub may run commands means (#2220).
-fn consent_answer(_answer: &str, _default: bool) -> bool {
-    todo!("#2220: ask whether the hub may run commands")
 }
 
 #[cfg(test)]

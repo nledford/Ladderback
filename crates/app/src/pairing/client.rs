@@ -90,11 +90,25 @@ impl PairWithHub {
         hostname: impl Into<AskedName> + Send,
         zone: Option<MachineZone>,
     ) -> Result<PairedHub, PairFailure> {
+        self.pair_with_commands_consent(token, agent_id, hostname, zone, false)
+            .await
+    }
+
+    /// [`Self::pair`], recording whether the person lets this hub run
+    /// commands on this machine (#2220).
+    pub async fn pair_with_commands_consent(
+        &self,
+        token: PairingToken,
+        agent_id: AgentId,
+        hostname: impl Into<AskedName> + Send,
+        zone: Option<MachineZone>,
+        consent: bool,
+    ) -> Result<PairedHub, PairFailure> {
         let route = HubRoute::of(token.address(), token.tls()).map_err(PairFailure::Route)?;
         let hub_key = *token.hub_key();
         let (connect, handshake) = self
             .pairing
-            .connect(token, agent_id, hostname, zone)
+            .connect_consenting(token, agent_id, hostname, zone, consent)
             .await?;
         let attempt = handshake.attempt();
         let paired = self.paired(route, hub_key, &connect, handshake).await;
@@ -104,22 +118,6 @@ impl PairWithHub {
             self.pairing.end_attempt(attempt).await;
         }
         paired
-    }
-
-    /// [`Self::pair`], the person letting the hub run commands or not
-    /// (#2220).
-    pub async fn pair_with_commands_consent(
-        &self,
-        token: PairingToken,
-        agent_id: AgentId,
-        hostname: impl Into<AskedName> + Send,
-        zone: Option<MachineZone>,
-        consent: bool,
-    ) -> Result<PairedHub, PairFailure> {
-        if consent {
-            todo!("#2220: keep the consent as the pin is written")
-        }
-        self.pair(token, agent_id, hostname, zone).await
     }
 
     async fn paired(

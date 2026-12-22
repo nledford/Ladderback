@@ -357,6 +357,7 @@ const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
     },
     commands_on: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_ON,
     commands_off: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF,
+    commands_ask: None,
     left_out: ListMessages {
         none: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_NONE,
         all: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT,
@@ -373,19 +374,21 @@ pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
 /// Whether confirming the review lets the hub run commands on this
 /// machine: only as it said so ([`summary_said`]), so a configuration that
 /// changed since changes nothing the person confirmed (decision 259).
-pub(crate) fn consent_shown(_summary: Option<&PairingSummaryDto>) -> bool {
-    todo!("#2220: the answer the review showed")
+pub(crate) fn consent_shown(summary: Option<&PairingSummaryDto>) -> bool {
+    summary.is_some_and(|summary| summary.hub_commands)
 }
 
 /// What the tab says of a pairing that came to `done` when the machine had
 /// no room to keep that the hub may run commands on it.
-pub(crate) fn consent_not_kept_said(_done: &MachinePairedDto) -> Option<MessageId> {
-    todo!("#2220: say that the consent wasn't kept")
+pub(crate) fn consent_not_kept_said(done: &MachinePairedDto) -> Option<MessageId> {
+    done.consent_not_kept
+        .then_some(msg::UI_PAIR_WITH_HUB_CONSENT_NOT_KEPT)
 }
 
-/// Whether the machine is known to be paired with no hub (#2220).
-pub(crate) fn left_its_hub(_pairing: Option<&MachinePairingDto>) -> bool {
-    todo!("#2220: whether the machine left its hub")
+/// Whether the machine is known to be paired with no hub, as `pairing` was
+/// last read: what the tab said of its last pairing then holds no longer.
+pub(crate) fn left_its_hub(pairing: Option<&MachinePairingDto>) -> bool {
+    pairing.is_some_and(|pairing| pairing.hub.is_none())
 }
 
 /// Why the review can't be confirmed: the machine can't tell what pairing

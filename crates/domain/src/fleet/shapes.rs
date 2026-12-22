@@ -19,19 +19,21 @@ pub enum Shape {
     /// A machine's report of its repositories, and the hub's grants, sent
     /// in pages.
     PagedReports,
-    /// The machine asks first before it takes a hub's commands (#2220).
+    /// The machine asks first for this hub's consent to its commands
+    /// (#2220); not a message shape, but a capability the hub reads from
+    /// the machine's signed `reads` list.
     Consent,
 }
 
 impl Shape {
     /// Every shape this build knows.
-    pub const ALL: [Self; 1] = [Self::PagedReports];
+    pub const ALL: [Self; 2] = [Self::PagedReports, Self::Consent];
 
     /// Its name in a `reads` list.
     pub const fn wire_name(self) -> &'static str {
         match self {
             Self::PagedReports => "paged-reports",
-            Self::Consent => todo!(),
+            Self::Consent => "consent",
         }
     }
 
@@ -58,12 +60,14 @@ const _: () = {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ShapesRead {
     paged_reports: bool,
+    consent: bool,
 }
 
 impl ShapesRead {
     /// None: what a peer that sent no list reads.
     pub const NONE: Self = Self {
         paged_reports: false,
+        consent: false,
     };
 
     /// The handshake's shapes this build reads, which its `Connect` and
@@ -74,6 +78,7 @@ impl ShapesRead {
     /// `Welcome` list: reports and grants in pages (#2213).
     pub const OWN_SESSION: Self = Self {
         paged_reports: true,
+        consent: true,
     };
 
     /// The shapes `shapes` names.
@@ -89,7 +94,7 @@ impl ShapesRead {
     pub const fn reads(self, shape: Shape) -> bool {
         match shape {
             Shape::PagedReports => self.paged_reports,
-            Shape::Consent => todo!(),
+            Shape::Consent => self.consent,
         }
     }
 
@@ -102,7 +107,7 @@ impl ShapesRead {
     const fn slot(&mut self, shape: Shape) -> &mut bool {
         match shape {
             Shape::PagedReports => &mut self.paged_reports,
-            Shape::Consent => todo!(),
+            Shape::Consent => &mut self.consent,
         }
     }
 

@@ -25,7 +25,7 @@ use api::{
     ErrorCode, MACHINE_PAIRING_PATH, MachineHeardDto, MachinePairedDto, MachinePairingDto,
     PAIRING_PATH, PAIRING_TOKEN_PATH, PairWithHubDto, PairingTokenReadDto, PairingTokenTextDto,
 };
-use l10n::{Localizer, msg};
+use l10n::{Localizer, MessageId, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -40,8 +40,9 @@ use crate::components::{
 };
 use crate::live::{reply, say};
 use crate::pairing::from_page::{
-    Standing, WAITING_READ_EVERY, certificate_said, fork_said, held_said, read_again, refused_said,
-    standing_said, step_up_failed_said, summary_said,
+    Standing, WAITING_READ_EVERY, certificate_said, consent_not_kept_said, consent_shown,
+    fork_said, held_said, left_its_hub, read_again, refused_said, standing_said,
+    step_up_failed_said, summary_said,
 };
 use crate::pause;
 use crate::repositories::Sentence;
@@ -174,6 +175,10 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let pasted = RwSignal::new(String::new());
     let token_error = RwSignal::new(None::<String>);
     let problem = RwSignal::new(None::<Sentence>);
+    // Said beside the last pairing when it couldn't keep the person's
+    // consent to the hub's commands (decision 259), until the next begins
+    // or the machine leaves its hub.
+    let not_kept = RwSignal::new(None::<MessageId>);
     say_refusals(problem);
     let reading = RwSignal::new(false);
     // The hub the review shows, with the token that named it: Pair sends
@@ -204,6 +209,14 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     Effect::new(move |_| {
         for words in standing.news(said_viewer.as_ref()) {
             say(Politeness::Polite, &worded(&said_localizer, &words));
+        }
+    });
+    Effect::new(move |_| {
+        if standing
+            .live()
+            .with(|pairing| left_its_hub(pairing.as_ref()))
+        {
+            not_kept.set(None);
         }
     });
     let (pause_label, paused_said) = (
@@ -293,6 +306,8 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         };
         dialog_problem.set(None);
         step_up_error.set(None);
+        not_kept.set(None);
+        let consent = consent_shown(read.summary.as_ref());
         // With sign-in off, the person's word on the review is the step-up:
         // the hub key fingerprint it showed (decision 193, answer 2).
         let confirmation = if on {
@@ -305,7 +320,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         let ask = PairWithHubDto {
             token,
             confirmation,
-            consent: false,
+            consent,
         };
         pairing.set(true);
         let localizer = Arc::clone(&pair_localizer);
@@ -336,10 +351,15 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         // Used: the token leaves the page (I4).
                         pasted.set(String::new());
                         shown.set(None);
+                        let unkept = consent_not_kept_said(&done);
+                        not_kept.set(unkept);
                         // The answer to the press shows paused or not, and
                         // is said as a reply while paused (§4.5).
                         for words in standing.paired(standing_after(done), viewer.as_ref()) {
                             reply(Politeness::Polite, &worded(&localizer, &words));
+                        }
+                        if let Some(id) = unkept {
+                            reply(Politeness::Polite, &text(&localizer, id));
                         }
                         open.set(false);
                         watch(standing, watching, &visit, &localizer);
@@ -374,6 +394,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         })
     });
     let problem_localizer = Arc::clone(&localizer);
+    let not_kept_localizer = Arc::clone(&localizer);
     let dialog_localizer = Arc::clone(&localizer);
     let dialog_problem_localizer = Arc::clone(&localizer);
     let standing_localizer = Arc::clone(&localizer);
@@ -413,6 +434,19 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 on_resume=on_resume
             />
             {move || problem.get().map(|sentence| refusal_alert(&problem_localizer, sentence))}
+            {move || {
+                not_kept
+                    .get()
+                    .map(|id| {
+                        let localizer = Arc::clone(&not_kept_localizer);
+                        let said = text(&localizer, id);
+                        view! {
+                            <Alert localizer=localizer tone=AlertTone::Warning>
+                                {said}
+                            </Alert>
+                        }
+                    })
+            }}
             <div id=PAIRED_ID>
                 {move || {
                     standing

@@ -187,14 +187,31 @@ impl ConnectToHub {
         )
     }
 
-    /// Keeps whether the hub of `hub_key` may run commands on this machine
-    /// (#2220).
+    /// Keeps in the pin whether the hub of `hub_key`, which this machine
+    /// just connected to, may run and cancel its backups and read their run
+    /// logs (decision 259). Refused, and the pin left as it is, when it
+    /// names another hub by then or has no room for the consent.
     pub async fn answer_commands(
         &self,
-        _hub_key: &PublicKey,
-        _granted: bool,
+        hub_key: &PublicKey,
+        granted: bool,
     ) -> Result<(), ConnectFailure> {
-        todo!("#2220: keep the answer in the pin")
+        // Held while the pin is read and written, as a connection holds it.
+        let attempt = self.identity.begin_attempt().await?;
+        let mut pin = self
+            .identity
+            .pin()
+            .await?
+            .filter(|pin| pin.hub_key == *hub_key)
+            .ok_or(ConnectFailure::PinChanged)?;
+        if pin
+            .set_commands_consent(granted)
+            .map_err(|_| ConnectFailure::PinFull)?
+        {
+            self.identity.write_pin(&pin).await?;
+        }
+        drop(attempt);
+        Ok(())
     }
 }
 

@@ -204,7 +204,13 @@ impl PairFromPage {
         let address = ask.token.address().as_str().to_owned();
         let paired = self
             .pair
-            .pair(ask.token, agent_id, hostname, self.machine.zone.clone())
+            .pair_with_commands_consent(
+                ask.token,
+                agent_id,
+                hostname,
+                self.machine.zone.clone(),
+                ask.consent,
+            )
             .await
             .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;
         self.heard.paired(&paired);

@@ -810,7 +810,7 @@ cli-pairing-token-approve-summary-pauses-none = The { -machine } maintains no { 
 # `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
 cli-pairing-token-approve-summary-commands-on = Once approved, the { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
 cli-pairing-token-approve-summary-commands-off = The { -machine } refuses this { -hub }'s commands.
-# Said instead of either when the machine's release asks its own person first, as it pairs, and doesn't tell the hub the answer (#2220).
+# Said instead of either when the machine's release asks its own person first, as it pairs (#2220), whatever the answer was.
 cli-pairing-token-approve-summary-commands-ask = The { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 # The repositories the machine's report to its hub leaves out: the hub knows of none of them, so it grants none.
 # $names (text): repository aliases joined by commas.
@@ -1141,7 +1141,7 @@ cli-pair-commands-refused = This { -machine } now refuses the { -hub }'s command
 # Why `pair <address> --hub-commands` kept no answer, when the key file that keeps it has no room left.
 # `hub-pin` is the file's name: keep it a string literal.
 cli-pair-commands-no-room = This { -machine }'s { "hub-pin" } file has no room to keep that the { -hub } can run and cancel its backups and read their run logs.
-# Said after why, when `pair <address>` kept the address but not the answer.
+# Said after why, when `pair <address> --hub-commands` or `--hub-commands=false` didn't keep the answer, the address kept or not.
 cli-pair-commands-not-kept = What the { -hub } can do on this { -machine } is as it was.
 
 # Standard input is the token, so nobody can answer the question.

@@ -11,8 +11,9 @@ use crate::ports::ConfigStore;
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it is paused until its hub grants
-/// it, whether it takes its hub's commands, and repositories its report to
-/// a hub leaves out.
+/// it, whether pairing offers the hub its commands, and repositories its
+/// report to a hub leaves out. A connection says the answer the pin keeps
+/// in place of the one offered (decision 259).
 ///
 /// A repository is left out when its entry records no ID, or when `plan`,
 /// the [`report_plan`](crate::leases::report_plan) of `config` to a hub

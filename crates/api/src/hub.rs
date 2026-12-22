@@ -160,7 +160,6 @@ pub struct PairingTokenReadDto {
 pub struct PairWithHubDto {
     pub token: String,
     pub confirmation: String,
-    #[serde(default)]
     pub consent: bool,
 }
 

@@ -286,6 +286,10 @@ pub(crate) struct SummaryMessages {
     pub(crate) pauses: ListMessages,
     pub(crate) commands_on: MessageId,
     pub(crate) commands_off: MessageId,
+    /// Said of a machine that asks first (#2220), which only the hub says
+    /// of another: none in a machine's own words, which say the answer that
+    /// pairing keeps.
+    pub(crate) commands_ask: Option<MessageId>,
     pub(crate) left_out: ListMessages,
 }
 
@@ -316,18 +320,18 @@ impl ListMessages {
 
 impl SummaryMessages {
     /// The sentences of `summary`, in order: what waits for the hub's
-    /// grant, whether the machine takes the hub's commands, and what its
-    /// report leaves out.
+    /// grant, whether the machine takes the hub's commands or asks first,
+    /// and what its report leaves out.
     pub(crate) fn say(&self, summary: Option<&PairingSummaryDto>) -> Vec<Words> {
         let Some(summary) = summary else {
             return vec![bare(self.unknown)];
         };
         vec![
             self.pauses.say(&summary.pausing, summary.pausing_more),
-            bare(if summary.hub_commands {
-                self.commands_on
-            } else {
-                self.commands_off
+            bare(match self.commands_ask.filter(|_| summary.consent) {
+                Some(ask) => ask,
+                None if summary.hub_commands => self.commands_on,
+                None => self.commands_off,
             }),
             self.left_out.say(&summary.left_out, summary.left_out_more),
         ]
@@ -344,6 +348,7 @@ const OF_A_WAITING_MACHINE: SummaryMessages = SummaryMessages {
     },
     commands_on: msg::UI_MACHINES_SUMMARY_COMMANDS_ON,
     commands_off: msg::UI_MACHINES_SUMMARY_COMMANDS_OFF,
+    commands_ask: Some(msg::UI_MACHINES_SUMMARY_COMMANDS_ASK),
     left_out: ListMessages {
         none: msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE,
         all: msg::UI_MACHINES_SUMMARY_LEFT_OUT,

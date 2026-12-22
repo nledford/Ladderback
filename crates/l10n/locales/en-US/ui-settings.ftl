@@ -814,7 +814,7 @@ ui-machines-summary-pauses-none = This { -machine } maintains no { -repository }
 ui-machines-summary-commands-on = Once approved, this { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
 # Said when the waiting machine refuses its hub's commands.
 ui-machines-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
-# Said instead of either when the waiting machine's release asks its own person first, as it pairs, and doesn't tell the hub the answer (#2220).
+# Said instead of either when the waiting machine's release asks its own person first, as it pairs (#2220), whatever the answer was.
 ui-machines-summary-commands-ask = This { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 
 # The repositories the waiting machine's report to the hub leaves out, up to four by name (#2218): the hub knows of none of them, so it grants none.
