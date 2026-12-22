@@ -34,7 +34,7 @@ use leptos_router::components::Redirect;
 use crate::components::card::{CARD_ITEM, CARDS};
 use crate::components::skeleton::rules::Awaited;
 use crate::components::{State, first_load, paced, say_when_shown};
-use crate::dashboard::{card_facts, needs_attention, once_per_repository};
+use crate::dashboard::{card_facts, needs_attention, once_per_repository, unnamed};
 use crate::routes::{NotFound, PageHeading};
 use crate::settings::agents::hub_known;
 use crate::start_page::notices;
@@ -109,13 +109,12 @@ pub(crate) fn Dashboard(localizer: Arc<Localizer>) -> impl IntoView {
                 .iter()
                 .zip(once_per_repository(&listed))
                 .filter(|(machine, _)| needs_attention(machine))
-                .map(|(machine, repositories)| {
-                    (
-                        machine.machine_id.clone(),
-                        machine.hostname.clone(),
-                        card_facts(machine, now).attention,
-                        repositories,
-                    )
+                .map(|(machine, repositories)| Needing {
+                    machine_id: machine.machine_id.clone(),
+                    hostname: machine.hostname.clone(),
+                    attention: card_facts(machine, now).attention,
+                    unnamed: unnamed(machine, &repositories),
+                    repositories,
                 })
                 .collect::<Vec<Needing>>();
             (machines.len(), needing)

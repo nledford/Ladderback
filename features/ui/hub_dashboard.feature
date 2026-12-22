@@ -20,7 +20,10 @@ Feature: The hub's dashboard of its machines
   needing attention, saying so. The last good backup is the verdict's:
   the oldest of the counted plans', its plan named when more than one
   counts, and the page reads its machines again when the hub says the
-  verdict can next change. A sentence above
+  verdict can next change. Beside the verdict's reason, a card says each
+  condition of its machine's repositories its report names, at most 4, then
+  how many more the report counts, or, where it names none, how many it
+  counts (decision 231, #2236). A sentence above
   the cards counts the machines and names, as links, those that need
   attention, in one pattern at every count but one ("1 of 3 machines needs
   attention:"). Each time a card or the sentence tells reads as its age
@@ -420,6 +423,121 @@ Feature: The hub's dashboard of its machines
     Then the hub's own card is marked as needing attention twice, its words starting "The last run of demo-home failed." and "The index of demo doesn't list data"
     And the page links to the hub's own page with words starting "The last run of demo-home on"
     And the page links to the hub's own page with words starting "The index of demo on"
+
+  # Decision 231 (#2236): a paired machine's card says its coverage's reason
+  # and each repository condition its report names, at most 4, neither hiding
+  # the other, then how many more the report counts (I11).
+  Scenario: A paired machine's card says its failed plan, the four repository conditions its report names, and that there is one more
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run | last run minutes ago | next run in minutes |
+      | photos | failed   | 120                  |                     |
+    And "demo-laptop" reported these repository conditions to the hub, and 1 more it left out:
+      | repository | recorded ID | condition        | ended by a check there |
+      | cellar     | a           | index-incomplete | yes                    |
+      | cellar     | a           | packs-missing    | yes                    |
+      | nas        | b           | index-incomplete | no                     |
+      | nas        | b           | packs-missing    | no                     |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention for each of these, in order:
+      | words starting                                                                                                        |
+      | The last run of photos failed.                                                                                        |
+      | The index of cellar doesn't list data a snapshot uses                                                                 |
+      | Some packs of cellar are gone from its storage                                                                        |
+      | The index of nas doesn't list data a snapshot uses                                                                    |
+      | Some packs of nas are gone from its storage                                                                           |
+      | 1 more reason in its repositories isn't named here. To see it, open the Snapshots page in Ladderback on this machine. |
+    And the page has no accessibility violations
+
+  # A report may count conditions and name none, as when each is one only a
+  # later release names (#2235): the card and the sentence say so.
+  Scenario: A card whose machine's report names none of the repository conditions it counts says so, and the sentence's link leads to its page by keyboard
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+    And "demo-laptop" reported 2 repository conditions to the hub and named none
+    When I open the web UI
+    Then the page says "2 of 2 machines need attention:"
+    And the card "demo-laptop" is marked as needing attention, its words starting "Its repositories need attention for 2 reasons that aren't named here. To see them, open the Snapshots page in Ladderback on this machine."
+    When I skip to the content
+    And I press Tab until focus is on the link "The repositories on demo-laptop need attention for 2 reasons that aren't named here. To see them, open the Snapshots page in Ladderback on demo-laptop."
+    And I press Enter
+    Then focus is on the main heading "demo-laptop"
+    And the page's address is the page of the machine "demo-laptop"
+    And the page has no accessibility violations
+
+  # The sentence names a repository's condition once, on the machine whose
+  # check ends it (decision 231, point 2); the other machine's card still
+  # says it, and the sentence says that machine needs attention too.
+  Scenario: A machine whose one repository condition the sentence names on another machine is still linked, and its card still says the condition
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And a machine named "demo-desktop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+    And "demo-desktop" reported these plans to the hub, and 0 more it left out:
+      | plan   | last run  | last run minutes ago | next run in minutes |
+      | photos | succeeded | 60                   | 30                  |
+    And "demo-laptop" reported these repository conditions to the hub, and 0 more it left out:
+      | repository | recorded ID | condition     | ended by a check there |
+      | nas        | a           | packs-missing | no                     |
+    And "demo-desktop" reported these repository conditions to the hub, and 0 more it left out:
+      | repository | recorded ID | condition     | ended by a check there |
+      | cellar     | a           | packs-missing | yes                    |
+    When I open the web UI
+    Then the page says "3 of 3 machines need attention:"
+    And the page links to the page of the machine "demo-desktop" with words starting "Some packs of cellar on demo-desktop are gone from its storage"
+    And the page links to the page of the machine "demo-laptop" with words starting "The repositories on demo-laptop need attention for 1 reason, which its card says."
+    And the card "demo-laptop" is marked as needing attention, its words starting "Some packs of nas are gone from its storage"
+    And the card "demo-desktop" is marked as needing attention, its words starting "Some packs of cellar are gone from its storage"
+    And the page has no accessibility violations
+
+  Scenario: A machine that comes to count repository conditions its report doesn't name is said once, assertively
+    Given the page's clock can be moved on
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | last success minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 60                       | 30                  |
+    And "demo-laptop" is online on the hub
+    When I open the web UI
+    Then the card "demo-laptop" has no attention mark
+    When the hub hears that "demo-laptop" has 2 repository conditions its report doesn't name
+    Then the card "demo-laptop" is marked as needing attention, its words starting "Its repositories need attention for 2 reasons"
+    When the page's clock moves on 5 seconds
+    Then the assertive region reads "The repositories on demo-laptop need attention for 2 reasons that aren't named here. To see them, open the Snapshots page in Ladderback on demo-laptop."
+    And the assertive region keeps reading "The repositories on demo-laptop need attention for 2 reasons that aren't named here. To see them, open the Snapshots page in Ladderback on demo-laptop."
+    And the polite region is empty
+
+  Scenario: At 320 pixels with text at 200 percent a card that names four repository conditions and counts one more stands inside the page
+    Given a viewport of 320 by 640 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off
+    And a machine named "demo-laptop" is approved on the hub
+    And "demo-laptop" reported these plans to the hub, and 0 more it left out:
+      | plan      | last run  | last run minutes ago | next run in minutes |
+      | documents | succeeded | 60                   | 30                  |
+    And "demo-laptop" reported these repository conditions to the hub, and 1 more it left out:
+      | repository | recorded ID | condition        | ended by a check there |
+      | cellar     | a           | index-incomplete | yes                    |
+      | cellar     | a           | packs-missing    | yes                    |
+      | nas        | b           | index-incomplete | no                     |
+      | nas        | b           | packs-missing    | no                     |
+    When I open the web UI
+    Then the card "demo-laptop" is marked as needing attention for each of these, in order:
+      | words starting                                     |
+      | The index of cellar doesn't list data              |
+      | Some packs of cellar are gone                      |
+      | The index of nas doesn't list data                 |
+      | Some packs of nas are gone                         |
+      | 1 more reason in its repositories isn't named here |
+    And the cards stand in one column, each inside the page
+    And the page doesn't scroll sideways
+    And the page has no accessibility violations
 
   # Decision 198: the hub decides whether a machine is covered, and the
   # card and the sentence say its reason. A plan scheduled since 2 days ago

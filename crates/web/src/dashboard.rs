@@ -625,6 +625,9 @@ pub(crate) struct CardFacts {
     /// Its repositories that need attention for what they hold, each said
     /// beside `attention`, never in its place (§16, decision 231).
     pub(crate) repositories: Vec<RepositoryAttentionDto>,
+    /// How many more conditions of its repositories its report counts than
+    /// `repositories` names (#2236).
+    pub(crate) left_out: u64,
     /// How many of its claims the hub refused (decision 210); none when it
     /// refused none, so the card leaves the fact out.
     pub(crate) refused: Option<u64>,
@@ -973,6 +976,7 @@ pub(crate) fn card_facts(machine: &HubMachineDto, now_ms: i64) -> CardFacts {
         }),
         attention: attention_of(machine),
         repositories: machine.repository_attention.clone(),
+        left_out: machine.repository_attention_left_out,
         refused: u64::try_from(machine.refused_claims.len())
             .ok()
             .filter(|count| *count > 0),
@@ -1200,6 +1204,68 @@ pub(crate) fn repository_words(
     };
     args.extend(hostname.map(|hostname| ("hostname", text(hostname))));
     Words { id, args }
+}
+
+/// What a card says of the conditions its machine's report counts but
+/// doesn't name (#2236; §16, decision 231), after those it names: how many
+/// more there are, or, where it names none, that its repositories need
+/// attention; nothing when the report leaves none out.
+pub(crate) fn left_out_words(facts: &CardFacts) -> Option<Words> {
+    (facts.left_out > 0).then(|| Words {
+        id: if facts.repositories.is_empty() {
+            msg::UI_MACHINE_CARD_CONDITIONS_LEFT_OUT
+        } else {
+            msg::UI_MACHINE_CARD_CONDITIONS_MORE
+        },
+        args: vec![("count", MsgArg::Count(facts.left_out))],
+    })
+}
+
+/// The conditions of a machine's repositories while the dashboard's
+/// sentence names none of them, though the machine counts as needing
+/// attention for them (#2236), and how many they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unnamed {
+    /// So many its card only counts, whatever it names beside them.
+    LeftOut(u64),
+    /// The sentence names them on another machine (decision 231, point 2);
+    /// this one's card says every one.
+    OnCard(u64),
+}
+
+/// What the sentence leaves unnamed of `machine`, whose conditions it names
+/// are `named` ([`once_per_repository`]'s); nothing while it names one, or
+/// the machine has none.
+pub(crate) fn unnamed(
+    machine: &HubMachineDto,
+    named: &[RepositoryAttentionDto],
+) -> Option<Unnamed> {
+    let left_out = machine.repository_attention_left_out;
+    let on_card = machine.repository_attention.len();
+    if !named.is_empty() {
+        None
+    } else if left_out > 0 {
+        Some(Unnamed::LeftOut(left_out))
+    } else {
+        (on_card > 0).then(|| Unnamed::OnCard(u64::try_from(on_card).unwrap_or(u64::MAX)))
+    }
+}
+
+/// The words of the link after the sentence to the page of `hostname`,
+/// whose repositories' conditions the sentence leaves `unnamed`, as its
+/// card says them.
+pub(crate) fn unnamed_link(hostname: &str, unnamed: Unnamed) -> Words {
+    let (id, count) = match unnamed {
+        Unnamed::LeftOut(count) => (msg::UI_DASHBOARD_ATTENTION_CONDITIONS_LEFT_OUT, count),
+        Unnamed::OnCard(count) => (msg::UI_DASHBOARD_ATTENTION_CONDITIONS_ON_CARD, count),
+    };
+    Words {
+        id,
+        args: vec![
+            ("hostname", MsgArg::Text(hostname.to_owned())),
+            ("count", MsgArg::Count(count)),
+        ],
+    }
 }
 
 /// The words of a hub's Machines link in the header (decision 200): its

@@ -593,3 +593,81 @@ fn a_condition_with_no_recorded_id_is_named_on_each_machine() {
     assert_eq!(once_per_repository(&[&one]), [one.to_vec()]);
     assert_eq!(once_per_repository(&[]), Vec::<Vec<_>>::new());
 }
+
+/// #2236: a card says how many conditions its machine's report counts but
+/// doesn't name, as more than those it names, or in words of their own
+/// where it names none; it says nothing when none is left out.
+#[test]
+fn a_card_says_how_many_conditions_its_machines_report_left_out() {
+    let said = |named: usize, left_out| {
+        let mut machine = machine("demo-laptop", AT);
+        machine.repository_attention = vec![index_incomplete("nas", true); named];
+        machine.repository_attention_left_out = left_out;
+        left_out_words(&card_facts(&machine, AT_MS))
+    };
+    let words = |id, count| {
+        Some(Words {
+            id,
+            args: vec![("count", MsgArg::Count(count))],
+        })
+    };
+    assert_eq!(said(0, 0), None);
+    assert_eq!(said(4, 0), None);
+    assert_eq!(said(4, 1), words(msg::UI_MACHINE_CARD_CONDITIONS_MORE, 1));
+    assert_eq!(said(1, 3), words(msg::UI_MACHINE_CARD_CONDITIONS_MORE, 3));
+    assert_eq!(
+        said(0, 2),
+        words(msg::UI_MACHINE_CARD_CONDITIONS_LEFT_OUT, 2)
+    );
+}
+
+/// #2236: a machine that counts for conditions the sentence names none of,
+/// left out of its report or named on another machine, is still linked, in
+/// words that match its card.
+#[test]
+fn a_machine_none_of_whose_conditions_the_sentence_names_is_still_linked() {
+    let id = "a".repeat(64);
+    let packs = api::RepositoryConditionDto::PacksMissing;
+    let own = vec![relayed("nas", Some(&id), packs, false)];
+    let mut merged = machine("demo-laptop", AT);
+    merged.repository_attention.clone_from(&own);
+    let maintains = [relayed("cellar", Some(&id), packs, true)];
+    let named = once_per_repository(&[&own, &maintains]);
+    assert_eq!(unnamed(&merged, &named[0]), Some(Unnamed::OnCard(1)));
+    merged.repository_attention_left_out = 2;
+    assert_eq!(
+        unnamed(&merged, &named[0]),
+        Some(Unnamed::LeftOut(2)),
+        "its card says one of its three conditions, and only counts two"
+    );
+    assert_eq!(
+        unnamed(&merged, &own),
+        None,
+        "the sentence names one of its conditions"
+    );
+    let mut left_out = machine("demo-laptop", AT);
+    assert_eq!(unnamed(&left_out, &[]), None, "it has no condition");
+    left_out.repository_attention_left_out = 2;
+    assert_eq!(unnamed(&left_out, &[]), Some(Unnamed::LeftOut(2)));
+
+    let args = |count| {
+        vec![
+            ("hostname", MsgArg::Text("demo-laptop".to_owned())),
+            ("count", MsgArg::Count(count)),
+        ]
+    };
+    assert_eq!(
+        unnamed_link("demo-laptop", Unnamed::LeftOut(2)),
+        Words {
+            id: msg::UI_DASHBOARD_ATTENTION_CONDITIONS_LEFT_OUT,
+            args: args(2),
+        }
+    );
+    assert_eq!(
+        unnamed_link("demo-laptop", Unnamed::OnCard(1)),
+        Words {
+            id: msg::UI_DASHBOARD_ATTENTION_CONDITIONS_ON_CARD,
+            args: args(1),
+        }
+    );
+}

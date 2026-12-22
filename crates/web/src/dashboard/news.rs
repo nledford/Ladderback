@@ -24,7 +24,8 @@ use api::{HubMachineDto, RepositoryAttentionDto};
 use l10n::msg;
 
 use super::{
-    Attention, attention_link, attention_of, count, ended, once_per_repository, repository_words,
+    Attention, Unnamed, attention_link, attention_of, count, ended, once_per_repository,
+    repository_words, unnamed_link,
 };
 use crate::announcer::Politeness;
 use crate::wording::Words;
@@ -50,6 +51,9 @@ pub(crate) enum What {
     /// One of the machine's repositories started needing attention for
     /// what it holds, beside any other reason (§16, decision 231).
     RepositoryNeedsAttention(RepositoryAttentionDto),
+    /// The machine's report came to count this many conditions of its
+    /// repositories and name none of them (#2236).
+    ConditionsLeftOut(u64),
     /// The plan's backup succeeded, with warnings or not.
     BackedUp { plan: String, warnings: bool },
     /// The hub let go of the machine's connection.
@@ -86,6 +90,9 @@ struct Glance {
     attention: Option<Attention>,
     /// Its repositories that need attention (decision 231).
     repositories: Vec<RepositoryAttentionDto>,
+    /// How many conditions of its repositories its report counts while it
+    /// names none of them (#2236).
+    left_out: Option<u64>,
     /// Each plan's last run, none before it ran; none at all before the
     /// machine reported its plans.
     runs: Option<Vec<(String, Option<Run>)>>,
@@ -100,6 +107,8 @@ impl Glance {
             hostname: machine.hostname.clone(),
             online: machine.online,
             attention: attention_of(machine),
+            left_out: Some(machine.repository_attention_left_out)
+                .filter(|count| *count > 0 && machine.repository_attention.is_empty()),
             repositories,
             runs: machine.plans.as_ref().map(|plans| {
                 plans
@@ -127,12 +136,14 @@ impl Glance {
 
     /// Whether the machine has changed in what the page tells since this
     /// glance, as `now` sees it among the machines the page last told,
-    /// `told`: its connection, needing attention, a backup in `ended`, or
-    /// a repository's condition not told yet.
+    /// `told`: its connection, needing attention, a backup in `ended`, a
+    /// repository's condition not told yet, or conditions its report came
+    /// to count and name none of.
     fn changed(&self, now: &Self, told: &[Self], ended: &[Change]) -> bool {
         !ended.is_empty()
             || self.online != now.online
             || (self.attention.is_none() && now.attention.is_some())
+            || (self.left_out.is_none() && now.left_out.is_some())
             || now
                 .repositories
                 .iter()
@@ -322,6 +333,10 @@ impl Heard {
                 .filter(|attention| !already_told(then, &batch.told, attention))
                 .cloned()
                 .map(What::RepositoryNeedsAttention);
+            let left_out = now
+                .left_out
+                .filter(|_| then.left_out.is_none())
+                .map(What::ConditionsLeftOut);
             let connection = match (then.online, now.online) {
                 (true, false) => Some(What::Offline),
                 (false, true) => Some(What::Online),
@@ -331,6 +346,7 @@ impl Heard {
                 attention
                     .into_iter()
                     .chain(repositories)
+                    .chain(left_out)
                     .chain(connection)
                     .map(|what| Change {
                         machine: now.machine.clone(),
@@ -384,13 +400,14 @@ fn backups_of(then: &Glance, machine: &HubMachineDto) -> Vec<Change> {
 /// Whether `what` is said assertively: a backup that failed, a machine
 /// that needs attention because its plan's last run failed, or a
 /// repository that needs attention for what it holds, on its own merits
-/// (§16, decision 231).
+/// (§16, decision 231), named or only counted by its machine's report.
 fn urgent(what: &What) -> bool {
     matches!(
         what,
         What::BackupFailed { .. }
             | What::NeedsAttention(Attention::Failed { .. })
             | What::RepositoryNeedsAttention(_)
+            | What::ConditionsLeftOut(_)
     )
 }
 
@@ -454,8 +471,8 @@ pub(crate) fn told(
 }
 
 /// The sentences that tell `change`, its times as `shown` writes them. A
-/// reason the page can't name is told by its own sentence alone, which
-/// already says the machine needs attention.
+/// reason the page can't name, or conditions a report leaves out, are told
+/// by their own sentence alone, which already says what needs attention.
 fn change_words(change: &Change, shown: impl Fn(&str) -> String) -> Vec<Words> {
     let hostname = ("hostname", api::MsgArg::Text(change.hostname.clone()));
     let plan_of = |plan: &String| ("plan", api::MsgArg::Text(plan.clone()));
@@ -484,6 +501,9 @@ fn change_words(change: &Change, shown: impl Fn(&str) -> String) -> Vec<Words> {
             words(msg::UI_DASHBOARD_NEWS_ATTENTION, vec![hostname]),
             repository_words(attention, Some(&change.hostname)),
         ],
+        What::ConditionsLeftOut(count) => {
+            vec![unnamed_link(&change.hostname, Unnamed::LeftOut(*count))]
+        }
         What::Offline => vec![words(msg::UI_DASHBOARD_NEWS_OFFLINE, vec![hostname])],
         What::Online => vec![words(msg::UI_DASHBOARD_NEWS_ONLINE, vec![hostname])],
     }
