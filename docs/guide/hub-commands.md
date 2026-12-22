@@ -21,7 +21,7 @@ Each refusal says why, such as a machine that runs an earlier release, which tak
 
 ## Consent to the commands
 
-When a machine pairs from its terminal, `ladderback pair` asks whether this hub may run and cancel backups on that machine and read their run logs. The `[agent] allow-hub-commands` setting in its `config.toml` (on unless set to `false`) is the answer offered; `--hub-commands` grants without asking and `--hub-commands=false` refuses. Pairing from the machine's page keeps the configured answer, which its review shows before you confirm.
+When a machine pairs from its terminal or its own page, it asks whether this hub may run and cancel backups on that machine and read their run logs. The `[agent] allow-hub-commands` setting in its `config.toml` (on unless set to `false`) is the answer offered; an unreadable configuration offers no consent. At the terminal, `--hub-commands` grants without asking and `--hub-commands=false` refuses; on the page, the review's checkbox carries the answer.
 
 The answer is kept in the machine's `hub-pin` file, bound to the fingerprint of the hub key it paired with. A different hub, or a recovery that changes the hub key, starts with no consent, and the hub's approval screen says the machine asks first. If the file has no room left for it, the machine pairs, refuses the commands and says so.
 

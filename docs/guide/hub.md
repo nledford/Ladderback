@@ -138,7 +138,9 @@ Once the hub has taken the pairing, `pair` says `Paired. The hub holds this mach
 
 ### Pairing from the machine's web UI
 
-A machine that isn't the hub can pair from its own web UI instead: open **Settings**, then **Pair with a hub**. Paste the token in **Pairing token** and press **Read the token**. The review **Pair with this hub?** shows the hub's address, the hub key's fingerprint and the certificate the machine will trust, before anything is sent to the hub; it starts on **Cancel**. Compare the fingerprint with the one on the hub's screen, and press **Pair** only when they match. With sign-in on, the review asks for the admin password first. With sign-in off, pressing **Pair** confirms the fingerprint the review showed, and only works when you opened the web UI on the machine itself, at a loopback address such as `http://127.0.0.1:9898`.
+A machine that isn't the hub can pair from its own web UI instead: open **Settings**, then **Pair with a hub**. Paste the token in **Pairing token** and press **Read the token**. The review **Pair with this hub?** shows the hub's address, the hub key's fingerprint and the certificate the machine will trust, and asks whether this hub may run and cancel backups on this machine and read their run logs, offering the configured default; before anything is sent to the hub, it starts on **Cancel**. Compare the fingerprint with the one on the hub's screen, set the checkbox to your answer, and press **Pair** only when they match.
+
+With sign-in on, the review asks for the admin password first. With sign-in off, pressing **Pair** confirms the fingerprint the review showed, and only works when you opened the web UI on the machine itself, at a loopback address such as `http://127.0.0.1:9898`.
 
 Under **What pairing changes on this machine**, the review says what `ladderback pair` says before it asks. While Ladderback can't read `config.toml` or the leases the machine keeps, the review says it can't tell, and **Pair** can't be pressed. Mend that first, then read the token again.
 

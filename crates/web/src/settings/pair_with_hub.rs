@@ -1,19 +1,19 @@
 //! Settings' "Pair with a hub" section, on a machine that isn't a hub (§16,
-//! decisions 121 and 193; #1665): a pairing token pasted here is read by the
-//! daemon, which answers the hub it names, by address, key fingerprint and
-//! certificate, and the default consent offered, before anything is sent to
-//! that hub. A review shows them with what pairing changes on this machine,
-//! or that it can't tell, when Pair can't be pressed (#2219), and asks the
-//! person's word with the shared Checkbox whether this hub may run and cancel
-//! backups on this machine and read their run logs (decision 260; #2221);
-//! confirming
-//! pairs this machine through the same use case as `ladderback pair`, and
-//! the section then says the machine waits for the hub's approval, with this
-//! machine's key fingerprint to compare on the hub's page; the announcer
-//! says how the pairing stands each time that changes (§4.5). "Pause live
-//! updates" holds what the section shows while the reads go on, and its
-//! resume shows every change at once and says once what changed (A3,
-//! decision 65; #2285). With sign-in on, the review
+//! decisions 121, 193 and 260; #1665, #2221): a pairing token pasted here is
+//! read by the daemon, which answers the hub it names, by address, key
+//! fingerprint and certificate, and the default consent offered, before
+//! anything is sent to that hub. A review shows them with what pairing
+//! changes on this machine, or that it can't tell, when Pair can't be pressed
+//! (#2219), and asks the person's word with the shared Checkbox whether this
+//! hub may run and cancel backups on this machine and read their run logs;
+//! confirming pairs this machine through the same use case as
+//! `ladderback pair` and writes the answer to its pin, and the section then
+//! says the machine waits for the hub's approval, with this machine's key
+//! fingerprint to compare on the hub's page; the announcer says how the
+//! pairing stands each time that changes (§4.5). "Pause live updates" holds
+//! what the section shows while the reads go on, and its resume shows every
+//! change at once and says once what changed (A3, decision 65; #2285). With
+//! sign-in on, the review
 //! asks for the admin password; with it off, confirming the review sends
 //! the hub key fingerprint it showed as the step-up (decision 193,
 //! answer 2). The token is held only in its field and in the review's
@@ -70,6 +70,9 @@ const BODY_ID: &str = "pair-with-hub-body";
 
 /// The `id` of the admin password's field in the review, with sign-in on.
 const STEP_UP_ID: &str = "pair-with-hub-password";
+
+/// The `id` of the checkbox asking whether the hub may run commands here.
+const CONSENT_ID: &str = "pair-with-hub-commands";
 
 /// The `id` of the checkbox asking whether the hub may run commands here.
 const CONSENT_ID: &str = "pair-with-hub-commands";

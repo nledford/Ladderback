@@ -85,9 +85,10 @@ fn page_shows_hub(agent: &mut Agent) {
     assert_eq!(*status, 200, "{body}");
     let api::PairingTokenReadDto { hub: shown, .. } =
         serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
-    assert_eq!(shown.address, format!("http://{}", hub_address(agent)));
-    assert_eq!(shown.fingerprint, hub_key_printed(agent));
-    assert_eq!(shown.certificate, None);
+    assert_eq!(shown.hub.address, format!("http://{}", hub_address(agent)));
+    assert_eq!(shown.hub.fingerprint, hub_key_printed(agent));
+    assert_eq!(shown.hub.certificate, None);
+    assert!(shown.consent_default);
 }
 
 #[then("the machine's page says it waits for approval, with the key the hub holds for it")]

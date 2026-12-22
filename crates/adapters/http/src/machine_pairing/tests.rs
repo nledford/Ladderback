@@ -691,8 +691,8 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
     }
 }
 
-/// A pairing that doesn't say whether the hub may run commands here is
-/// refused, never taken as a yes (decision 260).
+/// A pairing without the person's consent answer is refused 400, never taken
+/// as a silent yes or as the configured default (decision 260; #2221).
 #[tokio::test]
 async fn a_pairing_without_a_consent_answer_is_refused() {
     let daemon = Daemon::machine(false);
@@ -702,11 +702,13 @@ async fn a_pairing_without_a_consent_answer_is_refused() {
         "confirmation": fingerprint_of(&token),
     })
     .to_string();
-    let answer = daemon
-        .send(build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body))
-        .await;
     assert_eq!(
-        refusal(answer).await,
+        refusal(
+            daemon
+                .send(build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body))
+                .await
+        )
+        .await,
         (StatusCode::BAD_REQUEST, "invalid-body".to_owned())
     );
     assert!(daemon.sent_nothing());

@@ -9,7 +9,10 @@
 //! fingerprint of the hub key the token names, which the page's review
 //! sends once the person confirms it there (decision 193, answer 2). A
 //! pairing tells the machine's reports to its hub, so they ask after its
-//! approval at once rather than at their next look for a pairing.
+//! approval at once rather than at their next look for a pairing. The review
+//! offers the configured `allow-hub-commands` default and writes the person's
+//! answer to the pin as consent to this one hub's commands (decision 259;
+//! #2221).
 
 use std::fmt;
 use std::net::IpAddr;
@@ -157,9 +160,9 @@ impl PairFromPage {
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it;
     /// and what pairing changes on this machine, none when it can't tell
-    /// (#2219); and the default answer offered to the consent question, from
-    /// `allow-hub-commands` when the config reads and on when there is no
-    /// config to read (decision 260; #2221).
+    /// (#2219); and the default answer offered to the consent question
+    /// (decision 260; #2221): `allow-hub-commands` when the config reads, on
+    /// when there's none to read, and no consent when the config can't be read.
     pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         self.pair
             .check(token)

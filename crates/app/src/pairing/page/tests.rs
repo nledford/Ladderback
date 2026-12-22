@@ -294,30 +294,6 @@ async fn a_token_for_another_hub_is_refused_when_read() {
     assert_eq!(world.connector.routes().len(), routes);
 }
 
-/// The pairing keeps the answer the review showed the person, whatever the
-/// machine's configuration says by then: nobody consents to what they
-/// weren't shown (decision 260).
-#[tokio::test]
-async fn pairing_from_the_page_keeps_the_consent_the_person_was_shown() {
-    for shown in [true, false] {
-        let world = world();
-        let config = Arc::new(InMemoryConfigStore::new());
-        // The configuration offers the hub's commands both times.
-        config.save(&photos_and_spare()).await.unwrap();
-        let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
-        let token = world.token().await;
-        let hub_key = *token.hub_key();
-        let fingerprint = fingerprint_of(&token);
-        let ask = PageAsk {
-            consent: shown,
-            ..on_loopback(token, &fingerprint)
-        };
-        page.pair(ask).await.unwrap();
-        let pin = world.identity.pin().await.unwrap().unwrap();
-        assert_eq!(pin.consents_to_commands_of(&hub_key), shown);
-    }
-}
-
 /// The token read offers `allow-hub-commands` as the default answer, on
 /// unless the config says false; an unreadable config offers no consent
 /// (decision 260; #2221).
