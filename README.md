@@ -23,7 +23,7 @@ Ladderback backs up your computers on a schedule, shows your backups in one web 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/guide/start-page-dark.png">
-  <img src="docs/guide/start-page.png" alt="Ladderback's start page: a header with the pages' links and a Settings menu, a note that sign-in is off with a link to set an admin password, and a table of two plans, demo-home and demo-photos, each with the date and time of its next run.">
+  <img src="docs/guide/start-page.png" alt="Ladderback's start page: a header with the pages' links and a Settings menu, a note that sign-in is off with a link to set an admin password, a table of two plans, demo-home and demo-photos, each with the date and time of its next run, and links to start a backup and to how to write a plan by hand.">
 </picture>
 
 ## What it does
@@ -36,7 +36,7 @@ Ladderback backs up your computers on a schedule, shows your backups in one web 
 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/guide/hub-dashboard-dark.png">
-    <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard: a card for each of three machines, demo-hub, marked This hub, then demo-server and demo-laptop, each online now, with its latest run's result, its last good backup, its next run, its plans and its version.">
+    <img src="docs/guide/hub-dashboard.png" alt="The hub's Dashboard, under a warning that sign-in is off: none of 3 machines needs attention, and each has a card, demo-hub, marked This hub, then demo-server and demo-laptop. Each card says the latest run succeeded and the machine is online now, with how long ago its last good backup was, how soon its next run is, its number of plans and its version.">
   </picture>
 
 - **Keeps rustic as your way out.** Import your rustic profiles and export any plan back to one, so the `rustic` program can always back up, list and restore on the same repositories. While Ladderback maintains a repository, only Ladderback forgets, prunes or repairs it.
