@@ -3,13 +3,22 @@ use domain::fleet::{
     AgentRecord, ApprovalRefused, ApprovalSelection, Fingerprint, Intake, IntakeApproval,
     IntakeApprovals, IntakeEntry, IntakeRead, IntakeRefusal, IntakeRequest, Leaving, MachineCheck,
     MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing,
-    ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId,
-    TokenRecord, Tombstone,
+    PairingSummary, ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, Tombstone,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
 
 use super::{Added, StoreError};
+
+/// A pairing summary as its row holds it (#2218).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptSummary {
+    Read(PairingSummary),
+    /// One this build can't read, as a later build may have written: it
+    /// fails neither the list it is in nor another machine's approval.
+    Unreadable,
+}
 
 /// The hub's registry (§7.1; §16, decision 120, "Pairing" and "Pending
 /// approval"): the agents it has registered and the pairing tokens it has
@@ -102,6 +111,38 @@ pub trait AgentRegistry: Send + Sync {
         agent_id: AgentId,
         version: Option<&MachineVersion>,
     ) -> Result<(), StoreError>;
+
+    /// Keeps `summary` on the row of the agent registered under
+    /// `agent_id`, none included, over the one it held: the agent's latest
+    /// `Hello` wins (#2218). Whether that changed the row, which is written
+    /// only then; an ID it doesn't hold changes nothing.
+    async fn record_summary(
+        &self,
+        agent_id: AgentId,
+        summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError>;
+
+    /// [`record_summary`](Self::record_summary) for the entry of the intake
+    /// under `agent_id` and `key`.
+    async fn record_intake_summary(
+        &self,
+        agent_id: AgentId,
+        key: &PublicKey,
+        summary: Option<&PairingSummary>,
+    ) -> Result<bool, StoreError>;
+
+    /// The pairing summary the row under `agent_id` and `key` holds, a
+    /// registered agent's or a machine's waiting after a recovery (#2218);
+    /// none when it holds none, or there is no such row.
+    async fn summary(
+        &self,
+        agent_id: AgentId,
+        key: &PublicKey,
+    ) -> Result<Option<KeptSummary>, StoreError>;
+
+    /// Every pairing summary the registry holds, as
+    /// [`summary`](Self::summary) reads each, by the machine's ID and key.
+    async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, KeptSummary)>, StoreError>;
 
     /// Keeps `now` as when the hub last heard from the agent registered
     /// under `agent_id`: when its live connection ended, so a machine that

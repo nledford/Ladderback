@@ -16,6 +16,7 @@ fn paired_machine_keeps_its_last_row_and_stops_acting_when_no_longer_waiting() {
         old_hub_gone: None,
         held_after_leaving: None,
         refused_connection: None,
+        summary: None,
         recovered: false,
         shares_name: false,
         shares_id: false,

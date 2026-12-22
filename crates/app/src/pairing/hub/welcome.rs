@@ -5,13 +5,14 @@
 //! gone or the hold after leaving that hub (#2078); and every agent listed
 //! with where it stands (decisions 120 and 121, "Hostnames").
 
+use std::collections::HashMap;
 use std::sync::PoisonError;
 
 use domain::fleet::{
     AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
     IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
-    PairRefusal, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind, intake_flags,
-    list_agents, starts_new_epoch, welcome_kind,
+    PairRefusal, PairingSummary, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
+    intake_flags, list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -21,6 +22,7 @@ use super::{
     known, logged,
 };
 use crate::pairing::wire::{read_hello, welcome_payload};
+use crate::ports::KeptSummary;
 
 impl HubPairing {
     /// Every agent the hub has registered, oldest first, each pending one
@@ -40,9 +42,19 @@ impl HubPairing {
         let waiting = self.waiting().await?;
         let registered = self.registered().await?;
         let flags = intake_flags(&waiting, &registered);
+        let summaries: HashMap<_, _> = self
+            .registry
+            .summaries()
+            .await?
+            .into_iter()
+            .filter_map(|(id, key, kept)| Some(((id, key), self.readable(id, kept)?)))
+            .collect();
         let mut listed = list_agents(registered);
         for agent in &mut listed {
             agent.refused_connection = self.refused_connection(agent.record.agent_id);
+            agent.summary = summaries
+                .get(&(agent.record.agent_id, agent.record.key))
+                .cloned();
         }
         for second in self.registry.second_machines().await? {
             if let Some(agent) = listed
@@ -86,9 +98,35 @@ impl HubPairing {
                     held_after_leaving: None,
                     refused_connection: None,
                     intake: Some(flags),
+                    summary: summaries.get(&(entry.agent_id, entry.key)).cloned(),
                 }),
         );
         Ok(listed)
+    }
+
+    /// What `agent`'s latest `Hello` said pairing changes on it (#2218),
+    /// or none when it hasn't said: read from its row alone, so no other
+    /// machine's can fail its approval.
+    pub async fn summary_of(
+        &self,
+        agent: &AgentRecord,
+    ) -> Result<Option<PairingSummary>, HubPairingError> {
+        let kept = self.registry.summary(agent.agent_id, &agent.key).await?;
+        Ok(kept.and_then(|kept| self.readable(agent.agent_id, kept)))
+    }
+
+    /// The summary `kept` for `agent`; none when this build can't read it,
+    /// which the hub's log says once.
+    fn readable(&self, agent: AgentId, kept: KeptSummary) -> Option<PairingSummary> {
+        match kept {
+            KeptSummary::Read(summary) => Some(summary),
+            KeptSummary::Unreadable => {
+                self.warn_once(Warned::UnreadableSummary, agent, || {
+                    logged::unreadable_summary(agent)
+                });
+                None
+            }
+        }
     }
 
     /// When the hold after leaving `agent` told the hub of ends, while it
@@ -200,7 +238,7 @@ impl HubPairing {
             .check_machine(agent.agent_id, read.machine.as_ref(), self.clock.now())
             .await?;
         if check.is_some_and(|check| !check.takes()) {
-            self.warn_refused(Warned::SecondComputer, agent.agent_id, || {
+            self.warn_once(Warned::SecondComputer, agent.agent_id, || {
                 logged::second_machine(agent)
             });
             let refused = self.signed_refusal(keys, handshake, MachineCheck::refusal(), None)?;
@@ -220,6 +258,13 @@ impl HubPairing {
                 .record_version(agent.agent_id, version.as_ref())
                 .await?;
         }
+        // What pairing changes on it, for a person to see before approving
+        // it; none when this `Hello` doesn't say, never what an earlier one
+        // said (#2218).
+        let summarized = self
+            .registry
+            .record_summary(agent.agent_id, read.summary.as_ref())
+            .await?;
         // A statement naming this hub as the one gone isn't heard: a hub
         // isn't told it is gone (#2078).
         let statement = read
@@ -237,9 +282,9 @@ impl HubPairing {
                 keys.key,
             )
             .await?;
-        // Told once both are kept, so a page that reads the list then finds
+        // Told once all are kept, so a page that reads the list then finds
         // the hold as it now stands, an ended one gone (#2078).
-        if said || held {
+        if said || held || summarized {
             self.tell(api::UiEvent::MachineNoted {
                 machine: agent.agent_id.as_uuid().to_string(),
             })
@@ -284,10 +329,10 @@ impl HubPairing {
     /// since its proof, or the intake is full, holds another computer under
     /// its ID and key, or a person removed it; and no answer when the
     /// registry took its ID meanwhile, whose next connection takes the
-    /// registry's path. Nothing else its `Hello` says is kept: a waiting
-    /// machine is granted nothing and its reports are acted on in no way
-    /// (I1), so neither a hold after leaving nor a statement that the hub it
-    /// left is gone is heard.
+    /// registry's path. Its summary is kept on the waiting entry for the
+    /// approval; nothing else it says is acted on (I1): neither a hold after
+    /// leaving nor a statement that the hub it left is gone is heard, and its
+    /// reports are acted on in no way.
     pub async fn welcome_waiting(
         &self,
         keys: &HubKeys,
@@ -331,12 +376,12 @@ impl HubPairing {
             Ok(intake) => intake,
             Err(refusal) => {
                 if matches!(refusal, IntakeRefusal::SecondComputer) {
-                    self.warn_refused(Warned::SecondWaiting, request.agent_id, || {
+                    self.warn_once(Warned::SecondWaiting, request.agent_id, || {
                         logged::second_waiting(&request)
                     });
                 }
                 if matches!(refusal, IntakeRefusal::Unreadable) {
-                    self.warn_refused(Warned::UnreadableWaiting, request.agent_id, || {
+                    self.warn_once(Warned::UnreadableWaiting, request.agent_id, || {
                         logged::unreadable_waiting(&request)
                     });
                 }
@@ -350,9 +395,18 @@ impl HubPairing {
                 return Ok(Ok(HelloAnswer::Refused(refused)));
             }
         };
+        let summarized = self
+            .registry
+            .record_intake_summary(request.agent_id, &request.key, read.summary.as_ref())
+            .await?;
         if let Intake::Entered(entry) = &intake {
             log::info!("{}", logged::waiting_after_recovery(entry));
             self.tell(fleet::waiting_after_recovery(entry)).await;
+        } else if summarized {
+            self.tell(api::UiEvent::MachineNoted {
+                machine: request.agent_id.as_uuid().to_string(),
+            })
+            .await;
         }
         let welcome = Welcome::answering(
             &read,
@@ -439,11 +493,10 @@ impl HubPairing {
     }
 
     /// Warns with `line`, once per machine ID and `why` while the hub runs,
-    /// that it refused a computer under `agent`; the ones after are refused
-    /// unlogged.
-    fn warn_refused(&self, why: Warned, agent: AgentId, line: impl FnOnce() -> String) {
+    /// as of a computer refused under `agent`; the ones after go unlogged.
+    fn warn_once(&self, why: Warned, agent: AgentId, line: impl FnOnce() -> String) {
         let first = self
-            .warned_refused
+            .warned
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((why, agent));

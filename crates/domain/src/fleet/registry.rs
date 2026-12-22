@@ -13,6 +13,7 @@ use super::handshake::BindingKind;
 use super::hostname::Hostname;
 use super::intake::{IntakeEntry, IntakeFlags};
 use super::keys::PublicKey;
+use super::pairing_summary::PairingSummary;
 use super::signed::WireName;
 use super::version::MachineVersion;
 use super::zone::MachineZone;
@@ -254,6 +255,9 @@ pub struct ListedAgent {
     /// an agent the registry holds, what the hub flags on its row
     /// (decision 185); none for a registered agent.
     pub intake: Option<IntakeFlags>,
+    /// What the machine's `Hello` said pairing changes on it, when it said
+    /// (#2218); none from a build before summaries, or before it connected.
+    pub summary: Option<PairingSummary>,
 }
 
 /// The hub's agents, in the order given, each pending one flagged with the
@@ -299,6 +303,7 @@ pub fn list_agents(agents: Vec<AgentRecord>) -> Vec<ListedAgent> {
             held_after_leaving: None,
             refused_connection: None,
             intake: None,
+            summary: None,
         })
         .collect()
 }

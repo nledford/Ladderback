@@ -360,6 +360,36 @@ impl contract::agent_registry::AgentRegistryHarness for SqliteFiles {
         .await
         .expect("the agent is planted");
     }
+
+    async fn plant_unreadable_summary(
+        &self,
+        agent_id: domain::AgentId,
+        key: domain::fleet::PublicKey,
+    ) {
+        let path = self
+            .0
+            .lock()
+            .unwrap()
+            .last()
+            .expect("a store was opened")
+            .path();
+        let mut raw = raw_connection(&path).await;
+        let mut planted = 0;
+        for update in [
+            "UPDATE machines SET summary_json = '{\"pausing\":7}' WHERE id = ? AND pubkey = ?",
+            "UPDATE hub_intake SET summary_json = '{\"pausing\":7}' \
+             WHERE machine_id = ? AND pubkey = ?",
+        ] {
+            planted += sqlx::query(update)
+                .bind(agent_id.as_uuid().hyphenated().to_string())
+                .bind(key.as_bytes().as_slice())
+                .execute(&mut raw)
+                .await
+                .expect("the summary is planted")
+                .rows_affected();
+        }
+        assert_eq!(planted, 1, "one row holds the machine");
+    }
 }
 
 impl SqliteFiles {

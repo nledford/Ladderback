@@ -22,9 +22,9 @@ mod rows;
 mod several;
 
 pub(crate) use rows::{
-    RowAction, WaysBack, action_words, choice_description, choice_words, held_after_leaving,
-    in_viewer_zone, old_hub_gone, reject_body, review_body, review_warnings, row_control_id,
-    row_notes, ways_back,
+    ReviewedSummary, RowAction, WaysBack, action_words, choice_description, choice_words,
+    held_after_leaving, in_viewer_zone, old_hub_gone, reject_body, review_body, review_warnings,
+    row_control_id, row_notes, summary_paragraphs, ways_back,
 };
 pub(crate) use several::{
     Mark, approved_many, choosable, gone_mark, marked_live, pressed, refused_choice, several_shown,
@@ -457,6 +457,7 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         old_hub_gone,
         held_after_leaving,
         refused_connection,
+        summary,
         recovered,
         shares_name,
         shares_id,
@@ -472,6 +473,8 @@ fn reads_the_same(a: &HubAgentDto, b: &HubAgentDto) -> bool {
         && held_after_leaving.as_ref().map(|held| &held.until)
             == b.held_after_leaving.as_ref().map(|held| &held.until)
         && *refused_connection == b.refused_connection
+        // An approved machine's row shows nothing of it.
+        && (*status != AgentStatusDto::Pending || *summary == b.summary)
         && *recovered == b.recovered
         && *shares_name == b.shares_name
         && *shares_id == b.shares_id

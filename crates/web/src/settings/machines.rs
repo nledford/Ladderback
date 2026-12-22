@@ -6,9 +6,10 @@
 //! note in either table, with how long ago, and a warning above the tables
 //! names it and gives the two ways back (decision 150).
 //! Approve opens a review that names the machine, shows its fingerprint to
-//! compare with the machine's own screen and asks for the step-up each time;
-//! it starts on Cancel. The page approves the agent ID under the key it
-//! listed, never a hostname alone (decision 120, "Pending approval"). Reject,
+//! compare with the machine's own screen, says what pairing changes on it
+//! (#2218) and asks for the step-up each time; it starts on Cancel. The page
+//! approves the agent ID under the key it listed, never a hostname alone
+//! (decision 120, "Pending approval"). Reject,
 //! beside Approve, and Remove, on each approved machine, open a review of
 //! their own that names the machine and shows its fingerprint, with no
 //! step-up: either only takes authority away (decision 154).
@@ -62,11 +63,12 @@ use crate::components::{
     ReviewDialog, RowNote, Sentences, State, StepUp, StepUpField, Table, Working,
     dialog_refusal_alert, focus_element,
 };
-use crate::live::{reply, say};
+use crate::live::{DialogRegion, reply, say};
 use crate::machines_list::{
-    Heard, Listed, RowAction, WaysBack, action_words, heard, held_after_leaving, in_viewer_zone,
-    newly_noted, newly_refused, old_hub_gone, read_again_in, reject_body, review_body,
-    review_warnings, row_control_id, row_notes, shown_ms, ways_back,
+    Heard, Listed, ReviewedSummary, RowAction, WaysBack, action_words, heard, held_after_leaving,
+    in_viewer_zone, newly_noted, newly_refused, old_hub_gone, read_again_in, reject_body,
+    review_body, review_warnings, row_control_id, row_notes, shown_ms, summary_paragraphs,
+    ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -621,6 +623,7 @@ pub(crate) fn Machines(
                         &review_localizer,
                         agent,
                         &waiting_rows.get_untracked(),
+                        waiting_rows,
                         Review {
                             open,
                             step_up: step_up.clone(),
@@ -884,11 +887,13 @@ struct Review {
 
 /// The review of approving `agent`: its fingerprint in full, a warning for
 /// each flag on its row, its machine ID or name shared or its hostname
-/// looking like another machine's, and the step-up.
+/// looking like another machine's, what pairing changes on it as the
+/// `shown` waiting rows say it, and the step-up.
 fn review(
     localizer: &Arc<Localizer>,
     agent: HubAgentDto,
     rows: &[HubAgentDto],
+    shown: Signal<Vec<HubAgentDto>>,
     review: Review,
 ) -> impl IntoView + use<> {
     let hostname = &agent.hostname;
@@ -907,6 +912,8 @@ fn review(
     let approve = action_words(&agent, RowAction::Approve, rows);
     let label = text_with(localizer, approve.id, &approve.args);
     let body = of_machine(localizer, review_body(&agent), hostname);
+    let region = DialogRegion::new();
+    let summary = pairing_changes(localizer, &agent, shown, region);
     let fingerprint_name = of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, hostname);
     let returns_to = approve_id(&agent);
     let working = Working {
@@ -934,6 +941,8 @@ fn review(
         >
             <p id=REVIEW_BODY_ID>{body}</p>
             <Fingerprint value=fingerprint name=fingerprint_name />
+            {summary}
+            {region.view()}
             {warnings}
             {move || {
                 problem.get().map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))
@@ -946,6 +955,70 @@ fn review(
                 error=review.step_up_error
             />
         </ReviewDialog>
+    }
+}
+
+/// What pairing changes on `machine`, under its heading, in the review of
+/// approving it, alone or among several (#2218). It follows the `shown`
+/// waiting rows, so a machine that first says it, or says otherwise, while
+/// its review is open is approved on what it says now. Above the words, the
+/// review counts the changes since it opened, and tells each in its
+/// `region`: the words are no live region (A3).
+fn pairing_changes(
+    localizer: &Arc<Localizer>,
+    machine: &HubAgentDto,
+    shown: Signal<Vec<HubAgentDto>>,
+    region: DialogRegion,
+) -> impl IntoView + use<> {
+    let heading = of_machine(
+        localizer,
+        msg::UI_MACHINES_SUMMARY_HEADING,
+        &machine.hostname,
+    );
+    let changed_said = of_machine(
+        localizer,
+        msg::UI_MACHINES_SUMMARY_CHANGED,
+        &machine.hostname,
+    );
+    let machine = machine.clone();
+    let summary = Memo::new(move |before: Option<&ReviewedSummary>| {
+        let opened = ReviewedSummary::opened(&machine);
+        shown.with(|rows| before.unwrap_or(&opened).followed(&machine, rows))
+    });
+    Effect::new(move |before: Option<u64>| {
+        summary.with(|summary| {
+            if summary.tells(before) {
+                region.say(changed_said.clone());
+            }
+            summary.changes
+        })
+    });
+    let localizer = Arc::clone(localizer);
+    let count_localizer = Arc::clone(&localizer);
+    view! {
+        <div class="mt-4">
+            <h3 class="my-0 text-base font-semibold">{heading}</h3>
+            {move || {
+                summary
+                    .with(ReviewedSummary::changed)
+                    .map(|words| {
+                        let sentence = text_with(&count_localizer, words.id, &words.args);
+                        view! { <p class="my-0">{sentence}</p> }
+                    })
+            }}
+            <div class="mt-2 flex flex-col gap-2 [&>p]:my-0">
+                {move || {
+                    summary
+                        .with(|summary| summary_paragraphs(summary.said.as_ref()))
+                        .into_iter()
+                        .map(|words| {
+                            let sentence = text_with(&localizer, words.id, &words.args);
+                            view! { <p>{sentence}</p> }
+                        })
+                        .collect_view()
+                }}
+            </div>
+        </div>
     }
 }
 

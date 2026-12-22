@@ -28,7 +28,9 @@ use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
-use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected};
+use crate::pairing::{
+    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, Introduction,
+};
 use crate::ports::{
     Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
 };
@@ -360,15 +362,32 @@ impl SyncWithHub {
             },
             None => crate::pairing::AfterLeaving::default(),
         };
+        // Nothing said when it can't be worked out, rather than a guess the
+        // person approving would read: the hub then shows none.
+        let summary = match &self.leases {
+            Some(leasing) => match leasing.config.load().await {
+                Ok(config) => leasing
+                    .leases
+                    .report_plan(&config, true)
+                    .await
+                    .ok()
+                    .map(|plan| crate::pairing::pairing_summary(&config, &plan)),
+                Err(_) => None,
+            },
+            None => None,
+        };
         let connected = self
             .connect
-            .connect_stating(
+            .connect_introducing(
                 self.agent_id,
-                self.hostname.clone(),
-                self.zone.clone(),
-                stated,
-                accepts,
-                leaving,
+                Introduction {
+                    hostname: self.hostname.clone(),
+                    zone: self.zone.clone(),
+                    outbox: stated,
+                    accepts,
+                    leaving,
+                    summary,
+                },
             )
             .await;
         if let Some(standing) = &self.standing {

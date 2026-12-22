@@ -2,8 +2,8 @@
 Feature: Approving several machines waiting after the hub's recovery in one list
   While two or more machines wait after the hub was rebuilt from its
   Recovery Kit, "Approve several machines" opens one review that lists them
-  all, each with a checkbox, its machine ID, what is flagged about it and its
-  key fingerprint, and approves the ones chosen with one step-up, all or none.
+  all, each with a checkbox, its machine ID, what is flagged about it, its key
+  fingerprint and what pairing changes on it, and approves the ones chosen with one step-up, all or none.
   The boxes start unchecked: each tick says its fingerprint was compared, and
   only the ticked ones are sent. No box ticked, two under one machine ID or
   name, or a ticked box whose machine no longer waits, checked against the
@@ -290,6 +290,40 @@ Feature: Approving several machines waiting after the hub's recovery in one list
     When a person approves "demo-desktop" on another page of the hub
     Then the table "Waiting for approval" no longer lists "demo-desktop"
     And the button "Approve several machines" isn't on the page
+
+  Scenario: Each machine in the list says what pairing changes on it, as it says it
+    Given a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub and says what pairing changes on it
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" as waiting after the recovery
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    Then the list's review says of "demo-laptop" "Maintenance of photos from this machine is paused until this hub grants it. Once the machine is approved, the hub can grant it for each repository its report names."
+    And the list's review says of "demo-laptop" "This machine leaves spare out of its report to this hub."
+    And the list's review says of "demo-desktop" "This machine hasn't said what pairing changes on it."
+    And the page has no accessibility violations
+    When the machine "demo-desktop" says what pairing changes on it
+    Then the list's review says of "demo-desktop" "Maintenance of photos from this machine is paused until this hub grants it."
+    And the dialog "Approve machines back after the recovery" politely says "What pairing changes on demo-desktop has changed. Read it again before you approve."
+
+  Scenario: What pairing changes on each machine in the list fits a small window with large text
+    Given a viewport of 320 by 256 pixels
+    And the reader sets the text size to 200 percent
+    And a hub with sign-in off
+    And a machine named "demo-laptop" waits for approval on the hub and says the most of what pairing changes on it
+    And a machine named "demo-desktop" waits for approval on the hub
+    And the hub lists "demo-laptop" as waiting after the recovery
+    And the hub lists "demo-desktop" as waiting after the recovery
+    When I open the address "/settings#machines"
+    And I skip to the content
+    And I press Tab until focus is on the button "Approve several machines"
+    And I press Enter
+    Then the list's review says of "demo-laptop" "and 2 more repositories from this machine is paused until this hub grants it."
+    And the page doesn't scroll sideways
+    And the dialog "Approve machines back after the recovery" doesn't scroll sideways
 
   Scenario: The list fits a small window with large text
     Given a viewport of 320 by 256 pixels

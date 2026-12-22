@@ -11,19 +11,19 @@ use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
     HandoverFrame, HeldAfterLeavingPayload, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES,
-    OldHubGonePayload, OutboxPayload, RecoveryFrame, RefusedPayload, ReleasePayload,
-    ReleasedPayload, RepoPayload, ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload,
-    WithheldPayload,
+    OldHubGonePayload, OutboxPayload, PairingSummaryPayload, RecoveryFrame, RefusedPayload,
+    ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload, ReposPayload, WarningCountPayload,
+    WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentReport, Approval, BindingKind, Challenge, Connect,
-    EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
-    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineVersion, MachineZone, Nonce,
-    OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery,
-    Refused, ReportSeq, SIGNATURE_BYTES, ShapesRead, Signature, WarningCount, WarningCounts,
-    Welcome, WireName,
+    EpochSeconds, FailureDetail, FailureWords, FirstRepositories, Handshakes, Happening, Hello,
+    Holder, Hostname, HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineVersion,
+    MachineZone, Nonce, OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired, PairingSummary,
+    Proof, Protocols, PublicKey, Recovery, Refused, ReportSeq, SIGNATURE_BYTES, ShapesRead,
+    Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
@@ -259,8 +259,38 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
             .as_ref()
             .map(held_after_leaving_payload),
         reads: reads_names(hello.reads),
+        summary: hello.summary.as_ref().map(pairing_summary_payload),
     }
     .to_bytes()
+}
+
+/// A machine's pairing summary on the wire (#2218).
+fn pairing_summary_payload(summary: &PairingSummary) -> PairingSummaryPayload {
+    let names = |list: &FirstRepositories| {
+        list.names()
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect()
+    };
+    PairingSummaryPayload {
+        pausing: names(&summary.pausing),
+        pausing_more: summary.pausing.more(),
+        hub_commands: summary.hub_commands,
+        left_out: names(&summary.left_out),
+        left_out_more: summary.left_out.more(),
+    }
+}
+
+/// The pairing summary a `Hello` carries, read where it enters (#2218):
+/// each list as [`FirstRepositories::told`] reads it, whose length the
+/// frame bounds. One no list can be is no summary, as if the machine hadn't
+/// said, and never refuses the `Hello`: the hub acts on nothing it says.
+fn pairing_summary(payload: &PairingSummaryPayload) -> Option<PairingSummary> {
+    Some(PairingSummary {
+        pausing: FirstRepositories::told(&payload.pausing, payload.pausing_more)?,
+        hub_commands: payload.hub_commands,
+        left_out: FirstRepositories::told(&payload.left_out, payload.left_out_more)?,
+    })
 }
 
 /// Where an outbox stands, on the wire: its epoch as its UUID's text.
@@ -312,6 +342,7 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
             .as_ref()
             .and_then(held_after_leaving),
         reads: reads_of(payload.reads.as_ref()),
+        summary: payload.summary.as_ref().and_then(pairing_summary),
     })
 }
 

@@ -302,6 +302,8 @@ struct Machine {
     clock: Arc<FakeClock>,
     /// Where its prunes mark that they delete, when a scenario keeps one.
     guard: Option<Arc<dyn app::ports::DeletionGuard>>,
+    /// What its `Hello` says pairing changes on it (#2218).
+    summary: Option<domain::fleet::PairingSummary>,
 }
 
 impl Machine {
@@ -320,6 +322,7 @@ impl Machine {
             )),
             clock: Arc::new(FakeClock::new(paired_at())),
             guard: None,
+            summary: None,
         }
     }
 
@@ -679,10 +682,11 @@ impl PairingWorld {
         let connector = self.connector_to(hub);
         let outcome = machine
             .connecting(connector.clone())
-            .connect(
+            .connect_with_summary(
                 machine.agent_id,
                 machine.hostname.clone(),
                 machine.zone.clone(),
+                machine.summary.clone(),
             )
             .await;
         self.record(outcome, connector).await;
@@ -700,6 +704,7 @@ impl PairingWorld {
                 machine.hostname.clone(),
                 machine.zone.clone(),
                 HubAddress::parse(address).unwrap(),
+                machine.summary.clone(),
             )
             .await;
         self.record(outcome, connector).await;

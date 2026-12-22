@@ -365,6 +365,7 @@ async fn give_leaked_address(identity: &Arc<InMemoryIdentity>, leaked: &Hub) {
             hostname(1),
             None,
             HubAddress::parse(LEAKED_AT).unwrap(),
+            None,
         )
         .await
         .unwrap();
@@ -440,6 +441,7 @@ async fn a_connection_that_started_before_a_recovery_was_followed_ends() {
                 hostname(1),
                 None,
                 HubAddress::parse(LEAKED_AT).unwrap(),
+                None,
             )
             .await
     });
@@ -475,7 +477,7 @@ async fn a_machine_given_the_recovered_hubs_address_follows_the_recovery_there()
         identity.clone(),
         Arc::new(LoopbackHubConnector::to(hub.pairing.clone()).only_at("hub-new.example", 9443)),
     )
-    .connect_at(agent_id(1), hostname(1), None, address.clone())
+    .connect_at(agent_id(1), hostname(1), None, address.clone(), None)
     .await
     .unwrap();
     let mut expected = followed(&before, &keys, 1);

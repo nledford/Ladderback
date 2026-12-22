@@ -3,7 +3,7 @@
 //! couldn't have written is [`StoreError::Corrupt`], never a record that
 //! lets anyone pair or prove more than it was given.
 
-use app::ports::StoreError;
+use app::ports::{KeptSummary, StoreError};
 use domain::fleet::{
     AgentRecord, AgentStatus, BindingKind, Hostname, IntakeEntry, IntakeFrom, KEY_BYTES,
     MachineFingerprint, MachineVersion, MachineZone, PublicKey, SecondMachine, TokenRecord,
@@ -269,6 +269,32 @@ pub(crate) fn intake_entry(row: &SqliteRow) -> Result<IntakeEntry, StoreError> {
         last_seen: reader.required_time("last_seen")?,
         machine: reader.machine()?,
     })
+}
+
+/// The `summary_json` a row of `machines` or `hub_intake` holds: what the
+/// machine's `Hello` said pairing changes on it (#2218). One this build
+/// can't read is an answer, not a corrupt row, so it fails no other row's
+/// read.
+pub(crate) fn pairing_summary(row: &SqliteRow) -> KeptSummary {
+    let reader = Reader {
+        row,
+        scope: "a pairing summary".to_owned(),
+    };
+    let text = reader.text("summary_json").ok().flatten();
+    text.and_then(|text| crate::pairing_summary::decode(&text))
+        .map_or(KeptSummary::Unreadable, KeptSummary::Read)
+}
+
+/// [`pairing_summary`] with the machine's ID and key; none when those can't
+/// be read, which the machine's own row or entry already says.
+pub(crate) fn pairing_summary_of(row: &SqliteRow) -> Option<(AgentId, PublicKey, KeptSummary)> {
+    let reader = Reader {
+        row,
+        scope: "a pairing summary".to_owned(),
+    };
+    let agent_id = reader.agent_id("machine_id").ok()??;
+    let key = reader.required_key("pubkey").ok()?;
+    Some((agent_id, key, pairing_summary(row)))
 }
 
 /// A row of `agents` under whose ID a second computer was refused: its ID

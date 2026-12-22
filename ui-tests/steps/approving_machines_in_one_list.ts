@@ -17,6 +17,7 @@ import { focusComesTo, journey, namePattern, pressUntilFocused } from "../suppor
 import type { BrowserWorld } from "../support/world.ts";
 import { askHub, hubFingerprint, listedMachine, showsFingerprint, shownKey } from "./approving_machines.ts";
 import { ofSecondKey } from "./approving_machines_after_a_recovery.ts";
+import { ISOLATION_MARKS } from "./pairing_dialog.ts";
 
 const TITLE = "Approve machines back after the recovery";
 
@@ -116,6 +117,17 @@ Then(
     for (const hostname of [first, second]) await showsFingerprint(dialog, hostname, shownKey(this, hostname));
   },
 );
+
+// What the review says under the heading that names the machine, up to the
+// next machine's box, past the isolation marks a reader doesn't hear.
+Then("the list's review says of {string} {string}", async function (this: BrowserWorld, hostname: string, words: string) {
+  const heading = this.page
+    .getByRole("dialog", { name: namePattern(TITLE) })
+    .getByRole("heading", { name: namePattern(`What pairing changes on ${hostname}`) });
+  await expect
+    .poll(async () => ((await heading.locator("xpath=..").textContent()) ?? "").replace(ISOLATION_MARKS, ""))
+    .toContain(words);
+});
 
 Then("the checkboxes {string} and {string} start unchecked", async function (this: BrowserWorld, first: string, second: string) {
   for (const name of [first, second]) {

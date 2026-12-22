@@ -375,6 +375,17 @@ pub(super) fn unreadable_waiting(request: &IntakeRequest) -> String {
     )
 }
 
+/// The line for the first time the hub can't read the pairing summary it
+/// keeps for the machine `agent` (#2218), without what the row holds.
+pub(super) fn unreadable_summary(agent: AgentId) -> String {
+    format!(
+        "the hub can't read what it keeps of what pairing changes on agent {}, as when a later \
+         build of Ladderback wrote it: it shows the machine as not having said, until the \
+         machine's next connection says it again",
+        agent.as_uuid(),
+    )
+}
+
 fn machine(agent: &AgentRecord) -> String {
     format!("machine \"{}\"", agent.hostname.as_str().escape_debug())
 }

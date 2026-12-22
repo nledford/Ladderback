@@ -9,6 +9,13 @@ Feature: Approving a machine on the running hub's page
   (technical design §7.1; §16, decisions 120 and 121, "Waiting for
   approval").
 
+  Scenario: A waiting machine tells the hub what approving it changes on it
+    Given a hub with sign-in off
+    And an agent paired under the hostname "laptop"
+    And the agent will tell its hub that pairing pauses "photos" and "docs", hub commands are on, and "spare" is left out
+    When the agent connects to its hub
+    Then the hub lists "laptop" as pausing "photos" and "docs", with hub commands on, and leaving "spare" out
+
   Scenario: A waiting machine is approved with the admin password entered again
     Given a hub with sign-in on
     And an agent paired under the hostname "laptop"

@@ -70,6 +70,7 @@ async fn the_page_lists_each_agent_with_its_key_its_wait_its_lookalike_a_second_
         old_hub_gone: None,
         held_after_leaving: None,
         refused_connection: None,
+        summary: None,
         recovered: false,
         shares_name: false,
         shares_id: false,

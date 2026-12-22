@@ -11,6 +11,7 @@ use super::hostname::Hostname;
 use super::keys::Signature;
 use super::machine::MachineFingerprint;
 use super::outbox::OutboxPosition;
+use super::pairing_summary::PairingSummary;
 use super::registry::AgentStatus;
 use super::shapes::ShapesRead;
 use super::signed::{EpochSeconds, Handshakes, WireName};
@@ -155,6 +156,9 @@ pub struct Hello {
     /// The session's shapes the agent reads; none from a build before the
     /// lists (#2212).
     pub reads: ShapesRead,
+    /// What pairing changes on the machine, for the hub to show before a
+    /// person approves it; none from a build before summaries (#2218).
+    pub summary: Option<PairingSummary>,
 }
 
 /// The hub's answer to `Hello`.

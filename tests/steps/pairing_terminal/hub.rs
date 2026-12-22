@@ -434,6 +434,7 @@ async fn log_names_held_hostname(agent: &mut Agent, held: String, asked: String)
 }
 
 #[given("the hub has stopped")]
+#[when("the hub has stopped")]
 fn hub_stopped(agent: &mut Agent) {
     // Dropping the daemon ends it and waits for it.
     agent.pairing_terminal.hub = None;

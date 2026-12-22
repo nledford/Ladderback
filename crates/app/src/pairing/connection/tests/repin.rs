@@ -273,7 +273,7 @@ async fn a_new_tls_key_at_an_address_the_person_gives_is_pinned_there_alone() {
     let identity = paired(&hub, 1).await;
     let connector = moved_with_a_new_key(&hub);
     connecting(identity.clone(), connector.clone())
-        .connect_at(agent_id(1), hostname(1), None, given_address())
+        .connect_at(agent_id(1), hostname(1), None, given_address(), None)
         .await
         .unwrap();
     let retried: Vec<_> = connector

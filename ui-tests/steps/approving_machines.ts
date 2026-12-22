@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -139,6 +140,81 @@ Given("a machine named {string} waits for approval on the hub", async function (
   await pairMachine(this, hostname);
 });
 
+/** The machine named `hostname` connects to the hub with a config.toml that
+ *  maintains the repositories `local` itself, each with an ID, and gives
+ *  `unnamed`, which record none, so its report leaves them out: its `Hello`
+ *  says so. */
+async function saysWhatPairingChanges(world: BrowserWorld, hostname: string, local: string[], unnamed: string[]): Promise<void> {
+  const config = path.join(machineScratch(world, hostname), "config");
+  await mkdir(config, { recursive: true });
+  const entry = (name: string, lines: string[]) =>
+    [`[repositories.${name}]`, `repository = "/srv/${name}"`, 'password-env = "DEMO_PASSWORD"', ...lines, ""].join("\n");
+  const entries = [
+    ...local.map((name, index) => {
+      const id = (index + 1).toString(16).padStart(2, "0").repeat(32);
+      return entry(name, [`repository-id = "${id}"`, 'maintenance = "local"']);
+    }),
+    ...unnamed.map((name) => entry(name, [])),
+  ];
+  await writeFile(path.join(config, "config.toml"), ["schema = 1", "", ...entries].join("\n"));
+  await onMachine(world, hostname, ["hub-status"]);
+}
+
+Given(
+  "a machine named {string} waits for approval on the hub and says what pairing changes on it",
+  async function (this: BrowserWorld, hostname: string) {
+    await pairMachine(this, hostname);
+    await saysWhatPairingChanges(this, hostname, ["photos"], ["spare"]);
+  },
+);
+
+When("the machine {string} says what pairing changes on it", async function (this: BrowserWorld, hostname: string) {
+  await saysWhatPairingChanges(this, hostname, ["photos"], ["spare"]);
+});
+
+When(
+  "the machine {string} says it maintains {string} itself too",
+  async function (this: BrowserWorld, hostname: string, name: string) {
+    await saysWhatPairingChanges(this, hostname, ["photos", name], ["spare"]);
+  },
+);
+
+/** What a dialog's polite regions were given to say since a step listened,
+ *  each text as it was set, a repeat again, per scenario. */
+const heard = new WeakMap<BrowserWorld, () => Promise<string[]>>();
+
+When("I listen to what the dialog {string} politely says", async function (this: BrowserWorld, name: string) {
+  const dialog = this.page.getByRole("dialog", { name: namePattern(name) });
+  const said = await dialog.evaluateHandle((element) => {
+    const texts: string[] = [];
+    for (const region of element.querySelectorAll('[aria-live="polite"]')) {
+      new MutationObserver(() => {
+        const text = region.textContent ?? "";
+        if (text !== "") texts.push(text);
+      }).observe(region, { childList: true, characterData: true, subtree: true });
+    }
+    return texts;
+  });
+  heard.set(this, async () => (await said.jsonValue()).map((text) => text.replace(ISOLATION_MARKS, "")));
+});
+
+// A region a screen reader speaks again is one whose text is set again.
+Then("since I listened, the dialog politely said {string} once", async function (this: BrowserWorld, text: string) {
+  const listened = heard.get(this);
+  assert.ok(listened, "no step listened to a dialog");
+  await expect.poll(listened).toEqual([text]);
+});
+
+// Six of each list, two more than are named, each name as long as one may be.
+Given(
+  "a machine named {string} waits for approval on the hub and says the most of what pairing changes on it",
+  async function (this: BrowserWorld, hostname: string) {
+    await pairMachine(this, hostname);
+    const longest = (kind: string) => Array.from({ length: 6 }, (_, index) => `${kind}${index}-`.padEnd(64, "x"));
+    await saysWhatPairingChanges(this, hostname, longest("local"), longest("spare"));
+  },
+);
+
 /** The agent ID and key the hub lists for the machine named `hostname`. */
 export async function listedMachine(world: BrowserWorld, hostname: string): Promise<{ "machine-id": string; key: string }> {
   const listed = await askHub(world, "/api/v1/hub/machines");
@@ -213,6 +289,10 @@ Then("the dialog {string} shows the key fingerprint the machine showed", async f
 // a reader doesn't hear.
 Then("the table {string} says {string}", async function (this: BrowserWorld, name: string, words: string) {
   await expect.poll(async () => ((await table(this, name).textContent()) ?? "").replace(ISOLATION_MARKS, "")).toContain(words);
+});
+
+Then("the table {string} doesn't say {string}", async function (this: BrowserWorld, name: string, words: string) {
+  await expect.poll(async () => ((await table(this, name).textContent()) ?? "").replace(ISOLATION_MARKS, "")).not.toContain(words);
 });
 
 When("I note what the table {string} shows", async function (this: BrowserWorld, name: string) {

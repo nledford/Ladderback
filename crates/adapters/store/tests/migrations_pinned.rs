@@ -167,6 +167,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "overdue told",
         "ec8b72e27c408b718c28213617f3fd689327389dedaf80597fda999decc4fc07a027a59af251e0aaf5816bd76435faf5",
     ),
+    (
+        31,
+        "pairing summary",
+        "a5e95b45300e623473d38d1125181988561b9ea23029c0f48aef49e131d6d6f8f2c7a84c10620805cba3e7da1736168f",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

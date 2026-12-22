@@ -262,6 +262,7 @@ fn hello(n: u8) -> domain::fleet::Hello {
         accepts: None,
         old_hub_gone: None,
         held_after_leaving: None,
+        summary: None,
     }
 }
 
@@ -429,18 +430,25 @@ async fn a_waiting_machines_hello_is_checked_as_any_hello() {
     );
 }
 
-/// A waiting machine is welcomed, signed, as waiting for approval; nothing
-/// else its `Hello` says is kept: neither a hold after leaving another hub
-/// nor a statement that that hub is gone.
+/// A waiting machine is welcomed, signed, as waiting for approval; its
+/// summary is kept for the approval, and nothing else its `Hello` says:
+/// neither a hold after leaving another hub nor a statement that that hub
+/// is gone.
 #[tokio::test]
-async fn a_waiting_machine_is_welcomed_pending_and_nothing_it_says_is_kept() {
+async fn a_waiting_machine_is_welcomed_pending_and_only_its_summary_is_kept() {
     let seed = machine_seed(1);
     let (hub, told) = waiting_hub().await;
     let proving = Proving::opened(&hub, agent_id(1), 1).await;
     let now = hub.clock.now();
+    let summary = domain::fleet::PairingSummary::new(
+        vec![domain::RepositoryAlias::parse("photos").unwrap()],
+        true,
+        vec![],
+    );
     let telling = domain::fleet::Hello {
         held_after_leaving: ReportedHold::heard(3_600, None),
         old_hub_gone: OldHubGone::heard(None, now, None, now),
+        summary: Some(summary.clone()),
         ..hello(1)
     };
     let Ok(HelloAnswer::Welcome { envelope, .. }) = proving
@@ -481,6 +489,13 @@ async fn a_waiting_machine_is_welcomed_pending_and_nothing_it_says_is_kept() {
         hub.registry.intake(now).await.unwrap().entries.len(),
         1,
         "it waits"
+    );
+    let listed = hub.pairing.agents().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].summary, Some(summary.clone()));
+    assert_eq!(
+        hub.pairing.summary_of(&listed[0].record).await.unwrap(),
+        Some(summary)
     );
 }
 
@@ -1053,3 +1068,4 @@ async fn a_waiting_machines_session_ends_at_its_welcome() {
 }
 
 mod approval;
+mod summary;
