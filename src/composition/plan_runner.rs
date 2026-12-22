@@ -1250,6 +1250,13 @@ impl PlanRuns for PlanRunner {
                 kind.as_str(),
                 repository.as_str()
             ),
+            ScheduleReport::Overdue(report) => log::warn!(
+                "{}",
+                super::startup::report_line(
+                    &l10n::Localizer::new(&l10n::PosixEnv::from_process().preferences()),
+                    &report
+                )
+            ),
         }
     }
 }

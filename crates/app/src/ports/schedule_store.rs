@@ -43,6 +43,20 @@ pub struct PlannedMaintenance {
     pub at: Timestamp,
 }
 
+/// A plan whose `backup.overdue` was told in its current episode, as the
+/// agent keeps it between its starts (decision 252, point 7; §9
+/// `overdue_told`): the instant the plan turned overdue, which the event
+/// told, and the plan's last successful backup then, which a success that
+/// is another operation ends the episode against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverdueTold {
+    pub plan: PlanId,
+    /// Kept to the millisecond.
+    pub at: Timestamp,
+    /// `None` when the plan had no successful backup when it was told.
+    pub against: Option<OperationId>,
+}
+
 /// The agent's last release check, as it keeps it between its starts
 /// (§5, §9 `release_check`; decision 107): when it last asked for the newest
 /// release, and the available update it knew of then, so that it asks at
@@ -90,6 +104,11 @@ pub struct ReleaseCheck {
 ///   plan's from a repository's of the same name, a check's from a prune's
 ///   of the same repository. [`unplan_maintenance`](Self::unplan_maintenance)
 ///   forgets the repository's skipped runs of that kind too, and only those.
+/// - [`overdue_told`](Self::overdue_told),
+///   [`keep_overdue_told`](Self::keep_overdue_told) and
+///   [`forget_overdue_told`](Self::forget_overdue_told) do for each plan's
+///   told overdue episode what the first three do for its planned run, its
+///   time cut to the millisecond, apart from every other thing kept.
 /// - What is kept outlives the handle: a store opened again on the same
 ///   place returns it.
 #[async_trait]
@@ -158,4 +177,16 @@ pub trait ScheduleStore: Send + Sync {
 
     /// The skipped runs kept of `run`, the newest first.
     async fn skipped_runs(&self, run: &ScheduledRun) -> Result<Vec<SkippedRun>, StoreError>;
+
+    /// Every plan whose overdue episode was told, in the order of the
+    /// plans' IDs.
+    async fn overdue_told(&self) -> Result<Vec<OverdueTold>, StoreError>;
+
+    /// Keeps `told` as its plan's told episode, in place of any kept
+    /// before.
+    async fn keep_overdue_told(&self, told: &OverdueTold) -> Result<(), StoreError>;
+
+    /// Forgets `plan`'s told episode: it ended, or the plan is gone. A plan
+    /// with none is no error.
+    async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError>;
 }

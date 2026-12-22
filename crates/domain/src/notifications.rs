@@ -54,6 +54,11 @@ pub enum EventKind {
     /// catch up, or an owed run a stop or a crash left that the queue
     /// dropped (#415, decision 183). Told once per run missed.
     BackupMissed,
+    /// A plan with a schedule turned overdue (decision 243): it missed a
+    /// run, and no backup made up for it within the grace. Told once per
+    /// episode, from the plan turning overdue to its next successful backup
+    /// (decision 252, point 7).
+    BackupOverdue,
     ForgetFailed,
     PruneFailed,
     CheckFailed,
@@ -119,13 +124,14 @@ pub enum Ping {
 
 impl EventKind {
     /// Every event, in the order rules list them.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::BackupStarted,
         Self::BackupSucceeded,
         Self::BackupWarning,
         Self::BackupFailed,
         Self::BackupRetrying,
         Self::BackupMissed,
+        Self::BackupOverdue,
         Self::ForgetFailed,
         Self::PruneFailed,
         Self::CheckFailed,
@@ -152,6 +158,7 @@ impl EventKind {
             Self::BackupFailed => "backup.failed",
             Self::BackupRetrying => "backup.retrying",
             Self::BackupMissed => "backup.missed",
+            Self::BackupOverdue => "backup.overdue",
             Self::ForgetFailed => "forget.failed",
             Self::PruneFailed => "prune.failed",
             Self::CheckFailed => "check.failed",
@@ -187,6 +194,7 @@ impl EventKind {
             | Self::HubReachable
             | Self::HubRecoveryKitConfirmed => Ping::Success,
             Self::BackupMissed
+            | Self::BackupOverdue
             | Self::BackupFailed
             | Self::BackupRetrying
             | Self::ForgetFailed
@@ -380,6 +388,16 @@ impl Event {
             holder: None,
             kit_view: None,
             fork: None,
+        }
+    }
+
+    /// The event of `plan`, on the repository `repository` by its alias
+    /// here, overdue since `at` (decision 252, point 7): no operation tells
+    /// it, as it is about the runs that didn't make up for the missed one.
+    pub fn overdue(plan: PlanId, repository: Option<RepositoryAlias>, at: Timestamp) -> Self {
+        Self {
+            kind: EventKind::BackupOverdue,
+            ..Self::missed(plan, repository, at)
         }
     }
 

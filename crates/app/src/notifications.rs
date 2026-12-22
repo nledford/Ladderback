@@ -8,6 +8,7 @@
 //! reported and not tried again, and the next channel and the next event
 //! are sent as usual.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use api::UiEvent;
@@ -348,6 +349,47 @@ impl Notify {
             .map(|held| held.repository.clone());
         self.deliver(config, &Event::missed(plan, repository, at))
             .await
+    }
+
+    /// Tells `backup.overdue` of `plan`, overdue since `at` (decision 252,
+    /// point 7), on the repository the configuration gives the plan: to
+    /// the rules among `rules` that send it, or to every rule that sends it
+    /// when `rules` is `None`. Returns the rules whose channel didn't take
+    /// it, which a later try tells again and no other, or `None` when the
+    /// configuration can't be read and nothing was tried; and what there is
+    /// to report, as [`Self::tell`] does.
+    pub async fn tell_overdue(
+        &self,
+        plan: &PlanId,
+        at: Timestamp,
+        rules: Option<&BTreeSet<RuleName>>,
+    ) -> (Option<BTreeSet<RuleName>>, Vec<Report>) {
+        let config = match self.config.load().await {
+            Ok(config) => config,
+            Err(error) => return (None, vec![Report::ConfigUnavailable(error)]),
+        };
+        let repository = config
+            .plans()
+            .iter()
+            .find(|held| held.id == *plan)
+            .map(|held| held.repository.clone());
+        let event = Event::overdue(plan.clone(), repository, at);
+        let locale = config.agent().locale.as_ref();
+        let deliveries = config
+            .notifications()
+            .matching(&event)
+            .filter(|matched| rules.is_none_or(|rules| rules.contains(matched.rule)))
+            .map(|matched| self.send(matched, &event, locale));
+        let undelivered: Vec<Undelivered> =
+            join_all(deliveries).await.into_iter().flatten().collect();
+        let untold = undelivered
+            .iter()
+            .map(|unsent| unsent.rule.clone())
+            .collect();
+        (
+            Some(untold),
+            undelivered.into_iter().map(Report::Undelivered).collect(),
+        )
     }
 
     /// Sends `event` to the channels of every rule of `config` that sends

@@ -43,6 +43,8 @@ use crate::conditions::{
     wait_for_network,
 };
 use crate::maintenance::DueMaintenance;
+use crate::notifications::Report;
+use crate::overdue::{OverdueError, TellOverdue};
 use crate::ports::{
     Clock, ConfigError, ConfigStore, EventBus, Network, NetworkLink, PendingRetry, PlannedRun,
     PlatformError, PowerSupply, Random, ScheduleStore, StoreError,
@@ -52,6 +54,7 @@ use crate::queue::{MaintenanceQueue, Place, RunQueue};
 use crate::recovery::QueuedEnd;
 use crate::retry::{RunEnd, RunEnds, RunOutcome};
 use crate::secrets::UnlockWait;
+use crate::status::StatusError;
 
 mod maintenance;
 
@@ -172,6 +175,10 @@ pub enum ScheduleReport {
         repository: RepositoryAlias,
         kind: ScheduledMaintenance,
     },
+    /// Telling a plan overdue left this to report: a channel that didn't
+    /// take `backup.overdue`, which is told again later, or a configuration
+    /// that couldn't be read for it (decision 252, point 7).
+    Overdue(Report),
 }
 
 /// Tells the scheduler that the configuration changed, so it reads it again
@@ -264,6 +271,9 @@ pub struct Scheduler {
     /// The pulse the loop marks at each pass, which the sync with a hub
     /// reads (§16, decision 196).
     pub pulse: Arc<Pulse>,
+    /// What tells a plan overdue, once per episode, at each pass after the
+    /// due runs started (decision 252, point 7); none tells nothing.
+    pub overdue: Option<Arc<TellOverdue>>,
 }
 
 /// A scheduled plan, as the loop holds it.
@@ -330,6 +340,7 @@ impl Scheduler {
         self.refresh(&mut plans).await;
         let mut heard = None;
         loop {
+            let mut ended = false;
             // In the order the runs ended: the one that woke the loop first.
             for end in heard
                 .take()
@@ -337,12 +348,16 @@ impl Scheduler {
                 .chain(std::iter::from_fn(|| self.ends.try_next()))
             {
                 self.ended(&mut plans, end).await;
+                ended = true;
             }
             self.wait_after_wake(&plans).await;
             let due = self.start_due(&mut plans.planned).await;
             self.give_way(&mut plans.retries, &due).await;
             self.start_retries(&mut plans.retries).await;
             self.start_due_maintenance(&mut plans.maintenance).await;
+            // After a wake's catch-ups were queued, which hold their plans
+            // off overdue: a plan made up for as it woke isn't told.
+            self.tell_overdue(ended).await;
             let until = self.until_next(&plans.planned, &plans.retries);
             // Each pass ends here, before its wait: what reads the pulse
             // sees a loop that hung in any of its steps (decision 196).
@@ -357,6 +372,18 @@ impl Scheduler {
                 self.resume_all(&mut plans.planned).await;
                 self.resume_maintenance(&mut plans.maintenance).await;
             }
+        }
+    }
+
+    /// Tells each plan that turned overdue, once per episode, and reports
+    /// what couldn't be read, kept or told. `ended` says a backup ended
+    /// since the last pass.
+    async fn tell_overdue(&self, ended: bool) {
+        let Some(overdue) = &self.overdue else {
+            return;
+        };
+        for error in overdue.look(ended).await {
+            self.runs.report(overdue_report(error));
         }
     }
 
@@ -968,6 +995,17 @@ fn same_runs(held: &Schedule, read: &Schedule) -> bool {
     held.cadence() == read.cadence() && held.zone() == read.zone() && held.jitter() == read.jitter()
 }
 
+/// What a look for plans overdue couldn't do, as the daemon's log says it.
+fn overdue_report(error: OverdueError) -> ScheduleReport {
+    match error {
+        OverdueError::Status(StatusError::Config(error)) => ScheduleReport::Config(*error),
+        OverdueError::Status(StatusError::Store(error)) | OverdueError::Store(error) => {
+            ScheduleReport::Store(error)
+        }
+        OverdueError::Told(report) => ScheduleReport::Overdue(report),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -990,8 +1028,8 @@ mod tests {
     use futures::FutureExt;
 
     use super::{
-        PlanRuns, Planned, Plans, Retrying, ScheduleReport, Scheduler, UnlockWait, same_runs,
-        zone_of,
+        PlanRuns, Planned, Plans, Retrying, ScheduleReport, Scheduler, UnlockWait, overdue_report,
+        same_runs, zone_of,
     };
     use crate::fakes::{
         FakeClock, FakeNetwork, FakePower, InMemoryConfigStore, InMemoryScheduleStore, SeededRandom,
@@ -1094,6 +1132,7 @@ mod tests {
             events: Arc::new(crate::fakes::InMemoryEventBus::new()),
             changes: super::config_changes().1,
             pulse: Arc::new(Pulse::new(clock)),
+            overdue: None,
         }
     }
 
@@ -1952,5 +1991,40 @@ mod tests {
     fn a_change_of_jitter_moves_the_runs() {
         let spread = daily().with_jitter(SignedDuration::from_mins(10)).unwrap();
         assert!(!same_runs(&daily(), &spread));
+    }
+
+    #[test]
+    fn what_a_look_for_plans_overdue_couldn_t_do_is_said_as_its_cause() {
+        use crate::notifications::Report;
+        use crate::overdue::OverdueError;
+        use crate::ports::{ConfigError, StoreError};
+        use crate::status::StatusError;
+
+        let config = ConfigError::SchemaMissing {
+            file: "config.toml".to_owned(),
+        };
+        let store = || StoreError::Unavailable {
+            detail: "locked".to_owned(),
+        };
+        assert_eq!(
+            overdue_report(OverdueError::Status(StatusError::Config(Box::new(
+                config.clone()
+            )))),
+            ScheduleReport::Config(config.clone())
+        );
+        assert_eq!(
+            overdue_report(OverdueError::Status(StatusError::Store(store()))),
+            ScheduleReport::Store(store())
+        );
+        assert_eq!(
+            overdue_report(OverdueError::Store(store())),
+            ScheduleReport::Store(store())
+        );
+        assert_eq!(
+            overdue_report(OverdueError::Told(Report::ConfigUnavailable(
+                config.clone()
+            ))),
+            ScheduleReport::Overdue(Report::ConfigUnavailable(config))
+        );
     }
 }

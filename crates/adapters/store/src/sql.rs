@@ -211,6 +211,22 @@ pub(crate) const SKIPPED_OF_REPOSITORY: &str = concat!(
     "WHERE alias = ? AND kind = ? ORDER BY skipped_at DESC, id DESC"
 );
 
+/// Every plan's told overdue episode, in the order of the plans' IDs
+/// (decision 252, point 7).
+pub(crate) const OVERDUE_TOLD: &str =
+    "SELECT plan_id, overdue_at, against FROM overdue_told ORDER BY plan_id";
+
+/// Keeps a plan's told overdue episode, replacing the one kept before.
+/// Parameters: `plan_id`, `overdue_at`, `against`.
+pub(crate) const KEEP_OVERDUE_TOLD: &str = concat!(
+    "INSERT INTO overdue_told (plan_id, overdue_at, against) VALUES (?, ?, ?) ",
+    "ON CONFLICT(plan_id) DO UPDATE SET overdue_at = excluded.overdue_at, ",
+    "against = excluded.against"
+);
+
+/// Forgets a plan's told overdue episode. Parameter: `plan_id`.
+pub(crate) const FORGET_OVERDUE_TOLD: &str = "DELETE FROM overdue_told WHERE plan_id = ?";
+
 /// Every plan's pending retry, in the order of the plans' IDs.
 pub(crate) const PENDING_RETRIES: &str =
     "SELECT plan_id, attempt, retry_at, until FROM retry_state ORDER BY plan_id";

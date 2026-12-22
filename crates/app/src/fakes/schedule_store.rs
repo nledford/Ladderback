@@ -9,7 +9,8 @@ use domain::{OperationId, PlanId, RepositoryAlias, Timestamp};
 
 use crate::fakes::InMemoryOperationStore;
 use crate::ports::{
-    PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore, StoreError,
+    OverdueTold, PendingRetry, PlannedMaintenance, PlannedRun, ReleaseCheck, ScheduleStore,
+    StoreError,
 };
 
 /// The planned runs and pending retries, kept in memory, for use-case tests
@@ -24,10 +25,16 @@ pub struct InMemoryScheduleStore {
     maintenance: Mutex<BTreeMap<(RepositoryAlias, ScheduledMaintenance), Timestamp>>,
     /// Each scheduled thing's skipped runs, the newest first.
     skipped: Mutex<BTreeMap<ScheduledRun, Vec<SkippedRun>>>,
+    /// Each plan's told overdue episode (decision 252, point 7).
+    overdue_told: Mutex<BTreeMap<PlanId, (Timestamp, Option<OperationId>)>>,
+    /// Whether its told overdue episodes can't be read, as a database that
+    /// fails does.
+    unreadable_told: std::sync::atomic::AtomicBool,
     /// Whether it refuses to keep a skipped run, as a locked database does.
     refusing_skips: std::sync::atomic::AtomicBool,
     /// Whether it refuses to keep or forget a planned run, a plan's or a
-    /// repository's, as a locked database does.
+    /// repository's, or a plan's told overdue episode, as a locked database
+    /// does.
     refusing_plans: std::sync::atomic::AtomicBool,
     /// Whether its planned maintenance holds a row it can't read, as one a
     /// newer version wrote.
@@ -65,10 +72,17 @@ impl InMemoryScheduleStore {
     }
 
     /// From now on, refuses to keep or forget a planned run, a plan's or a
-    /// repository's.
+    /// repository's, or a plan's told overdue episode.
     pub fn refuse_planned_runs(&self) {
         self.refusing_plans
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, keeps and forgets planned runs again, as a database
+    /// that was unlocked.
+    pub fn accept_planned_runs(&self) {
+        self.refusing_plans
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The refusal of a write of planned runs, while the store refuses them.
@@ -94,6 +108,12 @@ impl InMemoryScheduleStore {
     /// From now on, fails to read its planned runs.
     pub fn fail_planned_runs(&self) {
         self.unreadable_runs
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// From now on, fails to read its told overdue episodes.
+    pub fn fail_overdue_told(&self) {
+        self.unreadable_told
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -319,5 +339,48 @@ impl ScheduleStore for InMemoryScheduleStore {
             .get(run)
             .cloned()
             .unwrap_or_default())
+    }
+
+    async fn overdue_told(&self) -> Result<Vec<OverdueTold>, StoreError> {
+        if self
+            .unreadable_told
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Unavailable {
+                detail: "the database can't be read".to_owned(),
+            });
+        }
+        Ok(self
+            .overdue_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(plan, (at, against))| OverdueTold {
+                plan: plan.clone(),
+                at: *at,
+                against: *against,
+            })
+            .collect())
+    }
+
+    async fn keep_overdue_told(&self, told: &OverdueTold) -> Result<(), StoreError> {
+        self.refusing_planned()?;
+        self.overdue_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                told.plan.clone(),
+                (to_the_millisecond(told.at), told.against),
+            );
+        Ok(())
+    }
+
+    async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError> {
+        self.refusing_planned()?;
+        self.overdue_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(plan);
+        Ok(())
     }
 }

@@ -102,6 +102,7 @@ fn each_event_is_named_as_section_11_names_it_and_read_back_by_that_name() {
             "backup.failed",
             "backup.retrying",
             "backup.missed",
+            "backup.overdue",
             "forget.failed",
             "prune.failed",
             "check.failed",
@@ -978,6 +979,41 @@ fn a_missed_run_tells_its_plan_and_when_it_was_to_run_and_pings_fail() {
     assert_eq!(
         template.render(&event),
         "backup.missed home nas [] 2026-11-12T09:30:00Z"
+    );
+}
+
+/// Decision 252, point 7: a plan overdue tells its plan, its repository
+/// and the instant it turned overdue, and no operation. A healthchecks
+/// channel pings its fail URL for it.
+#[test]
+fn an_overdue_plan_tells_its_plan_and_since_when_and_pings_fail() {
+    let repository = RepositoryAlias::parse("nas").unwrap();
+    let event = Event::overdue(plan("home"), Some(repository.clone()), at());
+    assert_eq!(
+        event,
+        Event {
+            kind: EventKind::BackupOverdue,
+            operation: None,
+            plan: Some(plan("home")),
+            repository: Some(repository),
+            at: at(),
+            codes: Vec::new(),
+            attempt: None,
+            machine: None,
+            holder: None,
+            kit_view: None,
+            fork: None,
+        }
+    );
+    assert_eq!(
+        EventKind::parse("backup.overdue"),
+        Ok(EventKind::BackupOverdue)
+    );
+    assert_eq!(event.kind.ping(), Ping::Fail);
+    let template = Template::parse("{event} {plan} {repository} [{operation}] {time}").unwrap();
+    assert_eq!(
+        template.render(&event),
+        "backup.overdue home nas [] 2026-11-12T09:30:00Z"
     );
 }
 

@@ -44,8 +44,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::ports::{
-    EngineResult, HistoryPage, HistoryQuery, Noticed, OperationDetail, OperationStore, Owing,
-    PendingRetry, PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, RepositoryKey,
+    EngineResult, HistoryPage, HistoryQuery, Noticed, OperationDetail, OperationStore, OverdueTold,
+    Owing, PendingRetry, PlannedMaintenance, PlannedRun, Recovered, ReleaseCheck, RepositoryKey,
     ScheduleStore, Start, StoreError, maintained_repository,
 };
 use async_trait::async_trait;
@@ -1250,6 +1250,37 @@ impl ScheduleStore for SqliteStore {
         rows.iter()
             .map(|found| row::skipped_run(run, found))
             .collect()
+    }
+
+    async fn overdue_told(&self) -> Result<Vec<OverdueTold>, StoreError> {
+        let _call = self.call().await;
+        let rows = sqlx::query(sql::OVERDUE_TOLD)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::overdue_told).collect()
+    }
+
+    async fn keep_overdue_told(&self, told: &OverdueTold) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(sql::KEEP_OVERDUE_TOLD)
+            .bind(told.plan.as_str())
+            .bind(told.at.as_millisecond())
+            .bind(told.against.map(|id| id.as_uuid().to_string()))
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn forget_overdue_told(&self, plan: &PlanId) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        sqlx::query(sql::FORGET_OVERDUE_TOLD)
+            .bind(plan.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }
 

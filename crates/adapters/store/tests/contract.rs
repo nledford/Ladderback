@@ -227,6 +227,16 @@ async fn sqlite_store_keeps_the_newest_skipped_runs() {
 }
 
 #[tokio::test]
+async fn sqlite_store_meets_the_schedule_store_contract_for_told_overdue_episodes() {
+    within(
+        120,
+        "the told overdue episodes contract suite",
+        contract::schedule_store::run_overdue_told(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_meets_the_schedule_store_contract_for_queued_runs() {
     within(
         120,

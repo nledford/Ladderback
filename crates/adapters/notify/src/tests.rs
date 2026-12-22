@@ -339,6 +339,7 @@ fn each_event_has_a_title_that_says_what_happened() {
             "Backup failed",
             "Backup will be retried",
             "Backup missed",
+            "Backup overdue",
             "Forgetting old snapshots failed",
             "Prune failed",
             "Check failed",
@@ -498,6 +499,27 @@ fn the_hubs_refused_claim_names_the_claimant_the_repository_and_its_holder() {
         "The hub refused a claim by the machine demo-laptop to maintain demo-repo: another machine uses it, so only the hub may maintain it."
     );
     assert_eq!(webhook_body(&shared, "").get("holder"), None);
+}
+
+#[test]
+fn an_overdue_plan_says_which_plan_and_since_when_and_posts_no_operation() {
+    let localizer = localizer();
+    let overdue = Event::overdue(
+        PlanId::parse("demo-plan").expect("a plan ID"),
+        RepositoryAlias::parse("demo-repo").ok(),
+        Timestamp::from_second(1_800_000_000).expect("a time"),
+    );
+    assert_eq!(
+        default_message(&localizer, &overdue),
+        "demo-plan has been overdue since Jan 15, 2027, 8:00\u{202f}AM UTC: it missed a scheduled \
+         backup, and no backup has made up for it. You won't be told again until a backup of it \
+         succeeds, unless Ladderback restarts before it has noted that every channel took this."
+    );
+    let body = webhook_body(&overdue, "");
+    assert_eq!(body["event"], "backup.overdue");
+    assert_eq!(body["plan"], "demo-plan");
+    assert_eq!(body["operation"], serde_json::Value::Null);
+    assert_eq!(body["time"], "2027-01-15T08:00:00Z");
 }
 
 #[test]
