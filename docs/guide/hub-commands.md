@@ -1,6 +1,6 @@
 # The hub's commands
 
-From 0.7.0, a paired machine takes two commands from its hub: run one of its plans' backups now, and cancel a backup it runs. The hub's pages don't offer them for a paired machine yet (see [Known limits](#known-limits)); this page says what a machine takes, and how to turn the commands off on it.
+From 0.7.0, a paired machine takes two commands from its hub: run one of its plans' backups now, and cancel a backup it runs. The hub's pages don't offer them for a paired machine yet (see [Known limits](#known-limits)); this page says what a machine takes, and how its person consents to them for one hub.
 
 ## What the hub can ask
 
@@ -17,18 +17,36 @@ Only a person signed in on the hub's web UI. No API token, AI agent or script ca
 
 The hub sends a command only to a machine connected to it now, and waits at most 20 seconds for its answer. Nothing waits to be sent later: a machine that is offline is refused at once, with its plan's next scheduled run, so a backup never starts hours after you asked. A machine that doesn't answer in time may or may not have acted; its page shows what it runs once it reports.
 
-Each refusal says why, such as a machine that runs an earlier release, which takes no commands, or one with the commands turned off. A machine runs at most one backup of a plan that its hub started every 5 minutes, and 12 an hour; past that, the refusal says when to ask again.
+Each refusal says why, such as a machine that runs an earlier release, which takes no commands, or one that hasn't consented to this hub's commands. A machine runs at most one backup of a plan that its hub started every 5 minutes, and 12 an hour; past that, the refusal says when to ask again.
 
-## Turning the commands off
+## Consent to the commands
 
-A machine takes the hub's commands unless its `config.toml` says otherwise. To turn them off, set this in the `[agent]` table of that machine's `config.toml`, in its settings folder ([Install](install.md#where-ladderback-keeps-your-files) lists it):
+When a machine pairs from its terminal, `ladderback pair` asks whether this hub may run and cancel backups on that machine and read their run logs. The `[agent] allow-hub-commands` setting in its `config.toml` (on unless set to `false`) is the answer offered; `--hub-commands` grants without asking and `--hub-commands=false` refuses. Pairing from the machine's page keeps the configured answer, which its review shows before you confirm.
 
-```toml
-[agent]
-allow-hub-commands = false
+The answer is kept in the machine's `hub-pin` file, bound to the fingerprint of the hub key it paired with. A different hub, or a recovery that changes the hub key, starts with no consent, and the hub's approval screen says the machine asks first. If the file has no room left for it, the machine pairs, refuses the commands and says so.
+
+To change the answer, give the machine its hub's address with the answer, or pair it again with a token from the same hub:
+
+```sh
+ladderback pair https://nas.example.com:9898 --hub-commands=false
 ```
 
-It controls both commands, run and cancel, and nothing else: the machine still reports to its hub, and its schedules and its own **Back up now** go on. The hub can't turn it back on. Turning it off takes effect at once, since the machine reads the setting for each command; turning it on again takes effect the next time the machine connects to its hub. A `config.toml` the machine can't read counts as off.
+The machine keeps the answer only once the hub at that address answered and proved its key. Refusing then takes effect at once, since the machine reads the answer for each command; allowing takes effect the next time the machine connects to its hub. When the hub doesn't answer, the command fails and says that what the hub can do is as it was. To refuse the commands without the hub, do one of these on the machine, with its Ladderback stopped:
+
+- **Leave the hub:** `ladderback unpair` ([Leaving a hub](hub.md#leaving-a-hub)).
+- **Stay paired:** set `allow-hub-commands = false` in the `[agent]` table of `config.toml`, then run the migration script below.
+
+Changing `allow-hub-commands` alone changes nothing on a machine that is paired already. The answer controls both commands and the hub's reads of run logs, and nothing else: the machine still reports to its hub, and its schedules and its own **Back up now** go on.
+
+A machine that refuses its hub's commands says so in its log each time Ladderback starts, and when it follows a hub that was recovered, with the command that allows them.
+
+Existing pairings have no consent line yet. Stop Ladderback on the machine ([how, on each system](running-as-a-service.md#going-back-to-an-earlier-release)), carry them over with the migration script, and start it again:
+
+```sh
+python3 scripts/migrate-hub-consent.py
+```
+
+It reads `hub-pin` and `config.toml`, grants consent to the pinned hub when `allow-hub-commands` is on, and removes a stale consent line when it is off; it writes the pin atomically and is safe to run again. It changes nothing and fails while Ladderback runs, or when the pin has no room for the line. It names the `hub-pin` file it looked at: if that isn't this machine's, as when you run it as another user, name the right folders with `--data-dir` and `--config-dir`. Without it, the machine takes no commands until it pairs again. The script is in the [Ladderback repository](https://github.com/nledford/Ladderback/blob/main/scripts/migrate-hub-consent.py); `--dry-run` shows what it would do.
 
 ## Known limits
 
