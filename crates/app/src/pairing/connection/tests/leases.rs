@@ -32,7 +32,8 @@ fn losing_released(leasing: &Leasing) -> crate::sync::SyncWithHub {
 }
 
 /// A sync says in its `Hello` what pairing changes on the machine, from
-/// its configuration (#2218).
+/// its configuration (#2218), and of the hub's commands the answer its pin
+/// keeps, here none, though the configuration offers them (decision 259).
 #[tokio::test]
 async fn a_sync_says_what_pairing_changes_in_its_hello() {
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
@@ -44,7 +45,7 @@ async fn a_sync_says_what_pairing_changes_in_its_hello() {
         Some(api::sync::PairingSummaryPayload {
             pausing: vec!["photos".to_owned()],
             pausing_more: 0,
-            hub_commands: true,
+            hub_commands: false,
             left_out: vec![],
             left_out_more: 0,
         })

@@ -67,6 +67,64 @@ fn a_pin_reads_back_what_it_wrote() {
     assert!(ca.to_text().contains("\ntls = ca\n"));
 }
 
+/// The consent line grants commands only to the hub key whose fingerprint
+/// it names; following a recovery hands over to another hub key, which
+/// starts with no consent.
+#[test]
+fn consent_is_bound_to_the_pinned_hub_key_and_following_a_recovery_drops_it() {
+    let mut pin = pin();
+    assert!(!pin.consents_to_commands());
+    assert_eq!(pin.set_commands_consent(true), Ok(true));
+    assert!(pin.consents_to_commands());
+    let expected = format!("consent = {}\n", Fingerprint::of_key(&key(HUB)).full_hex());
+    assert!(pin.to_text().contains(&expected), "{}", pin.to_text());
+    assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin.clone()));
+
+    let other = format!(
+        "consent = {}\n",
+        Fingerprint::of_key(&key(RECOVERY)).full_hex()
+    );
+    let for_another = HubPin::parse(&pin.to_text().replacen(&expected, &other, 1)).unwrap();
+    assert!(!for_another.consents_to_commands());
+
+    pin.follow(recovery(2)).unwrap();
+    assert!(!pin.consents_to_commands());
+    assert!(!pin.to_text().contains("consent ="));
+    assert_eq!(pin.set_commands_consent(true), Ok(true));
+    assert_eq!(pin.set_commands_consent(true), Ok(false));
+    assert_eq!(pin.set_commands_consent(false), Ok(true));
+    assert!(!pin.consents_to_commands());
+    assert!(!pin.to_text().contains("consent ="));
+}
+
+/// The pin's consent answers only for the hub it pins: neither another
+/// hub's key nor a pin that holds no consent lets a hub command it.
+#[test]
+fn a_pin_consents_only_to_the_commands_of_the_hub_it_pins() {
+    let mut pin = pin();
+    assert!(!pin.consents_to_commands_of(&key(HUB)));
+    pin.set_commands_consent(true).unwrap();
+    assert!(pin.consents_to_commands_of(&key(HUB)));
+    assert!(!pin.consents_to_commands_of(&key(RECOVERY)));
+}
+
+/// A `consent` that isn't a fingerprint, or is given twice, is refused.
+#[test]
+fn a_consent_line_that_cant_be_read_or_is_given_twice_is_refused() {
+    let good = pin().to_text();
+    let one = format!("{good}consent = nope\n");
+    assert_eq!(
+        HubPin::parse(&one),
+        Err(PinRefused::Unreadable { name: "consent" })
+    );
+    let printed = Fingerprint::of_key(&key(HUB)).full_hex();
+    let twice = format!("{good}consent = {printed}\nconsent = {printed}\n");
+    assert_eq!(
+        HubPin::parse(&twice),
+        Err(PinRefused::Repeated { name: "consent" })
+    );
+}
+
 /// Decision 120: a reader ignores names it doesn't know and keeps them when
 /// it rewrites the file, so a newer agent's pin survives an older agent.
 #[test]

@@ -860,9 +860,24 @@ fn pairing_summary_lines(summary: Option<&domain::fleet::PairingSummary>) -> Vec
     lines
 }
 
-/// What `pair` says pairing changes on this machine, in order (#2219).
-fn own_summary_lines(summary: &domain::fleet::PairingSummary) -> [Line; 3] {
+/// What `pair` says pairing changes on this machine, in order (#2219), and
+/// the answer on the hub's commands it keeps once `settled` (#2220).
+fn own_summary_lines(summary: &domain::fleet::PairingSummary, settled: Option<bool>) -> [Line; 3] {
+    if settled.is_none() {
+        todo!("#2220: say that the person is asked")
+    }
     OF_THIS_MACHINE.lines(summary)
+}
+
+/// Whether the hub may run commands on this machine, once `pair` needn't
+/// ask (#2220).
+fn settled_consent(
+    _hub_commands: Option<bool>,
+    _offered: bool,
+    _at_terminal: bool,
+    _yes: bool,
+) -> Option<bool> {
+    todo!("#2220: settle the answer on the hub's commands")
 }
 
 /// `pairing-token --forget-computer`: forgets the computer the hub took
@@ -1128,7 +1143,9 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
         Ok(config) => config,
         Err(code) => return Ok(code),
     };
-    for (id, args) in own_summary_lines(&own_summary(&config)) {
+    let summary = own_summary(&config);
+    let settled = settled_consent(None, summary.hub_commands, at_terminal, ask.yes);
+    for (id, args) in own_summary_lines(&summary, settled) {
         say(localizer, id, &args)?;
     }
     if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
@@ -1600,7 +1617,7 @@ pub(crate) async fn reporting(
     // which a read never changes (decision 204, I9).
     let answer = Arc::new(
         app::hub_commands::AnswerHubCommands::new(
-            Arc::clone(&config),
+            Arc::clone(&identity) as Arc<dyn app::ports::Identity>,
             Arc::<SqliteStore>::clone(&store) as Arc<dyn app::ports::CommandLedger>,
             runs,
             Arc::new(SystemClock),
@@ -2409,6 +2426,17 @@ mod tests {
                 ),
             ]
         );
+        // A machine that asks first says nothing of its configuration's
+        // answer, on or off (#2220).
+        for offered in [true, false] {
+            let asking = summary(&[], offered, &[]).with_consent(true);
+            let lines = pairing_summary_lines(Some(&asking));
+            assert_eq!(
+                lines.get(2),
+                Some(&(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK, vec![])),
+                "{offered}"
+            );
+        }
         let six = ["a", "b", "c", "d", "e", "f"];
         assert_eq!(
             pairing_summary_lines(Some(&summary(&six, true, &six[..5]))),
@@ -2436,6 +2464,26 @@ mod tests {
         );
     }
 
+    /// `pair` settles the hub's commands without asking by the person's own
+    /// answer first, whatever the configuration offers, and by the
+    /// configuration's only when nobody is asked (decision 259).
+    #[test]
+    fn the_persons_answer_on_the_hubs_commands_comes_before_the_configurations() {
+        for offered in [true, false] {
+            for (at_terminal, yes) in [(true, false), (true, true), (false, true), (false, false)] {
+                for said in [true, false] {
+                    assert_eq!(
+                        settled_consent(Some(said), offered, at_terminal, yes),
+                        Some(said)
+                    );
+                }
+            }
+            assert_eq!(settled_consent(None, offered, true, false), None);
+            assert_eq!(settled_consent(None, offered, true, true), Some(offered));
+            assert_eq!(settled_consent(None, offered, false, true), Some(offered));
+        }
+    }
+
     /// `pair` says each part of what pairing changes on this machine, with
     /// counts past the first four (#2219).
     #[test]
@@ -2451,7 +2499,7 @@ mod tests {
         };
         let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
         assert_eq!(
-            own_summary_lines(&summary(&["photos", "docs"], false, &["spare"])),
+            own_summary_lines(&summary(&["photos", "docs"], true, &["spare"]), Some(false)),
             [
                 (msg::CLI_PAIR_SUMMARY_PAUSES, vec![names("photos, docs")]),
                 (msg::CLI_PAIR_SUMMARY_COMMANDS_OFF, vec![]),
@@ -2460,7 +2508,7 @@ mod tests {
         );
         let six = ["a", "b", "c", "d", "e", "f"];
         assert_eq!(
-            own_summary_lines(&summary(&six, true, &six[..5])),
+            own_summary_lines(&summary(&six, false, &six[..5]), Some(true)),
             [
                 (
                     msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
@@ -2474,10 +2522,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            own_summary_lines(&summary(&[], true, &[])),
+            own_summary_lines(&summary(&[], true, &[]), None),
             [
                 (msg::CLI_PAIR_SUMMARY_PAUSES_NONE, vec![]),
-                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ASKED, vec![]),
                 (msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE, vec![]),
             ]
         );

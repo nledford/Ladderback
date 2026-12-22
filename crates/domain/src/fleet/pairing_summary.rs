@@ -86,6 +86,9 @@ pub struct PairingSummary {
     /// no recorded ID and those past the most pages a report may take, in
     /// alias order.
     pub left_out: FirstRepositories,
+    /// Whether the machine asks first before it takes a hub's commands
+    /// (#2220).
+    pub consent: bool,
 }
 
 impl PairingSummary {
@@ -100,7 +103,19 @@ impl PairingSummary {
             pausing: FirstRepositories::of(pausing),
             hub_commands,
             left_out: FirstRepositories::of(left_out),
+            consent: false,
         }
+    }
+
+    /// Whether the machine asks first before it takes a hub's commands.
+    pub fn asks_consent(&self) -> bool {
+        todo!("#2220: whether the machine asks first")
+    }
+
+    /// The same summary, marked whether the machine asks first.
+    #[must_use]
+    pub fn with_consent(self, _consent: bool) -> Self {
+        todo!("#2220: mark the summary")
     }
 }
 
@@ -160,6 +175,20 @@ mod tests {
             FirstRepositories::told(&[], 0),
             Some(FirstRepositories::default())
         );
+    }
+
+    /// A summary asks first only once it is marked so, and the mark leaves
+    /// the rest of what the machine said as it was (#2220).
+    #[test]
+    fn a_summary_marked_as_asking_first_keeps_what_the_machine_said() {
+        let said = PairingSummary::new(aliases(&["photos"]), true, aliases(&["spare"]));
+        assert!(!said.asks_consent());
+        let asking = said.clone().with_consent(true);
+        assert!(asking.asks_consent());
+        assert_eq!(asking.pausing, said.pausing);
+        assert_eq!(asking.hub_commands, said.hub_commands);
+        assert_eq!(asking.left_out, said.left_out);
+        assert_eq!(asking.with_consent(false), said);
     }
 
     #[test]

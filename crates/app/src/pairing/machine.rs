@@ -186,6 +186,16 @@ impl ConnectToHub {
                 .await,
         )
     }
+
+    /// Keeps whether the hub of `hub_key` may run commands on this machine
+    /// (#2220).
+    pub async fn answer_commands(
+        &self,
+        _hub_key: &PublicKey,
+        _granted: bool,
+    ) -> Result<(), ConnectFailure> {
+        todo!("#2220: keep the answer in the pin")
+    }
 }
 
 /// What a connection to the hub at the address the person gave came to.

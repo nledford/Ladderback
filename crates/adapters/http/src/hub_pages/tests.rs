@@ -432,7 +432,7 @@ async fn answering_machine(
     let address = domain::fleet::HubAddress::parse(ADDRESS).unwrap();
     let token = pairing.make_token(&keys, address, tls, None).await.unwrap();
     let connector = Arc::new(app::fakes::LoopbackHubConnector::to(Arc::clone(&pairing)));
-    let identity = Arc::new(InMemoryIdentity::default());
+    let identity: Arc<dyn app::ports::Identity> = Arc::new(InMemoryIdentity::default());
     let agent = AgentId::from_uuid(Uuid::from_u128(1));
     let hostname = Hostname::parse("laptop").unwrap();
     let machine = AgentPairing::new(
@@ -449,14 +449,14 @@ async fn answering_machine(
         Arc::new(app::fakes::InMemoryDriveFlush::default()),
     );
     PairWithHub::new(machine, connector.clone())
-        .pair(token, agent, hostname.clone(), None)
+        .pair_with_commands_consent(token, agent, hostname.clone(), None, true)
         .await
         .unwrap();
     let waiting = daemon.registry.agent(agent).await.unwrap().unwrap();
     pairing.approve(&waiting).await.unwrap().unwrap();
     let machine_clock = Arc::new(FakeClock::new(now()));
     let (_, mut channel) = ConnectToHub::new(
-        identity,
+        Arc::clone(&identity),
         Arc::new(FakeSigning),
         Arc::new(SeededRandom::new(77)),
         machine_clock.clone(),
@@ -474,7 +474,7 @@ async fn answering_machine(
         .unwrap();
     channel.receive_plans_ack().await.unwrap();
     let answers = app::hub_commands::AnswerHubCommands::new(
-        Arc::new(app::fakes::InMemoryConfigStore::new()),
+        identity,
         Arc::new(app::fakes::InMemoryCommandLedger::default()),
         Arc::new(Runs),
         machine_clock,

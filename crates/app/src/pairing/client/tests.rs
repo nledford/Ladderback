@@ -182,6 +182,42 @@ async fn a_token_pairs_through_the_frames_and_pins_the_hub() {
     }
 }
 
+/// Pairing again with the same hub updates the pin's consent in either
+/// direction, always bound to that hub's key (#2220).
+#[tokio::test]
+async fn pairing_again_updates_consent_for_the_same_hub() {
+    let setup = setup(None);
+    let token = setup.hub.token(TokenTls::Ca).await;
+    setup
+        .client
+        .pair_with_commands_consent(token, agent_id(), laptop(), None, false)
+        .await
+        .unwrap();
+    let pin = setup.identity.pin().await.unwrap().unwrap();
+    assert!(!pin.consents_to_commands());
+    assert!(!pin.to_text().contains("consent ="));
+
+    let token = setup.hub.token(TokenTls::Ca).await;
+    setup
+        .client
+        .pair_with_commands_consent(token, agent_id(), laptop(), None, true)
+        .await
+        .unwrap();
+    let pin = setup.identity.pin().await.unwrap().unwrap();
+    assert!(pin.consents_to_commands());
+    assert!(pin.to_text().contains("consent ="), "{}", pin.to_text());
+
+    let token = setup.hub.token(TokenTls::Ca).await;
+    setup
+        .client
+        .pair_with_commands_consent(token, agent_id(), laptop(), None, false)
+        .await
+        .unwrap();
+    let pin = setup.identity.pin().await.unwrap().unwrap();
+    assert!(!pin.consents_to_commands());
+    assert!(!pin.to_text().contains("consent ="));
+}
+
 /// A plain address off this computer would show the token to the network:
 /// nothing connects and nothing is sent.
 #[tokio::test]

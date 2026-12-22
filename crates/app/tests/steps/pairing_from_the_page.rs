@@ -89,6 +89,7 @@ impl PairingWorld {
             },
             beyond_loopback,
             confirmation: StepUpConfirmation::parse(confirmation).ok(),
+            consent: true,
         };
         let page = self.page();
         self.page.paired = Some(page.pair(ask).await.map(|paired| paired_shown(&paired)));
@@ -271,6 +272,7 @@ fn says_what_pairing_changes(agent: &mut Agent, photos: String, spare: String) {
             hub_commands: true,
             left_out: vec![spare],
             left_out_more: 0,
+            consent: false,
         })
     );
 }

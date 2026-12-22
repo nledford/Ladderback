@@ -105,6 +105,70 @@ async fn a_stall_is_logged_once_and_not_as_a_connection_that_ended() {
     );
 }
 
+/// A machine whose pin holds no consent to its hub's commands says so once
+/// as it starts, and once more when it follows a recovery, which drops the
+/// consent; one that consents says nothing (decision 259). The words fit a
+/// person who refused them on purpose too.
+#[tokio::test]
+async fn a_machine_that_refuses_its_hubs_commands_says_so_once_for_each_hub_key() {
+    use domain::fleet::OutboxEpoch;
+
+    for (consents, recovered, times) in [
+        (false, false, 1),
+        (true, false, 0),
+        (true, true, 1),
+        (false, true, 2),
+    ] {
+        let hub = hub(1);
+        let identity = approved(&hub).await;
+        let mut pin = identity.pin().await.unwrap().unwrap();
+        pin.set_commands_consent(consents).unwrap();
+        identity.write_pin(&pin).await.unwrap();
+        if recovered {
+            super::recovery::recover(&hub).await;
+        }
+        let clock = Arc::new(FakeClock::new(hub.clock.now()));
+        let sync = crate::sync::SyncWithHub::new(
+            connecting(
+                identity.clone(),
+                Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+            ),
+            Arc::new(crate::fakes::InMemoryOutbox::new(OutboxEpoch::from_uuid(
+                Uuid::from_u128(0xe6),
+            ))),
+            clock.clone(),
+            agent_id(1),
+            hostname(1),
+            None,
+        )
+        .with_commands(Arc::new(crate::hub_commands::AnswerHubCommands::new(
+            identity.clone(),
+            Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+            Arc::new(StartsOne),
+            clock.clone(),
+        )));
+        let logged = logged_by_the_sync_loop(sync, &clock, 3).await;
+        let said: Vec<_> = logged
+            .iter()
+            .filter(|(_, line)| line.starts_with("this machine refuses the commands of its hub"))
+            .collect();
+        assert_eq!(said.len(), times, "{consents} {recovered}: {logged:?}");
+        let now = identity.pin().await.unwrap().unwrap();
+        if let Some((level, line)) = said.last() {
+            assert_eq!(*level, log::Level::Info);
+            let hub_key = domain::fleet::Fingerprint::of_key(&now.hub_key).to_string();
+            let allow = format!("`ladderback pair {} --hub-commands`", now.address.as_str());
+            for expected in [
+                hub_key.as_str(),
+                "upgraded or the hub was recovered",
+                &allow,
+            ] {
+                assert!(line.contains(expected), "{expected}: {line}");
+            }
+        }
+    }
+}
+
 /// The agent's sync loop logs a streak of failures once, at its first: a hub
 /// it can't reach, an outbox it can't read, before a session or during one,
 /// and a configuration it can't read its leases from, aren't logged at every

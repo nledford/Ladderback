@@ -814,6 +814,8 @@ ui-machines-summary-pauses-none = This { -machine } maintains no { -repository }
 ui-machines-summary-commands-on = Once approved, this { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
 # Said when the waiting machine refuses its hub's commands.
 ui-machines-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
+# Said instead of either when the waiting machine's release asks its own person first, as it pairs, and doesn't tell the hub the answer (#2220).
+ui-machines-summary-commands-ask = This { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 
 # The repositories the waiting machine's report to the hub leaves out, up to four by name (#2218): the hub knows of none of them, so it grants none.
 # $names (text): repository aliases joined by commas.
@@ -1200,10 +1202,10 @@ ui-pair-with-hub-summary-pauses-more = { $more ->
 # Said when this machine is set to maintain no repository itself.
 ui-pair-with-hub-summary-pauses-none = This { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
 
-# What the hub may do on this machine while it is approved there and takes its hub's commands, and how to prevent it. The hub may have approved it already, and the setting works at any time.
+# What the hub may do on this machine while it is approved there, once the person confirms the review, and how to prevent it. The hub may have approved it already. This machine keeps the answer the review showed as it pairs, so changing the setting afterwards changes nothing until it pairs again (#2220).
 # `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
-ui-pair-with-hub-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, set { "allow-hub-commands = false" } in the { "[agent]" } table of this { -machine }'s { "config.toml" }.
-# Said when this machine refuses its hub's commands.
+ui-pair-with-hub-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, cancel, set { "allow-hub-commands = false" } in the { "[agent]" } table of this { -machine }'s { "config.toml" }, then read the token again.
+# Said when this machine will refuse its hub's commands.
 ui-pair-with-hub-summary-commands-off = This { -machine } refuses the { -hub }'s commands.
 
 # The repositories this machine's report to the hub leaves out, up to four by name: the hub knows of none of them, so it grants none.
@@ -1218,6 +1220,10 @@ ui-pair-with-hub-summary-left-out-more = { $more ->
   }
 # Said when the report to the hub leaves nothing out.
 ui-pair-with-hub-summary-left-out-none = This { -machine } leaves no { -repository } out of its report to the { -hub }.
+
+# Said once this machine paired, when the review said the hub can run its backups but the key file that keeps that has no room left (#2220). The machine then refuses the hub's commands.
+# `hub-pin` is the file's name: keep it a string literal.
+ui-pair-with-hub-consent-not-kept = This { -machine } paired, but its { "hub-pin" } file has no room to keep that the { -hub } can run and cancel its backups and read their run logs, so this { -machine } refuses the { -hub }'s commands.
 
 # Said instead of those sentences when this machine can't work them out: the daemon doesn't say which of the two it couldn't read. The leases are the hub's grants of maintenance, which the machine keeps.
 # `config.toml` is typed as it is: keep it a string literal.

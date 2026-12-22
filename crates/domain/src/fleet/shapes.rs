@@ -19,6 +19,8 @@ pub enum Shape {
     /// A machine's report of its repositories, and the hub's grants, sent
     /// in pages.
     PagedReports,
+    /// The machine asks first before it takes a hub's commands (#2220).
+    Consent,
 }
 
 impl Shape {
@@ -29,6 +31,7 @@ impl Shape {
     pub const fn wire_name(self) -> &'static str {
         match self {
             Self::PagedReports => "paged-reports",
+            Self::Consent => todo!(),
         }
     }
 
@@ -86,6 +89,7 @@ impl ShapesRead {
     pub const fn reads(self, shape: Shape) -> bool {
         match shape {
             Shape::PagedReports => self.paged_reports,
+            Shape::Consent => todo!(),
         }
     }
 
@@ -98,6 +102,7 @@ impl ShapesRead {
     const fn slot(&mut self, shape: Shape) -> &mut bool {
         match shape {
             Shape::PagedReports => &mut self.paged_reports,
+            Shape::Consent => todo!(),
         }
     }
 

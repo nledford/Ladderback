@@ -157,6 +157,12 @@ impl AgentChannel {
         }
     }
 
+    /// The key of the hub this connection proved, which every message on
+    /// it is bound to, whatever the machine's pin names by now.
+    pub const fn hub_key(&self) -> &PublicKey {
+        todo!()
+    }
+
     /// The session's shapes the hub reads: none from a hub before the
     /// lists (#2212).
     pub const fn hub_shapes(&self) -> ShapesRead {

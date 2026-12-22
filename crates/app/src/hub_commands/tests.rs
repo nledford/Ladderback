@@ -5,14 +5,13 @@ use async_trait::async_trait;
 use domain::Uuid;
 use domain::access::SessionTag;
 use domain::fleet::{
-    Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubCommand, HubRun,
-    MAX_COMMANDS_REMEMBERED,
+    Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubAddress, HubCommand,
+    HubPin, HubRun, KeyFile, MAX_COMMANDS_REMEMBERED, PublicKey, TokenTls,
 };
-use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 
 use super::*;
-use crate::fakes::{FakeClock, InMemoryCommandLedger, InMemoryConfigStore};
-use crate::ports::{ConfigStore, Remembered, StoreError};
+use crate::fakes::{FakeClock, InMemoryCommandLedger, InMemoryIdentity};
+use crate::ports::{Identity, IdentityError, Remembered, StoreError};
 
 fn start() -> Timestamp {
     Timestamp::from_second(1_800_000_000).unwrap()
@@ -76,19 +75,36 @@ impl CommandLedger for Unreadable {
 }
 
 struct Machine {
-    config: Arc<InMemoryConfigStore>,
+    identity: Arc<InMemoryIdentity>,
     runs: Arc<Started>,
     clock: Arc<FakeClock>,
     answer: AnswerHubCommands,
 }
 
+/// The key of the hub the machine pins, which its connection proved.
+fn hub() -> PublicKey {
+    PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap()
+}
+
+fn pinned(granted: bool) -> Arc<InMemoryIdentity> {
+    let mut pin = HubPin::new(
+        hub(),
+        TokenTls::Ca,
+        PublicKey::from_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+            .unwrap(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    );
+    pin.set_commands_consent(granted).unwrap();
+    Arc::new(InMemoryIdentity::with_pin(pin))
+}
+
 fn machine(ledger: Arc<dyn CommandLedger>) -> Machine {
-    let config = Arc::new(InMemoryConfigStore::new());
+    let identity = pinned(true);
     let runs = Arc::new(Started::default());
     let clock = Arc::new(FakeClock::new(start()));
-    let answer = AnswerHubCommands::new(config.clone(), ledger, runs.clone(), clock.clone());
+    let answer = AnswerHubCommands::new(identity.clone(), ledger, runs.clone(), clock.clone());
     Machine {
-        config,
+        identity,
         runs,
         clock,
         answer,
@@ -122,7 +138,7 @@ async fn a_command_held_past_its_life_is_refused_expired() {
         .clock
         .advance(COMMAND_LIFE + SignedDuration::from_secs(1));
     assert_eq!(
-        machine.answer.answer(&run_of("photos", 1)).await,
+        machine.answer.answer(&hub(), &run_of("photos", 1)).await,
         Some(CommandAnswer::Refused {
             code: ErrorCode::CommandExpired,
             retry_at: None,
@@ -132,21 +148,49 @@ async fn a_command_held_past_its_life_is_refused_expired() {
 }
 
 #[tokio::test]
-async fn a_machine_takes_every_command_unless_its_configuration_turns_them_off() {
+async fn a_machine_takes_commands_only_while_its_pin_consents() {
     let machine = machine(Arc::new(InMemoryCommandLedger::default()));
-    assert_eq!(machine.answer.accepts().await, Accepts::commands_only());
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..AgentSettings::default()
-        },
-        Default::default(),
-        Default::default(),
-        Vec::new(),
-    )
-    .unwrap();
-    machine.config.save(&off).await.unwrap();
-    assert_eq!(machine.answer.accepts().await, Accepts::none());
+    assert_eq!(
+        machine.answer.accepts(&hub()).await,
+        Accepts::commands_only()
+    );
+    let mut pin = machine.identity.pin().await.unwrap().unwrap();
+    pin.set_commands_consent(false).unwrap();
+    machine.identity.write_pin(&pin).await.unwrap();
+    assert_eq!(machine.answer.accepts(&hub()).await, Accepts::none());
+}
+
+/// No pin, or a pin that can't be read, grants no commands or reads:
+/// both fail closed with the same refusal as a withdrawn consent.
+#[tokio::test]
+async fn a_machine_with_no_pin_or_an_unreadable_pin_takes_no_commands() {
+    let clock = Arc::new(FakeClock::new(start()));
+    let runs = Arc::new(Started::default());
+    let missing = AnswerHubCommands::new(
+        Arc::new(InMemoryIdentity::default()) as Arc<dyn Identity>,
+        Arc::new(InMemoryCommandLedger::default()),
+        runs.clone(),
+        clock.clone(),
+    );
+    let unreadable = AnswerHubCommands::new(
+        Arc::new(InMemoryIdentity::unreadable(IdentityError::Unavailable {
+            file: KeyFile::HubPin,
+            detail: "the disk is gone".to_owned(),
+        })) as Arc<dyn Identity>,
+        Arc::new(InMemoryCommandLedger::default()),
+        runs,
+        clock,
+    );
+    for answer in [&missing, &unreadable] {
+        assert_eq!(answer.accepts(&hub()).await, Accepts::none());
+        assert_eq!(
+            answer.answer(&hub(), &run_of("photos", 1)).await,
+            Some(CommandAnswer::Refused {
+                code: ErrorCode::MachineCommandsOff,
+                retry_at: None,
+            })
+        );
+    }
 }
 
 /// A machine that can't tell whether it took a command before runs
@@ -154,7 +198,10 @@ async fn a_machine_takes_every_command_unless_its_configuration_turns_them_off()
 #[tokio::test]
 async fn a_ledger_that_cant_be_read_runs_nothing_and_answers_nothing() {
     let machine = machine(Arc::new(Unreadable));
-    assert_eq!(machine.answer.answer(&run_of("photos", 1)).await, None);
+    assert_eq!(
+        machine.answer.answer(&hub(), &run_of("photos", 1)).await,
+        None
+    );
     assert!(machine.runs.0.lock().unwrap().is_empty());
 }
 
@@ -168,7 +215,7 @@ async fn an_expired_command_is_refused_unremembered() {
         expired.request.requested_at.seconds() + COMMAND_LIFE.as_secs().unsigned_abs() + 1,
     );
     assert_eq!(
-        machine.answer.answer(&expired).await,
+        machine.answer.answer(&hub(), &expired).await,
         Some(CommandAnswer::Refused {
             code: ErrorCode::CommandExpired,
             retry_at: None,
@@ -195,7 +242,7 @@ async fn the_hub_starts_at_most_its_runs_an_hour() {
         ledger.ran(&run).await.unwrap();
     }
     assert_eq!(
-        machine.answer.answer(&run_of("photos", 1)).await,
+        machine.answer.answer(&hub(), &run_of("photos", 1)).await,
         Some(CommandAnswer::Refused {
             code: ErrorCode::CommandRateLimited,
             retry_at: Some(start() + SignedDuration::from_mins(10)),
@@ -212,12 +259,12 @@ async fn a_replayed_command_is_refused_and_runs_nothing() {
     let machine = machine(Arc::new(InMemoryCommandLedger::default()));
     let command = run_of("photos", 1);
     assert_eq!(
-        machine.answer.answer(&command).await,
+        machine.answer.answer(&hub(), &command).await,
         Some(CommandAnswer::Started(operation(1)))
     );
     machine.clock.advance(HUB_RUN_SPACING);
     assert_eq!(
-        machine.answer.answer(&command).await,
+        machine.answer.answer(&hub(), &command).await,
         Some(CommandAnswer::Refused {
             code: ErrorCode::CommandReplayed,
             retry_at: None,
@@ -244,12 +291,12 @@ async fn a_full_ledger_refuses_each_command_until_its_oldest_is_forgotten() {
         retry_at: Some(oldest + COMMANDS_REMEMBERED_FOR),
     });
     assert_eq!(
-        machine.answer.answer(&run_of("photos", 1)).await,
+        machine.answer.answer(&hub(), &run_of("photos", 1)).await,
         rate_limited
     );
     let mut cancel = run_of("photos", 2);
     cancel.request.command = HubCommand::CancelOp { op: operation(7) };
-    assert_eq!(machine.answer.answer(&cancel).await, rate_limited);
+    assert_eq!(machine.answer.answer(&hub(), &cancel).await, rate_limited);
     assert!(machine.runs.0.lock().unwrap().is_empty());
     let forgotten = oldest + COMMANDS_REMEMBERED_FOR;
     machine
@@ -261,7 +308,7 @@ async fn a_full_ledger_refuses_each_command_until_its_oldest_is_forgotten() {
     later.welcomed_at = at;
     later.hello_sent = machine.clock.monotonic();
     assert_eq!(
-        machine.answer.answer(&later).await,
+        machine.answer.answer(&hub(), &later).await,
         Some(CommandAnswer::Started(operation(1)))
     );
 }
@@ -354,19 +401,10 @@ fn lines_of(answer: Option<ReadAnswer>) -> Vec<u64> {
     page.lines.iter().map(|line| line.number()).collect()
 }
 
-async fn commands_off(config: &InMemoryConfigStore) {
-    let loaded = config.load().await.unwrap();
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..loaded.agent().clone()
-        },
-        loaded.hooks().clone(),
-        loaded.repositories().clone(),
-        loaded.plans().to_vec(),
-    )
-    .unwrap();
-    config.save(&off).await.unwrap();
+async fn commands_off(identity: &InMemoryIdentity) {
+    let mut pin = identity.pin().await.unwrap().unwrap();
+    pin.set_commands_consent(false).unwrap();
+    identity.write_pin(&pin).await.unwrap();
 }
 
 /// A machine names every read it answers in its `accepts`; one with no run
@@ -376,11 +414,14 @@ async fn commands_off(config: &InMemoryConfigStore) {
 async fn a_machine_names_the_reads_it_answers_unless_its_hubs_commands_are_off() {
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     let machine = reading(&run_log);
-    assert_eq!(machine.answer.accepts().await, Accepts::all());
+    assert_eq!(machine.answer.accepts(&hub()).await, Accepts::all());
     let unread = self::machine(Arc::new(InMemoryCommandLedger::default()));
-    assert_eq!(unread.answer.accepts().await, Accepts::commands_only());
-    commands_off(&machine.config).await;
-    assert_eq!(machine.answer.accepts().await, Accepts::none());
+    assert_eq!(
+        unread.answer.accepts(&hub()).await,
+        Accepts::commands_only()
+    );
+    commands_off(&machine.identity).await;
+    assert_eq!(machine.answer.accepts(&hub()).await, Accepts::none());
 }
 
 #[tokio::test]
@@ -389,11 +430,16 @@ async fn a_read_answers_the_page_asked_for_newest_first() {
     let machine = reading(&run_log);
     let op = failed_run(&run_log, 1, 3).await;
     assert_eq!(
-        lines_of(machine.answer.answer_read(&read_of(op, None)).await),
+        lines_of(machine.answer.answer_read(&hub(), &read_of(op, None)).await),
         [3, 2, 1]
     );
     assert_eq!(
-        lines_of(machine.answer.answer_read(&read_of(op, Some(3))).await),
+        lines_of(
+            machine
+                .answer
+                .answer_read(&hub(), &read_of(op, Some(3)))
+                .await
+        ),
         [2, 1]
     );
 }
@@ -403,9 +449,9 @@ async fn a_read_is_refused_when_the_machine_turned_its_hubs_commands_off() {
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     let machine = reading(&run_log);
     let op = failed_run(&run_log, 1, 3).await;
-    commands_off(&machine.config).await;
+    commands_off(&machine.identity).await;
     assert_eq!(
-        machine.answer.answer_read(&read_of(op, None)).await,
+        machine.answer.answer_read(&hub(), &read_of(op, None)).await,
         Some(ReadAnswer::Refused(ErrorCode::RunLogNotSent))
     );
 }
@@ -421,12 +467,12 @@ async fn a_read_the_machine_didnt_name_is_refused() {
         ..read_of(op, None)
     };
     assert_eq!(
-        reading(&run_log).answer.answer_read(&unknown).await,
+        reading(&run_log).answer.answer_read(&hub(), &unknown).await,
         Some(ReadAnswer::Refused(ErrorCode::ReadKindNotAccepted))
     );
     let unread = machine(Arc::new(InMemoryCommandLedger::default()));
     assert_eq!(
-        unread.answer.answer_read(&read_of(op, None)).await,
+        unread.answer.answer_read(&hub(), &read_of(op, None)).await,
         Some(ReadAnswer::Refused(ErrorCode::ReadKindNotAccepted))
     );
 }
@@ -438,7 +484,7 @@ async fn a_read_of_an_operation_the_machine_never_ran_is_refused() {
     assert_eq!(
         machine
             .answer
-            .answer_read(&read_of(operation(9), None))
+            .answer_read(&hub(), &read_of(operation(9), None))
             .await,
         Some(ReadAnswer::Refused(ErrorCode::OperationUnknown))
     );
@@ -452,7 +498,10 @@ async fn a_read_whose_store_fails_answers_nothing() {
     let machine = reading(&run_log);
     let op = failed_run(&run_log, 1, 3).await;
     run_log.fail();
-    assert_eq!(machine.answer.answer_read(&read_of(op, None)).await, None);
+    assert_eq!(
+        machine.answer.answer_read(&hub(), &read_of(op, None)).await,
+        None
+    );
 }
 
 /// An operation log that can't be read answers nothing, not a page: the
@@ -463,7 +512,10 @@ async fn a_read_whose_operation_log_fails_answers_nothing() {
     let machine = reading(&run_log);
     let op = failed_run(&run_log, 1, 3).await;
     run_log.operations().fails_to_get();
-    assert_eq!(machine.answer.answer_read(&read_of(op, None)).await, None);
+    assert_eq!(
+        machine.answer.answer_read(&hub(), &read_of(op, None)).await,
+        None
+    );
 }
 
 /// I9: a read changes nothing on the machine. Its operation log and every
@@ -505,7 +557,7 @@ async fn a_hubs_read_changes_nothing_on_the_machine() {
             ..read_of(ops[1], None)
         },
     ] {
-        let _ = machine.answer.answer_read(&read).await;
+        let _ = machine.answer.answer_read(&hub(), &read).await;
     }
     assert_eq!(kept().await, before);
 }

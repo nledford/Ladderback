@@ -44,6 +44,7 @@ pub(crate) fn decode(text: &str) -> Option<PairingSummary> {
         pausing: FirstRepositories::told(&stored.pausing, stored.pausing_more)?,
         hub_commands: stored.hub_commands,
         left_out: FirstRepositories::told(&stored.left_out, stored.left_out_more)?,
+        consent: false,
     })
 }
 
@@ -65,7 +66,34 @@ mod tests {
             false,
             aliases(&["spare"]),
         );
-        assert_eq!(decode(&encode(&summary).unwrap()), Some(summary));
+        assert_eq!(decode(&encode(&summary).unwrap()), Some(summary.clone()));
+        let asking = summary.with_consent(true);
+        assert_eq!(decode(&encode(&asking).unwrap()), Some(asking));
+    }
+
+    /// The build before `consent` reads a row this one writes, all but that
+    /// field: it neither refuses the row nor the list the row is in. This
+    /// one reads that build's as of a machine that doesn't ask first
+    /// (#2220).
+    #[test]
+    fn this_build_and_the_one_before_consent_read_each_others_rows() {
+        #[derive(Deserialize)]
+        struct BeforeConsent {
+            pausing: Vec<String>,
+            hub_commands: bool,
+        }
+        let row =
+            encode(&PairingSummary::new(aliases(&["photos"]), true, vec![]).with_consent(true))
+                .unwrap();
+        let read: BeforeConsent = serde_json::from_str(&row).unwrap();
+        assert_eq!(read.pausing, ["photos"]);
+        assert!(read.hub_commands);
+        let earlier = r#"{"pausing":[],"pausing_more":0,"hub_commands":true,
+            "left_out":[],"left_out_more":0}"#;
+        assert_eq!(
+            decode(earlier),
+            Some(PairingSummary::new(vec![], true, vec![]))
+        );
     }
 
     /// What a later build adds, a field or longer lists, doesn't keep this

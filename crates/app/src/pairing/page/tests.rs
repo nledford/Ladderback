@@ -157,13 +157,15 @@ fn fingerprint_of(token: &PairingToken) -> String {
     Fingerprint::of_key(token.hub_key()).to_string()
 }
 
-/// An ask from the machine's own computer, confirmed by `confirmation`.
+/// An ask from the machine's own computer, confirmed by `confirmation`, to
+/// pair with a hub that may run no commands on it.
 fn on_loopback(token: PairingToken, confirmation: &str) -> PageAsk {
     PageAsk {
         token,
         peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
         beyond_loopback: false,
         confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
+        consent: false,
     }
 }
 
@@ -206,6 +208,7 @@ async fn a_token_read_says_what_pairing_changes_on_the_machine() {
             hub_commands: true,
             left_out: vec!["spare".to_owned()],
             left_out_more: 0,
+            consent: false,
         })
     );
     assert!(world.sent_nothing());
@@ -288,6 +291,30 @@ async fn a_token_for_another_hub_is_refused_when_read() {
     };
     assert_eq!(refusal.code, ErrorCode::PinnedToAnotherHub);
     assert_eq!(world.connector.routes().len(), routes);
+}
+
+/// The pairing keeps the answer the review showed the person, whatever the
+/// machine's configuration says by then: nobody consents to what they
+/// weren't shown (decision 259).
+#[tokio::test]
+async fn pairing_from_the_page_keeps_the_consent_the_person_was_shown() {
+    for shown in [true, false] {
+        let world = world();
+        let config = Arc::new(InMemoryConfigStore::new());
+        // The configuration offers the hub's commands both times.
+        config.save(&photos_and_spare()).await.unwrap();
+        let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
+        let token = world.token().await;
+        let hub_key = *token.hub_key();
+        let fingerprint = fingerprint_of(&token);
+        let ask = PageAsk {
+            consent: shown,
+            ..on_loopback(token, &fingerprint)
+        };
+        page.pair(ask).await.unwrap();
+        let pin = world.identity.pin().await.unwrap().unwrap();
+        assert_eq!(pin.consents_to_commands_of(&hub_key), shown);
+    }
 }
 
 /// With sign-in off, on loopback, the token's hub key's fingerprint

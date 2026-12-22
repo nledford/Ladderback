@@ -20,7 +20,7 @@ use app::hub_commands::{
     AnswerHubCommands, CommandAnswer, Heard, HubCancelRefused, HubRunRefused, HubRuns,
 };
 use app::pairing::{AgentChannel, ChannelError, CommandAsk, CommandAskRefused, ConnectToHub};
-use app::ports::{Clock, CommandLedger, ConfigStore};
+use app::ports::{Clock, CommandLedger, ConfigStore, Identity, Signing};
 use app::sync::SyncWithHub;
 use async_trait::async_trait;
 use base64::Engine;
@@ -28,10 +28,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cucumber::{given, then, when};
 use domain::access::SessionTag;
 use domain::fleet::{
-    COMMAND_ANSWER_WITHIN, CommandId, EpochSeconds, HubCommand, MAX_COMMANDS_REMEMBERED,
-    OutboxEpoch, PlansReport, ReportedPlan, WireName, cancel_op_kind, run_plan_kind,
+    COMMAND_ANSWER_WITHIN, CommandId, EpochSeconds, HubCommand, HubPin, MAX_COMMANDS_REMEMBERED,
+    OutboxEpoch, PlansReport, ReportedPlan, SigningSeed, WireName, cancel_op_kind, run_plan_kind,
 };
-use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 use domain::{OperationId, PlanId, RepositoryId, SignedDuration, Uuid};
 use futures::future::{Either, join, select};
 
@@ -52,6 +51,7 @@ pub(super) struct CommandsWorld {
 /// its clock, the connection it holds to its hub and the use case that
 /// answers on it.
 struct Side {
+    identity: Arc<app::fakes::InMemoryIdentity>,
     config: Arc<InMemoryConfigStore>,
     ledger: Arc<InMemoryCommandLedger>,
     runs: Arc<Runs>,
@@ -83,12 +83,14 @@ fn side(agent: &mut Agent) -> &mut Side {
     let world = &mut agent.pairing;
     if world.commands.side.is_none() {
         let connector = world.connector_to(world.hub());
+        let identity = world.first().identity.clone();
         let config = Arc::new(InMemoryConfigStore::new());
         world.commands.side = Some(Box::new(Side {
             runs: Arc::new(Runs {
                 config: config.clone(),
                 state: Mutex::default(),
             }),
+            identity,
             config,
             ledger: Arc::new(InMemoryCommandLedger::default()),
             clock: Arc::new(FakeClock::new(world.hub().clock.now())),
@@ -231,7 +233,7 @@ impl Side {
     /// machine keeps.
     fn answering(&self) -> AnswerHubCommands {
         let answer = AnswerHubCommands::new(
-            self.config.clone(),
+            self.identity.clone(),
             self.ledger.clone(),
             self.runs.clone(),
             self.clock.clone(),
@@ -265,7 +267,8 @@ impl Side {
         let accepts = if self.older {
             None
         } else {
-            Some(answer.accepts().await)
+            let pin = machine.identity.pin().await.expect("the pin reads");
+            Some(answer.accepts(&pin.expect("a pinned hub").hub_key).await)
         };
         let (_, channel) = connect
             .connect_accepting(
@@ -398,24 +401,48 @@ async fn has_plan(agent: &mut Agent, plan: String) {
         .expect("the configuration is kept");
 }
 
-#[given("the machine's configuration turns its hub's commands off")]
-async fn commands_off(agent: &mut Agent) {
-    let side = side(agent);
-    let config = side.config.load().await.expect("the configuration");
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..config.agent().clone()
-        },
-        config.hooks().clone(),
-        config.repositories().clone(),
-        config.plans().to_vec(),
-    )
-    .expect("the configuration is valid");
-    side.config
-        .save(&off)
+#[given("the machine withdrew its consent to its hub's commands")]
+async fn consent_withdrawn(agent: &mut Agent) {
+    let machine = agent.pairing.first.as_ref().expect("the machine paired");
+    let mut pin = machine
+        .identity
+        .pin()
         .await
-        .expect("the configuration is kept");
+        .expect("the pin reads")
+        .expect("a pinned hub");
+    pin.set_commands_consent(false)
+        .expect("the pin holds the withdrawal");
+    machine
+        .identity
+        .write_pin(&pin)
+        .await
+        .expect("the pin writes");
+}
+
+/// As a token from the other hub of a forked recovery moves the machine
+/// there (decision 212), while the connection it holds goes on.
+#[given("the machine has moved to another hub and consents to that one's commands")]
+async fn moved_to_another_hub(agent: &mut Agent) {
+    let identity = &agent
+        .pairing
+        .commands
+        .side
+        .as_ref()
+        .expect("connected")
+        .identity;
+    let left = identity
+        .pin()
+        .await
+        .expect("the pin reads")
+        .expect("a pinned hub");
+    let next = FakeSigning
+        .public_key(&SigningSeed::from_bytes([0x5e; 32]))
+        .expect("the other hub's key");
+    let mut moved = HubPin::new(next, left.tls, left.recovery_key, left.address.clone());
+    moved
+        .set_commands_consent(true)
+        .expect("a new pin holds the consent");
+    identity.write_pin(&moved).await.expect("the pin writes");
 }
 
 #[given("the machine is connected to its hub")]

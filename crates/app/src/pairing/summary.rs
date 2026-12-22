@@ -64,6 +64,7 @@ pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
         hub_commands: summary.hub_commands,
         left_out: names(&summary.left_out),
         left_out_more: summary.left_out.more(),
+        consent: summary.consent,
     }
 }
 

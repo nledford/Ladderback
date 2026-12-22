@@ -23,7 +23,7 @@ Feature: Pairing a machine from a terminal
     And the hub is serving on loopback
     And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
     When the person pastes the token at the machine's terminal and answers "n"
-    Then before it asks, the machine's terminal says it maintains "photos" only while the hub grants it, "spare" is left out, and the hub's commands are taken
+    Then before it asks, the machine's terminal says it maintains "photos" only while the hub grants it, "spare" is left out, and the person chooses next whether the hub may run its commands
     And the machine's terminal says nothing was sent
     And the machine pins no hub
 
@@ -54,6 +54,61 @@ Feature: Pairing a machine from a terminal
     When the person gives the machine's terminal the token, with nobody there to answer
     Then the machine refuses the token, since it pins the lost hub, naming both hubs' keys and "ladderback unpair"
     And the machine's terminal neither said what pairing changes nor asked
+
+  # A machine consents to one hub's commands as it pairs, and keeps the
+  # answer in its hub-pin, bound to that hub's key (#2220; decision 259).
+  # `pair` says the answer it will keep before it pairs, whatever
+  # config.toml offers.
+  @e2e
+  Scenario: The person says at the machine's terminal that the hub may not run its commands
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    When the person pastes the token at the machine's terminal, answers "y", and answers "n" to whether the hub may run its commands
+    Then the machine's hub-pin holds no consent to its hub's commands
+
+  @e2e
+  Scenario: The person takes the answer the machine's terminal offers on the hub's commands
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    When the person pastes the token at the machine's terminal, answers "y", and answers "" to whether the hub may run its commands
+    Then the machine's hub-pin holds consent to its hub's commands, bound to its hub's key
+
+  @e2e
+  Scenario: A machine paired without letting the hub run its commands records no consent
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    When a machine named "e2e-laptop" pairs with the token from its terminal without letting the hub run its commands
+    Then the machine's terminal says it refuses the hub's commands
+    And the machine's hub-pin holds no consent to its hub's commands
+
+  @e2e
+  Scenario: A machine paired letting the hub run its commands records its consent to that hub
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml turns the hub's commands off
+    When a machine named "e2e-laptop" pairs with the token from its terminal and lets the hub run its commands
+    Then the machine's terminal says the hub can run its commands, and how to prevent it
+    And the machine's hub-pin holds consent to its hub's commands, bound to its hub's key
+
+  @e2e
+  Scenario: A machine whose config refuses hub commands records no consent with --yes
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml turns the hub's commands off
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine's terminal says it refuses the hub's commands
+    And the machine's hub-pin holds no consent to its hub's commands
+
+  @e2e
+  Scenario: A machine whose hub-pin has no room for its consent says it wasn't kept
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And a machine named "e2e-laptop" paired with the token from its terminal without letting the hub run its commands
+    And the machine's hub-pin has no room left
+    And the hub's page made a pairing token for the address the hub serves on
+    When the machine pairs again with the token from its terminal and lets the hub run its commands
+    Then the machine's terminal says it paired but kept no consent to the hub's commands
+    And the machine's hub-pin holds no consent to its hub's commands
 
   @e2e
   Scenario: The hub's terminal writes a new token's lapse time in the person's own time zone

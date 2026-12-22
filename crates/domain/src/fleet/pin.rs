@@ -653,6 +653,22 @@ impl HubPin {
         Ok(())
     }
 
+    /// Whether this pin lets its pinned hub run commands (#2220).
+    pub fn consents_to_commands(&self) -> bool {
+        todo!("#2220: whether the pin consents to its hub's commands")
+    }
+
+    /// Whether this pin lets the hub of `hub_key` run commands (#2220).
+    pub fn consents_to_commands_of(&self, _hub_key: &PublicKey) -> bool {
+        todo!("#2220: whether the pin consents to that hub's commands")
+    }
+
+    /// Grants or withdraws the consent to the pinned hub's commands
+    /// (#2220).
+    pub fn set_commands_consent(&mut self, _granted: bool) -> Result<bool, PinRefused> {
+        todo!("#2220: keep the consent in the pin")
+    }
+
     /// The name the hub registered this machine under when a token last
     /// paired it, which its `Hello` carries (#2179); none in a pin kept
     /// before it was.

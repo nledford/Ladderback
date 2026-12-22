@@ -83,6 +83,14 @@ impl InMemoryIdentity {
         identity
     }
 
+    /// Key files holding `pin` already, as a data folder that paired before
+    /// consent was kept would.
+    pub fn with_pin(pin: HubPin) -> Self {
+        let identity = Self::default();
+        identity.kept().pin = Some(pin);
+        identity
+    }
+
     /// Key files that can't be read: every seed's read fails with `error`.
     pub fn unreadable(error: IdentityError) -> Self {
         Self {

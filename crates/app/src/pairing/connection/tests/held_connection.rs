@@ -27,7 +27,7 @@ async fn a_session_answers_the_hubs_command_while_a_listing_holds_it() {
     });
     let connector = Arc::new(LoopbackHubConnector::to(leasing.hub.pairing.clone()));
     let sync = listing_first(&leasing, held.clone(), connector.clone())
-        .with_commands(answering(leasing.machine_clock.clone()));
+        .with_commands(answering(&leasing.hub, leasing.machine_clock.clone()).await);
     let result_kind = domain::fleet::command_result_kind();
     let watched = async {
         held.begun.notified().await;
@@ -99,10 +99,11 @@ async fn a_pending_machines_hello_keeps_its_summary_for_approval() {
         .unwrap();
     let listed = hub.pairing.agents().await.unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].summary, Some(summary.clone()));
+    let expected = kept_by_a_machine_that_refuses(summary);
+    assert_eq!(listed[0].summary, Some(expected.clone()));
     assert_eq!(
         hub.pairing.summary_of(&listed[0].record).await.unwrap(),
-        Some(summary)
+        Some(expected)
     );
 }
 
@@ -138,7 +139,50 @@ async fn a_machine_that_follows_its_hub_says_what_pairing_changes_on_it() {
         "{followed:?}"
     );
     let listed = hub.pairing.agents().await.unwrap();
-    assert_eq!(listed[0].summary, Some(summary));
+    assert_eq!(
+        listed[0].summary,
+        Some(kept_by_a_machine_that_refuses(summary))
+    );
+}
+
+/// What a hub keeps of `summary` from a machine of this build whose pin
+/// holds no consent: it asks first, and refuses the hub's commands.
+fn kept_by_a_machine_that_refuses(
+    summary: domain::fleet::PairingSummary,
+) -> domain::fleet::PairingSummary {
+    domain::fleet::PairingSummary {
+        hub_commands: false,
+        ..summary.with_consent(true)
+    }
+}
+
+/// A machine's `Hello` says of the hub's commands the answer its pin keeps
+/// for that hub, whatever its configuration offers, as an older hub shows
+/// it; and none is kept for the hub a recovery it follows hands over to
+/// (decision 259).
+#[tokio::test]
+async fn a_hello_says_the_answer_the_pin_keeps_on_the_hubs_commands() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let mut kept = Vec::new();
+    for (granted, recovered) in [(true, false), (false, false), (true, true)] {
+        let mut pin = identity.pin().await.unwrap().unwrap();
+        pin.set_commands_consent(granted).unwrap();
+        identity.write_pin(&pin).await.unwrap();
+        if recovered {
+            super::recovery::recover(&hub).await;
+        }
+        let offered = domain::fleet::PairingSummary::new(vec![], !granted || recovered, vec![]);
+        connecting(identity.clone(), connector.clone())
+            .connect_with_summary(agent_id(1), hostname(1), None, Some(offered))
+            .await
+            .unwrap();
+        let hellos = sent_of(&connector, &hello_kind());
+        let hello = api::sync::HelloPayload::from_bytes(hellos.last().unwrap()).unwrap();
+        kept.push(hello.summary.unwrap().hub_commands);
+    }
+    assert_eq!(kept, [true, false, false]);
 }
 
 /// A task's waker that counts how often it was woken.
@@ -312,7 +356,7 @@ async fn a_held_connection_answers_and_beats_while_the_hubs_backup_starts() {
         None,
     )
     .with_commands(Arc::new(crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(&hub).await,
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(SlowStart {
             clock: clock.clone(),
@@ -421,7 +465,7 @@ async fn a_replay_answers_the_hubs_commands_between_its_windows() {
         hostname(1),
         None,
     )
-    .with_commands(answering(clock));
+    .with_commands(answering(&hub, clock).await);
     connector.send_command(
         domain::fleet::run_plan_kind(),
         run_photos(1, hub.clock.now()),
@@ -466,7 +510,8 @@ async fn a_machine_holding_its_limit_of_commands_answers_the_oldest_expired() {
         .receive_heartbeat_ack()
         .await
         .expect("the machine keeps its connection");
-    answering(Arc::new(FakeClock::new(hub.clock.now())))
+    answering(&hub, Arc::new(FakeClock::new(hub.clock.now())))
+        .await
         .answer_held(&mut channel)
         .await
         .unwrap();
@@ -544,7 +589,8 @@ async fn a_machine_holding_its_limit_of_reads_refuses_the_next_busy() {
             .receive_heartbeat_ack()
             .await
             .expect("the machine keeps its connection");
-        answering(Arc::new(FakeClock::new(hub.clock.now())))
+        answering(&hub, Arc::new(FakeClock::new(hub.clock.now())))
+            .await
             .answer_held(&mut channel)
             .await
             .unwrap();
@@ -588,7 +634,8 @@ async fn a_machine_forgets_the_oldest_of_more_commands_dropped_than_it_holds() {
         .receive_heartbeat_ack()
         .await
         .expect("the machine keeps its connection");
-    answering(Arc::new(FakeClock::new(hub.clock.now())))
+    answering(&hub, Arc::new(FakeClock::new(hub.clock.now())))
+        .await
         .answer_held(&mut channel)
         .await
         .unwrap();
@@ -783,7 +830,7 @@ async fn a_held_connection_beats_while_its_run_log_never_answers_a_read() {
     )
     .with_commands(Arc::new(
         crate::hub_commands::AnswerHubCommands::new(
-            Arc::new(crate::fakes::InMemoryConfigStore::new()),
+            consenting(&hub).await,
             Arc::new(crate::fakes::InMemoryCommandLedger::default()),
             Arc::new(StartsOne),
             clock.clone(),

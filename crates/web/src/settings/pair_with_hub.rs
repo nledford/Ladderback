@@ -305,6 +305,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         let ask = PairWithHubDto {
             token,
             confirmation,
+            consent: false,
         };
         pairing.set(true);
         let localizer = Arc::clone(&pair_localizer);

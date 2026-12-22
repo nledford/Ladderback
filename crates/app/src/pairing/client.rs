@@ -106,6 +106,22 @@ impl PairWithHub {
         paired
     }
 
+    /// [`Self::pair`], the person letting the hub run commands or not
+    /// (#2220).
+    pub async fn pair_with_commands_consent(
+        &self,
+        token: PairingToken,
+        agent_id: AgentId,
+        hostname: impl Into<AskedName> + Send,
+        zone: Option<MachineZone>,
+        consent: bool,
+    ) -> Result<PairedHub, PairFailure> {
+        if consent {
+            todo!("#2220: keep the consent as the pin is written")
+        }
+        self.pair(token, agent_id, hostname, zone).await
+    }
+
     async fn paired(
         &self,
         route: HubRoute,

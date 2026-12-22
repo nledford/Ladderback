@@ -84,6 +84,7 @@ async fn pair(State(state): State<AppState>, request: Request) -> Response {
     let Ok(api::PairWithHubDto {
         token,
         confirmation,
+        consent,
     }) = serde_json::from_slice(&body)
     else {
         return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
@@ -99,6 +100,7 @@ async fn pair(State(state): State<AppState>, request: Request) -> Response {
         // Checked after the sign-in rule: beyond loopback with sign-in off,
         // no confirmation helps.
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        consent,
     };
     // Run on its own task: a browser that goes away midway, as on a
     // reload, drops this request, and by then the hub may have the token,

@@ -23,15 +23,14 @@ use async_trait::async_trait;
 use domain::access::SessionTag;
 use domain::fleet::{
     Accepts, COMMANDS_REMEMBERED_FOR, CommandRequest, EpochSeconds, HubCommand, HubRead, HubRun,
-    READ_STORES_WITHIN, ReadRequest, command_fresh, hub_run_admitted,
+    PublicKey, READ_STORES_WITHIN, ReadRequest, command_fresh, hub_run_admitted,
 };
-use domain::planning::HubCommands;
 use domain::run_log::RunLogPage;
 use domain::{OperationId, PlanId, SignedDuration, Timestamp};
 use futures::future::{Either, select};
 
 use crate::pairing::{AgentChannel, ChannelError};
-use crate::ports::{Clock, CommandLedger, ConfigStore, OperationStore, Remembered, RunLogStore};
+use crate::ports::{Clock, CommandLedger, Identity, OperationStore, Remembered, RunLogStore};
 
 /// What starts and cancels the backups the hub asks for: the composition
 /// root's plan runner, the same use case as Back up now. Not a port: it is
@@ -136,7 +135,7 @@ pub struct HubReads {
 
 /// The machine's side of its hub's commands.
 pub struct AnswerHubCommands {
-    config: Arc<dyn ConfigStore>,
+    _identity: Arc<dyn Identity>,
     ledger: Arc<dyn CommandLedger>,
     runs: Arc<dyn HubRuns>,
     clock: Arc<dyn Clock>,
@@ -146,13 +145,13 @@ pub struct AnswerHubCommands {
 
 impl AnswerHubCommands {
     pub fn new(
-        config: Arc<dyn ConfigStore>,
+        identity: Arc<dyn Identity>,
         ledger: Arc<dyn CommandLedger>,
         runs: Arc<dyn HubRuns>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            config,
+            _identity: identity,
             ledger,
             runs,
             clock,
@@ -172,8 +171,8 @@ impl AnswerHubCommands {
     /// read it answers, unless its configuration turns its hub's commands
     /// off or can't be read, which leaves every read out too (decision 204,
     /// point 6).
-    pub async fn accepts(&self) -> Accepts {
-        if !self.allowed().await {
+    pub async fn accepts(&self, hub_key: &PublicKey) -> Accepts {
+        if !self.allowed(hub_key).await {
             Accepts::none()
         } else if self.reads.is_some() {
             Accepts::all()
@@ -188,8 +187,8 @@ impl AnswerHubCommands {
     /// and a stalled store holds back the machine's heartbeats no longer.
     /// Refused when the machine turned its hub's commands off, for a kind
     /// it didn't name in `accepts`, and for an operation it never ran.
-    pub async fn answer_read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
-        let reading = std::pin::pin!(self.read(read));
+    pub async fn answer_read(&self, hub_key: &PublicKey, read: &ReadRequest) -> Option<ReadAnswer> {
+        let reading = std::pin::pin!(self.read(hub_key, read));
         let given_up = std::pin::pin!(self.clock.sleep(READ_STORES_WITHIN));
         match select(reading, given_up).await {
             Either::Left((answer, _)) => answer,
@@ -203,8 +202,8 @@ impl AnswerHubCommands {
     }
 
     /// [`Self::answer_read`], however long the stores take.
-    async fn read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
-        if !self.allowed().await {
+    async fn read(&self, hub_key: &PublicKey, read: &ReadRequest) -> Option<ReadAnswer> {
+        if !self.allowed(hub_key).await {
             return Some(ReadAnswer::Refused(ErrorCode::RunLogNotSent));
         }
         let (Some(reads), Some(asked)) = (&self.reads, &read.read) else {
@@ -231,8 +230,12 @@ impl AnswerHubCommands {
     /// The answer to `command`; none when the machine can't tell whether it
     /// took it before, as when its database can't be read: the hub then
     /// says it had no answer, and nothing ran.
-    pub async fn answer(&self, command: &ReceivedCommand) -> Option<CommandAnswer> {
-        if !self.allowed().await {
+    pub async fn answer(
+        &self,
+        hub_key: &PublicKey,
+        command: &ReceivedCommand,
+    ) -> Option<CommandAnswer> {
+        if !self.allowed(hub_key).await {
             return Some(refused(ErrorCode::MachineCommandsOff));
         }
         let request = &command.request;
@@ -312,7 +315,8 @@ impl AnswerHubCommands {
         channel: &mut AgentChannel,
         read: &ReadRequest,
     ) -> Result<(), ChannelError> {
-        match self.answer_read(read).await {
+        let hub_key = *channel.hub_key();
+        match self.answer_read(&hub_key, read).await {
             Some(answer) => channel.send_read_result(read.id, &answer).await,
             None => Ok(()),
         }
@@ -326,7 +330,8 @@ impl AnswerHubCommands {
         command: &ReceivedCommand,
     ) -> Result<(), ChannelError> {
         channel.answer_dropped().await?;
-        match self.answer(command).await {
+        let hub_key = *channel.hub_key();
+        match self.answer(&hub_key, command).await {
             Some(answer) => {
                 channel
                     .send_command_result(command.request.id, &answer)
@@ -336,16 +341,10 @@ impl AnswerHubCommands {
         }
     }
 
-    /// Whether the machine's configuration lets the hub command it: not
-    /// when it turns the commands off, nor when it can't be read.
-    async fn allowed(&self) -> bool {
-        match self.config.load().await {
-            Ok(config) => config.agent().hub_commands == HubCommands::On,
-            Err(error) => {
-                log::warn!("the configuration couldn't be read for the hub's commands: {error}");
-                false
-            }
-        }
+    /// Whether the machine's pin consents to the commands of the hub of
+    /// `hub_key` (#2220).
+    async fn allowed(&self, _hub_key: &PublicKey) -> bool {
+        todo!("#2220: read the pin's consent")
     }
 
     /// A backup of `plan` the hub's session `asked_by` asked for at `now`:

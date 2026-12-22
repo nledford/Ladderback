@@ -36,10 +36,19 @@ Feature: A machine answers its hub's commands
     Then the machine started no backup
     And the machine refused the command with "plan-unknown"
 
-  Scenario: A machine that turned its hub's commands off takes none
-    Given the machine's configuration turns its hub's commands off
+  Scenario: A machine that withdrew its consent to its hub's commands takes none
+    Given the machine withdrew its consent to its hub's commands
     And the machine is connected to its hub
     Then the machine told its hub it takes no commands
+    When the hub asks the machine to run the plan "photos"
+    Then the machine started no backup
+    And the machine refused the command with "machine-commands-off"
+
+  # A connection outlives a change of the machine's pin: the hub it left
+  # isn't let by the consent given to the next (§16, decisions 212 and 259).
+  Scenario: A hub the machine left commands nothing on the connection it still holds
+    Given the machine is connected to its hub
+    And the machine has moved to another hub and consents to that one's commands
     When the hub asks the machine to run the plan "photos"
     Then the machine started no backup
     And the machine refused the command with "machine-commands-off"
@@ -132,8 +141,8 @@ Feature: A machine answers its hub's commands
     Then the hub told the person "machine-commands-unsupported"
     And the machine started no backup
 
-  Scenario: The hub sends nothing to a machine that turned its commands off
-    Given the machine's configuration turns its hub's commands off
+  Scenario: The hub sends nothing to a machine that withdrew its consent
+    Given the machine withdrew its consent to its hub's commands
     And the machine is connected to its hub
     When a person on the hub asks the machine to run the plan "photos"
     Then the hub told the person "machine-commands-off"

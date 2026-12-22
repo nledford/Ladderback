@@ -499,6 +499,35 @@ async fn a_waiting_machine_is_welcomed_pending_and_only_its_summary_is_kept() {
     );
 }
 
+/// A waiting machine that lists `consent` in its signed `Hello` is kept
+/// asking first, in both the listed summary and the summary answer.
+#[tokio::test]
+async fn a_waiting_machines_consent_capability_is_kept_with_its_summary() {
+    let seed = machine_seed(1);
+    let (hub, _) = waiting_hub().await;
+    let proving = Proving::opened(&hub, agent_id(1), 1).await;
+    let summary = domain::fleet::PairingSummary::new(vec![], false, vec![]);
+    let telling = domain::fleet::Hello {
+        reads: domain::fleet::ShapesRead::of([domain::fleet::Shape::Consent]),
+        summary: Some(summary.clone()),
+        ..hello(1)
+    };
+    assert!(matches!(
+        proving
+            .welcome_waiting(&hub, &seed, from(1), &telling)
+            .await,
+        Ok(HelloAnswer::Welcome { .. })
+    ));
+    let expected = summary.with_consent(true);
+    let listed = hub.pairing.agents().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].summary, Some(expected.clone()));
+    assert_eq!(
+        hub.pairing.summary_of(&listed[0].record).await.unwrap(),
+        Some(expected)
+    );
+}
+
 /// A machine turned away because the intake is full is told so in a
 /// refusal the machine accepts as its hub's, signed over this connection,
 /// with a code of its own, never one that says to pair again.

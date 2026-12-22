@@ -120,6 +120,48 @@ async fn a_machine_follows_its_hubs_recovery_once_welcomed() {
     assert_eq!(pin_of(&identity).await, followed(&before, &keys, 2));
 }
 
+/// A machine that follows its hub's recovery tells the recovered hub that
+/// it takes nothing, on the connection that follows it and on the next: its
+/// consent was to the key before (decision 259).
+#[tokio::test]
+async fn a_machine_consents_to_no_command_of_the_hub_its_recovery_hands_over_to() {
+    let hub = hub(1);
+    let identity = approved(&hub).await;
+    let mut before = pin_of(&identity).await;
+    before.set_commands_consent(true).unwrap();
+    identity.write_pin(&before).await.unwrap();
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let clock = Arc::new(FakeClock::new(hub.clock.now()));
+    let sync = crate::sync::SyncWithHub::new(
+        connecting(identity.clone(), connector.clone()),
+        Arc::new(crate::fakes::InMemoryOutbox::new(
+            domain::fleet::OutboxEpoch::from_uuid(Uuid::from_u128(0xe1)),
+        )),
+        clock.clone(),
+        agent_id(1),
+        hostname(1),
+        None,
+    )
+    .with_commands(Arc::new(crate::hub_commands::AnswerHubCommands::new(
+        identity.clone(),
+        Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+        Arc::new(StartsOne),
+        clock,
+    )));
+    sync.sync_once().await.unwrap();
+    recover(&hub).await;
+    sync.sync_once().await.unwrap();
+    sync.sync_once().await.unwrap();
+    let said: Vec<_> = sent_of(&connector, &hello_kind())
+        .iter()
+        .map(|hello| {
+            let hello = api::sync::HelloPayload::from_bytes(hello).unwrap();
+            hello.accepts.map(|names| names.len())
+        })
+        .collect();
+    assert_eq!(said, [Some(2), Some(0), Some(0)]);
+}
+
 /// A machine that missed two recoveries follows both at once.
 #[tokio::test]
 async fn a_machine_follows_every_recovery_it_missed() {

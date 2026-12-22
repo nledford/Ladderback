@@ -52,3 +52,24 @@ pub(crate) fn confirmed_with(
     }
     Ok(yes)
 }
+
+/// What an answer to whether the hub may run commands means (#2220).
+fn consent_answer(_answer: &str, _default: bool) -> bool {
+    todo!("#2220: ask whether the hub may run commands")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::consent_answer;
+
+    #[test]
+    fn an_empty_consent_answer_takes_the_offered_default_and_y_grants() {
+        assert!(consent_answer("\n", true));
+        assert!(!consent_answer("\n", false));
+        assert!(consent_answer("y\n", false));
+        assert!(consent_answer(" YES ", false));
+        assert!(!consent_answer("n\n", true));
+        assert!(!consent_answer("anything else\n", true));
+        assert!(!consent_answer("", true));
+    }
+}

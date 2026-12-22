@@ -352,7 +352,7 @@ impl SyncWithHub {
         // none, its reports at places the hub took would be let go of.
         let stated = self.outbox.position().await.map_err(SyncFailure::Store)?;
         let accepts = match &self.commands {
-            Some(answer) => Some(answer.accepts().await),
+            Some(_) => todo!("#2220: ask once the hub proved itself"),
             None => None,
         };
         let leaving = match &self.leases {

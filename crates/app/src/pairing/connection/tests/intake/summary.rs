@@ -53,7 +53,13 @@ async fn a_paired_machine_that_says_otherwise_is_told_to_the_browsers() {
             .await
             .unwrap();
         assert_eq!(noted(&told), times, "{summary:?}");
-        assert_eq!(hub.pairing.agents().await.unwrap()[0].summary, summary);
+        // This build's machine asks first, and its pin holds no consent
+        // (#2220).
+        let kept = summary.map(|summary| PairingSummary {
+            hub_commands: false,
+            ..summary.with_consent(true)
+        });
+        assert_eq!(hub.pairing.agents().await.unwrap()[0].summary, kept);
     }
 }
 

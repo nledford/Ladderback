@@ -8,7 +8,7 @@ use crate::pairing::HubStep;
 use crate::pairing::wire::{agent_envelope_frame, connect_frame, hello_payload, proof_frame};
 
 fn paged() -> ShapesRead {
-    ShapesRead::of([Shape::PagedReports])
+    ShapesRead::of([Shape::PagedReports, Shape::Consent])
 }
 
 /// The machine keeps for the connection the shapes its hub's signed

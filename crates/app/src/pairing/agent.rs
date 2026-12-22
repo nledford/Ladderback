@@ -150,6 +150,9 @@ pub struct PairedHub {
     /// that pairs again may be (#1341). `false` from a hub that doesn't
     /// say, so the machine says it is pending, as it did before hubs said.
     pub approved: bool,
+    /// Whether the pin had no room for the consent the person gave to the
+    /// hub's commands (#2220).
+    pub consent_not_kept: bool,
 }
 
 /// Why the agent stopped a pairing. None carries a seed or the token's text
@@ -383,6 +386,22 @@ impl AgentPairing {
             serving_as_hub: true,
             ..self
         }
+    }
+
+    /// [`Self::connect`], the person letting the hub run commands or not
+    /// (#2220).
+    pub async fn connect_consenting(
+        &self,
+        token: PairingToken,
+        agent_id: AgentId,
+        hostname: impl Into<AskedName>,
+        zone: Option<MachineZone>,
+        consent: bool,
+    ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
+        if consent {
+            todo!("#2220: keep the consent as the pin is written")
+        }
+        self.connect(token, agent_id, hostname, zone).await
     }
 
     /// The agent's `Connect` for a pairing with `token` as `agent_id` under
@@ -697,6 +716,7 @@ impl AgentPairing {
             agent_key,
             held_as,
             approved: paired.approval == Some(Approval::Approved),
+            consent_not_kept: false,
         })
     }
 
