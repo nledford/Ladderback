@@ -6,10 +6,13 @@
 
 use std::time::Duration;
 
-use api::{IanaZone, MachineForkDto, MachinePairingDto, MsgArg, TokenCertificateDto};
+use api::{
+    IanaZone, MachineForkDto, MachinePairingDto, MsgArg, PairingSummaryDto, TokenCertificateDto,
+};
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
 
+use crate::machines_list::summary_words;
 use crate::wording::Words;
 
 /// How often the tab reads how the pairing stands while the machine waits
@@ -104,6 +107,26 @@ pub(crate) fn refused_said(
 
 /// One thing the tab says, with every argument its words take.
 type Said = (MessageId, Vec<(&'static str, MsgArg)>);
+
+/// The sentences of `summary` the machine's own pairing review says under
+/// "What pairing changes on this machine": everything the config summary
+/// says except its commands sentence, since the review asks the person's
+/// answer with the shared Checkbox and a sentence from the config would
+/// contradict it (decision 259; #2221). The hub's approval review still
+/// says that sentence for what the machine reported.
+pub(crate) fn review_summary_words(summary: &PairingSummaryDto) -> Vec<Words> {
+    summary_words(summary)
+        .into_iter()
+        .filter(|words| {
+            !matches!(
+                words.id,
+                msg::UI_MACHINES_SUMMARY_COMMANDS_ON
+                    | msg::UI_MACHINES_SUMMARY_COMMANDS_OFF
+                    | msg::UI_MACHINES_SUMMARY_COMMANDS_ASK
+            )
+        })
+        .collect()
+}
 
 /// What the tab says of how the machine's `pairing` stands, with the
 /// hostname the hub holds it under, none while it isn't paired.

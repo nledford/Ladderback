@@ -367,7 +367,7 @@ async fn pastes_another(agent: &mut Agent) {
 }
 
 #[then(
-    expr = "the page says what pairing changes on this machine: pauses {string}, leaves {string} out, and takes the hub's commands"
+    expr = "the page says what pairing changes on this machine: pauses {string} and leaves {string} out"
 )]
 fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     let shown = agent
@@ -377,6 +377,8 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
         .clone()
         .expect("a read")
         .expect("the hub shown");
+    // The summary the daemon read carries the config's commands answer,
+    // which the page's review leaves to its checkbox (#2221).
     assert_eq!(
         shown.hub.summary,
         Some(PairingSummaryDto {

@@ -42,10 +42,9 @@ use crate::components::{
     refusal_alert, say_refusals,
 };
 use crate::live::{reply, say};
-use crate::machines_list::summary_words;
 use crate::pairing::from_page::{
     Standing, WAITING_READ_EVERY, certificate_said, fork_said, read_again, refused_said,
-    standing_said, step_up_failed_said,
+    review_summary_words, standing_said, step_up_failed_said,
 };
 use crate::pause;
 use crate::repositories::Sentence;
@@ -560,7 +559,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                         &localizer,
                                         msg::UI_PAIR_WITH_HUB_SUMMARY_HEADING,
                                     );
-                                    let paragraphs = summary_words(summary)
+                                    let paragraphs = review_summary_words(summary)
                                         .into_iter()
                                         .map(|words| {
                                             let said = text_with(&localizer, words.id, &words.args);

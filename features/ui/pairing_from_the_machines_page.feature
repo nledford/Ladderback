@@ -52,7 +52,8 @@ Feature: Pairing a machine from its own page
     And the dialog "Pair with this hub?" says "What pairing changes on this machine"
     And the dialog "Pair with this hub?" says "Pairing pauses maintenance from this machine on photos."
     And the dialog "Pair with this hub?" says "Pairing leaves spare out of its report to this hub."
-    And the dialog "Pair with this hub?" says "This hub may run and cancel backups on this machine and read their run logs."
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
     And the page has no accessibility violations
 
   Scenario: The pairing dialog asks whether the hub may run commands, and the person can refuse by keyboard
@@ -70,6 +71,7 @@ Feature: Pairing a machine from its own page
     When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
     And I press Space
     Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
     When I press Tab until focus is on the button "Pair" in the dialog
     And I press Enter
     Then the dialog "Pair with this hub?" is closed
@@ -89,6 +91,7 @@ Feature: Pairing a machine from its own page
     And I press Enter
     Then the dialog "Pair with this hub?" opens with focus inside it
     And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This machine refuses this hub's commands."
     When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
     And I press Space
     Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked

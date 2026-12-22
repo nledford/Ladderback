@@ -631,3 +631,31 @@ fn a_read_after_the_tab_is_gone_lands_nowhere() {
     owner.cleanup();
     assert_eq!(standing.land(paired(false), None), None);
 }
+
+/// The machine's own review leaves its commands sentence to the checkbox,
+/// whatever the config or the hub's approval summary says (decision 259;
+/// #2221).
+#[test]
+fn the_machines_review_leaves_commands_to_its_checkbox() {
+    for (hub_commands, consent) in [(true, false), (false, true), (true, true)] {
+        let summary = PairingSummaryDto {
+            pausing: vec!["photos".to_owned()],
+            pausing_more: 0,
+            hub_commands,
+            left_out: vec!["spare".to_owned()],
+            left_out_more: 0,
+            consent,
+        };
+        assert_eq!(
+            review_summary_words(&summary)
+                .into_iter()
+                .map(|words| words.id)
+                .collect::<Vec<_>>(),
+            vec![
+                msg::UI_MACHINES_SUMMARY_PAUSES,
+                msg::UI_MACHINES_SUMMARY_LEFT_OUT,
+            ],
+            "hub_commands {hub_commands}, consent {consent}"
+        );
+    }
+}
