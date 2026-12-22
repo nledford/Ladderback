@@ -333,9 +333,21 @@ npm-audit:
 [group('test')]
 [positional-arguments]
 test *args:
-    scripts/with-skip-log.sh scripts/with-test-home.sh '{{ just_executable() }}' _test-suites "$@"
+    scripts/with-skip-log.sh scripts/with-test-home.sh '{{ just_executable() }}' _test-suites all "$@"
 
-# The suites `test` runs, under its one skip log. The cucumber runners use
+# `test` without the doc tests and the acceptance scenarios, which give one
+# answer on every OS: the acceptance scenarios run the use cases on fakes and
+# a fake clock, and the one doc test is a `compile_fail` example. CI's macOS
+# leg runs this, and Linux's runs them all (decision 237). Arguments go to
+# nextest, as in `test`.
+[doc('Run the suites that can differ by OS (nextest and @e2e), as CI does on macOS.')]
+[group('test')]
+[positional-arguments]
+test-macos *args:
+    scripts/with-skip-log.sh scripts/with-test-home.sh '{{ just_executable() }}' _test-suites os "$@"
+
+# The suites `test` (`all`) and `test-macos` (`os`) run, under one skip log,
+# by the first argument; the rest go to nextest. The cucumber runners use
 # `harness = false`, which nextest can't run (its default filter in
 # .config/nextest.toml leaves them out), so `cargo test` runs them; nextest
 # doesn't run doc tests either. Every cargo command says --workspace, even
@@ -351,15 +363,19 @@ test *args:
 # one that ends the suite (status above 128).
 [positional-arguments]
 [private]
-_test-suites *args:
+_test-suites suites *args:
     #!/usr/bin/env bash
     set -uo pipefail
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    suites=$1
+    shift
+    ran=0
     failed=()
     suite() {
         local name=$1 status
         shift
+        ran=$((ran + 1))
         "$@"
         status=$?
         if [[ $status -gt 128 ]]; then
@@ -369,12 +385,14 @@ _test-suites *args:
         fi
     }
     suite 'unit and contract tests (nextest)' cargo nextest run --workspace "$@"
-    suite 'doc tests' cargo test --doc --workspace
-    suite 'acceptance scenarios' cargo test --workspace --test acceptance
+    if [[ $suites == all ]]; then
+        suite 'doc tests' cargo test --doc --workspace
+        suite 'acceptance scenarios' cargo test --workspace --test acceptance
+    fi
     suite '@e2e scenarios' cargo test --workspace --test e2e
     if [[ ${#failed[@]} -gt 0 ]]; then
         echo
-        echo "Failed suites (${#failed[@]} of 4):"
+        echo "Failed suites (${#failed[@]} of $ran):"
         printf '  %s\n' "${failed[@]}"
         exit 1
     fi

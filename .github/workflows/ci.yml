@@ -344,16 +344,20 @@ jobs:
       # every step that can run on a pull request starts its `if` with
       # `matrix.skip != 'true'` (the push-only step needs no such guard: a
       # push has no `changes`, so `skip` is "false"). `job-minutes` is the
-      # leg's limit (below).
+      # leg's limit (below). `tests` is the recipe the `just test` step runs:
+      # macOS leaves out what gives one answer on every OS (`just test-macos`;
+      # decision 237).
       matrix:
         include:
           - name: ubuntu-latest
             os: ubuntu-26.04
             skip: "false"
+            tests: test
             job-minutes: 75
           - name: macos-latest
             os: ${{ needs.changes.outputs.macos == 'false' && needs.changes.outputs.service == 'false' && 'ubuntu-26.04' || 'macos-26' }}
             skip: ${{ needs.changes.outputs.macos == 'false' && needs.changes.outputs.service == 'false' && 'true' || 'false' }}
+            tests: test-macos
             job-minutes: 91
     runs-on: ${{ matrix.os }}
     # Above the setup plus both test steps' limits below (at most 7.6 + 28 +
@@ -503,15 +507,18 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.TEST_BUILD_LIMIT_MINUTES) }}
       # The ci profile (.config/nextest.toml) retries, reports flaky tests and
       # writes the JUnit report. The binaries are built, so only the doc tests
-      # compile here.
+      # compile here. The macOS leg runs `just test-macos` (`tests` in the
+      # matrix), and the step keeps its name on both legs, which the margin
+      # step below and scripts/step-margins.ts find it by.
       - name: just test
         if: matrix.skip != 'true' && needs.changes.outputs.docs-only != 'true'
         run: |
           echo "TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-          just test
+          just "$TESTS"
         timeout-minutes: ${{ fromJSON(env.TEST_LIMIT_MINUTES) }}
         env:
           NEXTEST_PROFILE: ci
+          TESTS: ${{ matrix.tests }}
       # On a push to main, a warning for each of the two steps above that took
       # more than 60% of its limit, passed or failed, so a slowing suite shows
       # runs before a slow runner cuts it off; a step cut off at its limit
