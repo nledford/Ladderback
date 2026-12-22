@@ -26,8 +26,10 @@ pub const PAIRING_PATH: &str = "/api/v1/pairing";
 
 /// Where the machine's own page reads a pasted pairing token before
 /// anything is sent to the hub: `POST` a [`PairingTokenTextDto`], answered
-/// with a [`PairingTokenReadDto`] (§16, decision 193). The token goes in
-/// the body, never the address (I4).
+/// with a [`PairingTokenReadDto`] naming the hub, what pairing changes on
+/// this machine, and the default consent offered to the page's question
+/// (§16, decisions 193 and 260; #2221). The token goes in the body, never
+/// the address (I4).
 pub const PAIRING_TOKEN_PATH: &str = "/api/v1/pairing/token";
 
 /// Where the machine's own page reads how its pairing stands: `GET`,
@@ -136,25 +138,30 @@ impl std::fmt::Debug for PairingTokenTextDto {
     }
 }
 
-/// What a pasted pairing token says before anything is sent to the hub: the
-/// hub it names, and what pairing with it changes on this machine (#2219).
-/// Without a summary, the machine can't tell, as when its configuration
-/// can't be read.
+/// What the machine's page reads of a pasted token before anything is sent
+/// to the hub: the hub it names, what pairing changes on this machine
+/// (#2219), and the default answer offered to the question whether this hub
+/// may run and cancel backups on this machine and read their run logs, from
+/// `allow-hub-commands` (decision 260; #2221). Without a summary, the
+/// machine can't tell, as when its configuration can't be read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairingTokenReadDto {
     pub hub: PairedHubDto,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<PairingSummaryDto>,
+    /// The default answer offered to the consent question (decision 260; #2221).
+    pub consent_default: bool,
 }
 
 /// The machine's page pairing it with the hub a token names, once the
 /// person confirmed what [`PAIRING_TOKEN_PATH`] read of it: the token as
 /// pasted, the step-up confirmation, the admin password with sign-in on and
 /// the token's hub key's fingerprint otherwise (§16, decisions 120 and
-/// 193), and whether this hub may run and cancel this machine's backups and
-/// read their run logs, as the review the person confirmed said it
-/// (decision 260). Its `Debug` hides the token and the confirmation (I4).
+/// 193), and the person's answer to whether this hub may run and cancel this
+/// machine's backups and read their run logs, as the review the person
+/// confirmed said it (decision 260; #2221). Its `Debug` hides the token and
+/// the confirmation (I4).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairWithHubDto {

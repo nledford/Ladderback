@@ -1,9 +1,12 @@
 //! Settings' "Pair with a hub" section, on a machine that isn't a hub (§16,
 //! decisions 121 and 193; #1665): a pairing token pasted here is read by the
 //! daemon, which answers the hub it names, by address, key fingerprint and
-//! certificate, before anything is sent to that hub. A review shows them
-//! with what pairing changes on this machine, or that it can't tell, when
-//! Pair can't be pressed (#2219), and asks the person's word; confirming
+//! certificate, and the default consent offered, before anything is sent to
+//! that hub. A review shows them with what pairing changes on this machine,
+//! or that it can't tell, when Pair can't be pressed (#2219), and asks the
+//! person's word with the shared Checkbox whether this hub may run and cancel
+//! backups on this machine and read their run logs (decision 260; #2221);
+//! confirming
 //! pairs this machine through the same use case as `ladderback pair`, and
 //! the section then says the machine waits for the hub's approval, with this
 //! machine's key fingerprint to compare on the hub's page; the announcer
@@ -34,15 +37,14 @@ use crate::components::alert::rules::AlertTone;
 use crate::components::button::Content;
 use crate::components::text_field::Kind;
 use crate::components::{
-    ACTIONS, Alert, Button, Confirmation, Fingerprint, PauseUpdates, ReviewDialog, StepUp,
-    StepUpField, TextField, Working, dialog_refusal_alert, focus_element, point_at_refusal,
+    ACTIONS, Alert, Button, Checkbox, Confirmation, Fingerprint, PauseUpdates, ReviewDialog,
+    StepUp, StepUpField, TextField, Working, dialog_refusal_alert, focus_element, point_at_refusal,
     refusal_alert, say_refusals,
 };
 use crate::live::{reply, say};
 use crate::pairing::from_page::{
-    Standing, WAITING_READ_EVERY, certificate_said, consent_not_kept_said, consent_shown,
-    fork_said, held_said, left_its_hub, read_again, refused_said, standing_said,
-    step_up_failed_said, summary_said,
+    Standing, WAITING_READ_EVERY, certificate_said, consent_not_kept_said, fork_said, held_said,
+    left_its_hub, read_again, refused_said, standing_said, step_up_failed_said, summary_said,
 };
 use crate::pause;
 use crate::repositories::Sentence;
@@ -68,6 +70,9 @@ const BODY_ID: &str = "pair-with-hub-body";
 
 /// The `id` of the admin password's field in the review, with sign-in on.
 const STEP_UP_ID: &str = "pair-with-hub-password";
+
+/// The `id` of the checkbox asking whether the hub may run commands here.
+const CONSENT_ID: &str = "pair-with-hub-commands";
 
 /// How long the tab waits for the daemon to say how the pairing stands.
 const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -185,6 +190,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     // that token, never what the field holds by then.
     let shown = RwSignal::new(None::<(String, PairingTokenReadDto)>);
     let open = RwSignal::new(false);
+    let consent = RwSignal::new(false);
     let password = RwSignal::new(String::new());
     let step_up_error = RwSignal::new(None::<String>);
     let dialog_problem = RwSignal::new(None::<Sentence>);
@@ -270,6 +276,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                         match serde_json::from_str::<PairingTokenReadDto>(&body) {
                             Ok(read) => {
                                 shown.set(Some((ask.token, read)));
+                                consent.set(read.consent_default);
                                 password.set(String::new());
                                 step_up_error.set(None);
                                 dialog_problem.set(None);
@@ -307,7 +314,6 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         dialog_problem.set(None);
         step_up_error.set(None);
         not_kept.set(None);
-        let consent = consent_shown(read.summary.as_ref());
         // With sign-in off, the person's word on the review is the step-up:
         // the hub key fingerprint it showed (decision 193, answer 2).
         let confirmation = if on {
@@ -320,7 +326,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
         let ask = PairWithHubDto {
             token,
             confirmation,
-            consent,
+            consent: consent.get_untracked(),
         };
         pairing.set(true);
         let localizer = Arc::clone(&pair_localizer);
@@ -402,6 +408,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     // viewer's own zone.
     let viewer = l10n::viewer_zone();
     let fingerprint_name = t(msg::UI_PAIRING_FINGERPRINT);
+    let consent_label = t(msg::UI_PAIR_WITH_HUB_COMMANDS_LABEL);
     // A token is taken only in a secure context (decision 120): elsewhere
     // the page says why, and offers no field to paste it in.
     let secure = web_sys::window().is_some_and(|window| window.is_secure_context());
@@ -577,6 +584,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                 {move || {
                     let localizer = Arc::clone(&dialog_localizer);
                     let name = fingerprint_name.clone();
+                    let consent_label = consent_label.clone();
                     shown
                         .get()
                         .map(|(_, PairingTokenReadDto { hub, summary })| {
@@ -601,6 +609,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                     </h4>
                                     <div class="mt-2 flex flex-col gap-2 [&>p]:my-0">{changes}</div>
                                 </div>
+                                <Checkbox id=CONSENT_ID label=consent_label checked=consent />
                             }
                         })
                 }}

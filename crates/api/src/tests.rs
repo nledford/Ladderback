@@ -1227,6 +1227,7 @@ fn the_machines_pairing_dtos_name_themselves_and_hide_the_token_in_debug() {
         consent: true,
         token: "canary-token".to_owned(),
         confirmation: "canary-admin-password".to_owned(),
+        consent: true,
     };
     assert_eq!(format!("{pair:?}"), "PairWithHubDto { .. }");
 }

@@ -44,8 +44,9 @@ pub struct PairingAs {
 /// A pairing the page asks for: the token pasted, the connection's address,
 /// whose sign-in waits a wrong password counts against, whether the request
 /// came from beyond loopback, the step-up confirmation, `None` when
-/// nothing was typed, and whether this hub may run commands on this
-/// machine, as the review the person confirmed said it (decision 260). Its
+/// nothing was typed, and the person's answer to whether this hub may run
+/// and cancel backups on this machine and read their run logs (decision 260;
+/// #2221). Its
 /// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,
@@ -156,7 +157,9 @@ impl PairFromPage {
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it;
     /// and what pairing changes on this machine, none when it can't tell
-    /// (#2219).
+    /// (#2219); and the default answer offered to the consent question, from
+    /// `allow-hub-commands` when the config reads and on when there is no
+    /// config to read (decision 260; #2221).
     pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         self.pair
             .check(token)
@@ -166,9 +169,16 @@ impl PairFromPage {
             Some((config, leases)) => summary_now(config.as_ref(), leases).await,
             None => None,
         };
+        let consent_default = match &self.summary_from {
+            Some((config, _)) => config.load().await.ok().is_some_and(|config| {
+                config.agent().hub_commands == domain::planning::HubCommands::On
+            }),
+            None => true,
+        };
         Ok(api::PairingTokenReadDto {
             hub: hub_shown(token.address(), token.tls(), token.hub_key()),
             summary: summary.as_ref().map(pairing_summary_dto),
+            consent_default,
         })
     }
 
