@@ -28,8 +28,10 @@ pub struct FirstRepositories {
 
 impl FirstRepositories {
     /// The first of `all`, the rest counted.
-    pub fn of(_all: Vec<RepositoryAlias>) -> Self {
-        todo!()
+    pub fn of(mut all: Vec<RepositoryAlias>) -> Self {
+        let more = past(all.len()).min(MAX_COUNTED);
+        all.truncate(MAX_SUMMARY_REPOSITORIES);
+        Self { names: all, more }
     }
 
     /// The list a machine's message or a stored row gives as `names` and
@@ -37,8 +39,19 @@ impl FirstRepositories {
     /// build may give, is cut, the names cut added to the count unread.
     /// None when a name it keeps isn't an alias, or when it counts more
     /// beside fewer names than it may give, which no list does.
-    pub fn told(_names: &[String], _more: u64) -> Option<Self> {
-        todo!()
+    pub fn told(names: &[String], more: u64) -> Option<Self> {
+        if more > 0 && names.len() < MAX_SUMMARY_REPOSITORIES {
+            return None;
+        }
+        let kept = names
+            .iter()
+            .take(MAX_SUMMARY_REPOSITORIES)
+            .map(|name| RepositoryAlias::parse(name).ok())
+            .collect::<Option<_>>()?;
+        Some(Self {
+            names: kept,
+            more: more.saturating_add(past(names.len())).min(MAX_COUNTED),
+        })
     }
 
     /// The repositories named, in the list's order.
@@ -50,6 +63,11 @@ impl FirstRepositories {
     pub fn more(&self) -> u64 {
         self.more
     }
+}
+
+/// How many of `count` names a list doesn't keep.
+fn past(count: usize) -> u64 {
+    u64::try_from(count.saturating_sub(MAX_SUMMARY_REPOSITORIES)).unwrap_or(u64::MAX)
 }
 
 /// What pairing changes on a machine, as its `Hello` tells its hub.

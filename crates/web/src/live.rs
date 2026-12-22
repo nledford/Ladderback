@@ -129,6 +129,88 @@ fn apply(effect: &Effect) {
     }
 }
 
+/// The polite region of a modal dialog that changes by itself while it is
+/// open: the page's regions are inert then, and the page's announcer waits.
+/// An announcer of the dialog's own times it by the same rules, so a repeat
+/// is said again and a burst is one write. The dialog draws [`Self::view`]
+/// once, however many parts of it speak.
+#[derive(Clone, Copy)]
+pub(crate) struct DialogRegion {
+    announcer: StoredValue<Announcer<PageClock>>,
+    said: RwSignal<String>,
+    timer: StoredValue<Option<TimeoutHandle>>,
+}
+
+impl DialogRegion {
+    /// A region of the view being built, whose timer goes with it.
+    pub(crate) fn new() -> Self {
+        let region = Self {
+            announcer: StoredValue::new(Announcer::new(PageClock)),
+            said: RwSignal::new(String::new()),
+            timer: StoredValue::new(None),
+        };
+        on_cleanup(move || region.stop_timer());
+        region
+    }
+
+    /// The region, out of sight: what it says stands in the dialog's own
+    /// words too.
+    pub(crate) fn view(self) -> impl IntoView {
+        view! {
+            <p aria-live="polite" aria-atomic="true" class="sr-only">
+                {move || self.said.get()}
+            </p>
+        }
+    }
+
+    /// Says `text` in the region, with what else is said within the merge
+    /// window.
+    pub(crate) fn say(self, text: String) {
+        self.step(|announcer| {
+            announcer.announce(Announcement {
+                kind: Kind::Reply,
+                politeness: Politeness::Polite,
+                text,
+            })
+        });
+    }
+
+    fn stop_timer(self) {
+        if let Some(Some(handle)) = self.timer.try_update_value(Option::take) {
+            handle.clear();
+        }
+    }
+
+    /// Runs one step of the dialog's announcer, as [`step`] does the page's.
+    fn step(self, run: impl FnOnce(&mut Announcer<PageClock>) -> Vec<Effect>) {
+        let Some((effects, wakeup)) = self.announcer.try_update_value(|announcer| {
+            let effects = run(announcer);
+            (effects, announcer.next_wakeup())
+        }) else {
+            return;
+        };
+        for effect in effects {
+            self.said.set(match effect {
+                Effect::Clear(_) => String::new(),
+                Effect::Set(_, text) => text,
+            });
+        }
+        self.stop_timer();
+        if let Some(wait) = wakeup
+            && let Ok(handle) =
+                set_timeout_with_handle(move || self.step(Announcer::poll), whole_millis(wait))
+        {
+            self.timer.set_value(Some(handle));
+        }
+    }
+}
+
+/// `wait` in whole milliseconds, rounded up, so a timer never fires a
+/// fraction early.
+fn whole_millis(wait: Duration) -> Duration {
+    Duration::from_millis(u64::try_from(wait.as_micros().div_ceil(1_000)).unwrap_or(u64::MAX))
+}
+
 /// Replaces the timer with one that fires in `wakeup`, or with none.
 fn schedule(wakeup: Option<Duration>) {
     let Some(window) = web_sys::window() else {
@@ -139,8 +221,7 @@ fn schedule(wakeup: Option<Duration>) {
             window.clear_timeout_with_handle(handle);
         }
         if let Some(wait) = wakeup {
-            // Rounded up, so the timer never fires a fraction early.
-            let millis = i32::try_from(wait.as_micros().div_ceil(1_000)).unwrap_or(i32::MAX);
+            let millis = i32::try_from(whole_millis(wait).as_millis()).unwrap_or(i32::MAX);
             let handle = window
                 .set_timeout_with_callback_and_timeout_and_arguments_0(
                     timer.tick.as_ref().unchecked_ref(),

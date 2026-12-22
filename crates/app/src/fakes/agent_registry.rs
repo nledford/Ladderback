@@ -79,6 +79,9 @@ struct Kept {
     /// Per agent ID approved from the intake, the binding kind it came on,
     /// dropped with the agent.
     bindings: HashMap<AgentId, BindingKind>,
+    /// What a machine's `Hello` said pairing changes on it (#2218), by the
+    /// machine ID and key of its row.
+    summaries: HashMap<(AgentId, PublicKey), KeptSummary>,
 }
 
 /// An entry of the intake that can't be read: when it began waiting, and
@@ -147,8 +150,10 @@ impl InMemoryAgentRegistry {
 
     /// The summary the row under `agent_id` and `key` holds can't be read,
     /// as one a later build wrote (#2218).
-    pub fn plant_unreadable_summary(&self, _agent_id: AgentId, _key: PublicKey) {
-        todo!()
+    pub fn plant_unreadable_summary(&self, agent_id: AgentId, key: PublicKey) {
+        self.kept()
+            .summaries
+            .insert((agent_id, key), KeptSummary::Unreadable);
     }
 
     /// Keeping a token takes `by` from now on: `clock`, the hub's, moves on
@@ -238,6 +243,26 @@ fn kept_agent(mut agent: AgentRecord) -> AgentRecord {
 }
 
 impl Kept {
+    /// Keeps `summary`, none included, as the one of the row under
+    /// `agent_id` and `key`: whether that changed it.
+    fn keep_summary(
+        &mut self,
+        agent_id: AgentId,
+        key: PublicKey,
+        summary: Option<&PairingSummary>,
+    ) -> bool {
+        let row = (agent_id, key);
+        let told = summary.cloned().map(KeptSummary::Read);
+        if self.summaries.get(&row) == told.as_ref() {
+            return false;
+        }
+        match told {
+            Some(told) => self.summaries.insert(row, told),
+            None => self.summaries.remove(&row),
+        };
+        true
+    }
+
     /// Drops the entries of the intake that lapsed at `now`, those it
     /// can't read by when they began waiting alone, and answers those it
     /// could read, oldest first, with how many it couldn't.
@@ -246,7 +271,13 @@ impl Kept {
             .intake
             .drain(..)
             .partition(|entry| entry.lapsed_at(now));
+        let lapsed_keys: Vec<(AgentId, PublicKey)> = lapsed
+            .iter()
+            .map(|entry| (entry.agent_id, entry.key))
+            .collect();
         self.intake = waiting;
+        self.summaries
+            .retain(|(id, key), _| !lapsed_keys.contains(&(*id, *key)));
         lapsed.sort_by_key(|entry| entry.entered_at);
         let before = self.unreadable_intake.len();
         self.unreadable_intake
@@ -378,8 +409,16 @@ impl AgentRegistry for InMemoryAgentRegistry {
                 kept.spend(request);
                 // Nothing waits under a registered ID, so only a new agent
                 // has entries to drop.
+                let dropped: Vec<(AgentId, PublicKey)> = kept
+                    .intake
+                    .iter()
+                    .filter(|entry| entry.agent_id == request.agent_id)
+                    .map(|entry| (entry.agent_id, entry.key))
+                    .collect();
                 kept.intake
                     .retain(|entry| entry.agent_id != request.agent_id);
+                kept.summaries
+                    .retain(|(id, key), _| !dropped.contains(&(*id, *key)));
             }
             Ok(Pairing::Again(agent)) => {
                 for kept_one in &mut kept.agents {
@@ -516,31 +555,47 @@ impl AgentRegistry for InMemoryAgentRegistry {
 
     async fn record_summary(
         &self,
-        _agent_id: AgentId,
-        _summary: Option<&PairingSummary>,
+        agent_id: AgentId,
+        summary: Option<&PairingSummary>,
     ) -> Result<bool, StoreError> {
-        todo!()
+        let mut kept = self.kept();
+        let key = kept
+            .agents
+            .iter()
+            .find(|agent| agent.agent_id == agent_id)
+            .map(|agent| agent.key);
+        Ok(key.is_some_and(|key| kept.keep_summary(agent_id, key, summary)))
     }
 
     async fn record_intake_summary(
         &self,
-        _agent_id: AgentId,
-        _key: &PublicKey,
-        _summary: Option<&PairingSummary>,
+        agent_id: AgentId,
+        key: &PublicKey,
+        summary: Option<&PairingSummary>,
     ) -> Result<bool, StoreError> {
-        todo!()
+        let mut kept = self.kept();
+        let waits = kept
+            .intake
+            .iter()
+            .any(|entry| entry.agent_id == agent_id && entry.key == *key);
+        Ok(waits && kept.keep_summary(agent_id, *key, summary))
     }
 
     async fn summary(
         &self,
-        _agent_id: AgentId,
-        _key: &PublicKey,
+        agent_id: AgentId,
+        key: &PublicKey,
     ) -> Result<Option<KeptSummary>, StoreError> {
-        todo!()
+        Ok(self.kept().summaries.get(&(agent_id, *key)).cloned())
     }
 
     async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, KeptSummary)>, StoreError> {
-        todo!()
+        let kept = self.kept();
+        Ok(kept
+            .summaries
+            .iter()
+            .map(|((id, key), summary)| (*id, *key, summary.clone()))
+            .collect())
     }
 
     async fn record_seen(&self, agent_id: AgentId, now: Timestamp) -> Result<(), StoreError> {
@@ -678,6 +733,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
             kept.bindings.remove(&agent_id);
             kept.machines.remove(&agent_id);
             kept.old_hubs_gone.remove(&agent_id);
+            kept.summaries.remove(&(agent_id, agent_key));
             kept.tombstones.retain(|t| t.agent_id != agent_id);
             kept.tombstones.push(tombstone.clone());
         }
@@ -703,6 +759,7 @@ impl AgentRegistry for InMemoryAgentRegistry {
             kept.bindings.remove(&agent.agent_id);
             kept.machines.remove(&agent.agent_id);
             kept.old_hubs_gone.remove(&agent.agent_id);
+            kept.summaries.remove(&(agent.agent_id, agent.key));
         }
         lapsed.sort_by_key(|a| match a.status {
             AgentStatus::Pending { since } | AgentStatus::Approved { at: since } => since,
@@ -798,14 +855,20 @@ impl AgentRegistry for InMemoryAgentRegistry {
             decide_intake_approval(&view, agent_id, &key, now)
         };
         let approved = decided.approved.as_ref().ok();
-        kept.intake.retain(|entry| {
-            let under = |id, held| entry.agent_id == id && entry.key == held;
-            !approved.is_some_and(|approved| under(approved.record.agent_id, approved.record.key))
-                && !decided
-                    .dropped
-                    .iter()
-                    .any(|dropped| under(dropped.agent_id, dropped.key))
-        });
+        let dropped: Vec<(AgentId, PublicKey)> = decided
+            .dropped
+            .iter()
+            .map(|dropped| (dropped.agent_id, dropped.key))
+            .collect();
+        let gone: Vec<(AgentId, PublicKey)> = approved
+            .map(|approved| (approved.record.agent_id, approved.record.key))
+            .into_iter()
+            .chain(dropped.iter().copied())
+            .collect();
+        kept.intake
+            .retain(|entry| !gone.contains(&(entry.agent_id, entry.key)));
+        kept.summaries
+            .retain(|(id, key), _| !dropped.contains(&(*id, *key)));
         if let Some(approved) = approved {
             kept.agents.push(kept_agent(approved.record.clone()));
             kept.bindings.insert(agent_id, approved.kind);
@@ -847,19 +910,28 @@ impl AgentRegistry for InMemoryAgentRegistry {
             chosen,
             now,
         );
-        let gone: Vec<(AgentId, PublicKey)> = match &decided {
-            IntakeApprovals::Applied { approved, dropped } => approved
+        let dropped: Vec<(AgentId, PublicKey)> = match &decided {
+            IntakeApprovals::Applied { dropped, .. } => dropped
                 .iter()
-                .map(|approved| (approved.record.agent_id, approved.record.key))
-                .chain(dropped.iter().map(|d| (d.entry.agent_id, d.entry.key)))
+                .map(|dropped| (dropped.entry.agent_id, dropped.entry.key))
                 .collect(),
             IntakeApprovals::Refused { unapprovable, .. } => unapprovable
                 .iter()
                 .map(|entry| (entry.agent_id, entry.key))
                 .collect(),
         };
+        let gone: Vec<(AgentId, PublicKey)> = match &decided {
+            IntakeApprovals::Applied { approved, .. } => approved
+                .iter()
+                .map(|approved| (approved.record.agent_id, approved.record.key))
+                .chain(dropped.iter().copied())
+                .collect(),
+            IntakeApprovals::Refused { .. } => dropped.clone(),
+        };
         kept.intake
             .retain(|entry| !gone.contains(&(entry.agent_id, entry.key)));
+        kept.summaries
+            .retain(|(id, key), _| !dropped.contains(&(*id, *key)));
         if let IntakeApprovals::Applied { approved, .. } = &decided {
             for approved in approved {
                 let agent_id = approved.record.agent_id;
@@ -891,6 +963,10 @@ impl AgentRegistry for InMemoryAgentRegistry {
         let at = kept.intake.iter().position(|entry| {
             entry.agent_id == agent_id && entry.key == key && !entry.lapsed_at(now)
         });
-        Ok(at.map(|at| kept.intake.remove(at)))
+        let removed = at.map(|at| kept.intake.remove(at));
+        if removed.is_some() {
+            kept.summaries.remove(&(agent_id, key));
+        }
+        Ok(removed)
     }
 }

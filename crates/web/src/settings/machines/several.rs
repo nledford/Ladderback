@@ -1,8 +1,8 @@
 //! "Approve several machines" on the hub's Machines tab (§16, decision 185):
 //! the line above the waiting machines' table that holds its button, and the
 //! review it opens, which lists every machine back after the recovery with
-//! a checkbox, its machine ID and warnings, and its key fingerprint, and
-//! approves the ones chosen with one step-up, all or none. The boxes start
+//! a checkbox, its machine ID and warnings, its key fingerprint and what
+//! pairing changes on it, and approves the ones chosen with one step-up, all or none. The boxes start
 //! unchecked: each tick is the person's word that they compared that
 //! fingerprint. The page sends nothing with no box ticked, two under one
 //! machine ID or name, or one whose machine no longer waits, which is marked
@@ -19,14 +19,14 @@ use l10n::{Localizer, msg};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::{WAITING_HEADING_ID, of_machine};
+use super::{WAITING_HEADING_ID, of_machine, pairing_changes};
 use crate::announcer::Politeness;
 use crate::components::button::Content;
 use crate::components::{
     Button, Checkbox, Confirmation, Fingerprint, ReviewDialog, StepUp, StepUpField, Working,
     dialog_refusal_alert, focus_element, hand_focus_when_gone, refusal_alert,
 };
-use crate::live::reply;
+use crate::live::{DialogRegion, reply};
 use crate::machines_list::{
     Listed, Mark, approved_many, choice_description, choice_words, choosable, gone_mark,
     in_viewer_zone, marked_live, pressed, refused_choice, row_control_id, several_shown, ticked,
@@ -195,6 +195,9 @@ pub(super) fn several_review(
             }
         });
     });
+    // One region for every machine of the list, so several that change at
+    // once are told in one announcement.
+    let region = DialogRegion::new();
     let boxes = choices
         .into_iter()
         .map(
@@ -212,6 +215,7 @@ pub(super) fn several_review(
                     .join(" ");
                 let fingerprint_name =
                     of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, &row.hostname);
+                let summary = pairing_changes(localizer, &row, shown, region);
                 view! {
                     <div class="flex flex-col gap-2">
                         <Checkbox
@@ -222,6 +226,7 @@ pub(super) fn several_review(
                             checked=checked
                         />
                         <Fingerprint value=row.fingerprint name=fingerprint_name />
+                        {summary}
                     </div>
                 }
             },
@@ -279,6 +284,7 @@ pub(super) fn several_review(
                 }}
                 <div class="flex flex-col gap-4">{boxes}</div>
             </fieldset>
+            {region.view()}
             {move || {
                 problem
                     .get()

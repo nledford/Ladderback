@@ -2,7 +2,7 @@
 
 use domain::fleet::PairingSummary;
 use domain::maintenance::ReportPlan;
-use domain::planning::AgentConfig;
+use domain::planning::{AgentConfig, HubCommands, Maintenance};
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it is paused until its hub grants
@@ -12,8 +12,22 @@ use domain::planning::AgentConfig;
 /// A repository is left out when its entry records no ID, or when `plan`,
 /// the [`report_plan`](crate::leases::report_plan) of `config` to a hub
 /// that reads report pages, leaves it out.
-pub fn pairing_summary(_config: &AgentConfig, _plan: &ReportPlan) -> PairingSummary {
-    todo!()
+pub fn pairing_summary(config: &AgentConfig, plan: &ReportPlan) -> PairingSummary {
+    let mut pausing = Vec::new();
+    let mut left_out = Vec::new();
+    for (alias, entry) in config.repositories() {
+        if entry.maintenance == Maintenance::Local {
+            pausing.push(alias.clone());
+        }
+        if entry.id.as_ref().is_none_or(|id| plan.leaves_out(id)) {
+            left_out.push(alias.clone());
+        }
+    }
+    PairingSummary::new(
+        pausing,
+        config.agent().hub_commands == HubCommands::On,
+        left_out,
+    )
 }
 
 #[cfg(test)]

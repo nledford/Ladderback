@@ -227,8 +227,9 @@ pub enum UiEvent {
     MachineClaims { machine: String },
     /// The hub kept something the machine `machine` said that its row's
     /// note on the hub's list shows: that its person said its old hub is
-    /// gone (#2078). Told only when the hub keeps a new statement, never
-    /// when it hears one again. A page that lists the hub's machines reads
+    /// gone (#2078), or what pairing changes on it (#2218). Told only when
+    /// what the hub keeps changed, never when it hears the same again. A
+    /// page that lists the hub's machines reads
     /// them again on hearing it.
     MachineNoted { machine: String },
     /// The hub refused the machine `machine`'s connection because their

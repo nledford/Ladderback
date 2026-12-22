@@ -2,22 +2,54 @@
 //! `hub_intake.summary_json` keep it (#2218).
 
 use app::ports::StoreError;
-use domain::fleet::PairingSummary;
+use domain::RepositoryAlias;
+use domain::fleet::{FirstRepositories, PairingSummary};
+use serde::{Deserialize, Serialize};
+
+/// The JSON the column holds. A field a later build added is ignored
+/// (data-model.md, "Reads are lenient only about additions").
+#[derive(Serialize, Deserialize)]
+struct Stored<Name> {
+    pausing: Vec<Name>,
+    #[serde(default)]
+    pausing_more: u64,
+    hub_commands: bool,
+    left_out: Vec<Name>,
+    #[serde(default)]
+    left_out_more: u64,
+}
+
+fn names(list: &FirstRepositories) -> Vec<&str> {
+    list.names().iter().map(RepositoryAlias::as_str).collect()
+}
 
 /// `summary` as the column keeps it.
-pub(crate) fn encode(_summary: &PairingSummary) -> Result<String, StoreError> {
-    todo!()
+pub(crate) fn encode(summary: &PairingSummary) -> Result<String, StoreError> {
+    serde_json::to_string(&Stored {
+        pausing: names(&summary.pausing),
+        pausing_more: summary.pausing.more(),
+        hub_commands: summary.hub_commands,
+        left_out: names(&summary.left_out),
+        left_out_more: summary.left_out.more(),
+    })
+    .map_err(|error| StoreError::Unavailable {
+        detail: format!("a pairing summary can't be encoded: {error}"),
+    })
 }
 
 /// The summary `text` holds; none when this build can't read it.
-pub(crate) fn decode(_text: &str) -> Option<PairingSummary> {
-    todo!()
+pub(crate) fn decode(text: &str) -> Option<PairingSummary> {
+    let stored: Stored<String> = serde_json::from_str(text).ok()?;
+    Some(PairingSummary {
+        pausing: FirstRepositories::told(&stored.pausing, stored.pausing_more)?,
+        hub_commands: stored.hub_commands,
+        left_out: FirstRepositories::told(&stored.left_out, stored.left_out_more)?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::RepositoryAlias;
 
     fn aliases(names: &[&str]) -> Vec<RepositoryAlias> {
         names

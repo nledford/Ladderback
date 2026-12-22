@@ -104,7 +104,7 @@ pub struct HubPairing {
     /// The machine IDs under which the hub refused a computer since it
     /// started, and why: it warns of each once for each reason (decisions
     /// 150 and 185).
-    warned_refused: Mutex<HashSet<(Warned, AgentId)>>,
+    warned: Mutex<HashSet<(Warned, AgentId)>>,
     /// How many entries of machines waiting after a recovery the hub
     /// couldn't read the last time it listed them: it warns of them again
     /// only once the count changes.
@@ -174,6 +174,8 @@ enum Warned {
     SecondWaiting,
     /// A machine whose own waiting entry the hub can't read (decision 185).
     UnreadableWaiting,
+    /// A machine whose pairing summary the hub can't read (#2218).
+    UnreadableSummary,
 }
 
 /// The hub's answer to an agent's proof.
@@ -353,7 +355,7 @@ impl HubPairing {
             warned_full: Mutex::default(),
             warned_behind: Mutex::default(),
             events: None,
-            warned_refused: Mutex::default(),
+            warned: Mutex::default(),
             warned_unreadable: Mutex::default(),
             warned_recovering: Mutex::default(),
             warned_held: Mutex::default(),

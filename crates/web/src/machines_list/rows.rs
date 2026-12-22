@@ -3,7 +3,7 @@
 //! approving or rejecting a machine says. Decided here, on the host;
 //! `settings/machines.rs` draws it.
 
-use api::{HubAgentDto, IanaZone, MsgArg};
+use api::{AgentStatusDto, HubAgentDto, IanaZone, MsgArg, PairingSummaryDto};
 use l10n::msg;
 
 use super::shown_ms;
@@ -194,7 +194,6 @@ pub(super) fn fewest_apart<'a>(
 /// (decision 150), and the builds that don't read each other's messages
 /// (#2031).
 pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
-    let bare = |id| Words { id, args: vec![] };
     [
         row.recovered.then(|| bare(msg::UI_MACHINES_RECOVERED)),
         row.shares_id.then(|| bare(msg::UI_MACHINES_SHARES_ID)),
@@ -207,54 +206,122 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
         row.refused_connection
             .as_ref()
             .map(|refused| crate::dashboard::refused_connection_words(&row.hostname, refused)),
+        (row.status == AgentStatusDto::Pending && row.summary.is_none())
+            .then(|| bare(msg::UI_MACHINES_SUMMARY_UNKNOWN_NOTE)),
     ]
     .into_iter()
     .flatten()
     .collect()
 }
 
-/// What `rows` say pairing changes on `machine` now, which its open review
-/// follows (#2218).
-pub(crate) fn summary_now(
-    _machine: &HubAgentDto,
-    _rows: &[HubAgentDto],
-) -> Option<Option<api::PairingSummaryDto>> {
-    todo!()
+/// The words of `id`, which takes no arguments.
+fn bare(id: l10n::MessageId) -> Words {
+    Words { id, args: vec![] }
 }
 
-/// What an open review shows of what pairing changes on its machine, and how
-/// many times that changed since the review opened (#2218).
+/// What `rows` say pairing changes on `machine` now, which its open review
+/// follows (#2218): none when they no longer list it, and then the review
+/// keeps what it last showed.
+pub(crate) fn summary_now(
+    machine: &HubAgentDto,
+    rows: &[HubAgentDto],
+) -> Option<Option<PairingSummaryDto>> {
+    rows.iter()
+        .find(|row| row.machine_id == machine.machine_id && row.key == machine.key)
+        .map(|row| row.summary.clone())
+}
+
+/// What an open review shows of what pairing changes on its machine
+/// (#2218): what the machine last said, and how many times that changed
+/// since the review opened, so each change is seen and told, not only the
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReviewedSummary {
-    pub(crate) said: Option<api::PairingSummaryDto>,
+    pub(crate) said: Option<PairingSummaryDto>,
     pub(crate) changes: u64,
 }
 
 impl ReviewedSummary {
-    /// What a review opens on.
-    pub(crate) fn opened(_machine: &HubAgentDto) -> Self {
-        todo!()
+    /// What a review opens on: what the row of `machine` says.
+    pub(crate) fn opened(machine: &HubAgentDto) -> Self {
+        Self {
+            said: machine.summary.clone(),
+            changes: 0,
+        }
     }
 
-    /// What the review shows once the list reads `rows`.
-    pub(crate) fn followed(&self, _machine: &HubAgentDto, _rows: &[HubAgentDto]) -> Self {
-        todo!()
+    /// What the review shows once the list reads `rows`: as it was while
+    /// they say the same of `machine`, or no longer list it.
+    pub(crate) fn followed(&self, machine: &HubAgentDto, rows: &[HubAgentDto]) -> Self {
+        match summary_now(machine, rows) {
+            Some(said) if said != self.said => Self {
+                said,
+                changes: self.changes.saturating_add(1),
+            },
+            _ => self.clone(),
+        }
     }
 
-    /// Whether the reader is told of a change since `before` changes.
-    pub(crate) fn tells(&self, _before: Option<u64>) -> bool {
-        todo!()
+    /// Whether the reader is told of a change since the review showed
+    /// `before` changes, none before it was first drawn.
+    pub(crate) fn tells(&self, before: Option<u64>) -> bool {
+        self.changes > before.unwrap_or(0)
     }
 
-    /// What the review says of how often the words changed.
+    /// What the review says above the words of how often they changed: none
+    /// while they are as it opened.
     pub(crate) fn changed(&self) -> Option<Words> {
-        todo!()
+        (self.changes > 0).then(|| Words {
+            id: msg::UI_MACHINES_SUMMARY_CHANGES,
+            args: vec![("count", MsgArg::Count(self.changes))],
+        })
     }
 }
 
 /// The sentences an approval review says of what pairing changes on a
-/// machine (#2218).
-pub(crate) fn summary_paragraphs(_summary: Option<&api::PairingSummaryDto>) -> Vec<Words> {
-    todo!()
+/// machine (#2218): what its hub must grant, whether it takes hub commands,
+/// and what its report leaves out, or that the machine hasn't said.
+pub(crate) fn summary_paragraphs(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+    let Some(summary) = summary else {
+        return vec![bare(msg::UI_MACHINES_SUMMARY_UNKNOWN)];
+    };
+    // A list is said with none of it, all of it, or the first of it and how
+    // many more.
+    let listed = |names: &[String], more, none, all, first| {
+        let joined = MsgArg::Text(names.join(", "));
+        match (names.is_empty(), more) {
+            (true, _) => bare(none),
+            (false, 0) => Words {
+                id: all,
+                args: vec![("names", joined)],
+            },
+            (false, more) => Words {
+                id: first,
+                args: vec![("names", joined), ("more", MsgArg::Count(more))],
+            },
+        }
+    };
+    vec![
+        listed(
+            &summary.pausing,
+            summary.pausing_more,
+            msg::UI_MACHINES_SUMMARY_PAUSES_NONE,
+            msg::UI_MACHINES_SUMMARY_PAUSES,
+            msg::UI_MACHINES_SUMMARY_PAUSES_MORE,
+        ),
+        bare(if summary.hub_commands {
+            msg::UI_MACHINES_SUMMARY_COMMANDS_ON
+        } else {
+            msg::UI_MACHINES_SUMMARY_COMMANDS_OFF
+        }),
+        listed(
+            &summary.left_out,
+            summary.left_out_more,
+            msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE,
+            msg::UI_MACHINES_SUMMARY_LEFT_OUT,
+            msg::UI_MACHINES_SUMMARY_LEFT_OUT_MORE,
+        ),
+    ]
 }
 
 /// The name of `row`'s checkbox in the review of approving several machines

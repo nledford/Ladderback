@@ -713,6 +713,11 @@ async fn approve(
             ("fingerprint", text(Fingerprint::of_key(&agent.key))),
         ],
     )?;
+    let summary = match pairing.summary_of(&agent).await {
+        Ok(summary) => summary,
+        Err(error) => return hub_refused(localizer, &error),
+    };
+    say_pairing_summary(localizer, summary.as_ref())?;
     if !confirmed(localizer, &APPROVE, terminal::stdin_is_terminal(), yes)? {
         return Ok(ExitCode::FAILURE);
     }
@@ -730,11 +735,67 @@ async fn approve(
     }
 }
 
-/// The lines `pairing-token --approve` says of `summary` before it asks.
+/// Says what pairing changes on the machine `summary` describes, as it said
+/// when it last connected, or that it hasn't said, before
+/// `pairing-token --approve` asks.
+fn say_pairing_summary(
+    localizer: &Localizer,
+    summary: Option<&domain::fleet::PairingSummary>,
+) -> io::Result<()> {
+    for (id, args) in pairing_summary_lines(summary) {
+        say(localizer, id, &args)?;
+    }
+    Ok(())
+}
+
+/// The lines [`say_pairing_summary`] says, in order.
 fn pairing_summary_lines(
-    _summary: Option<&domain::fleet::PairingSummary>,
+    summary: Option<&domain::fleet::PairingSummary>,
 ) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    todo!()
+    let Some(summary) = summary else {
+        return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
+    };
+    // A list is said with none of it, all of it, or the first of it and how
+    // many more.
+    let listed = |list: &domain::fleet::FirstRepositories, none, all, first| {
+        let names = list
+            .names()
+            .iter()
+            .map(domain::RepositoryAlias::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        match (names.is_empty(), list.more()) {
+            (true, _) => (none, Vec::new()),
+            (false, 0) => (all, vec![("names", text(names))]),
+            (false, more) => (
+                first,
+                vec![("names", text(names)), ("more", MsgArg::Count(more))],
+            ),
+        }
+    };
+    vec![
+        (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, Vec::new()),
+        listed(
+            &summary.pausing,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+        ),
+        (
+            if summary.hub_commands {
+                msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON
+            } else {
+                msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF
+            },
+            Vec::new(),
+        ),
+        listed(
+            &summary.left_out,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+        ),
+    ]
 }
 
 /// `pairing-token --forget-computer`: forgets the computer the hub took
@@ -1133,7 +1194,7 @@ fn follow(
         hostname,
         own_name,
         machine_zone(),
-        None,
+        pairing_summary_here(),
     ));
     match followed {
         Followed::NeedsToken => Ok(None),
@@ -1198,6 +1259,19 @@ fn own_name() -> Result<AskedName, NotAHostname> {
             .and_then(|config| config.agent().hostname.as_ref()),
         platform::hostname,
     )
+}
+
+/// What pairing changes on this machine, from its config; none when that
+/// can't be read. `hub-status` and `pair <address>` never open the operation
+/// log, so what the report leaves out is worked out without the epoch floors
+/// kept there: a machine near the most pages a report takes may leave out
+/// more, which its daemon says only as it next connects, days later when it
+/// holds a connection now.
+fn pairing_summary_here() -> Option<domain::fleet::PairingSummary> {
+    let folder = dirs::config_dir()?;
+    let config = crate::check_keyring::read_config(&folder.join("config.toml")).ok()?;
+    let plan = app::leases::report_plan(&config, true, &domain::maintenance::HeldLeases::default());
+    Some(app::pairing::pairing_summary(&config, &plan))
 }
 
 /// Says that `name` isn't a hostname a hub takes.
@@ -1570,7 +1644,7 @@ async fn connect_to_hub(
         }
     };
     let outcome = connecting(Arc::clone(&identity), data_dir)
-        .connect(agent_id, hostname, machine_zone())
+        .connect_with_summary(agent_id, hostname, machine_zone(), pairing_summary_here())
         .await;
     // Two hubs recovered from one Recovery Kit that the pin keeps are said
     // after the connection, from the pin read again: one this connection
