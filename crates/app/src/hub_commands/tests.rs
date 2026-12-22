@@ -6,12 +6,12 @@ use domain::Uuid;
 use domain::access::SessionTag;
 use domain::fleet::{
     Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubAddress, HubCommand,
-    HubPin, HubRun, MAX_COMMANDS_REMEMBERED, PublicKey, TokenTls,
+    HubPin, HubRun, KeyFile, MAX_COMMANDS_REMEMBERED, PublicKey, TokenTls,
 };
 
 use super::*;
 use crate::fakes::{FakeClock, InMemoryCommandLedger, InMemoryIdentity};
-use crate::ports::{Identity, Remembered, StoreError};
+use crate::ports::{Identity, IdentityError, Remembered, StoreError};
 
 fn start() -> Timestamp {
     Timestamp::from_second(1_800_000_000).unwrap()
@@ -151,6 +151,39 @@ async fn a_machine_takes_commands_only_while_its_pin_consents() {
     pin.set_commands_consent(false).unwrap();
     machine.identity.write_pin(&pin).await.unwrap();
     assert_eq!(machine.answer.accepts().await, Accepts::none());
+}
+
+/// No pin, or a pin that can't be read, grants no commands or reads:
+/// both fail closed with the same refusal as a withdrawn consent.
+#[tokio::test]
+async fn a_machine_with_no_pin_or_an_unreadable_pin_takes_no_commands() {
+    let clock = Arc::new(FakeClock::new(start()));
+    let runs = Arc::new(Started::default());
+    let missing = AnswerHubCommands::new(
+        Arc::new(InMemoryIdentity::default()) as Arc<dyn Identity>,
+        Arc::new(InMemoryCommandLedger::default()),
+        runs.clone(),
+        clock.clone(),
+    );
+    let unreadable = AnswerHubCommands::new(
+        Arc::new(InMemoryIdentity::unreadable(IdentityError::Unavailable {
+            file: KeyFile::HubPin,
+            detail: "the disk is gone".to_owned(),
+        })) as Arc<dyn Identity>,
+        Arc::new(InMemoryCommandLedger::default()),
+        runs,
+        clock,
+    );
+    for answer in [&missing, &unreadable] {
+        assert_eq!(answer.accepts().await, Accepts::none());
+        assert_eq!(
+            answer.answer(&run_of("photos", 1)).await,
+            Some(CommandAnswer::Refused {
+                code: ErrorCode::MachineCommandsOff,
+                retry_at: None,
+            })
+        );
+    }
 }
 
 /// A machine that can't tell whether it took a command before runs

@@ -755,7 +755,8 @@ struct SummaryWording {
     pauses_none: MessageId,
     commands_on: MessageId,
     commands_off: MessageId,
-    commands_ask: MessageId,
+    /// The ask-the-machine message, where this word set has one.
+    commands_ask: Option<MessageId>,
     left_out: MessageId,
     left_out_more: MessageId,
     left_out_none: MessageId,
@@ -768,7 +769,7 @@ const APPROVE_SUMMARY_WORDING: SummaryWording = SummaryWording {
     pauses_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
     commands_on: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON,
     commands_off: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF,
-    commands_ask: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK,
+    commands_ask: Some(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK),
     left_out: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
     left_out_more: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
     left_out_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
@@ -782,7 +783,7 @@ const PAIR_SUMMARY_WORDING: SummaryWording = SummaryWording {
     pauses_none: msg::CLI_PAIR_SUMMARY_PAUSES_NONE,
     commands_on: msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
     commands_off: msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
-    commands_ask: msg::CLI_PAIR_SUMMARY_COMMANDS_ASK,
+    commands_ask: None,
     left_out: msg::CLI_PAIR_SUMMARY_LEFT_OUT,
     left_out_more: msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
     left_out_none: msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE,
@@ -847,7 +848,7 @@ fn summary_lines(
     };
     let commands = (
         if summary.consent {
-            wording.commands_ask
+            wording.commands_ask.unwrap_or(wording.commands_on)
         } else if summary.hub_commands {
             wording.commands_on
         } else {

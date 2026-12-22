@@ -168,9 +168,8 @@ impl AnswerHubCommands {
     }
 
     /// What the machine's `Hello` says it takes: every command and every
-    /// read it answers, unless its configuration turns its hub's commands
-    /// off or can't be read, which leaves every read out too (decision 204,
-    /// point 6).
+    /// read it answers, unless its pin doesn't consent to its pinned hub's
+    /// commands, which leaves every read out too (decision 204, point 6).
     pub async fn accepts(&self) -> Accepts {
         if !self.allowed().await {
             Accepts::none()

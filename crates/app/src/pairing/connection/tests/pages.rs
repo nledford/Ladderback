@@ -321,6 +321,18 @@ async fn welcomed(
     crate::pairing::HubSession,
     impl Fn(u64, WireName, Vec<u8>) -> AgentFrame,
 ) {
+    welcomed_with_summary(leasing, reads, None).await
+}
+
+/// [`welcomed`], with `summary` in its `Hello`.
+async fn welcomed_with_summary(
+    leasing: &Leasing,
+    reads: ShapesRead,
+    summary: Option<domain::fleet::PairingSummary>,
+) -> (
+    crate::pairing::HubSession,
+    impl Fn(u64, WireName, Vec<u8>) -> AgentFrame,
+) {
     let hub = &leasing.hub;
     let seed = leasing
         .identity
@@ -397,7 +409,7 @@ async fn welcomed(
         old_hub_gone: None,
         held_after_leaving: None,
         reads,
-        summary: None,
+        summary,
     });
     let step = hub
         .pairing
@@ -405,6 +417,30 @@ async fn welcomed(
         .await;
     assert!(matches!(step, HubStep::Reply(_)), "a Welcome: {step:?}");
     (session, signed)
+}
+
+/// A machine that doesn't list `consent` has its summary kept as it
+/// answered it, not as asking first.
+#[tokio::test]
+async fn an_older_machines_summary_keeps_its_commands_answer() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    let summary = domain::fleet::PairingSummary::new(vec![], true, vec![]);
+    let (_session, _signed) =
+        welcomed_with_summary(&leasing, ShapesRead::NONE, Some(summary.clone())).await;
+    let listed = leasing.hub.pairing.agents().await.unwrap();
+    let recorded = listed
+        .iter()
+        .find(|agent| agent.record.agent_id == agent_id(1))
+        .unwrap();
+    assert_eq!(
+        leasing
+            .hub
+            .pairing
+            .summary_of(&recorded.record)
+            .await
+            .unwrap(),
+        Some(summary)
+    );
 }
 
 /// A report page that isn't the last gets no answer from the hub: it

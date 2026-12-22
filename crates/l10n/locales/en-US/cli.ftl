@@ -1088,8 +1088,6 @@ cli-pair-summary-pauses-none = Pairing pauses no maintenance from this { -machin
 cli-pair-summary-commands-on = This { -hub } may run and cancel backups on this { -machine } and read their run logs.
 # Said when this machine refuses its hub's commands.
 cli-pair-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
-# Said when this machine asks first before allowing this hub's commands (#2220).
-cli-pair-summary-commands-ask = This { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 # What pairing leaves out of this machine's report to the hub.
 # $names (text): repository aliases joined by commas.
 cli-pair-summary-left-out = Pairing leaves { $names } out of this { -machine }'s report to this { -hub }.

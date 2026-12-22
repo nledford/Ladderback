@@ -43,6 +43,15 @@ fn a_name_this_build_doesnt_know_is_passed_over() {
 }
 
 #[test]
+fn consent_is_read_only_when_listed() {
+    let consent = ShapesRead::of([Shape::Consent]);
+    assert!(consent.reads(Shape::Consent));
+    assert!(!consent.reads(Shape::PagedReports));
+    assert!(ShapesRead::OWN_SESSION.reads(Shape::Consent));
+    assert!(!ShapesRead::NONE.reads(Shape::Consent));
+}
+
+#[test]
 fn sixteen_names_of_thirty_two_bytes_read() {
     let name = "x".repeat(MAX_READS_NAME_BYTES);
     let names = vec![name.as_str(); MAX_READS];

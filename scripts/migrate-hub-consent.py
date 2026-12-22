@@ -20,7 +20,14 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    print(
+        "scripts/migrate-hub-consent.py needs Python 3.11 or newer (tomllib)",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
 
 
 def default_dir(var: str, platform_relative: str, unix_relative: str) -> Path:
@@ -86,18 +93,18 @@ def migrate_pin(text: str, allowed: bool) -> tuple[str, str]:
         if not consent_lines:
             return text, "no consent to remove"
         kept = [line for index, line in enumerate(lines) if index not in consent_lines]
-        return "".join(f"{line}\n" for line in kept), "removed stale consent"
+        return "".join(f"{line}\n" for line in kept), "remove stale consent"
     if not consent_lines:
         kept = [*lines, desired]
         return "".join(f"{line}\n" for line in kept), (
-            f"granted consent to hub {fingerprint}"
+            f"grant consent to hub {fingerprint}"
         )
     index = consent_lines[0]
     if lines[index].strip() == desired:
         return text, f"already consented to hub {fingerprint}"
     lines[index] = desired
     return "".join(f"{line}\n" for line in lines), (
-        f"granted consent to hub {fingerprint}"
+        f"grant consent to hub {fingerprint}"
     )
 
 
@@ -163,8 +170,10 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         print(f"{pin}: {error}", file=sys.stderr)
         return 1
-    prefix = "would " if args.dry_run and updated != original else ""
-    print(f"{pin}: {prefix}{action}")
+    if updated != original and args.dry_run:
+        print(f"{pin}: would {action}")
+    else:
+        print(f"{pin}: {action}")
     return 0
 
 

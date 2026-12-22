@@ -23,8 +23,9 @@ pub struct PairingSummary {
     /// How many more repositories pause beyond those named.
     #[serde(default)]
     pub pausing_more: u64,
-    /// Whether this machine takes its hub's commands (`allow-hub-commands`
-    /// on).
+    /// Whether this machine's configuration would offer taking its hub's
+    /// commands: old machines' summaries are shown with it, while a machine
+    /// listing `consent` asks first instead.
     pub hub_commands: bool,
     /// Repositories the machine's report to its hub leaves out: those with
     /// no recorded ID and those past the most pages a report may take, in
@@ -110,11 +111,24 @@ mod tests {
             true,
             aliases(&["g", "h", "i", "j", "k"]),
         );
+        assert!(!summary.asks_consent());
         assert_eq!(summary.pausing, aliases(&["a", "b", "c", "d"]));
         assert_eq!(summary.pausing_more, 2);
         assert_eq!(summary.left_out, aliases(&["g", "h", "i", "j"]));
         assert_eq!(summary.left_out_more, 1);
         assert!(summary.within_bounds());
+    }
+
+    #[test]
+    fn consent_is_stored_only_when_marked_and_reads_back() {
+        let summary = PairingSummary::new(aliases(&[]), true, aliases(&[]));
+        assert!(!summary.asks_consent());
+        let asking = summary.with_consent(true);
+        assert!(asking.asks_consent());
+        assert!(!asking.clone().with_consent(false).asks_consent());
+        let stored = serde_json::to_string(&asking).unwrap();
+        let read: PairingSummary = serde_json::from_str(&stored).unwrap();
+        assert!(read.asks_consent());
     }
 
     #[test]
