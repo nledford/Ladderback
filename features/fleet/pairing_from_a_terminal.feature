@@ -40,6 +40,14 @@ Feature: Pairing a machine from a terminal
     Then the machine's hub-pin holds consent to its hub's commands, bound to its hub's key
 
   @e2e
+  Scenario: A machine whose config refuses hub commands records no consent with --yes
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml turns the hub's commands off
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine's hub-pin holds no consent to its hub's commands
+
+  @e2e
   Scenario: The hub's terminal writes a new token's lapse time in the person's own time zone
     Given the hub's terminal runs in the time zone "Asia/Kolkata"
     When the person asks the hub's terminal for a pairing token

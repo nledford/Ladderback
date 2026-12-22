@@ -23,6 +23,10 @@ const RECOVERY_KEY: &str = "recovery-key";
 const RECOVERY_NUMBER: &str = "recovery-number";
 const GENERATION: &str = "generation";
 const ADDRESS: &str = "address";
+/// This machine's consent to the pinned hub's commands, bound to the hub
+/// key's fingerprint; optional, so not in `KNOWN`. A pin written before
+/// consent was kept has none, and takes no commands until consent is given.
+const CONSENT: &str = "consent";
 /// The address the person gave after pairing; optional, so not in `KNOWN`.
 /// Its kind is the pin's `tls`: an address of another kind would need a
 /// name of its own, so a build that reads this pin still reads that one.
@@ -97,6 +101,10 @@ pub struct HubPin {
     /// The hub's generation floor for the pinned key: a lower one is
     /// refused (`generation-lower`).
     pub generation: u64,
+    /// The fingerprint of the hub key this machine consents to commands
+    /// from; `None` before the person gives consent, and bound to one hub
+    /// key so a recovery to another key starts with none.
+    consent: Option<Fingerprint>,
     /// The address in the pairing token.
     pub address: HubAddress,
     /// The address the person gave this machine for its hub after pairing
@@ -213,6 +221,7 @@ impl HubPin {
             recovery_number: 0,
             generation: 1,
             address,
+            consent: None,
             given_address: None,
             given_tls: None,
             paired_at: None,
@@ -284,6 +293,9 @@ impl HubPin {
             .map(|name| name.as_str().to_owned())
             .or_else(|| self.paired_as_unread.clone())
             .map(|name| (PAIRED_AS, name));
+        let consent = self
+            .consent
+            .map(|fingerprint| (CONSENT, fingerprint.full_hex()));
         let followed_from = self.followed_from.iter().map(|(from, to, number)| {
             let value = format!("{} {} {number}", from.to_hex(), to.to_hex());
             (FOLLOWED_FROM, value)
@@ -327,6 +339,7 @@ impl HubPin {
             .chain(given_tls)
             .chain(paired)
             .chain(paired_as)
+            .chain(consent)
             .chain(followed_from)
             .chain(fork)
             .chain(beside)
@@ -398,6 +411,7 @@ impl HubPin {
             recovery_key: followed.recovery_key,
             recovery_number: followed.number,
             generation: 1,
+            consent: None,
             followed_from: Some((followed.from, followed.recovery_key, followed.number)),
             ..self.clone()
         })
@@ -657,14 +671,22 @@ impl HubPin {
     /// read their run logs: its `consent` line names that hub's key's
     /// fingerprint.
     pub fn consents_to_commands(&self) -> bool {
-        todo!("#2220: read the consent line against the pinned hub key")
+        self.consent == Some(Fingerprint::of_key(&self.hub_key))
     }
 
     /// Grants or withdraws this machine's consent to its pinned hub's
     /// commands, binding a grant to that hub's key's fingerprint. Says
     /// whether the pin changed.
-    pub fn set_commands_consent(&mut self, _granted: bool) -> Result<bool, PinRefused> {
-        todo!("#2220: write or remove the consent line")
+    pub fn set_commands_consent(&mut self, granted: bool) -> Result<bool, PinRefused> {
+        let consent = granted.then(|| Fingerprint::of_key(&self.hub_key));
+        if consent == self.consent {
+            return Ok(false);
+        }
+        self.replace_with(Self {
+            consent,
+            ..self.clone()
+        })?;
+        Ok(true)
     }
 
     /// The name the hub registered this machine under when a token last
@@ -769,6 +791,7 @@ struct Read {
     address: Option<HubAddress>,
     given_address: Option<HubAddress>,
     given_tls: Option<Fingerprint>,
+    consent: Option<Fingerprint>,
     paired_at: Option<Timestamp>,
     paired_as: Option<Hostname>,
     paired_as_unread: Option<String>,
@@ -796,6 +819,11 @@ impl Read {
                 return Err(unreadable);
             };
             return set(&mut self.given_tls, GIVEN_TLS, key);
+        }
+        if name == CONSENT {
+            let unreadable = PinRefused::Unreadable { name: CONSENT };
+            let fingerprint = consent_fingerprint(value).ok_or(unreadable)?;
+            return set(&mut self.consent, CONSENT, fingerprint);
         }
         if name == PAIRED_AT {
             let unreadable = PinRefused::Unreadable { name: PAIRED_AT };
@@ -908,6 +936,7 @@ impl Read {
             address: self.address.ok_or(missing(ADDRESS))?,
             given_address: self.given_address,
             given_tls: self.given_tls,
+            consent: self.consent,
             paired_at: self.paired_at,
             paired_as: self.paired_as,
             paired_as_unread: self.paired_as_unread,
@@ -988,6 +1017,11 @@ fn branch(recovery: &Recovery) -> (PublicKey, PublicKey) {
 
 fn key(value: &str) -> Option<PublicKey> {
     PublicKey::from_hex(value).ok()
+}
+
+fn consent_fingerprint(value: &str) -> Option<Fingerprint> {
+    let mut digest = [0_u8; 32];
+    decode_hex32(value, &mut digest).then(|| Fingerprint::from_digest(digest))
 }
 
 fn tls(value: &str) -> Option<TokenTls> {

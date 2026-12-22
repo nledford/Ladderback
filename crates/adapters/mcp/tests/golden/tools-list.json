@@ -3695,6 +3695,10 @@
         "PairingSummaryDto": {
           "additionalProperties": false,
           "properties": {
+            "consent": {
+              "default": false,
+              "type": "boolean"
+            },
             "hub-commands": {
               "type": "boolean"
             },
@@ -3726,7 +3730,8 @@
             "pausing-more",
             "hub-commands",
             "left-out",
-            "left-out-more"
+            "left-out-more",
+            "consent"
           ],
           "type": "object"
         },

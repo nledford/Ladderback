@@ -253,7 +253,9 @@ pub(crate) fn summary_words(summary: &PairingSummaryDto) -> Vec<Words> {
         }
     };
     let commands = Words {
-        id: if summary.hub_commands {
+        id: if summary.consent {
+            msg::UI_MACHINES_SUMMARY_COMMANDS_ASK
+        } else if summary.hub_commands {
             msg::UI_MACHINES_SUMMARY_COMMANDS_ON
         } else {
             msg::UI_MACHINES_SUMMARY_COMMANDS_OFF

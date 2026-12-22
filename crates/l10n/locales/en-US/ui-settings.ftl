@@ -809,6 +809,8 @@ ui-machines-summary-pauses-none = Pairing pauses no maintenance from this { -mac
 ui-machines-summary-commands-on = This { -hub } may run and cancel backups on this { -machine } and read their run logs.
 # Said when the waiting machine refuses its hub's commands.
 ui-machines-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
+# Said when the waiting machine asks first for consent to this hub's commands (#2220).
+ui-machines-summary-commands-ask = This { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 
 # What approving leaves out of the waiting machine's report to the hub (#2218).
 # $names (text): repository aliases joined by commas.

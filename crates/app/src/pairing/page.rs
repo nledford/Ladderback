@@ -18,6 +18,7 @@ use std::sync::Arc;
 use domain::AgentId;
 use domain::access::step_up::{StepUpConfirmation, StepUpFor};
 use domain::fleet::{Fingerprint, MachineZone, PairingToken, needs_sign_in};
+use domain::planning::HubCommands;
 
 use super::agent::PairedHub;
 use super::client::PairWithHub;
@@ -185,9 +186,23 @@ impl PairFromPage {
         let agent_id = (self.machine.agent_id)().map_err(PageRefused::NoMachineId)?;
         let hostname = (self.machine.hostname)().map_err(PageRefused::NotAHostname)?;
         let address = ask.token.address().as_str().to_owned();
+        let consent = match &self.machine.config {
+            Some(config) => config
+                .load()
+                .await
+                .ok()
+                .is_some_and(|config| config.agent().hub_commands == HubCommands::On),
+            None => true,
+        };
         let paired = self
             .pair
-            .pair(ask.token, agent_id, hostname, self.machine.zone.clone())
+            .pair_with_commands_consent(
+                ask.token,
+                agent_id,
+                hostname,
+                self.machine.zone.clone(),
+                consent,
+            )
             .await
             .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;
         self.heard.paired(&paired);

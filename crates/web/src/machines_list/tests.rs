@@ -305,6 +305,7 @@ fn the_banner_counts_rows_that_came_went_or_changed_not_ones_that_only_aged() {
                 hub_commands: true,
                 left_out: vec![],
                 left_out_more: 0,
+                consent: false,
             });
         },
     ];
@@ -1507,6 +1508,7 @@ fn a_summary_says_what_pauses_commands_and_what_is_left_out() {
         hub_commands: true,
         left_out: vec!["spare".to_owned()],
         left_out_more: 0,
+        consent: false,
     });
     assert_eq!(row_notes(&row), []);
     assert_eq!(
@@ -1526,6 +1528,7 @@ fn a_summary_says_what_pauses_commands_and_what_is_left_out() {
         hub_commands: false,
         left_out: vec!["spare".to_owned()],
         left_out_more: 3,
+        consent: false,
     });
     assert_eq!(
         summary_paragraphs(&row),
@@ -1553,12 +1556,29 @@ fn a_summary_says_what_pauses_commands_and_what_is_left_out() {
         hub_commands: false,
         left_out: vec![],
         left_out_more: 0,
+        consent: false,
     });
     assert_eq!(
         summary_paragraphs(&row),
         [
             words(msg::UI_MACHINES_SUMMARY_PAUSES_NONE, &[]),
             words(msg::UI_MACHINES_SUMMARY_COMMANDS_OFF, &[]),
+            words(msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE, &[]),
+        ]
+    );
+    row.summary = Some(api::PairingSummaryDto {
+        pausing: vec![],
+        pausing_more: 0,
+        hub_commands: true,
+        left_out: vec![],
+        left_out_more: 0,
+        consent: true,
+    });
+    assert_eq!(
+        summary_paragraphs(&row),
+        [
+            words(msg::UI_MACHINES_SUMMARY_PAUSES_NONE, &[]),
+            words(msg::UI_MACHINES_SUMMARY_COMMANDS_ASK, &[]),
             words(msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE, &[]),
         ]
     );

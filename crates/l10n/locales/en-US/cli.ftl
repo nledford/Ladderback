@@ -804,6 +804,8 @@ cli-pairing-token-approve-summary-pauses-more = Pairing pauses maintenance from 
 cli-pairing-token-approve-summary-pauses-none = Pairing pauses no maintenance from the machine.
 cli-pairing-token-approve-summary-commands-on = This hub may run and cancel backups on the machine and read their run logs.
 cli-pairing-token-approve-summary-commands-off = The machine refuses this hub's commands.
+# Said when the machine lists `consent` and asks first before allowing this hub's commands (#2220).
+cli-pairing-token-approve-summary-commands-ask = The machine asks first whether this hub may run and cancel backups on it and read their run logs.
 # $names (text): repository aliases joined by commas.
 cli-pairing-token-approve-summary-left-out = Pairing leaves { $names } out of the machine's report to this hub.
 # The same when more repositories are left out than are named.
@@ -1086,6 +1088,8 @@ cli-pair-summary-pauses-none = Pairing pauses no maintenance from this { -machin
 cli-pair-summary-commands-on = This { -hub } may run and cancel backups on this { -machine } and read their run logs.
 # Said when this machine refuses its hub's commands.
 cli-pair-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
+# Said when this machine asks first before allowing this hub's commands (#2220).
+cli-pair-summary-commands-ask = This { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 # What pairing leaves out of this machine's report to the hub.
 # $names (text): repository aliases joined by commas.
 cli-pair-summary-left-out = Pairing leaves { $names } out of this { -machine }'s report to this { -hub }.
@@ -1099,6 +1103,11 @@ cli-pair-summary-left-out-none = Pairing leaves nothing out of this { -machine }
 # `pair` asks before it sends anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
 cli-pair-confirm = Pair? { "[y/N]" }
+
+# Whether the hub may run commands on this machine, defaulting to yes from allow-hub-commands (#2220). Printed without the program's name, and the answer follows on the same line.
+cli-pair-commands-ask-on = Let this { -hub } run and cancel backups on this { -machine } and read their run logs? { "[Y/n]" }
+# Whether the hub may run commands on this machine, defaulting to no. Printed without the program's name, and the answer follows on the same line.
+cli-pair-commands-ask-off = Let this { -hub } run and cancel backups on this { -machine } and read their run logs? { "[y/N]" }
 
 # The person didn't answer y.
 cli-pair-not-confirmed = Not paired: nothing was sent.
@@ -1396,6 +1405,8 @@ cli-help-pair-hostname = Pair under this hostname instead of the configured { "[
 
 # What `pair --yes` does.
 cli-help-pair-yes = Pair without asking, when standard input is the token
+# What `pair --hub-commands` does.
+cli-help-pair-hub-commands = Let this hub run and cancel backups on this machine and read their run logs, or with false refuse them; without it, pair asks, or uses the configured allow-hub-commands answer when --yes goes ahead
 
 # What `hub-status` does.
 cli-help-hub-status = Check this { -machine }'s link to the { -hub } it paired with: connect, prove who it is, and say whether the { -hub } holds it waiting for approval or has approved it

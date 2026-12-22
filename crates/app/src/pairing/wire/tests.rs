@@ -2033,7 +2033,7 @@ fn an_empty_list_reads_none_and_an_unknown_name_is_passed_over() {
     assert_eq!(read_as_each(Some(&[])), [Ok(ShapesRead::NONE); 4]);
     assert_eq!(
         read_as_each(Some(&["consent", "paged-reports", "op-history"])),
-        [Ok(ShapesRead::of([Shape::PagedReports])); 4]
+        [Ok(ShapesRead::of([Shape::PagedReports, Shape::Consent])); 4]
     );
 }
 
@@ -2042,7 +2042,7 @@ fn an_empty_list_reads_none_and_an_unknown_name_is_passed_over() {
 /// over in each message.
 #[test]
 fn a_reads_list_over_its_bounds_reads_its_first_names() {
-    let mut over = vec!["consent"; MAX_READS];
+    let mut over = vec!["future-shape"; MAX_READS];
     over.push("paged-reports");
     assert_eq!(read_as_each(Some(&over)), [Ok(ShapesRead::NONE); 4]);
     over[0] = "paged-reports";

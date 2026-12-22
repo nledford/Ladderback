@@ -1,7 +1,7 @@
 //! A machine's answers to its hub's commands (technical design §7.2, §10.3;
 //! §16, decisions 120 and 176): run a plan's backup now, through the same
 //! use case as Back up now, or cancel a backup it runs. The machine acts
-//! on a command only while its configuration lets the hub command it, only
+//! on a command only while its pin consents to its pinned hub's commands, only
 //! when the hub asked it within [`COMMAND_LIFE`](domain::fleet::COMMAND_LIFE)
 //! of the hub's time, and only once: it remembers each command's ID in its
 //! [`CommandLedger`], so a command replayed, after a restart too, is
@@ -25,13 +25,12 @@ use domain::fleet::{
     Accepts, COMMANDS_REMEMBERED_FOR, CommandRequest, EpochSeconds, HubCommand, HubRead, HubRun,
     READ_STORES_WITHIN, ReadRequest, command_fresh, hub_run_admitted,
 };
-use domain::planning::HubCommands;
 use domain::run_log::RunLogPage;
 use domain::{OperationId, PlanId, SignedDuration, Timestamp};
 use futures::future::{Either, select};
 
 use crate::pairing::{AgentChannel, ChannelError};
-use crate::ports::{Clock, CommandLedger, ConfigStore, OperationStore, Remembered, RunLogStore};
+use crate::ports::{Clock, CommandLedger, Identity, OperationStore, Remembered, RunLogStore};
 
 /// What starts and cancels the backups the hub asks for: the composition
 /// root's plan runner, the same use case as Back up now. Not a port: it is
@@ -136,7 +135,7 @@ pub struct HubReads {
 
 /// The machine's side of its hub's commands.
 pub struct AnswerHubCommands {
-    config: Arc<dyn ConfigStore>,
+    identity: Arc<dyn Identity>,
     ledger: Arc<dyn CommandLedger>,
     runs: Arc<dyn HubRuns>,
     clock: Arc<dyn Clock>,
@@ -146,13 +145,13 @@ pub struct AnswerHubCommands {
 
 impl AnswerHubCommands {
     pub fn new(
-        config: Arc<dyn ConfigStore>,
+        identity: Arc<dyn Identity>,
         ledger: Arc<dyn CommandLedger>,
         runs: Arc<dyn HubRuns>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            config,
+            identity,
             ledger,
             runs,
             clock,
@@ -186,7 +185,8 @@ impl AnswerHubCommands {
     /// machine (I9); none when its stores can't be read, or don't answer
     /// within [`READ_STORES_WITHIN`]: the hub then says it had no answer,
     /// and a stalled store holds back the machine's heartbeats no longer.
-    /// Refused when the machine turned its hub's commands off, for a kind
+    /// Refused when the machine's pin doesn't consent to its hub's
+    /// commands, for a kind
     /// it didn't name in `accepts`, and for an operation it never ran.
     pub async fn answer_read(&self, read: &ReadRequest) -> Option<ReadAnswer> {
         let reading = std::pin::pin!(self.read(read));
@@ -336,13 +336,15 @@ impl AnswerHubCommands {
         }
     }
 
-    /// Whether the machine's configuration lets the hub command it: not
-    /// when it turns the commands off, nor when it can't be read.
+    /// Whether the machine's pin consents to its pinned hub's commands: not
+    /// without a pin, nor when the pin can't be read or names another hub
+    /// key's fingerprint.
     async fn allowed(&self) -> bool {
-        match self.config.load().await {
-            Ok(config) => config.agent().hub_commands == HubCommands::On,
+        match self.identity.pin().await {
+            Ok(Some(pin)) => pin.consents_to_commands(),
+            Ok(None) => false,
             Err(error) => {
-                log::warn!("the configuration couldn't be read for the hub's commands: {error}");
+                log::warn!("the pin couldn't be read for the hub's commands: {error:?}");
                 false
             }
         }

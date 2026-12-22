@@ -307,6 +307,7 @@ fn pairing_summary(payload: PairingSummaryPayload) -> Result<PairingSummary, Wir
         hub_commands: payload.hub_commands,
         left_out,
         left_out_more: payload.left_out_more,
+        consent: false,
     })
 }
 

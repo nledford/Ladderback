@@ -20,6 +20,6 @@ This guide is in two parts. **Using Ladderback** is for everyone: install it, th
 - [The hub](hub.md): turning a machine into the hub, pairing and approving machines, removing a machine, and upgrading before 1.0.
 - [Maintenance with a hub](hub-maintenance.md): how the hub lets one machine at a time maintain each repository, and when maintenance pauses.
 - [The hub's dashboard](hub-dashboard.md): each machine's card and page, and what the page says when the hub doesn't answer.
-- [The hub's commands](hub-commands.md): running and canceling a machine's backups from the hub, and `allow-hub-commands`, which turns them off on a machine.
+- [The hub's commands](hub-commands.md): running and canceling a machine's backups from the hub, and the consent pairing records for one hub.
 
 The [README](https://github.com/nledford/Ladderback/blob/main/README.md) has what Ladderback does today and what comes next.

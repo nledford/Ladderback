@@ -1,12 +1,14 @@
 use super::*;
 
 #[test]
-fn paged_reports_is_named_paged_reports() {
+fn shapes_are_named_on_the_wire() {
     assert_eq!(Shape::PagedReports.wire_name(), "paged-reports");
     assert_eq!(
         Shape::from_wire_name("paged-reports"),
         Some(Shape::PagedReports)
     );
+    assert_eq!(Shape::Consent.wire_name(), "consent");
+    assert_eq!(Shape::from_wire_name("consent"), Some(Shape::Consent));
     assert_eq!(Shape::from_wire_name("hello-repos"), None);
 }
 
@@ -36,7 +38,7 @@ fn its_names_read_back_as_the_same_shapes() {
 fn a_name_this_build_doesnt_know_is_passed_over() {
     assert_eq!(
         ShapesRead::from_names(["op-history", "paged-reports", "consent"]),
-        ShapesRead::of([Shape::PagedReports])
+        ShapesRead::of([Shape::PagedReports, Shape::Consent])
     );
 }
 
@@ -49,7 +51,7 @@ fn sixteen_names_of_thirty_two_bytes_read() {
 
 #[test]
 fn names_past_the_sixteenth_are_passed_over() {
-    let mut names = vec!["consent"; MAX_READS];
+    let mut names = vec!["future-shape"; MAX_READS];
     names.push("paged-reports");
     assert_eq!(ShapesRead::from_names(names.clone()), ShapesRead::NONE);
     names[MAX_READS - 1] = "paged-reports";

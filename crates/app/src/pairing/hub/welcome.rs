@@ -10,8 +10,8 @@ use std::sync::PoisonError;
 use domain::fleet::{
     AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
     IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
-    PairRefusal, PairingSummary, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
-    intake_flags, list_agents, starts_new_epoch, welcome_kind,
+    PairRefusal, PairingSummary, PayloadDigest, PublicKey, Shape, SignedMessage, Welcome,
+    hello_kind, intake_flags, list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -242,10 +242,13 @@ impl HubPairing {
                 .await?;
         }
         // What pairing changes on it, for a person to see before approving
-        // it (#2218).
+        // it (#2218); a machine that lists `consent` asks first (#2220).
         if let Some(summary) = &read.summary {
+            let summary = summary
+                .clone()
+                .with_consent(read.reads.reads(Shape::Consent));
             self.registry
-                .record_summary(agent.agent_id, summary)
+                .record_summary(agent.agent_id, &summary)
                 .await?;
         }
         // A statement naming this hub as the one gone isn't heard: a hub
@@ -379,8 +382,11 @@ impl HubPairing {
             }
         };
         if let Some(summary) = &read.summary {
+            let summary = summary
+                .clone()
+                .with_consent(read.reads.reads(Shape::Consent));
             self.registry
-                .record_intake_summary(request.agent_id, &request.key, summary)
+                .record_intake_summary(request.agent_id, &request.key, &summary)
                 .await?;
         }
         if let Intake::Entered(entry) = &intake {

@@ -124,7 +124,7 @@ async fn the_hub_hears_the_machines_answer_to_its_read() {
     assert!(hub.pairing.is_online(agent_id(1)));
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     let answers = crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(),
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(StartsOne),
         Arc::new(FakeClock::new(hub.clock.now())),
@@ -200,7 +200,7 @@ async fn a_machine_with_no_answer_to_a_read_sends_none_and_keeps_its_connection(
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     run_log.operations().fails_to_get();
     let answers = crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(),
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(StartsOne),
         Arc::new(FakeClock::new(hub.clock.now())),

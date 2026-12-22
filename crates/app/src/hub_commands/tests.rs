@@ -5,14 +5,13 @@ use async_trait::async_trait;
 use domain::Uuid;
 use domain::access::SessionTag;
 use domain::fleet::{
-    Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubCommand, HubRun,
-    MAX_COMMANDS_REMEMBERED,
+    Accepts, COMMAND_LIFE, CommandId, HUB_RUN_SPACING, HUB_RUNS_PER_HOUR, HubAddress, HubCommand,
+    HubPin, HubRun, MAX_COMMANDS_REMEMBERED, PublicKey, TokenTls,
 };
-use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 
 use super::*;
-use crate::fakes::{FakeClock, InMemoryCommandLedger, InMemoryConfigStore};
-use crate::ports::{ConfigStore, Remembered, StoreError};
+use crate::fakes::{FakeClock, InMemoryCommandLedger, InMemoryIdentity};
+use crate::ports::{Identity, Remembered, StoreError};
 
 fn start() -> Timestamp {
     Timestamp::from_second(1_800_000_000).unwrap()
@@ -76,19 +75,32 @@ impl CommandLedger for Unreadable {
 }
 
 struct Machine {
-    config: Arc<InMemoryConfigStore>,
+    identity: Arc<InMemoryIdentity>,
     runs: Arc<Started>,
     clock: Arc<FakeClock>,
     answer: AnswerHubCommands,
 }
 
+fn pinned(granted: bool) -> Arc<InMemoryIdentity> {
+    let mut pin = HubPin::new(
+        PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+            .unwrap(),
+        TokenTls::Ca,
+        PublicKey::from_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+            .unwrap(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    );
+    pin.set_commands_consent(granted).unwrap();
+    Arc::new(InMemoryIdentity::with_pin(pin))
+}
+
 fn machine(ledger: Arc<dyn CommandLedger>) -> Machine {
-    let config = Arc::new(InMemoryConfigStore::new());
+    let identity = pinned(true);
     let runs = Arc::new(Started::default());
     let clock = Arc::new(FakeClock::new(start()));
-    let answer = AnswerHubCommands::new(config.clone(), ledger, runs.clone(), clock.clone());
+    let answer = AnswerHubCommands::new(identity.clone(), ledger, runs.clone(), clock.clone());
     Machine {
-        config,
+        identity,
         runs,
         clock,
         answer,
@@ -132,20 +144,12 @@ async fn a_command_held_past_its_life_is_refused_expired() {
 }
 
 #[tokio::test]
-async fn a_machine_takes_every_command_unless_its_configuration_turns_them_off() {
+async fn a_machine_takes_commands_only_while_its_pin_consents() {
     let machine = machine(Arc::new(InMemoryCommandLedger::default()));
     assert_eq!(machine.answer.accepts().await, Accepts::commands_only());
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..AgentSettings::default()
-        },
-        Default::default(),
-        Default::default(),
-        Vec::new(),
-    )
-    .unwrap();
-    machine.config.save(&off).await.unwrap();
+    let mut pin = machine.identity.pin().await.unwrap().unwrap();
+    pin.set_commands_consent(false).unwrap();
+    machine.identity.write_pin(&pin).await.unwrap();
     assert_eq!(machine.answer.accepts().await, Accepts::none());
 }
 
@@ -354,19 +358,10 @@ fn lines_of(answer: Option<ReadAnswer>) -> Vec<u64> {
     page.lines.iter().map(|line| line.number()).collect()
 }
 
-async fn commands_off(config: &InMemoryConfigStore) {
-    let loaded = config.load().await.unwrap();
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..loaded.agent().clone()
-        },
-        loaded.hooks().clone(),
-        loaded.repositories().clone(),
-        loaded.plans().to_vec(),
-    )
-    .unwrap();
-    config.save(&off).await.unwrap();
+async fn commands_off(identity: &InMemoryIdentity) {
+    let mut pin = identity.pin().await.unwrap().unwrap();
+    pin.set_commands_consent(false).unwrap();
+    identity.write_pin(&pin).await.unwrap();
 }
 
 /// A machine names every read it answers in its `accepts`; one with no run
@@ -379,7 +374,7 @@ async fn a_machine_names_the_reads_it_answers_unless_its_hubs_commands_are_off()
     assert_eq!(machine.answer.accepts().await, Accepts::all());
     let unread = self::machine(Arc::new(InMemoryCommandLedger::default()));
     assert_eq!(unread.answer.accepts().await, Accepts::commands_only());
-    commands_off(&machine.config).await;
+    commands_off(&machine.identity).await;
     assert_eq!(machine.answer.accepts().await, Accepts::none());
 }
 
@@ -403,7 +398,7 @@ async fn a_read_is_refused_when_the_machine_turned_its_hubs_commands_off() {
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     let machine = reading(&run_log);
     let op = failed_run(&run_log, 1, 3).await;
-    commands_off(&machine.config).await;
+    commands_off(&machine.identity).await;
     assert_eq!(
         machine.answer.answer_read(&read_of(op, None)).await,
         Some(ReadAnswer::Refused(ErrorCode::RunLogNotSent))

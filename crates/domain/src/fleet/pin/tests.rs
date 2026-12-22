@@ -76,10 +76,7 @@ fn consent_is_bound_to_the_pinned_hub_key_and_following_a_recovery_drops_it() {
     assert!(!pin.consents_to_commands());
     assert_eq!(pin.set_commands_consent(true), Ok(true));
     assert!(pin.consents_to_commands());
-    let expected = format!(
-        "consent = {}\n",
-        Fingerprint::of_key(&key(HUB)).full_hex()
-    );
+    let expected = format!("consent = {}\n", Fingerprint::of_key(&key(HUB)).full_hex());
     assert!(pin.to_text().contains(&expected), "{}", pin.to_text());
     assert_eq!(HubPin::parse(&pin.to_text()), Ok(pin.clone()));
 

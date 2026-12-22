@@ -25,6 +25,24 @@ fn tag() -> SessionTag {
     SessionTag::parse("0123456789abcdef").expect("a session tag")
 }
 
+fn consenting() -> Arc<dyn app::ports::Identity> {
+    let mut pin = domain::fleet::HubPin::new(
+        domain::fleet::PublicKey::from_hex(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        )
+        .expect("the hub key"),
+        domain::fleet::TokenTls::Ca,
+        domain::fleet::PublicKey::from_hex(
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        )
+        .expect("the recovery key"),
+        domain::fleet::HubAddress::parse("https://hub.example:9443").expect("a hub address"),
+    );
+    pin.set_commands_consent(true)
+        .expect("the pin holds consent");
+    Arc::new(app::fakes::InMemoryIdentity::with_pin(pin))
+}
+
 /// The hub's backup is logged with the session that asked, is the plan's
 /// backup going while it waits or runs, and the hub cancels it.
 #[tokio::test]
@@ -409,7 +427,7 @@ async fn a_full_command_ledger_refuses_the_hub_and_neither_the_schedule_nor_back
             .expect("the ledger keeps the command");
     }
     let answer = AnswerHubCommands::new(
-        Arc::clone(&runner.config),
+        consenting(),
         store.clone(),
         Arc::new(runner.clone()),
         Arc::new(app::fakes::FakeClock::new(now)),

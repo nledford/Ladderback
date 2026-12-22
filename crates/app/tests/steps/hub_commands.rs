@@ -51,6 +51,7 @@ pub(super) struct CommandsWorld {
 /// its clock, the connection it holds to its hub and the use case that
 /// answers on it.
 struct Side {
+    identity: Arc<app::fakes::InMemoryIdentity>,
     config: Arc<InMemoryConfigStore>,
     ledger: Arc<InMemoryCommandLedger>,
     runs: Arc<Runs>,
@@ -82,12 +83,14 @@ fn side(agent: &mut Agent) -> &mut Side {
     let world = &mut agent.pairing;
     if world.commands.side.is_none() {
         let connector = world.connector_to(world.hub());
+        let identity = world.first().identity.clone();
         let config = Arc::new(InMemoryConfigStore::new());
         world.commands.side = Some(Box::new(Side {
             runs: Arc::new(Runs {
                 config: config.clone(),
                 state: Mutex::default(),
             }),
+            identity,
             config,
             ledger: Arc::new(InMemoryCommandLedger::default()),
             clock: Arc::new(FakeClock::new(world.hub().clock.now())),
@@ -230,7 +233,7 @@ impl Side {
     /// machine keeps.
     fn answering(&self) -> AnswerHubCommands {
         let answer = AnswerHubCommands::new(
-            self.config.clone(),
+            self.identity.clone(),
             self.ledger.clone(),
             self.runs.clone(),
             self.clock.clone(),
@@ -408,7 +411,11 @@ async fn consent_withdrawn(agent: &mut Agent) {
         .expect("a pinned hub");
     pin.set_commands_consent(false)
         .expect("the pin holds the withdrawal");
-    machine.identity.write_pin(&pin).await.expect("the pin writes");
+    machine
+        .identity
+        .write_pin(&pin)
+        .await
+        .expect("the pin writes");
 }
 
 #[given("the machine is connected to its hub")]

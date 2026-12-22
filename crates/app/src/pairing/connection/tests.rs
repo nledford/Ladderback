@@ -23,10 +23,10 @@ use std::sync::Arc;
 use api::sync::{AgentFrame, HubFrame};
 use async_trait::async_trait;
 use domain::fleet::{
-    AgentStatus, Approval, Binding, EpochSeconds, Fingerprint, HubAddress, HubEnvelope, HubRoute,
-    KEY_BYTES, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, PayloadDigest, Protocols,
-    PublicKey, SeedFile, SignedMessage, SigningSeed, TokenTls, Welcome, WelcomeRefused, WireName,
-    hello_kind,
+    AgentStatus, Approval, Binding, EpochSeconds, Fingerprint, HubAddress, HubEnvelope, HubPin,
+    HubRoute, KEY_BYTES, MachineFingerprint, MachineIdentifier, MachineZone, Nonce, PayloadDigest,
+    Protocols, PublicKey, SeedFile, SignedMessage, SigningSeed, TokenTls, Welcome, WelcomeRefused,
+    WireName, hello_kind,
 };
 use domain::{SignedDuration, Timestamp, Uuid};
 
@@ -946,11 +946,25 @@ async fn sync_taking_commands(
 /// Answers to the hub's commands on `clock`, with the runs [`StartsOne`].
 fn answering(clock: Arc<FakeClock>) -> Arc<crate::hub_commands::AnswerHubCommands> {
     Arc::new(crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(),
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(StartsOne),
         clock,
     ))
+}
+
+/// An identity whose pin lets its hub run commands.
+fn consenting() -> Arc<dyn crate::ports::Identity> {
+    let mut pin = HubPin::new(
+        PublicKey::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+            .unwrap(),
+        TokenTls::Ca,
+        PublicKey::from_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+            .unwrap(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    );
+    pin.set_commands_consent(true).unwrap();
+    Arc::new(InMemoryIdentity::with_pin(pin))
 }
 
 /// A listing engine whose listings wait to be let through, after saying

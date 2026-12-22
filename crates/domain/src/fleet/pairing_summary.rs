@@ -33,6 +33,10 @@ pub struct PairingSummary {
     /// How many more repositories are left out beyond those named.
     #[serde(default)]
     pub left_out_more: u64,
+    /// Whether the machine lists `consent` in its `Hello` (set by the hub
+    /// from the machine's `reads`): it asks first before consenting.
+    #[serde(default)]
+    pub consent: bool,
 }
 
 impl PairingSummary {
@@ -52,6 +56,7 @@ impl PairingSummary {
             hub_commands,
             left_out,
             left_out_more,
+            consent: false,
         }
     }
 
@@ -59,7 +64,15 @@ impl PairingSummary {
     /// for consent to this hub's commands, so the hub cannot show the old
     /// on/off answer from its configuration.
     pub fn asks_consent(&self) -> bool {
-        todo!("#2220: whether the machine asks for consent")
+        self.consent
+    }
+
+    /// The same summary, marked whether the machine asks first for consent
+    /// to this hub's commands.
+    #[must_use]
+    pub fn with_consent(mut self, asks: bool) -> Self {
+        self.consent = asks;
+        self
     }
 
     /// Whether both lists are within [`MAX_SUMMARY_REPOSITORIES`]: what a

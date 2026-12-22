@@ -448,6 +448,17 @@ fn machine_config_names_it(agent: &mut Agent, hostname: String) {
     .expect("the machine's config.toml");
 }
 
+#[given("the machine's config.toml turns the hub's commands off")]
+fn config_commands_off(agent: &mut Agent) {
+    let folder = testkit::daemon::config_dir(&machine_root(agent));
+    std::fs::create_dir_all(&folder).expect("the machine's config folder");
+    std::fs::write(
+        folder.join("config.toml"),
+        "schema = 1\n\n[agent]\nallow-hub-commands = false\n",
+    )
+    .expect("the machine's config.toml");
+}
+
 #[given("the machine paired with the token from its terminal with no --hostname")]
 async fn machine_paired_unnamed(agent: &mut Agent) {
     let address = agent.pairing_terminal.address.expect("a serving hub");

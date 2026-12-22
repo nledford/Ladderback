@@ -505,6 +505,10 @@ pub struct PairingSummaryDto {
     pub hub_commands: bool,
     pub left_out: Vec<String>,
     pub left_out_more: u64,
+    /// Whether the machine lists `consent` in its `Hello` (#2220): it asks
+    /// first before allowing this hub's commands.
+    #[serde(default)]
+    pub consent: bool,
 }
 
 /// The hold after leaving a machine told its next hub of, as that hub keeps

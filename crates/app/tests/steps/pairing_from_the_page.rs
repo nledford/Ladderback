@@ -227,6 +227,7 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
             hub_commands: true,
             left_out: vec![spare],
             left_out_more: 0,
+            consent: false,
         })
     );
 }

@@ -135,6 +135,14 @@ enum Command {
         hostname: Option<String>,
         #[arg(long)]
         yes: bool,
+        #[arg(
+            long,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "true",
+            value_name = "ON"
+        )]
+        hub_commands: Option<bool>,
     },
     HubStatus {
         #[arg(long)]
@@ -324,6 +332,7 @@ fn description(path: &str, argument: Option<&str>) -> Option<MessageId> {
         ("pair", Some("address")) => msg::CLI_HELP_PAIR_ADDRESS,
         ("pair", Some("hostname")) => msg::CLI_HELP_PAIR_HOSTNAME,
         ("pair", Some("yes")) => msg::CLI_HELP_PAIR_YES,
+        ("pair", Some("hub_commands")) => msg::CLI_HELP_PAIR_HUB_COMMANDS,
         ("hub-status", None) => msg::CLI_HELP_HUB_STATUS,
         ("hub-status", Some("hostname")) => msg::CLI_HELP_HUB_STATUS_HOSTNAME,
         ("unpair", None) => msg::CLI_HELP_UNPAIR,
@@ -407,11 +416,13 @@ fn main() -> ExitCode {
             address,
             hostname,
             yes,
+            hub_commands,
         } => hub::pair(
             hub::PairAsk {
                 address,
                 hostname,
                 yes,
+                hub_commands,
             },
             plain,
         ),

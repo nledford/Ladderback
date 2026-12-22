@@ -1,7 +1,7 @@
 //! The `@e2e` scenarios of `features/fleet/hub_reads_run_log_e2e.feature`:
 //! a person signed in on a real hub's page reads a run's log from a real
-//! machine's daemon connected to it, and a machine that turned its hub's
-//! commands off sends none (§16, decision 204).
+//! machine's daemon connected to it, and a machine that withdrew its
+//! consent to its hub's commands sends none (§16, decision 204).
 
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,8 @@ fn lines(page: &serde_json::Value) -> Vec<(u64, String)> {
 #[given("the machine withdrew its consent to its hub's commands")]
 async fn consent_withdrawn(agent: &mut Agent) {
     let pin = testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin");
-    let text = std::fs::read_to_string(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
+    let text =
+        std::fs::read_to_string(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
     let kept: String = text
         .lines()
         .filter(|line| !line.trim_start().starts_with("consent ="))

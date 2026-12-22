@@ -48,6 +48,7 @@ pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
             .map(|alias| alias.as_str().to_owned())
             .collect(),
         left_out_more: summary.left_out_more,
+        consent: summary.consent,
     }
 }
 

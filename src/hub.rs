@@ -755,6 +755,7 @@ struct SummaryWording {
     pauses_none: MessageId,
     commands_on: MessageId,
     commands_off: MessageId,
+    commands_ask: MessageId,
     left_out: MessageId,
     left_out_more: MessageId,
     left_out_none: MessageId,
@@ -767,6 +768,7 @@ const APPROVE_SUMMARY_WORDING: SummaryWording = SummaryWording {
     pauses_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
     commands_on: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON,
     commands_off: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF,
+    commands_ask: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK,
     left_out: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
     left_out_more: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
     left_out_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
@@ -780,6 +782,7 @@ const PAIR_SUMMARY_WORDING: SummaryWording = SummaryWording {
     pauses_none: msg::CLI_PAIR_SUMMARY_PAUSES_NONE,
     commands_on: msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
     commands_off: msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
+    commands_ask: msg::CLI_PAIR_SUMMARY_COMMANDS_ASK,
     left_out: msg::CLI_PAIR_SUMMARY_LEFT_OUT,
     left_out_more: msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
     left_out_none: msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE,
@@ -843,7 +846,9 @@ fn summary_lines(
         )
     };
     let commands = (
-        if summary.hub_commands {
+        if summary.consent {
+            wording.commands_ask
+        } else if summary.hub_commands {
             wording.commands_on
         } else {
             wording.commands_off
@@ -1030,6 +1035,7 @@ pub(crate) struct PairAsk {
     pub(crate) address: Option<String>,
     pub(crate) hostname: Option<String>,
     pub(crate) yes: bool,
+    pub(crate) hub_commands: Option<bool>,
 }
 
 /// `ladderback pair`: reads a token at the terminal without echo, or as
@@ -1129,7 +1135,17 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
     if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
         return Ok(ExitCode::FAILURE);
     }
-    runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname))
+    let default_commands = match dirs::config_dir() {
+        Some(folder) => crate::check_keyring::read_config(&folder.join("config.toml"))
+            .map(|config| config.agent().hub_commands == domain::planning::HubCommands::On)
+            .unwrap_or(false),
+        None => true,
+    };
+    let consent = match ask.hub_commands {
+        Some(consent) => consent,
+        None => crate::confirm::command_consent(localizer, default_commands, at_terminal, ask.yes)?,
+    };
+    runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname, consent))
 }
 
 /// What `pair` asks before it sends anything.
@@ -1144,6 +1160,7 @@ async fn on_the_agent(
     data_dir: &Path,
     token: PairingToken,
     hostname: AskedName,
+    consent: bool,
 ) -> io::Result<ExitCode> {
     let agent_id = match platform::agent_id::load_or_create(data_dir) {
         Ok(id) => id,
@@ -1205,7 +1222,7 @@ async fn on_the_agent(
     let asked = hostname.clone().into_hostname();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))
         .with_version(own_build())
-        .pair(token, agent_id, hostname, machine_zone())
+        .pair_with_commands_consent(token, agent_id, hostname, machine_zone(), consent)
         .await;
     store.close().await;
     match outcome {
@@ -1541,7 +1558,7 @@ pub(crate) async fn reporting(
     // which a read never changes (decision 204, I9).
     let answer = Arc::new(
         app::hub_commands::AnswerHubCommands::new(
-            Arc::clone(&config),
+            Arc::clone(&identity) as Arc<dyn app::ports::Identity>,
             Arc::<SqliteStore>::clone(&store) as Arc<dyn app::ports::CommandLedger>,
             runs,
             Arc::new(SystemClock),
@@ -2351,6 +2368,7 @@ mod tests {
             hub_commands: true,
             left_out: vec![alias("spare")],
             left_out_more: 3,
+            consent: false,
         };
         assert_eq!(
             pairing_summary_lines(Some(&more)),
@@ -2378,6 +2396,7 @@ mod tests {
             hub_commands: true,
             left_out: vec![],
             left_out_more: 0,
+            consent: false,
         };
         assert_eq!(
             pairing_summary_lines(Some(&none)),
@@ -2419,6 +2438,7 @@ mod tests {
             hub_commands: true,
             left_out: vec![alias("spare")],
             left_out_more: 3,
+            consent: false,
         };
         assert_eq!(
             pair_summary_lines(&more),
@@ -2446,6 +2466,7 @@ mod tests {
             hub_commands: true,
             left_out: vec![],
             left_out_more: 0,
+            consent: false,
         };
         assert_eq!(
             pair_summary_lines(&none),

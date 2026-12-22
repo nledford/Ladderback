@@ -99,10 +99,11 @@ async fn a_pending_machines_hello_keeps_its_summary_for_approval() {
         .unwrap();
     let listed = hub.pairing.agents().await.unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].summary, Some(summary.clone()));
+    let expected = summary.with_consent(true);
+    assert_eq!(listed[0].summary, Some(expected.clone()));
     assert_eq!(
         hub.pairing.summary_of(&listed[0].record).await.unwrap(),
-        Some(summary)
+        Some(expected)
     );
 }
 
@@ -277,7 +278,7 @@ async fn a_held_connection_answers_and_beats_while_the_hubs_backup_starts() {
         None,
     )
     .with_commands(Arc::new(crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(),
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(SlowStart {
             clock: clock.clone(),
@@ -748,7 +749,7 @@ async fn a_held_connection_beats_while_its_run_log_never_answers_a_read() {
     )
     .with_commands(Arc::new(
         crate::hub_commands::AnswerHubCommands::new(
-            Arc::new(crate::fakes::InMemoryConfigStore::new()),
+            consenting(),
             Arc::new(crate::fakes::InMemoryCommandLedger::default()),
             Arc::new(StartsOne),
             clock.clone(),

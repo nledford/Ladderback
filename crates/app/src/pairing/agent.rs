@@ -76,6 +76,9 @@ pub struct AgentHandshake {
     zone: Option<MachineZone>,
     agent_nonce: Nonce,
     kind: BindingKind,
+    /// Whether the person lets this hub run commands on this machine
+    /// (#2220), bound to the hub key when the pin is written.
+    consent: bool,
     /// The pairing attempt this pairing keeps on the deletion guard until
     /// it ends, when there is a guard (I1, #2215).
     attempt: Option<PairingAttemptId>,
@@ -374,6 +377,20 @@ impl AgentPairing {
         hostname: impl Into<AskedName>,
         zone: Option<MachineZone>,
     ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
+        self.connect_consenting(token, agent_id, hostname, zone, false)
+            .await
+    }
+
+    /// [`Self::connect`], recording whether the person lets this hub run
+    /// commands on this machine (#2220).
+    pub async fn connect_consenting(
+        &self,
+        token: PairingToken,
+        agent_id: AgentId,
+        hostname: impl Into<AskedName>,
+        zone: Option<MachineZone>,
+        consent: bool,
+    ) -> Result<(Connect, AgentHandshake), AgentPairingError> {
         self.pins_no_other(&token).await?;
         let asked = hostname.into();
         let agent_nonce = Nonce::from_bytes(self.random.token()?);
@@ -386,6 +403,7 @@ impl AgentPairing {
             hostname: asked.into_hostname(),
             zone,
             agent_nonce,
+            consent,
             attempt,
         };
         let connect = handshake.connect();
@@ -727,7 +745,16 @@ impl AgentPairing {
                 let unnamed = kept.paired_as().is_none() && kept.paired_as_unread().is_none();
                 let named = (handshake.chosen || unnamed)
                     && kept.pair_as(handshake.hostname.clone()).unwrap_or(false);
-                if given || marked || ended || learned || named {
+                let consented = match kept.set_commands_consent(handshake.consent) {
+                    Ok(changed) => changed,
+                    Err(error) => {
+                        log::warn!(
+                            "the pin had no room for the hub's commands consent ({error:?})"
+                        );
+                        false
+                    }
+                };
+                if given || marked || ended || learned || named || consented {
                     self.write_pin_held(handshake, &kept).await?;
                 }
                 kept
@@ -769,6 +796,13 @@ impl AgentPairing {
                 );
                 // A new pin has room for these.
                 pin.paired_at = Some(now);
+                if handshake.consent
+                    && let Err(error) = pin.set_commands_consent(true)
+                {
+                    log::warn!(
+                        "the new pin had no room for the hub's commands consent ({error:?})"
+                    );
+                }
                 pin.learn_followed_from(recoveries).unwrap_or(false);
                 pin.pair_as(handshake.hostname.clone()).unwrap_or(false);
                 if let Some(before) = &before {

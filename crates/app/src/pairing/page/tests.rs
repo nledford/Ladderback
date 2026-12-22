@@ -237,6 +237,7 @@ async fn a_token_read_says_what_pairing_changes_from_the_machines_config() {
             hub_commands: true,
             left_out: vec!["spare".to_owned()],
             left_out_more: 0,
+            consent: false,
         })
     );
     assert!(world.sent_nothing());
