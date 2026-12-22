@@ -65,6 +65,7 @@ async fn page_pairs(agent: &mut Agent) {
     let body = serde_json::json!({
         "token": token(agent),
         "confirmation": hub_key_printed(agent),
+        "consent": true,
     })
     .to_string();
     let answer = machine_page_asks(agent, api::PAIRING_PATH, body).await;
@@ -82,11 +83,12 @@ async fn hub_page_reads(agent: &mut Agent) {
 fn page_shows_hub(agent: &mut Agent) {
     let (status, body) = answer(agent);
     assert_eq!(*status, 200, "{body}");
-    let shown: api::PairedHubDto =
+    let shown: api::PairingTokenReadDto =
         serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
-    assert_eq!(shown.address, format!("http://{}", hub_address(agent)));
-    assert_eq!(shown.fingerprint, hub_key_printed(agent));
-    assert_eq!(shown.certificate, None);
+    assert_eq!(shown.hub.address, format!("http://{}", hub_address(agent)));
+    assert_eq!(shown.hub.fingerprint, hub_key_printed(agent));
+    assert_eq!(shown.hub.certificate, None);
+    assert!(shown.consent_default);
 }
 
 #[then("the machine's page says it waits for approval, with the key the hub holds for it")]

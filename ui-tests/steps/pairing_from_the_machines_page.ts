@@ -7,7 +7,8 @@
 
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -87,11 +88,67 @@ Given(/^a (?:second )?hub on another port that made a pairing token for its own 
   hub.token = token;
 });
 
+// The same hub makes a fresh token, to pair again with it (decision 259).
+Given("the hub makes another pairing token for its own address", async function (this: BrowserWorld) {
+  const hub = lastHub(this);
+  const made = await ask(hub.base, "/api/v1/hub/pairing-tokens", { address: hub.base, confirmation: hub.fingerprint });
+  assert.equal(made.status, 201, `the hub made no token: ${made.text}`);
+  const { token } = JSON.parse(made.text) as { token: string };
+  hub.token = token;
+});
+
 // Paired through the machine's own route, as its page pairs it.
 Given("the daemon is paired with that hub", async function (this: BrowserWorld) {
   const hub = lastHub(this);
-  const paired = await ask(ownBase(this), "/api/v1/pairing", { token: hub.token, confirmation: hub.fingerprint });
+  const paired = await ask(ownBase(this), "/api/v1/pairing", { token: hub.token, confirmation: hub.fingerprint, consent: true });
   assert.equal(paired.status, 201, `the machine didn't pair: ${paired.text}`);
+});
+
+// A config that refuses hub commands by default, as the pairing dialog's
+// offered answer (decision 259; #2221).
+Given("the machine's config.toml sets {string} to false", function (this: BrowserWorld, setting: string) {
+  const own = this.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  const folder = path.join(own.scratch, "config");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "config.toml"), `schema = 1\n\n[agent]\n${setting} = false\n`);
+});
+
+// A config.toml the daemon can't read, which offers no consent by default.
+Given("the machine's config.toml is unreadable", function (this: BrowserWorld) {
+  const own = this.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  const folder = path.join(own.scratch, "config");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "config.toml"), "schema = 1\n[agent\n");
+});
+
+/** This machine's `hub-pin`, as the daemon wrote it. */
+function machinePin(world: BrowserWorld): string {
+  assert.ok(world.ownServer, "no Given started a daemon of the scenario's own");
+  return readFileSync(path.join(world.ownServer.scratch, "data", "hub-pin"), "utf8");
+}
+
+/** The `consent` line bound to the pinned hub key's fingerprint (decision 259). */
+function expectedConsentLine(world: BrowserWorld): string {
+  const pin = machinePin(world);
+  const hubKey = pin
+    .split("\n")
+    .find((line) => line.startsWith("hub-key = "))
+    ?.slice("hub-key = ".length);
+  assert.ok(hubKey, `no hub key in the pin: ${pin}`);
+  const fingerprint = createHash("sha256").update(Buffer.from(hubKey, "hex")).digest("hex");
+  return `consent = ${fingerprint}`;
+}
+
+Then("the machine's hub-pin holds consent to its hub's commands, bound to the hub's key", function (this: BrowserWorld) {
+  const pin = machinePin(this);
+  assert.ok(pin.split("\n").includes(expectedConsentLine(this)), `the pin holds no consent to the pinned hub key: ${pin}`);
+});
+
+Then("the machine's hub-pin holds no consent to its hub's commands", function (this: BrowserWorld) {
+  const pin = machinePin(this);
+  assert.ok(!pin.split("\n").some((line) => line.trimStart().startsWith("consent =")), `the pin holds consent: ${pin}`);
 });
 
 // A page the browser doesn't hold to be a secure context, as one that came

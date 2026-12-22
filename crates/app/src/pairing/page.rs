@@ -9,7 +9,10 @@
 //! fingerprint of the hub key the token names, which the page's review
 //! sends once the person confirms it there (decision 193, answer 2). A
 //! pairing tells the machine's reports to its hub, so they ask after its
-//! approval at once rather than at their next look for a pairing.
+//! approval at once rather than at their next look for a pairing. The review
+//! offers the configured `allow-hub-commands` default and writes the person's
+//! answer to the pin as consent to this one hub's commands (decision 259;
+//! #2221).
 
 use std::fmt;
 use std::net::IpAddr;
@@ -46,14 +49,16 @@ pub struct PairingAs {
 
 /// A pairing the page asks for: the token pasted, the connection's address,
 /// whose sign-in waits a wrong password counts against, whether the request
-/// came from beyond loopback, and the step-up confirmation, `None` when
-/// nothing was typed. Its `Debug` shows neither the token nor the
-/// confirmation (I4).
+/// came from beyond loopback, the step-up confirmation, `None` when nothing
+/// was typed, and the person's answer to whether this hub may run and cancel
+/// backups on this machine and read their run logs (decision 259; #2221). Its
+/// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,
     pub peer: IpAddr,
     pub beyond_loopback: bool,
     pub confirmation: Option<StepUpConfirmation>,
+    pub consent: bool,
 }
 
 impl fmt::Debug for PageAsk {
@@ -138,22 +143,32 @@ impl PairFromPage {
     /// What the page shows of `token` before anything is sent: the hub it
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it;
-    /// and what pairing changes on this machine, from its config (#2219).
-    pub async fn read(&self, token: &PairingToken) -> Result<api::PairedHubDto, Unpaired> {
+    /// what pairing changes on this machine, from its config (#2219); and the
+    /// default answer offered to the consent question (decision 259; #2221):
+    /// `allow-hub-commands` when the config reads, on when there's none to
+    /// read, and no consent when the config can't be read.
+    pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         let mut hub = self
             .pair
             .check(token)
             .await
             .map(|_| hub_shown(token.address(), token.tls(), token.hub_key()))
             .map_err(|failure| failure.said(token.address().as_str()))?;
-        if let Some(config) = &self.machine.config {
-            hub.summary = config
-                .load()
-                .await
-                .ok()
-                .map(|config| pairing_summary_dto(&pairing_summary(&config)));
-        }
-        Ok(hub)
+        let loaded = match &self.machine.config {
+            Some(config) => config.load().await.ok(),
+            None => None,
+        };
+        hub.summary = loaded
+            .as_ref()
+            .map(|config| pairing_summary_dto(&pairing_summary(config)));
+        let consent_default = match &self.machine.config {
+            None => true,
+            Some(_) => loaded.is_some_and(|config| config.agent().hub_commands == HubCommands::On),
+        };
+        Ok(api::PairingTokenReadDto {
+            hub,
+            consent_default,
+        })
     }
 
     /// Pairs this machine with the hub `ask`'s token names, once its
@@ -186,14 +201,6 @@ impl PairFromPage {
         let agent_id = (self.machine.agent_id)().map_err(PageRefused::NoMachineId)?;
         let hostname = (self.machine.hostname)().map_err(PageRefused::NotAHostname)?;
         let address = ask.token.address().as_str().to_owned();
-        let consent = match &self.machine.config {
-            Some(config) => config
-                .load()
-                .await
-                .ok()
-                .is_some_and(|config| config.agent().hub_commands == HubCommands::On),
-            None => true,
-        };
         let paired = self
             .pair
             .pair_with_commands_consent(
@@ -201,7 +208,7 @@ impl PairFromPage {
                 agent_id,
                 hostname,
                 self.machine.zone.clone(),
-                consent,
+                ask.consent,
             )
             .await
             .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;

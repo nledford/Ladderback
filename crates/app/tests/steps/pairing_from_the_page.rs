@@ -5,17 +5,18 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use api::{ErrorCode, MachinePairedDto, MsgArg, PairedHubDto, PairingSummaryDto};
-use app::fakes::{InMemoryConfigStore, LoopbackHubConnector};
+use api::{ErrorCode, MachinePairedDto, MsgArg, PairingSummaryDto, PairingTokenReadDto};
+use app::fakes::{InMemoryConfigStore, InMemoryIdentity, LoopbackHubConnector};
 use app::pairing::{
     PageAsk, PageRefused, PairFromPage, PairWithHub, PairingAs, Unpaired, paired_shown,
 };
-use app::ports::ConfigStore;
+use app::ports::{ConfigError, ConfigStore, Identity as _, RecordError};
 use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, GroupBy, Hooks, HubCommands, Maintenance, RepositoryConfig,
+    RepositorySettings,
 };
 use domain::secrets::SecretRef;
 use domain::{RepositoryAlias, RepositoryId};
@@ -27,13 +28,42 @@ use super::{Agent, Hub, Machine, PairingWorld};
 pub struct PageWorld {
     pub(super) machine: Option<Machine>,
     connector: Option<Arc<LoopbackHubConnector>>,
-    read: Option<Result<PairedHubDto, Unpaired>>,
+    read: Option<Result<PairingTokenReadDto, Unpaired>>,
     paired: Option<Result<MachinePairedDto, PageRefused>>,
     /// The machine's configuration, from which its pairing review says what
     /// pairing changes on it (#2219).
     config: Arc<InMemoryConfigStore>,
+    /// A configuration store that can't be read, as a broken `config.toml`.
+    broken_config: bool,
+    /// The machine's key files, where the pin holds its consent (#2221).
+    identity: Arc<InMemoryIdentity>,
     /// The hub whose token the page read last, when it isn't the world's.
     other: Option<Hub>,
+}
+
+/// A configuration store that can't be read, as a broken `config.toml`.
+struct UnreadableConfig;
+
+#[async_trait::async_trait]
+impl ConfigStore for UnreadableConfig {
+    async fn load(&self) -> Result<AgentConfig, ConfigError> {
+        Err(ConfigError::SchemaMissing {
+            file: "config.toml".to_owned(),
+        })
+    }
+
+    async fn save(&self, _: &AgentConfig) -> Result<(), ConfigError> {
+        self.load().await.map(|_| ())
+    }
+
+    async fn record_id(
+        &self,
+        _: &domain::RepositoryAlias,
+        _: &RepositoryConfig,
+        _: &RepositoryId,
+    ) -> Result<(), RecordError> {
+        Err(RecordError::Store(self.load().await.unwrap_err()))
+    }
 }
 
 impl PairingWorld {
@@ -45,6 +75,10 @@ impl PairingWorld {
             .machine
             .get_or_insert_with(|| Machine::new(1, "laptop"))
             .clone();
+        let machine = Machine {
+            identity: Arc::clone(&self.page.identity),
+            ..machine
+        };
         let hub = Arc::clone(&self.hub().pairing);
         let connector = Arc::clone(
             self.page
@@ -60,13 +94,27 @@ impl PairingWorld {
                 agent_id: Box::new(move || Ok(agent_id)),
                 hostname: Box::new(move || app::pairing::own_name(None, || hostname.clone())),
                 zone: None,
-                config: Some(Arc::clone(&self.page.config) as Arc<dyn ConfigStore>),
+                config: Some(if self.page.broken_config {
+                    Arc::new(UnreadableConfig) as Arc<dyn ConfigStore>
+                } else {
+                    Arc::clone(&self.page.config) as Arc<dyn ConfigStore>
+                }),
             },
             Arc::new(|| {}),
         )
     }
 
     async fn pair_from_page(&mut self, beyond_loopback: bool, confirmation: Option<String>) {
+        self.pair_from_page_with_commands(beyond_loopback, confirmation, true)
+            .await;
+    }
+
+    async fn pair_from_page_with_commands(
+        &mut self,
+        beyond_loopback: bool,
+        confirmation: Option<String>,
+        consent: bool,
+    ) {
         let token = self.token.clone().expect("a token");
         let confirmation = confirmation.unwrap_or_else(|| hub_fingerprint(&token));
         let ask = PageAsk {
@@ -78,6 +126,7 @@ impl PairingWorld {
             },
             beyond_loopback,
             confirmation: StepUpConfirmation::parse(confirmation).ok(),
+            consent,
         };
         let page = self.page();
         self.page.paired = Some(page.pair(ask).await.map(|paired| paired_shown(&paired)));
@@ -141,6 +190,115 @@ async fn pastes(agent: &mut Agent) {
 #[when("the person pastes the token on the machine's page and confirms the hub's key fingerprint")]
 async fn pastes_and_confirms(agent: &mut Agent) {
     agent.pairing.pair_from_page(false, None).await;
+}
+
+#[given("the machine's config offers no consent to hub commands by default")]
+async fn config_refuses_commands(agent: &mut Agent) {
+    let config = AgentConfig::new(
+        AgentSettings {
+            hub_commands: HubCommands::Off,
+            ..Default::default()
+        },
+        Hooks::default(),
+        Default::default(),
+        vec![],
+    )
+    .expect("a config");
+    agent
+        .pairing
+        .page
+        .config
+        .save(&config)
+        .await
+        .expect("the config saves");
+}
+
+#[given("the machine's config can't be read")]
+fn config_unreadable(agent: &mut Agent) {
+    agent.pairing.page.broken_config = true;
+}
+
+#[when(
+    expr = "the person pastes the token on the machine's page and answers {string} to whether the hub may run commands"
+)]
+async fn pastes_and_answers_commands(agent: &mut Agent, answer: String) {
+    let consent = match answer.as_str() {
+        "yes" => true,
+        "no" => false,
+        other => panic!("an answer to consent: {other:?}"),
+    };
+    agent
+        .pairing
+        .pair_from_page_with_commands(false, None, consent)
+        .await;
+}
+
+#[when(
+    expr = "the person pastes another token from the same hub on the machine's page and answers {string} to whether the hub may run commands"
+)]
+async fn pastes_again_and_answers_commands(agent: &mut Agent, answer: String) {
+    let consent = match answer.as_str() {
+        "yes" => true,
+        "no" => false,
+        other => panic!("an answer to consent: {other:?}"),
+    };
+    let world = &mut agent.pairing;
+    world.token = Some(world.hub().token().await);
+    world
+        .pair_from_page_with_commands(false, None, consent)
+        .await;
+}
+
+#[then("the page offers consent to the hub's commands by default")]
+fn offers_consent(agent: &mut Agent) {
+    let read = agent
+        .pairing
+        .page
+        .read
+        .as_ref()
+        .expect("a read")
+        .as_ref()
+        .expect("the hub shown");
+    assert!(read.consent_default);
+}
+
+#[then("the page offers no consent to the hub's commands by default")]
+fn offers_no_consent(agent: &mut Agent) {
+    let read = agent
+        .pairing
+        .page
+        .read
+        .as_ref()
+        .expect("a read")
+        .as_ref()
+        .expect("the hub shown");
+    assert!(!read.consent_default);
+}
+
+#[then("the machine's hub-pin holds consent to its hub's commands")]
+async fn pin_holds_consent(agent: &mut Agent) {
+    let pin = agent
+        .pairing
+        .page
+        .identity
+        .pin()
+        .await
+        .expect("the pin reads")
+        .expect("a pin");
+    assert!(pin.consents_to_commands(), "no consent in the pin");
+}
+
+#[then("the machine's hub-pin holds no consent to its hub's commands")]
+async fn pin_holds_no_consent(agent: &mut Agent) {
+    let pin = agent
+        .pairing
+        .page
+        .identity
+        .pin()
+        .await
+        .expect("the pin reads")
+        .expect("a pin");
+    assert!(!pin.consents_to_commands(), "consent in the pin");
 }
 
 #[when("the person pastes the token on the machine's page and confirms another fingerprint")]
@@ -209,7 +367,7 @@ async fn pastes_another(agent: &mut Agent) {
 }
 
 #[then(
-    expr = "the page says what pairing changes on this machine: pauses {string}, leaves {string} out, and takes the hub's commands"
+    expr = "the page says what pairing changes on this machine: pauses {string} and leaves {string} out"
 )]
 fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     let shown = agent
@@ -219,8 +377,10 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
         .clone()
         .expect("a read")
         .expect("the hub shown");
+    // The summary the daemon read carries the config's commands answer,
+    // which the page's review leaves to its checkbox (#2221).
     assert_eq!(
-        shown.summary,
+        shown.hub.summary,
         Some(PairingSummaryDto {
             pausing: vec![photos],
             pausing_more: 0,
@@ -242,8 +402,8 @@ fn shows_the_hub(agent: &mut Agent) {
         .clone()
         .expect("a read")
         .expect("the hub shown");
-    assert_eq!(shown.address, token.address().as_str());
-    assert_eq!(shown.fingerprint, hub_fingerprint(token));
+    assert_eq!(shown.hub.address, token.address().as_str());
+    assert_eq!(shown.hub.fingerprint, hub_fingerprint(token));
 }
 
 #[then("the machine's page sent nothing to the hub")]

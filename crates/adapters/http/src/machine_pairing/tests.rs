@@ -94,6 +94,14 @@ impl Daemon {
         )
     }
 
+    /// A machine whose config offers consent to hub commands by default, so
+    /// the person's answer has to differ from it (#2221).
+    fn machine_with_config() -> Self {
+        let mut machine = laptop();
+        machine.config = Some(Arc::new(app::fakes::InMemoryConfigStore::new()));
+        Self::of(None, Arc::new(InMemoryIdentity::default()), machine)
+    }
+
     /// A machine's daemon with sign-in on when `password` is given, its key
     /// files in `identity`, pairing as `machine`.
     fn of(
@@ -255,10 +263,12 @@ fn pair_with(
     headers: &[(&str, String)],
     token: &PairingToken,
     confirmation: &str,
+    consent: bool,
 ) -> Request {
     let body = serde_json::json!({
         "token": token.to_text().expose(),
         "confirmation": confirmation,
+        "consent": consent,
     })
     .to_string();
     build(Method::POST, api::PAIRING_PATH, peer, headers, &body)
@@ -286,9 +296,12 @@ async fn a_pasted_token_shows_its_hub_before_anything_is_sent() {
     assert_eq!(
         json(response).await,
         serde_json::json!({
-            "address": HUB_ADDRESS,
-            "fingerprint": fingerprint_of(&token),
-            "certificate": "ca",
+            "hub": {
+                "address": HUB_ADDRESS,
+                "fingerprint": fingerprint_of(&token),
+                "certificate": "ca",
+            },
+            "consent-default": true,
         })
     );
     assert!(daemon.sent_nothing());
@@ -312,7 +325,13 @@ async fn on_loopback_the_hubs_fingerprint_pairs_the_machine() {
     let daemon = Daemon::machine(false);
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let paired = json(response).await;
@@ -337,6 +356,37 @@ async fn on_loopback_the_hubs_fingerprint_pairs_the_machine() {
     assert_eq!(json(state).await["paired"], true);
 }
 
+/// The person's answer to the pairing question is written to the pin, and
+/// pairing again with a token from the same hub updates it to the new answer
+/// (decision 259; #2221).
+#[tokio::test]
+async fn the_persons_answer_to_the_consent_question_writes_and_updates_the_pin() {
+    let daemon = Daemon::machine_with_config();
+    for consent in [false, true, false] {
+        let token = daemon.token().await;
+        let response = daemon
+            .send(pair_with(
+                LOOPBACK,
+                &[],
+                &token,
+                &fingerprint_of(&token),
+                consent,
+            ))
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{consent}");
+        assert_eq!(
+            daemon
+                .identity
+                .pin()
+                .await
+                .unwrap()
+                .is_some_and(|pin| pin.consents_to_commands()),
+            consent,
+            "consent {consent}"
+        );
+    }
+}
+
 /// A confirmation that isn't the hub key's fingerprint pairs nothing.
 #[tokio::test]
 async fn a_wrong_confirmation_is_refused_and_sends_nothing() {
@@ -345,7 +395,13 @@ async fn a_wrong_confirmation_is_refused_and_sends_nothing() {
     assert_eq!(
         refusal(
             daemon
-                .send(pair_with(LOOPBACK, &[], &token, "AAAA-BBBB-CCCC-DDDD-EEEE"))
+                .send(pair_with(
+                    LOOPBACK,
+                    &[],
+                    &token,
+                    "AAAA-BBBB-CCCC-DDDD-EEEE",
+                    true
+                ))
                 .await
         )
         .await,
@@ -360,8 +416,8 @@ async fn beyond_loopback_with_sign_in_off_nothing_pairs() {
     let daemon = Daemon::machine(false);
     let token = daemon.token().await;
     let fingerprint = fingerprint_of(&token);
-    let remote_peer = pair_with(REMOTE, &[], &token, &fingerprint);
-    let mut remote_host = pair_with(LOOPBACK, &[], &token, &fingerprint);
+    let remote_peer = pair_with(REMOTE, &[], &token, &fingerprint, true);
+    let mut remote_host = pair_with(LOOPBACK, &[], &token, &fingerprint, true);
     remote_host
         .headers_mut()
         .insert(HOST, "hub.example:9898".parse().unwrap());
@@ -382,7 +438,7 @@ async fn with_sign_in_on_the_admin_password_pairs() {
     let session = daemon.signed_in().await;
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(REMOTE, &session, &token, PASSWORD))
+        .send(pair_with(REMOTE, &session, &token, PASSWORD, true))
         .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(daemon.registry.agents().await.unwrap().len(), 1);
@@ -395,7 +451,13 @@ async fn a_token_for_another_hub_names_both() {
     let daemon = Daemon::machine(false);
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let (other, _) = hub(6);
@@ -417,7 +479,7 @@ async fn a_daemon_that_cant_pair_from_its_page_answers_its_routes_as_unknown() {
     let token = daemon.token().await;
     for request in [
         read(LOOPBACK, token.to_text().expose()),
-        pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)),
+        pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token), true),
     ] {
         assert_eq!(
             refusal(daemon.send(request).await).await,
@@ -471,7 +533,7 @@ async fn a_pairing_the_browser_abandons_midway_still_pairs() {
     daemon.connector.hold_answers();
     // Asked until the hub hears from the machine, then given up.
     tokio::select! {
-        response = daemon.send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token))) => {
+        response = daemon.send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token), true)) => {
             panic!("answered {} while the hub's answers were held", response.status());
         }
         () = until(|| !daemon.sent_nothing()) => {}
@@ -496,7 +558,13 @@ async fn a_failure_of_the_machines_own_answers_503_with_no_detail() {
     let token = daemon.token().await;
     let _held = daemon.identity.begin_attempt().await.unwrap();
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = json(response).await;
@@ -518,7 +586,13 @@ async fn a_machine_id_that_cant_be_read_answers_503() {
     );
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = json(response).await;
@@ -537,7 +611,13 @@ async fn a_computer_name_no_hub_takes_is_refused_naming_it() {
     );
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = json(response).await;
@@ -562,7 +642,13 @@ async fn a_key_file_others_can_read_is_named_with_its_mode() {
     );
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = json(response).await;
@@ -593,7 +679,8 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
     let sum = Sha256::digest(&bytes);
     bytes.extend_from_slice(sum.get(..4).unwrap());
     let later = format!("{TOKEN_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes));
-    let body = serde_json::json!({ "token": later, "confirmation": "x" }).to_string();
+    let body =
+        serde_json::json!({ "token": later, "confirmation": "x", "consent": true }).to_string();
     for request in [
         read(LOOPBACK, &later),
         build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body),
@@ -603,6 +690,29 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
             (StatusCode::BAD_REQUEST, "token-unsupported".to_owned())
         );
     }
+}
+
+/// A pairing without the person's consent answer is refused 400, never taken
+/// as a silent yes or as the configured default (decision 259; #2221).
+#[tokio::test]
+async fn a_pairing_without_a_consent_answer_is_refused() {
+    let daemon = Daemon::machine(false);
+    let token = daemon.token().await;
+    let body = serde_json::json!({
+        "token": token.to_text().expose(),
+        "confirmation": fingerprint_of(&token),
+    })
+    .to_string();
+    assert_eq!(
+        refusal(
+            daemon
+                .send(build(Method::POST, api::PAIRING_PATH, LOOPBACK, &[], &body))
+                .await
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid-body".to_owned())
+    );
+    assert!(daemon.sent_nothing());
 }
 
 /// A body that isn't the route's is refused 400 as one, on both routes.
@@ -632,7 +742,7 @@ async fn with_sign_in_on_a_request_without_a_session_is_refused_401() {
     let token = daemon.token().await;
     for request in [
         read(LOOPBACK, token.to_text().expose()),
-        pair_with(LOOPBACK, &[], &token, PASSWORD),
+        pair_with(LOOPBACK, &[], &token, PASSWORD, true),
     ] {
         assert_eq!(
             daemon.send(request).await.status(),
@@ -653,7 +763,13 @@ async fn wrong_passwords_make_the_address_wait() {
     for _ in 0..10 {
         last = refusal(
             daemon
-                .send(pair_with(REMOTE, &session, &token, "not-the-password"))
+                .send(pair_with(
+                    REMOTE,
+                    &session,
+                    &token,
+                    "not-the-password",
+                    true,
+                ))
                 .await,
         )
         .await;
@@ -682,7 +798,7 @@ async fn an_admin_password_that_cant_be_checked_answers_503() {
     password.broken.store(true, Ordering::SeqCst);
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &session, &token, PASSWORD))
+        .send(pair_with(LOOPBACK, &session, &token, PASSWORD, true))
         .await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = json(response).await;
@@ -706,7 +822,13 @@ async fn the_page_reads_how_the_machines_pairing_stands() {
     assert_eq!(json(before).await, serde_json::json!({}));
     let token = daemon.token().await;
     let paired = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(paired.status(), StatusCode::CREATED);
     let after = daemon.send(standing(LOOPBACK, &[])).await;
@@ -868,7 +990,13 @@ async fn a_pairing_while_a_prune_deletes_is_a_conflict_naming_the_prune() {
         .unwrap();
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = json(response).await;
@@ -894,7 +1022,13 @@ async fn a_pairing_while_another_is_under_way_is_a_conflict() {
         .unwrap();
     let token = daemon.token().await;
     let response = daemon
-        .send(pair_with(LOOPBACK, &[], &token, &fingerprint_of(&token)))
+        .send(pair_with(
+            LOOPBACK,
+            &[],
+            &token,
+            &fingerprint_of(&token),
+            true,
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = json(response).await;

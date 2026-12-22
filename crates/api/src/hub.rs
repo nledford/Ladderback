@@ -26,7 +26,8 @@ pub const PAIRING_PATH: &str = "/api/v1/pairing";
 
 /// Where the machine's own page reads a pasted pairing token before
 /// anything is sent to the hub: `POST` a [`PairingTokenTextDto`], answered
-/// with the [`PairedHubDto`] the token names (§16, decision 193). The
+/// with a [`PairingTokenReadDto`] naming the hub and the default consent
+/// offered to the page's question (§16, decisions 193 and 259; #2221). The
 /// token goes in the body, never the address (I4).
 pub const PAIRING_TOKEN_PATH: &str = "/api/v1/pairing/token";
 
@@ -143,16 +144,30 @@ impl std::fmt::Debug for PairingTokenTextDto {
     }
 }
 
+/// What the machine's page reads of a pasted token before anything is sent
+/// to the hub: the hub it names, and the default answer offered to the
+/// question whether this hub may run and cancel backups on this machine and
+/// read their run logs, from `allow-hub-commands` (decision 259; #2221).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PairingTokenReadDto {
+    pub hub: PairedHubDto,
+    pub consent_default: bool,
+}
+
 /// The machine's page pairing it with the hub a token names, once the
 /// person confirmed what [`PAIRING_TOKEN_PATH`] read of it: the token as
-/// pasted, and the step-up confirmation, the admin password with sign-in
-/// on and the token's hub key's fingerprint otherwise (§16, decisions 120
-/// and 193). Its `Debug` hides both (I4).
+/// pasted, the step-up confirmation, the admin password with sign-in on and
+/// the token's hub key's fingerprint otherwise (§16, decisions 120 and 193),
+/// and the person's answer to whether this hub may run and cancel backups on
+/// this machine and read their run logs (decision 259; #2221). Its `Debug`
+/// hides the token and the confirmation (I4).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairWithHubDto {
     pub token: String,
     pub confirmation: String,
+    pub consent: bool,
 }
 
 impl std::fmt::Debug for PairWithHubDto {

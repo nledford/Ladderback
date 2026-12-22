@@ -44,8 +44,9 @@ async fn read_machine(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The hub a [`api::PairingTokenTextDto`]'s token names, as a
-/// [`api::PairedHubDto`], once this machine would pair with it.
+/// The hub a [`api::PairingTokenTextDto`]'s token names, and the default
+/// consent offered, as a [`api::PairingTokenReadDto`], once this machine
+/// would pair with it.
 async fn read_token(State(state): State<AppState>, request: Request) -> Response {
     let Some(page) = state.pairing.page() else {
         return crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown);
@@ -83,6 +84,7 @@ async fn pair(State(state): State<AppState>, request: Request) -> Response {
     let Ok(api::PairWithHubDto {
         token,
         confirmation,
+        consent,
     }) = serde_json::from_slice(&body)
     else {
         return crate::refused(StatusCode::BAD_REQUEST, ErrorCode::InvalidBody);
@@ -98,6 +100,7 @@ async fn pair(State(state): State<AppState>, request: Request) -> Response {
         // Checked after the sign-in rule: beyond loopback with sign-in off,
         // no confirmation helps.
         confirmation: StepUpConfirmation::parse(confirmation).ok(),
+        consent,
     };
     // Run on its own task: a browser that goes away midway, as on a
     // reload, drops this request, and by then the hub may have the token,
