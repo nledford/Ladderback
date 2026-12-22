@@ -9,12 +9,18 @@ All notable changes to Ladderback are listed here. The format follows
 
 ## [0.9.0](https://github.com/nledford/Ladderback/compare/v0.8.0...v0.9.0) - 2026-12-22
 
+### Upgrading from 0.8.0
+
+Upgrade the hub first, then every machine, in one sitting. A 0.8.0 machine and a 0.9.0 hub can't read each other's messages: until both run 0.9.0, the machine keeps backing up on its schedule, but it sends the hub nothing and can't renew its leases, so its prunes and checks stop once those run out. No machine needs pairing again.
+
+On its first start, 0.9.0 migrates its database, and first keeps a copy of it as it was. Going back to 0.8.0 afterward starts from that copy ([Going back to an earlier release](https://github.com/nledford/Ladderback/blob/main/docs/guide/running-as-a-service.md#going-back-to-an-earlier-release)).
+
+A script or AI agent that reads a repository's `maintenance-paused-since` finds `maintenance-standing` in its place.
+
 ### Breaking
 
 - Machines follow a recovered hub's recovery chain ([#1987](https://github.com/nledford/Ladderback/pull/1987))
-- A machine follows its hub's recovery numbered above the next, and sends its key when it connects ([#2024](https://github.com/nledford/Ladderback/pull/2024)): a 0.8.0 machine's Proof has no machine_key, and the hub
-closes its connection; as since the recovery chain joined Challenge,
-upgrade the hub first, then its machines.
+- A machine follows its hub's recovery numbered above the next, and sends its key when it connects ([#2024](https://github.com/nledford/Ladderback/pull/2024))
 - A paired machine says why its maintenance is paused, naming the machine that holds it ([#2084](https://github.com/nledford/Ladderback/pull/2084))
 
 ### Added
@@ -26,7 +32,7 @@ upgrade the hub first, then its machines.
 - Read the hub dashboard's times as ages ([#1933](https://github.com/nledford/Ladderback/pull/1933))
 - Under systemd, restart a hung daemon with a watchdog its scheduler feeds ([#1959](https://github.com/nledford/Ladderback/pull/1959))
 - Tell a machine's own rules when its hub has been unreachable for 15 minutes ([#1957](https://github.com/nledford/Ladderback/pull/1957))
-- Carry when each plan becomes overdue to the hub ([#1881](https://github.com/nledford/Ladderback/pull/1881)), stacked on #1929 ([#1931](https://github.com/nledford/Ladderback/pull/1931))
+- Carry when each plan becomes overdue to the hub ([#1881](https://github.com/nledford/Ladderback/pull/1881)) ([#1931](https://github.com/nledford/Ladderback/pull/1931))
 - The hub and the status answer say whether a machine is covered ([#1961](https://github.com/nledford/Ladderback/pull/1961))
 - The header counts machines needing attention in words, lists its narrow panel in Tab order, and holds still ([#1960](https://github.com/nledford/Ladderback/pull/1960))
 - The password that made a pairing token approves its machine in the same sitting ([#1962](https://github.com/nledford/Ladderback/pull/1962))
@@ -57,9 +63,9 @@ upgrade the hub first, then its machines.
 - Say at a machine's terminal that the hub it left is gone, ending its hold ([#2144](https://github.com/nledford/Ladderback/pull/2144))
 - The next hub doesn't maintain what a machine still held after leaving its hub reports ([#2157](https://github.com/nledford/Ladderback/pull/2157))
 - The next hub's Machines page shows a machine held after leaving, and until when ([#2162](https://github.com/nledford/Ladderback/pull/2162))
-- Translate backup notifications into Japanese (stacked on #2121) ([#2122](https://github.com/nledford/Ladderback/pull/2122))
-- Translate status notifications into Japanese (stacked on #2121) ([#2123](https://github.com/nledford/Ladderback/pull/2123))
-- Translate display settings into Japanese (stacked on #2121) ([#2124](https://github.com/nledford/Ladderback/pull/2124))
+- Translate backup notifications into Japanese ([#2122](https://github.com/nledford/Ladderback/pull/2122))
+- Translate status notifications into Japanese ([#2123](https://github.com/nledford/Ladderback/pull/2123))
+- Translate display settings into Japanese ([#2124](https://github.com/nledford/Ladderback/pull/2124))
 - Translate command help into Japanese ([#2125](https://github.com/nledford/Ladderback/pull/2125))
 - Translate the start page into Japanese ([#2126](https://github.com/nledford/Ladderback/pull/2126))
 - A recovered hub keeps an unknown machine waiting for approval ([#2191](https://github.com/nledford/Ladderback/pull/2191))
@@ -115,7 +121,7 @@ upgrade the hub first, then its machines.
 - Report when notifications cannot read the operation log ([#2140](https://github.com/nledford/Ladderback/pull/2140))
 - Tell a later forked recovery with the same keys and instant ([#2149](https://github.com/nledford/Ladderback/pull/2149))
 - Keep a slow hub.forked from delaying hub.unreachable and the next connection ([#2151](https://github.com/nledford/Ladderback/pull/2151))
-- The next hub grants no other machine a repository a machine held after leaving reports (stacked on #2157) ([#2158](https://github.com/nledford/Ladderback/pull/2158))
+- The next hub grants no other machine a repository a machine held after leaving reports ([#2158](https://github.com/nledford/Ladderback/pull/2158))
 - Upgrade croner to 5, which reads SUN-SUN as Sundays and refuses day names and L where they don't belong ([#2161](https://github.com/nledford/Ladderback/pull/2161))
 - A machine's report to its hub names the repositories it maintains itself first ([#2193](https://github.com/nledford/Ladderback/pull/2193))
 - No check finding or history row sends a person to a rustic command ([#2194](https://github.com/nledford/Ladderback/pull/2194))
