@@ -32,7 +32,7 @@ From macOS 27.3, System Settings may offer to grant access to some folders only,
 
 ## Updating
 
-Run the same command again, with `LADDERBACK_SIGN_IDENTITY` again, then run `ladderback install-service` again, which restarts Ladderback on the new release. The web UI's header says when a new version is available.
+Run the same command again, with `LADDERBACK_SIGN_IDENTITY` again, then run `ladderback install-service` again, which waits for running operations and restarts Ladderback on the new release (`--now` restarts at once). The web UI's header says when a new version is available.
 
 A repository whose password is in the keychain needs one more answer after an update: run `ladderback check-keyring` in a terminal. Before each read it says which keychain item it reads; macOS may then ask whether `ladderback` may use that item, in a window that can open behind your other windows. Choose Always Allow. The command waits 5 minutes for your answer. Do it before the next scheduled backup, which otherwise fails while the question waits for an answer. [Running as a service](running-as-a-service.md#macos-signing-and-the-keychain) says why.
 

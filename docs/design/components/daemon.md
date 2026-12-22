@@ -49,7 +49,7 @@ This section decides what the daemon does: its HTTP server and API, the schedule
 
   `serve` listens for both signals before it binds its listener, so one that comes from then on, and so any from the moment it says `listening on`, takes this stop once it serves, or is ignored when the start is refused; one before that, while it locks its data folder and recovers its log, gets the default action and kills it (#628).
 
-  A restart asked for in Settings takes the same stop once it is due (decision 94): at once for a restart now, and for one that waits once no operation runs. Its `stopping (…)` line names who asked, `restart asked by the signed-in admin` or `restart asked with sign-in off`.
+  A restart asked for in Settings takes the same stop once it is due (decision 94): at once for a restart now, and for one that waits once no operation runs. Its `stopping (…)` line names who asked, `restart asked by the signed-in admin`, `restart asked with sign-in off` or `restart asked by install-service`. `install-service` asks for a restart once idle over the private control socket operations §12 names, available only to the daemon's user.
 
   A backup's run writes the engine's result on its running operation before any ending hook runs, so a backup stopped in its after hooks keeps its snapshot ID on a record ended `daemon-shut-down`, and History links the snapshot.
 

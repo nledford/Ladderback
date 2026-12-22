@@ -14,7 +14,7 @@ Then [start Ladderback](install.md#start-ladderback).
 
 ## Updating
 
-Run the same command again: it installs the newest release over the one you have. Then run `ladderback install-service` again, which restarts Ladderback on the new release. The web UI's header says when a new version is available.
+Run the same command again: it installs the newest release over the one you have. Then run `ladderback install-service` again, which waits for running operations and restarts Ladderback on the new release (`--now` restarts at once). The web UI's header says when a new version is available.
 
 ## Removing
 

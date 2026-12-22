@@ -345,28 +345,18 @@ impl UserService {
 #[async_trait]
 impl ServiceManager for UserService {
     async fn install(&self, program: &ServicePath) -> Result<Installed, ServiceError> {
-        let replaced = match self.found()? {
-            Found::Nothing => false,
-            Found::Ours => true,
-            Found::NotOurs => return Err(self.error(ServiceProblem::NotOurs)),
-        };
         match &self.kind {
             Kind::Systemd => {
-                self.write(&systemd_unit(program))?;
-                self.call("systemctl", &["--user", "daemon-reload"]).await?;
-                let file = self.file.clone().into_os_string();
-                self.call_os("systemctl", vec!["--user".into(), "enable".into(), file])
-                    .await?;
-                // The stop is waited for (#542); the start isn't: a
-                // `Type=notify` start lasts until the agent's scheduler first
-                // passes, and never ends for an agent refused the data folder
-                // another Ladderback holds (decision 201).
-                self.call_stopping("systemctl", &["--user", "stop", &self.name])
-                    .await?;
-                self.call("systemctl", &["--user", "start", "--no-block", &self.name])
-                    .await?;
+                let installed = self.prepare(program).await?;
+                self.start().await?;
+                Ok(installed)
             }
             Kind::Launchd { uid, log, stop } => {
+                let replaced = match self.found()? {
+                    Found::Nothing => false,
+                    Found::Ours => true,
+                    Found::NotOurs => return Err(self.error(ServiceProblem::NotOurs)),
+                };
                 let agent = format!("gui/{uid}/{}", self.name);
                 self.boot_out(&agent, *stop).await?;
                 self.write(&launchd_plist(&self.name, program, log))?;
@@ -377,12 +367,73 @@ impl ServiceManager for UserService {
                     vec!["bootstrap".into(), format!("gui/{uid}").into(), file],
                 )
                 .await?;
+                Ok(Installed {
+                    file: self.file.clone(),
+                    replaced,
+                    restart_uses_file: true,
+                })
             }
         }
+    }
+
+    async fn prepare(&self, program: &ServicePath) -> Result<Installed, ServiceError> {
+        let replaced = match self.found()? {
+            Found::Nothing => false,
+            Found::Ours => true,
+            Found::NotOurs => return Err(self.error(ServiceProblem::NotOurs)),
+        };
+        let restart_uses_file = match &self.kind {
+            Kind::Systemd => {
+                self.write(&systemd_unit(program))?;
+                self.call("systemctl", &["--user", "daemon-reload"]).await?;
+                let file = self.file.clone().into_os_string();
+                self.call_os("systemctl", vec!["--user".into(), "enable".into(), file])
+                    .await?;
+                true
+            }
+            Kind::Launchd { uid, log, .. } => {
+                let agent = format!("gui/{uid}/{}", self.name);
+                let plist = launchd_plist(&self.name, program, log);
+                // launchd keeps the job it loaded at bootstrap: it uses the
+                // new plist on a restart only when the running agent loaded
+                // the same one, so the old file already matches it.
+                let same = std::fs::read_to_string(&self.file).is_ok_and(|old| old == plist);
+                self.write(&plist)?;
+                self.call("launchctl", &["enable", &agent]).await?;
+                same
+            }
+        };
         Ok(Installed {
             file: self.file.clone(),
             replaced,
+            restart_uses_file,
         })
+    }
+
+    async fn start(&self) -> Result<(), ServiceError> {
+        match &self.kind {
+            Kind::Systemd => {
+                // The stop is waited for (#542); the start isn't: a
+                // `Type=notify` start lasts until the agent's scheduler first
+                // passes, and never ends for an agent refused the data folder
+                // another Ladderback holds (decision 201).
+                self.call_stopping("systemctl", &["--user", "stop", &self.name])
+                    .await?;
+                self.call("systemctl", &["--user", "start", "--no-block", &self.name])
+                    .await?;
+            }
+            Kind::Launchd { uid, stop, .. } => {
+                let agent = format!("gui/{uid}/{}", self.name);
+                self.boot_out(&agent, *stop).await?;
+                let file = self.file.clone().into_os_string();
+                self.call_os(
+                    "launchctl",
+                    vec!["bootstrap".into(), format!("gui/{uid}").into(), file],
+                )
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn remove(&self) -> Result<Removed, ServiceError> {

@@ -30,5 +30,5 @@ An update, a service restart or a computer shutting down in the middle of the ni
 
 - A backup an update cut off is still made that night, and a person learns of every night that went without one.
 - The backstop while the daemon is down stays outside it: the hub's offline alert (decision 168), Overdue (#1456) and a healthchecks channel's missing ping.
-- `install-service` replacing a running service still stops the daemon mid-backup; the owed run covers it. Waiting for the daemon to be idle first, through decision 94's restart path, is #1752.
+- `install-service` replacing a running service writes the new unit and asks the daemon over a private local socket to take decision 94's restart-once-idle path (#1752); `--now` or a daemon without that path still restarts immediately, and the owed run covers it.
 - Going back to an earlier release: migration 0006 makes the database one an earlier build refuses, as every migration does; a copy made before upgrading is the way back.

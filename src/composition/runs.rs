@@ -149,6 +149,10 @@ impl http_adapter::Work for Work {
             .saturating_add(self.maintenance.running())
             .saturating_add(self.runs.maintenance_running())
     }
+
+    fn running_backups(&self) -> usize {
+        self.queue.running()
+    }
 }
 
 /// Returns once the runs are frozen; never once nothing can freeze them.

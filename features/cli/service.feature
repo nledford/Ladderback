@@ -255,6 +255,65 @@ Feature: Install the agent as a service
         | install-service |
         | remove-service  |
 
+  Rule: Replacing a running service waits for its running operations
+    When the service manager runs a Ladderback for a service `install-service`
+    replaces, installing the service again asks that daemon to restart once
+    its running operations finish, through the same restart path Settings
+    uses (decision 94): it holds new work, refuses maintenance
+    `restart-pending`, exits with the restart status, and the manager starts
+    the new service file. `--now` replaces the service immediately, as before.
+    A daemon that can't be asked this way is replaced immediately too.
+
+    Scenario: A running backup finishes before the replacement service restarts
+      Given the service manager is a stand-in
+      And the service is installed
+      And the service runs Ladderback with the plan "home"
+      And the plan's after hook waits until it is let go
+      And the daemon is running a backup of the plan "home"
+      When the owner runs "install-service"
+      Then the command exits with status 0
+      And standard output says "replaced the service"
+      And standard output says "a backup is running"
+      And the service manager was not asked to stop or start the service
+      And the daemon is still serving
+      When the plan's after hook is let go
+      Then the daemon exits of itself with the restart status
+      And the service manager starts the service again
+      And the service file runs this program's "serve --service-managed"
+
+    Scenario: --now replaces a running service without waiting
+      Given the service manager is a stand-in
+      And the service is installed
+      And the service runs Ladderback with the plan "home"
+      And the plan's after hook waits until it is let go
+      And the daemon is running a backup of the plan "home"
+      When the owner runs "install-service --now"
+      Then the command exits with status 0
+      And standard output says "replaced the service"
+      And standard output never says "a backup is running"
+      And the service manager stopped the service before it started it again
+
+    Scenario: Replacing a running service with nothing running restarts it at once
+      Given the service manager is a stand-in
+      And the service is installed
+      And the service runs Ladderback with the plan "home"
+      When the owner runs "install-service"
+      Then the command exits with status 0
+      And standard output says "replaced the service"
+      And standard output says "it is restarting now"
+      And standard output never says "a backup is running"
+      And the daemon exits of itself with the restart status
+      And the service manager starts the service again
+
+    Scenario: A daemon that can't restart itself is replaced as before
+      Given the service manager is a stand-in
+      And the service is installed
+      And the service runs Ladderback without service management with the plan "home"
+      When the owner runs "install-service"
+      Then the command exits with status 0
+      And standard output says "replaced the service"
+      And the service manager stopped the service before it started it again
+
   Rule: The commands describe themselves in the reader's language
 
     Scenario Outline: The help of a service command

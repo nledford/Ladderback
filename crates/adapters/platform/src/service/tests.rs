@@ -355,6 +355,47 @@ async fn launchd_boots_the_old_agent_out_before_it_boots_the_new_one_in() {
     );
 }
 
+#[tokio::test]
+async fn a_restart_uses_the_prepared_file_when_the_manager_reloads_it() {
+    let systemd = Faked::new(Which::Systemd);
+    systemd
+        .service
+        .install(&systemd.program("first"))
+        .await
+        .unwrap();
+    let prepared = systemd
+        .service
+        .prepare(&systemd.program("second"))
+        .await
+        .unwrap();
+    assert!(prepared.restart_uses_file, "systemd reloaded the unit");
+
+    let launchd = Faked::new(Which::Launchd);
+    launchd
+        .service
+        .install(&launchd.program("first"))
+        .await
+        .unwrap();
+    let same = launchd
+        .service
+        .prepare(&launchd.program("first"))
+        .await
+        .unwrap();
+    assert!(
+        same.restart_uses_file,
+        "the loaded plist matches the prepared one"
+    );
+    let changed = launchd
+        .service
+        .prepare(&launchd.program("second"))
+        .await
+        .unwrap();
+    assert!(
+        !changed.restart_uses_file,
+        "launchd needs a bootout and bootstrap for a changed plist"
+    );
+}
+
 /// What a long wait for launchd to let an agent go means here: longer than
 /// any test waits.
 const PATIENT: Duration = Duration::from_secs(60);
