@@ -6,7 +6,9 @@
 //! scenario, remembers what it told the hub, as the daemon's does; the
 //! agent's clock is a fake the steps move. And for
 //! `features/fleet/coverage_on_the_hub.feature`: whether the hub, on its
-//! own clock, says the agent is covered (decision 198).
+//! own clock, says the agent is covered (decision 198). And for
+//! `features/fleet/repository_conditions_on_the_hub.feature`: the
+//! repositories' conditions the agent's plans relay (#2235).
 
 use std::sync::Arc;
 
@@ -17,8 +19,8 @@ use app::fakes::{
     LoopbackHubConnector,
 };
 use app::ports::{
-    AgentRegistry as _, Clock, ConfigStore, OperationStore, PlannedRun, ReportInbox as _,
-    ScheduleStore,
+    AgentRegistry as _, CheckSummary, Clock, ConfigStore, EngineResult, IndexFindings,
+    OperationStore, PlannedRun, ReportInbox as _, ScheduleStore,
 };
 use app::status::ReadStatus;
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub, Synced};
@@ -26,13 +28,15 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cucumber::{given, then, when};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{Operation, OperationKind, Target, Trigger};
+use domain::execution::{FailureReason, Operation, OperationKind, PackFault, Target, Trigger};
 use domain::fleet::{
     AgentStatus, Attention, Coverage, EpochSeconds, LastGoodBackup, LastRunOutcome, OutboxEpoch,
     PlanCadence, PlansReport, ReportedOutcome, ReportedPlan, ReportedProgress, ReportedSkips,
+    RepositoryAttention, RepositoryCondition,
 };
 use domain::planning::{
-    CronExpression, Interval, Maintenance, Plan, Schedule, ScheduledMaintenance, ScheduledPrune,
+    CronExpression, DataRead, Interval, Maintenance, Plan, Schedule, ScheduledMaintenance,
+    ScheduledPrune,
 };
 use domain::{
     OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
@@ -104,19 +108,24 @@ fn hour() -> SignedDuration {
 }
 
 impl Side {
+    /// The agent's status summary, read from its side.
+    fn read_status(&self) -> ReadStatus {
+        ReadStatus::new(
+            self.config.clone(),
+            self.operations.clone(),
+            self.schedules.clone(),
+            self.clock.clone(),
+            TimeZone::UTC,
+            Arc::new(app::fakes::FakeKeyringPlatform::new(
+                domain::secrets::KeyringReach::WhileLoggedIn,
+            )),
+        )
+    }
+
     /// One sync session, by the sync the scenario keeps.
     async fn sync(&mut self, agent: &super::Machine) {
         if self.sync.is_none() {
-            let status = ReadStatus::new(
-                self.config.clone(),
-                self.operations.clone(),
-                self.schedules.clone(),
-                self.clock.clone(),
-                TimeZone::UTC,
-                Arc::new(app::fakes::FakeKeyringPlatform::new(
-                    domain::secrets::KeyringReach::WhileLoggedIn,
-                )),
-            );
+            let status = self.read_status();
             self.sync = Some(
                 SyncWithHub::new(
                     agent.connecting(self.connector.clone()),
@@ -893,4 +902,261 @@ async fn told_before_decision_198(agent: &mut Agent, plan: String, minutes: i64)
         .keep_plans(agent.pairing.first().agent_id, &report)
         .await
         .expect("the hub keeps the plans");
+}
+
+/// The agent's repository `name`, maintained here, beside "nas" when it
+/// isn't "nas", under an ID of its own.
+async fn maintained_here(side: &Side, name: &str) {
+    let config = side.config.load().await.expect("the configuration");
+    let mut repositories = config.repositories().clone();
+    let mut entry = repositories
+        .get(&alias("nas"))
+        .expect("the agent's plans back up to nas")
+        .clone();
+    entry.id = Some(repository_id(name));
+    entry.maintenance = Maintenance::Local;
+    repositories.insert(alias(name), entry);
+    let config = config
+        .replacing(
+            config.agent().clone(),
+            config.hooks().clone(),
+            repositories,
+            config.plans().to_vec(),
+        )
+        .expect("the configuration holds");
+    side.config
+        .save(&config)
+        .await
+        .expect("the configuration is kept");
+}
+
+impl Side {
+    /// A run of `kind` on the repository `name`, queued and started now,
+    /// that fails 30 seconds later for `reason`; the clock moves a minute
+    /// past it.
+    async fn failed_on(&mut self, kind: OperationKind, name: &str, reason: FailureReason) {
+        let now = self.clock.now();
+        let id = self.next_id();
+        let mut run = Operation::queue(
+            id,
+            kind,
+            Trigger::Manual,
+            Target {
+                plan: None,
+                repository: Some(repository_id(name)),
+            },
+            now,
+        )
+        .with_repository_alias(alias(name));
+        run.start(now).expect("a queued run starts");
+        run.fail(reason, now + SignedDuration::from_secs(30))
+            .expect("a running run fails");
+        self.operations
+            .save(&run, None)
+            .await
+            .expect("the log keeps the run");
+        self.clock.advance(SignedDuration::from_mins(1));
+    }
+}
+
+fn pack_missing() -> FailureReason {
+    FailureReason::PruneRefusedPackMissing {
+        what: PackFault::Missing,
+        pack: "0a1b2c3d".to_owned(),
+        detail: "Pack `0a1b2c3d` does not exist.".to_owned(),
+    }
+}
+
+#[given(
+    expr = "a prune of the agent's repository {string} was refused as a pack it needs is gone from storage"
+)]
+async fn prune_refused_pack_missing(agent: &mut Agent, name: String) {
+    let side = side(agent);
+    maintained_here(side, &name).await;
+    side.failed_on(OperationKind::Prune, &name, pack_missing())
+        .await;
+}
+
+#[given(
+    expr = "the agent's repositories {string}, {string} and {string} each have an incomplete index and packs missing"
+)]
+async fn each_damaged(agent: &mut Agent, first: String, second: String, third: String) {
+    let side = side(agent);
+    for name in [first, second, third] {
+        maintained_here(side, &name).await;
+        side.failed_on(
+            OperationKind::Restore,
+            &name,
+            FailureReason::IndexIncomplete {
+                detail: "Tree ID `0a1b2c3d` not found in index".to_owned(),
+            },
+        )
+        .await;
+        side.failed_on(OperationKind::Prune, &name, pack_missing())
+            .await;
+    }
+}
+
+/// A check of the repository `name` that begins now and ends a minute
+/// later, having walked every tree and found every pack.
+#[when(expr = "a check of {string} on the agent finds every pack")]
+async fn check_finds_every_pack(agent: &mut Agent, name: String) {
+    let side = side(agent);
+    let now = side.clock.now();
+    let id = side.next_id();
+    let mut check = Operation::queue(
+        id,
+        OperationKind::Check,
+        Trigger::Manual,
+        Target {
+            plan: None,
+            repository: Some(repository_id(&name)),
+        },
+        now,
+    )
+    .with_repository_alias(alias(&name));
+    check.start(now).expect("a queued check starts");
+    check
+        .succeed(now + SignedDuration::from_mins(1))
+        .expect("a running check succeeds");
+    let summary = CheckSummary {
+        index: IndexFindings {
+            incomplete: 0,
+            awaiting_recovery: 0,
+            trees_walked: true,
+            packs_missing: Some(0),
+        },
+        repository: repository_id(&name),
+        errors: 0,
+        warnings: 0,
+        read: DataRead::Structure,
+    };
+    side.operations
+        .save(&check, Some(&EngineResult::Check(summary)))
+        .await
+        .expect("the log keeps the check");
+    side.clock.advance(SignedDuration::from_mins(2));
+}
+
+/// The agent's plans as a release before #2235 reports them: as this one
+/// reads them, but relaying no condition; kept by the hub as it reads them.
+#[when("the agent's release before this one sends its snapshot of its plans")]
+async fn older_release_sends(agent: &mut Agent) {
+    let report = ReadPlans::new(side(agent).read_status())
+        .read()
+        .await
+        .expect("the agent's plans");
+    let before = PlansReport::from_parts(report.plans().to_vec(), report.left_out())
+        .and_then(|before| before.with_skipped_parts(report.skipped().to_vec()))
+        .expect("a report holds its own plans");
+    agent
+        .pairing
+        .hub()
+        .inbox
+        .keep_plans(agent.pairing.first().agent_id, &before)
+        .await
+        .expect("the hub keeps the plans");
+}
+
+#[given(expr = "the agent's report told the hub {int} repository conditions and named none")]
+async fn counted_only(agent: &mut Agent, total: u64) {
+    let report = PlansReport::of(Vec::new())
+        .with_conditions_parts(Vec::new(), total)
+        .expect("a report counts conditions it doesn't name");
+    agent
+        .pairing
+        .hub()
+        .inbox
+        .keep_plans(agent.pairing.first().agent_id, &report)
+        .await
+        .expect("the hub keeps the plans");
+}
+
+/// The repositories' conditions the hub shows of the agent, and how many
+/// more its report counted.
+async fn conditions_shown(agent: &Agent) -> (Vec<RepositoryAttention>, u64) {
+    shown(agent).await.plans.map_or((Vec::new(), 0), |plans| {
+        (plans.conditions().to_vec(), plans.conditions_left_out())
+    })
+}
+
+#[then(
+    expr = "the hub shows the agent's repository {string} needing attention as packs are missing, ended by a check on the agent"
+)]
+async fn shows_packs_missing(agent: &mut Agent, name: String) {
+    assert_eq!(
+        conditions_shown(agent).await,
+        (
+            vec![RepositoryAttention {
+                repository: alias(&name),
+                id: Some(repository_id(&name)),
+                condition: RepositoryCondition::PacksMissing,
+                clears_here: true,
+            }],
+            0
+        )
+    );
+}
+
+#[then("the hub shows no repository condition of the agent")]
+async fn shows_no_condition(agent: &mut Agent) {
+    assert_eq!(conditions_shown(agent).await.0, []);
+}
+
+#[then(
+    expr = "the hub shows {int} of the agent's repository conditions, the first by alias, and {int} more"
+)]
+async fn shows_first_conditions(agent: &mut Agent, named: usize, more: u64) {
+    let (shown, left_out) = conditions_shown(agent).await;
+    let expected: Vec<_> = ["cellar", "nas", "usb"]
+        .into_iter()
+        .flat_map(|name| {
+            [
+                RepositoryCondition::IndexIncomplete,
+                RepositoryCondition::PacksMissing,
+            ]
+            .map(|condition| RepositoryAttention {
+                repository: alias(name),
+                id: Some(repository_id(name)),
+                condition,
+                clears_here: true,
+            })
+        })
+        .take(named)
+        .collect();
+    assert_eq!((shown, left_out), (expected, more));
+}
+
+#[then("the hub counts the agent as needing attention for its repositories")]
+async fn counts_repositories(agent: &mut Agent) {
+    let plans = shown(agent).await.plans.expect("the hub shows plans");
+    assert!(
+        !plans.conditions().is_empty() || plans.conditions_left_out() > 0,
+        "{plans:?}"
+    );
+}
+
+#[then("the hub doesn't count the agent as needing attention for its repositories")]
+async fn counts_no_repositories(agent: &mut Agent) {
+    let plans = shown(agent).await.plans.expect("the hub shows plans");
+    assert!(
+        plans.conditions().is_empty() && plans.conditions_left_out() == 0,
+        "{plans:?}"
+    );
+}
+
+#[then(
+    expr = "a hub before this release reads the agent's plans {string} and {string} past its repository conditions"
+)]
+async fn older_hub_reads_past_conditions(agent: &mut Agent, first: String, second: String) {
+    let payload = side(agent).last_plans_payload();
+    let text = String::from_utf8(payload.clone()).expect("the payload is text");
+    assert!(
+        text.contains("\"repos\"") && text.contains("\"repos_total\":1"),
+        "the snapshot relays the condition: {text}"
+    );
+    let read: PlansBeforeSkips =
+        serde_json::from_slice(&payload).expect("an older hub reads the snapshot");
+    let names: Vec<_> = read.plans.iter().map(|plan| plan.plan.as_str()).collect();
+    assert_eq!(names, [first.as_str(), second.as_str()]);
 }

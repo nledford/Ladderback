@@ -23,7 +23,9 @@
 use api::{HubMachineDto, RepositoryAttentionDto};
 use l10n::msg;
 
-use super::{Attention, attention_link, attention_of, count, ended, repository_words};
+use super::{
+    Attention, attention_link, attention_of, count, ended, once_per_repository, repository_words,
+};
 use crate::announcer::Politeness;
 use crate::wording::Words;
 
@@ -90,13 +92,15 @@ struct Glance {
 }
 
 impl Glance {
-    fn of(machine: &HubMachineDto) -> Self {
+    /// `machine` as the page heard it, with the conditions of its
+    /// repositories the page tells of it, `repositories`.
+    fn of(machine: &HubMachineDto, repositories: Vec<RepositoryAttentionDto>) -> Self {
         Self {
             machine: machine.machine_id.clone(),
             hostname: machine.hostname.clone(),
             online: machine.online,
             attention: attention_of(machine),
-            repositories: machine.repository_attention.clone(),
+            repositories,
             runs: machine.plans.as_ref().map(|plans| {
                 plans
                     .plans
@@ -121,29 +125,39 @@ impl Glance {
             .map(|(_, run)| run.as_ref())
     }
 
-    /// Whether `machine` has changed in what the page tells since this
-    /// glance: its connection, needing attention, or a backup in `ended`.
-    fn changed(&self, machine: &HubMachineDto, ended: &[Change]) -> bool {
+    /// Whether the machine has changed in what the page tells since this
+    /// glance, as `now` sees it among the machines the page last told,
+    /// `told`: its connection, needing attention, a backup in `ended`, or
+    /// a repository's condition not told yet.
+    fn changed(&self, now: &Self, told: &[Self], ended: &[Change]) -> bool {
         !ended.is_empty()
-            || self.online != machine.online
-            || (self.attention.is_none() && attention_of(machine).is_some())
-            || machine
-                .repository_attention
+            || self.online != now.online
+            || (self.attention.is_none() && now.attention.is_some())
+            || now
+                .repositories
                 .iter()
-                .any(|attention| !already_told(&self.repositories, attention))
+                .any(|attention| !already_told(self, told, attention))
     }
 }
 
-/// Whether `attention` is among the conditions `repositories` told of: the
-/// same repository in the same condition, whatever else the hub says of it
-/// since (its recorded ID, who ends it), so that never tells it again.
-fn already_told(
-    repositories: &[RepositoryAttentionDto],
-    attention: &RepositoryAttentionDto,
-) -> bool {
-    repositories.iter().any(|then| {
-        then.repository == attention.repository && then.condition == attention.condition
-    })
+/// Whether `attention` is among the conditions the page told of: on the
+/// glance `then` of its own machine, the same repository in the same
+/// condition, whatever else the hub says of it since (its recorded ID, who
+/// ends it); or, for one whose entry records an ID, the same ID in the
+/// same condition on any machine the page told of, `told`, so a condition
+/// the page names once per repository (decision 231, point 2) isn't told
+/// again as another machine reports it, or as the machine it is named on
+/// changes.
+fn already_told(then: &Glance, told: &[Glance], attention: &RepositoryAttentionDto) -> bool {
+    then.repositories.iter().any(|before| {
+        before.repository == attention.repository && before.condition == attention.condition
+    }) || (attention.repository_id.is_some()
+        && told.iter().any(|glance| {
+            glance.repositories.iter().any(|before| {
+                before.repository_id == attention.repository_id
+                    && before.condition == attention.condition
+            })
+        }))
 }
 
 /// What waits to be told: the machines as the page last told them, the
@@ -200,10 +214,18 @@ impl News {
                 .find(|machine| machine.machine_id == id)
                 .map_or(&[][..], std::slice::from_ref),
         };
-        let glances = || machines.iter().map(Glance::of).collect();
+        let listed: Vec<&[RepositoryAttentionDto]> = machines
+            .iter()
+            .map(|machine| machine.repository_attention.as_slice())
+            .collect();
+        let glances: Vec<Glance> = machines
+            .iter()
+            .zip(once_per_repository(&listed))
+            .map(|(machine, repositories)| Glance::of(machine, repositories))
+            .collect();
         let Some(heard) = self.0.as_mut() else {
             self.0 = Some(Heard {
-                machines: glances(),
+                machines: glances,
                 batch: None,
             });
             return None;
@@ -213,7 +235,7 @@ impl News {
         }
         let mut backups = Vec::new();
         let mut added = false;
-        for machine in machines {
+        for (machine, now) in machines.iter().zip(&glances) {
             let Some(then) = heard
                 .machines
                 .iter()
@@ -222,10 +244,10 @@ impl News {
                 continue;
             };
             let ended = backups_of(then, machine);
-            added |= then.changed(machine, &ended);
+            added |= then.changed(now, &heard.machines, &ended);
             backups.extend(ended);
         }
-        let before = std::mem::replace(&mut heard.machines, glances());
+        let before = std::mem::replace(&mut heard.machines, glances);
         if added {
             let batch = heard.batch.get_or_insert_with(|| Batch {
                 told: before,
@@ -297,7 +319,7 @@ impl Heard {
             let repositories = now
                 .repositories
                 .iter()
-                .filter(|attention| !already_told(&then.repositories, attention))
+                .filter(|attention| !already_told(then, &batch.told, attention))
                 .cloned()
                 .map(What::RepositoryNeedsAttention);
             let connection = match (then.online, now.online) {

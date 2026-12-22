@@ -258,6 +258,12 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
             kind: ScheduledMaintenance::Prune,
             reason: SkipReason::HeldByBackups,
             skipped_at: EpochSeconds::from_seconds(1_800_000_000),
+        }])
+        .with_conditions(vec![domain::fleet::RepositoryAttention {
+            repository: RepositoryAlias::parse("demo").expect("an alias"),
+            id: None,
+            condition: domain::fleet::RepositoryCondition::PacksMissing,
+            clears_here: true,
         }]);
         store
             .keep_plans(machine, &plans)
@@ -372,6 +378,7 @@ async fn removing_a_machine_forgets_its_current_state_and_keeps_its_history_and_
         ("sync_plans", 0),
         ("sync_plan_snapshots", 0),
         ("sync_skipped_maintenance", 0),
+        ("sync_repository_conditions", 0),
         ("sync_progress", 0),
         ("ownership_reports", 0),
         ("sync_reports", 1),
@@ -407,6 +414,9 @@ async fn machine_rows(raw: &mut SqliteConnection, table: &str, machine: domain::
         "sync_plan_snapshots" => "SELECT COUNT(*) FROM sync_plan_snapshots WHERE machine_id = ?",
         "sync_skipped_maintenance" => {
             "SELECT COUNT(*) FROM sync_skipped_maintenance WHERE machine_id = ?"
+        }
+        "sync_repository_conditions" => {
+            "SELECT COUNT(*) FROM sync_repository_conditions WHERE machine_id = ?"
         }
         "sync_progress" => "SELECT COUNT(*) FROM sync_progress WHERE machine_id = ?",
         "ownership_reports" => "SELECT COUNT(*) FROM ownership_reports WHERE machine_id = ?",

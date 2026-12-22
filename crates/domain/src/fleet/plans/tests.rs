@@ -60,6 +60,8 @@ fn a_snapshot_with_more_plans_than_the_cap_is_refused() {
             plans: at_cap,
             left_out: 3,
             skipped: Vec::new(),
+            conditions: Vec::new(),
+            conditions_total: 0,
         })
     );
     let over: Vec<_> = (0..=MAX_PLANS_REPORTED).map(plan).collect();
@@ -125,6 +127,8 @@ fn a_snapshot_with_more_skips_than_the_cap_is_refused() {
             plans: vec![plan(1)],
             left_out: 2,
             skipped: at_cap,
+            conditions: Vec::new(),
+            conditions_total: 0,
         })
     );
     let over: Vec<_> = (0..=MAX_SKIPS_REPORTED).map(skips).collect();
@@ -272,4 +276,91 @@ fn a_last_run_stands_as_its_operation_does() {
     ] {
         assert_eq!(LastRunOutcome::of(&status), outcome);
     }
+}
+
+fn condition(n: usize) -> RepositoryAttention {
+    RepositoryAttention {
+        repository: RepositoryAlias::parse(&format!("repository-{n}")).unwrap(),
+        id: None,
+        condition: crate::fleet::RepositoryCondition::PacksMissing,
+        clears_here: n.is_multiple_of(2),
+    }
+}
+
+/// A machine names its first repositories' conditions up to the cap, in
+/// its order, and counts them all, so a condition it leaves out still
+/// makes its repositories need attention on the hub (I11; #2235).
+#[test]
+fn a_report_names_the_first_conditions_up_to_their_cap_and_counts_them_all() {
+    let all: Vec<_> = (0..MAX_CONDITIONS_REPORTED + 2).map(condition).collect();
+    let report = PlansReport::of(vec![plan(1)]).with_conditions(all.clone());
+    assert_eq!(
+        report.conditions(),
+        all.get(..MAX_CONDITIONS_REPORTED).unwrap()
+    );
+    assert_eq!(report.conditions_left_out(), 2);
+    assert_eq!(
+        report.conditions_total(),
+        MAX_CONDITIONS_REPORTED as u64 + 2
+    );
+    assert_eq!(report.left_out(), 0, "a condition left out is no plan");
+
+    let one = PlansReport::of(Vec::new()).with_conditions(vec![condition(1)]);
+    assert_eq!(one.conditions(), [condition(1)]);
+    assert_eq!(one.conditions_left_out(), 0);
+
+    let none = PlansReport::of(vec![plan(1)]).with_conditions(Vec::new());
+    assert_eq!(none.conditions(), []);
+    assert_eq!(none.conditions_left_out(), 0);
+    let bare = PlansReport::of(Vec::new());
+    assert_eq!(
+        (bare.conditions(), bare.conditions_left_out()),
+        (&[][..], 0)
+    );
+}
+
+/// A snapshot names at most the cap, and never fewer in all than it names;
+/// one that names none but counts some needs attention all the same.
+#[test]
+fn a_snapshot_with_more_conditions_than_the_cap_or_its_total_is_refused() {
+    let at_cap: Vec<_> = (0..MAX_CONDITIONS_REPORTED).map(condition).collect();
+    let read = PlansReport::of(vec![plan(1)])
+        .with_conditions_parts(at_cap.clone(), 9)
+        .unwrap();
+    assert_eq!(read.conditions(), at_cap.as_slice());
+    assert_eq!(read.conditions_left_out(), 5);
+    assert_eq!(read.conditions_total(), 9);
+    assert_eq!(read.plans(), [plan(1)]);
+
+    let exact = PlansReport::of(Vec::new())
+        .with_conditions_parts(at_cap.clone(), 4)
+        .unwrap();
+    assert_eq!(exact.conditions_left_out(), 0);
+
+    let counted_only = PlansReport::of(Vec::new())
+        .with_conditions_parts(Vec::new(), 1)
+        .unwrap();
+    assert_eq!(counted_only.conditions(), []);
+    assert_eq!(counted_only.conditions_left_out(), 1);
+
+    let over: Vec<_> = (0..=MAX_CONDITIONS_REPORTED).map(condition).collect();
+    assert_eq!(
+        PlansReport::of(Vec::new()).with_conditions_parts(over, 99),
+        None
+    );
+    assert_eq!(
+        PlansReport::of(Vec::new()).with_conditions_parts(at_cap, 3),
+        None
+    );
+}
+
+/// A report too large for its message gives up its plans, never the
+/// conditions it names or counts.
+#[test]
+fn leaving_out_the_last_plan_keeps_the_conditions() {
+    let mut report = PlansReport::of(vec![plan(1)])
+        .with_conditions((0..MAX_CONDITIONS_REPORTED + 1).map(condition).collect());
+    assert!(report.leave_out_last());
+    assert_eq!(report.conditions().len(), MAX_CONDITIONS_REPORTED);
+    assert_eq!(report.conditions_left_out(), 1);
 }

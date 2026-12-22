@@ -255,6 +255,7 @@ async fn the_page_shows_each_approved_machine_with_its_latest_operations() {
                 review_at: time(1_800_000_300),
             }),
             repository_attention: Vec::new(),
+            repository_attention_left_out: 0,
             refused_claims: Vec::new(),
             refused_connection: None,
         }]
@@ -610,4 +611,73 @@ async fn the_page_lists_the_machines_waiting_after_a_recovery_flagged() {
     assert_eq!(waiting.machine_id, laptop.agent_id.as_uuid().to_string());
     assert_eq!(waiting.since, earlier.to_string());
     assert_eq!(waiting.seconds_ago, 600);
+}
+
+/// The hub's view of a machine shows the conditions its plans relay, each
+/// as the machine's own status says it, and counts those it left out
+/// (decision 231; #2235): the dashboard counts the machine as needing
+/// attention while any is counted, named or not (I11).
+#[tokio::test]
+async fn the_page_shows_the_repository_conditions_a_machines_plans_relay() {
+    use domain::fleet::{RepositoryAttention, RepositoryCondition};
+
+    let daemon = Daemon::hub(false);
+    let earlier = Timestamp::from_second(1_799_999_400).unwrap();
+    let approved = agent(1, "macbook", true, earlier);
+    daemon.registry.hold(approved.clone());
+    let id = "c".repeat(64);
+    let plans = PlansReport::of(Vec::new())
+        .with_conditions_parts(
+            vec![
+                RepositoryAttention {
+                    repository: domain::RepositoryAlias::parse("nas").unwrap(),
+                    id: Some(domain::RepositoryId::parse(&id).unwrap()),
+                    condition: RepositoryCondition::PacksMissing,
+                    clears_here: true,
+                },
+                RepositoryAttention {
+                    repository: domain::RepositoryAlias::parse("usb").unwrap(),
+                    id: None,
+                    condition: RepositoryCondition::IndexIncomplete,
+                    clears_here: false,
+                },
+            ],
+            5,
+        )
+        .unwrap();
+    daemon
+        .inbox
+        .keep_plans(approved.agent_id, &plans)
+        .await
+        .unwrap();
+    let response = daemon
+        .send(build(
+            Method::GET,
+            api::HUB_DASHBOARD_PATH,
+            LOOPBACK,
+            &[],
+            "",
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let shown: api::HubMachinesDto = serde_json::from_value(json(response).await).unwrap();
+    let machine = shown.machines.first().unwrap();
+    assert_eq!(
+        machine.repository_attention,
+        [
+            api::RepositoryAttentionDto {
+                repository: "nas".to_owned(),
+                repository_id: Some(id),
+                condition: api::RepositoryConditionDto::PacksMissing,
+                clears_here: true,
+            },
+            api::RepositoryAttentionDto {
+                repository: "usb".to_owned(),
+                repository_id: None,
+                condition: api::RepositoryConditionDto::IndexIncomplete,
+                clears_here: false,
+            },
+        ]
+    );
+    assert_eq!(machine.repository_attention_left_out, 3);
 }

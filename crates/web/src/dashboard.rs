@@ -433,6 +433,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         accepts,
         coverage,
         repository_attention,
+        repository_attention_left_out,
         refused_claims,
         refused_connection,
     } = a;
@@ -448,6 +449,7 @@ fn reads_the_same(a: &HubMachineDto, b: &HubMachineDto) -> bool {
         && *progress == b.progress
         && *accepts == b.accepts
         && *repository_attention == b.repository_attention
+        && *repository_attention_left_out == b.repository_attention_left_out
         && *refused_claims == b.refused_claims
         && *refused_connection == b.refused_connection
         && shown(coverage.as_ref()) == shown(b.coverage.as_ref())
@@ -1105,7 +1107,60 @@ pub(crate) fn attention_count(machines: &[HubMachineDto]) -> usize {
 /// names a reason, or one of its repositories needs attention. Neither
 /// stands for the other.
 pub(crate) fn needs_attention(machine: &HubMachineDto) -> bool {
-    attention_of(machine).is_some() || !machine.repository_attention.is_empty()
+    attention_of(machine).is_some()
+        || !machine.repository_attention.is_empty()
+        || machine.repository_attention_left_out > 0
+}
+
+/// Of each machine's repositories that need attention, in `listed`'s
+/// order, the ones the dashboard's sentence links to and its news tells
+/// (§16, decision 231, point 2): a condition several machines report on
+/// one repository, by the ID its entries record, once, on the first
+/// machine whose check ends it (`clears-here`), else on the first that
+/// reports it; one whose entry records no ID on each machine, as nothing
+/// says two aliases name one repository. Each machine still needs
+/// attention for its own, and its card says it.
+pub(crate) fn once_per_repository(
+    listed: &[&[RepositoryAttentionDto]],
+) -> Vec<Vec<RepositoryAttentionDto>> {
+    // Where each (ID, condition) is named: the machine and its entry.
+    let same = |a: &RepositoryAttentionDto, b: &RepositoryAttentionDto| {
+        a.repository_id.is_some()
+            && a.repository_id == b.repository_id
+            && a.condition == b.condition
+    };
+    let named_on = |attention: &RepositoryAttentionDto| {
+        // A machine ends it when any of its entries naming it does.
+        let mut reporting = listed.iter().enumerate().filter_map(|(machine, own)| {
+            let mut matching = own.iter().filter(|other| same(other, attention)).peekable();
+            matching.peek()?;
+            Some((machine, matching.any(|other| other.clears_here)))
+        });
+        let first = reporting.clone().next().map(|(machine, _)| machine);
+        reporting
+            .find(|(_, clears_here)| *clears_here)
+            .map(|(machine, _)| machine)
+            .or(first)
+    };
+    listed
+        .iter()
+        .enumerate()
+        .map(|(machine, own)| {
+            own.iter()
+                .filter(|attention| {
+                    attention.repository_id.is_none()
+                        || (named_on(attention) == Some(machine)
+                            // One entry of the machine's own, when two of its
+                            // aliases name the repository.
+                            && own
+                                .iter()
+                                .find(|other| same(other, attention))
+                                .is_some_and(|first| std::ptr::eq(first, *attention)))
+                })
+                .cloned()
+                .collect()
+        })
+        .collect()
 }
 
 /// Why the repository of `attention` needs attention, in words: on its
@@ -1433,6 +1488,8 @@ pub(crate) fn own_machine(
         accepts: Vec::new(),
         coverage: status.coverage.clone(),
         repository_attention: status.repository_attention.clone(),
+        // The hub's own status names every condition it has.
+        repository_attention_left_out: 0,
         refused_claims: Vec::new(),
         refused_connection: None,
     })

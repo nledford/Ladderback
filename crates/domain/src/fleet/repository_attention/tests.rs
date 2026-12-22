@@ -52,3 +52,29 @@ fn only_a_repository_maintained_here_clears_here() {
         assert_eq!(attention.id, None);
     }
 }
+
+/// A hub reads each condition a machine relays by the name the machine
+/// wrote, and no other name (#2235): a condition of a later release reads
+/// as none, never as another.
+#[test]
+fn each_condition_reads_back_from_its_wire_name_and_no_other_name_reads() {
+    // Each variant, its name and the one after it: a new variant fails to
+    // compile here until it joins the walk, and then fails the round trip
+    // until `from_wire_name` reads it.
+    let step = |condition: RepositoryCondition| match condition {
+        RepositoryCondition::IndexIncomplete => {
+            ("index-incomplete", Some(RepositoryCondition::PacksMissing))
+        }
+        RepositoryCondition::PacksMissing => ("packs-missing", None),
+    };
+    let mut next = Some(RepositoryCondition::IndexIncomplete);
+    while let Some(condition) = next {
+        let (name, after) = step(condition);
+        assert_eq!(condition.wire_name(), name);
+        assert_eq!(RepositoryCondition::from_wire_name(name), Some(condition));
+        next = after;
+    }
+    for name in ["", "unknown", "Index-Incomplete", "packs_missing"] {
+        assert_eq!(RepositoryCondition::from_wire_name(name), None, "{name}");
+    }
+}

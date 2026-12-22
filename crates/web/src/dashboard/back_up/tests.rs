@@ -34,6 +34,7 @@ fn machine(plans: &[(&str, Option<(&str, &str)>)]) -> HubMachineDto {
         accepts: Vec::new(),
         coverage: None,
         repository_attention: Vec::new(),
+        repository_attention_left_out: 0,
         refused_claims: Vec::new(),
         refused_connection: None,
     }

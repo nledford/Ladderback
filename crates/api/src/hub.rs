@@ -616,9 +616,16 @@ pub struct HubMachineDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<crate::CoverageDto>,
     /// Its repositories that need attention for what they hold, beside its
-    /// coverage (§16, decision 231); left out when none does.
+    /// coverage (§16, decision 231): for another machine, the first its
+    /// plans relay (#2235); left out when none does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repository_attention: Vec<crate::RepositoryAttentionDto>,
+    /// How many more of its repositories' conditions its plans counted
+    /// than they named (#2235): the machine needs attention while it is
+    /// above 0, whatever `repository_attention` names (I11). Left out at
+    /// 0, and by a hub before #2235.
+    #[serde(default, skip_serializing_if = "crate::is_zero")]
+    pub repository_attention_left_out: u64,
     /// The claims of its last report of its repositories the hub refused
     /// (decision 210); left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

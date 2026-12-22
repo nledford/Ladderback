@@ -31,6 +31,12 @@ pub mod sync;
 mod tests;
 mod updates;
 
+/// Whether a count is 0, which a payload leaves out; serde passes the
+/// field by reference.
+const fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 pub use access::*;
 pub use check_findings::*;
 pub use codes::*;

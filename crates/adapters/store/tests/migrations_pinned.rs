@@ -157,6 +157,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "packs missing lookups",
         "adcc0621dde4009a8073a56f61da2e1cb2e58f6994f6f3f8c78221619fe420daf2635038eec50f796548253a5a35f336",
     ),
+    (
+        29,
+        "sync repository conditions",
+        "666fc962937f694431376ca1ab9be9ab6c0fe9a3ebeeb9bde814227eab26651880a06027472e60ebace7808da3ed9f66",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

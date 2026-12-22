@@ -489,3 +489,107 @@ fn a_repositorys_condition_reads_who_ends_it() {
         msg::UI_DASHBOARD_ATTENTION_UNKNOWN_CONDITION
     );
 }
+
+/// `condition` of the repository `repository`, recorded as `id` or not,
+/// ended by a check on its machine or not.
+fn relayed(
+    repository: &str,
+    id: Option<&str>,
+    condition: api::RepositoryConditionDto,
+    clears_here: bool,
+) -> api::RepositoryAttentionDto {
+    api::RepositoryAttentionDto {
+        repository: repository.to_owned(),
+        repository_id: id.map(str::to_owned),
+        condition,
+        clears_here,
+    }
+}
+
+/// #2235: a machine whose plans count conditions they don't name needs
+/// attention all the same: a capped report never clears one left out
+/// (I11).
+#[test]
+fn conditions_left_out_of_a_machines_report_make_it_need_attention() {
+    let mut capped = machine("demo-laptop", AT);
+    capped.repository_attention_left_out = 2;
+    assert!(needs_attention(&capped));
+    assert_eq!(attention_count(&[capped, machine("demo-desktop", AT)]), 1);
+}
+
+/// Decision 231, point 2: a condition two machines report on one
+/// repository, by its ID, is named once, where a check ends it, while each
+/// machine still needs attention for it.
+#[test]
+fn a_condition_several_machines_report_on_one_repository_is_named_once() {
+    use api::RepositoryConditionDto::{IndexIncomplete, PacksMissing};
+    let id = "a".repeat(64);
+    let backs_up = [relayed("nas", Some(&id), PacksMissing, false)];
+    let maintains = [relayed("cellar", Some(&id), PacksMissing, true)];
+    let other = [relayed("usb", Some(&"b".repeat(64)), PacksMissing, false)];
+    assert_eq!(
+        once_per_repository(&[&backs_up, &maintains, &other]),
+        [Vec::new(), maintains.to_vec(), other.to_vec()]
+    );
+    let first = [relayed("nas", Some(&id), PacksMissing, false)];
+    let second = [relayed("nas", Some(&id), PacksMissing, false)];
+    assert_eq!(
+        once_per_repository(&[&first, &second]),
+        [first.to_vec(), Vec::new()],
+        "with no machine that ends it, on the first that reports it"
+    );
+    let index = [relayed("nas", Some(&id), IndexIncomplete, false)];
+    assert_eq!(
+        once_per_repository(&[&first, &index]),
+        [first.to_vec(), index.to_vec()],
+        "another condition of the same repository is named too"
+    );
+    let two_aliases = [
+        relayed("nas", Some(&id), PacksMissing, false),
+        relayed("cellar", Some(&id), PacksMissing, false),
+    ];
+    assert_eq!(
+        once_per_repository(&[&two_aliases]),
+        [two_aliases.get(..1).unwrap().to_vec()],
+        "two aliases of one repository on one machine are named once"
+    );
+    let ends_it_later = [
+        relayed("nas", Some(&id), PacksMissing, false),
+        relayed("cellar", Some(&id), PacksMissing, true),
+    ];
+    assert_eq!(
+        once_per_repository(&[&first, &ends_it_later]),
+        [Vec::new(), ends_it_later.get(..1).unwrap().to_vec()],
+        "a machine one of whose aliases ends it is the one that names it"
+    );
+    let mut both = machine("demo-laptop", AT);
+    both.repository_attention = backs_up.to_vec();
+    let mut owner = machine("demo-nas", AT);
+    owner.repository_attention = maintains.to_vec();
+    assert_eq!(attention_count(&[both, owner]), 2);
+}
+
+/// Decision 231, point 2: a condition whose entry records no ID is named
+/// on each machine that reports it, as nothing says the two aliases name
+/// one repository.
+#[test]
+fn a_condition_with_no_recorded_id_is_named_on_each_machine() {
+    let one = [relayed(
+        "nas",
+        None,
+        api::RepositoryConditionDto::PacksMissing,
+        false,
+    )];
+    let two = [relayed(
+        "nas",
+        None,
+        api::RepositoryConditionDto::PacksMissing,
+        true,
+    )];
+    assert_eq!(
+        once_per_repository(&[&one, &two]),
+        [one.to_vec(), two.to_vec()]
+    );
+    assert_eq!(once_per_repository(&[&one]), [one.to_vec()]);
+    assert_eq!(once_per_repository(&[]), Vec::<Vec<_>>::new());
+}

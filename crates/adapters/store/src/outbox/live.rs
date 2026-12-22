@@ -1,17 +1,19 @@
 //! The hub's latest plans and progress of each agent (technical design
 //! §7.2, tables `sync_plans`, `sync_plan_snapshots` and `sync_progress`),
 //! and the repositories' scheduled runs skipped in a row its plans tell
-//! (decision 184, point 6; `sync_skipped_maintenance`): each kept in place
-//! of the one before; nothing of a machine removed meanwhile.
+//! (decision 184, point 6; `sync_skipped_maintenance`), and the
+//! repositories' conditions they relay (decision 231, #2235;
+//! `sync_repository_conditions`): each kept in place of the one before;
+//! nothing of a machine removed meanwhile.
 
 use app::ports::StoreError;
 use domain::execution::skipped::SkipReason;
 use domain::fleet::{
     EpochSeconds, LastRun, LastRunOutcome, OverdueAt, PlansReport, ReportedPlan, ReportedProgress,
-    ReportedSkips, WireName,
+    ReportedSkips, RepositoryAttention, RepositoryCondition, WireName,
 };
 use domain::planning::ScheduledMaintenance;
-use domain::{AgentId, OperationId, PlanId, RepositoryAlias, Uuid};
+use domain::{AgentId, OperationId, PlanId, RepositoryAlias, RepositoryId, Uuid};
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{Connection, Row};
 
@@ -23,9 +25,17 @@ const FORGET_PLANS: &str = "DELETE FROM sync_plans WHERE machine_id = ?";
 const KEEP_PLAN: &str = "INSERT INTO sync_plans \
      (machine_id, place, plan_id, last_at, last_outcome, last_success_at, next_run, \
      overdue_at, never_overdue) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
-const KEEP_SNAPSHOT: &str = "INSERT INTO sync_plan_snapshots (machine_id, left_out) \
-     VALUES (?, ?) ON CONFLICT (machine_id) DO UPDATE SET left_out = excluded.left_out";
-const SNAPSHOT: &str = "SELECT left_out FROM sync_plan_snapshots WHERE machine_id = ?";
+const KEEP_SNAPSHOT: &str = "INSERT INTO sync_plan_snapshots \
+     (machine_id, left_out, conditions_total) VALUES (?, ?, ?) \
+     ON CONFLICT (machine_id) DO UPDATE SET left_out = excluded.left_out, \
+     conditions_total = excluded.conditions_total";
+const SNAPSHOT: &str =
+    "SELECT left_out, conditions_total FROM sync_plan_snapshots WHERE machine_id = ?";
+const FORGET_CONDITIONS: &str = "DELETE FROM sync_repository_conditions WHERE machine_id = ?";
+const KEEP_CONDITION: &str = "INSERT INTO sync_repository_conditions \
+     (machine_id, place, alias, repo_uuid, condition, clears_here) VALUES (?, ?, ?, ?, ?, ?)";
+const CONDITIONS: &str = "SELECT alias, repo_uuid, condition, clears_here \
+     FROM sync_repository_conditions WHERE machine_id = ? ORDER BY place";
 const PLANS: &str = "SELECT plan_id, last_at, last_outcome, last_success_at, next_run, \
      overdue_at, never_overdue FROM sync_plans WHERE machine_id = ? ORDER BY place";
 const FORGET_SKIPS: &str = "DELETE FROM sync_skipped_maintenance WHERE machine_id = ?";
@@ -94,9 +104,25 @@ async fn replace_plans(
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query(FORGET_CONDITIONS)
+        .bind(agent)
+        .execute(&mut *tx)
+        .await?;
+    for (place, attention) in (0_i64..).zip(plans.conditions()) {
+        sqlx::query(KEEP_CONDITION)
+            .bind(agent)
+            .bind(place)
+            .bind(attention.repository.as_str())
+            .bind(attention.id.as_ref().map(RepositoryId::as_str))
+            .bind(attention.condition.wire_name())
+            .bind(attention.clears_here)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(KEEP_SNAPSHOT)
         .bind(agent)
         .bind(number(plans.left_out()))
+        .bind(number(plans.conditions_total()))
         .execute(&mut *tx)
         .await?;
     tx.commit().await
@@ -117,9 +143,9 @@ pub(super) async fn plans(
 ) -> Result<Option<PlansReport>, StoreError> {
     let agent = agent_id_text(agent);
     let _call = store.call().await;
-    // One read transaction: the snapshot's count left out, its plans and
-    // its skips are one snapshot, so a report kept in between can't be seen
-    // half done.
+    // One read transaction: the snapshot's counts, its plans, its skips
+    // and its conditions are one snapshot, so a report kept in between
+    // can't be seen half done.
     let mut tx = store.pool.begin().await.map_err(unavailable)?;
     let Some(snapshot) = sqlx::query(SNAPSHOT)
         .bind(&agent)
@@ -140,14 +166,41 @@ pub(super) async fn plans(
         .fetch_all(&mut *tx)
         .await
         .map_err(unavailable)?;
+    let conditions = sqlx::query(CONDITIONS)
+        .bind(&agent)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(unavailable)?;
     tx.commit().await.map_err(unavailable)?;
     let left_out = held(&snapshot, "left_out")?;
+    let conditions_total = held(&snapshot, "conditions_total")?;
     let plans = rows.iter().map(plan_of).collect::<Result<Vec<_>, _>>()?;
     let skipped = skips.iter().map(skips_of).collect::<Result<Vec<_>, _>>()?;
+    let conditions = conditions
+        .iter()
+        .map(condition_of)
+        .collect::<Result<Vec<_>, _>>()?;
     PlansReport::from_parts(plans, left_out)
         .and_then(|report| report.with_skipped_parts(skipped))
+        .and_then(|report| report.with_conditions_parts(conditions, conditions_total))
         .map(Some)
         .ok_or_else(|| corrupt("place"))
+}
+
+/// A repository's condition as the hub keeps it.
+fn condition_of(row: &SqliteRow) -> Result<RepositoryAttention, StoreError> {
+    let alias: String = row.try_get("alias").map_err(unavailable)?;
+    let id: Option<String> = row.try_get("repo_uuid").map_err(unavailable)?;
+    let condition: String = row.try_get("condition").map_err(unavailable)?;
+    Ok(RepositoryAttention {
+        repository: RepositoryAlias::parse(&alias).map_err(|_| corrupt("alias"))?,
+        id: id
+            .map(|id| RepositoryId::parse(&id).map_err(|_| corrupt("repo_uuid")))
+            .transpose()?,
+        condition: RepositoryCondition::from_wire_name(&condition)
+            .ok_or_else(|| corrupt("condition"))?,
+        clears_here: row.try_get("clears_here").map_err(unavailable)?,
+    })
 }
 
 pub(super) async fn keep_progress(

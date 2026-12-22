@@ -25,6 +25,7 @@ fn machine(hostname: &str, last_seen: &str) -> HubMachineDto {
         accepts: Vec::new(),
         coverage: Some(covered()),
         repository_attention: Vec::new(),
+        repository_attention_left_out: 0,
         refused_claims: Vec::new(),
         refused_connection: None,
     }

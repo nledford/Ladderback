@@ -154,7 +154,7 @@ async fn reopening_does_not_apply_the_migrations_again() {
         versions,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28
+            25, 26, 27, 28, 29
         ],
         "the baseline, then each after it: {first:?}"
     );
@@ -287,7 +287,7 @@ async fn a_0_6_0_log_holding_operations_takes_the_hub_commands_migration() {
         versions,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28
+            25, 26, 27, 28, 29
         ]
     );
     let trigger = async |n| {
@@ -417,7 +417,7 @@ async fn a_log_holding_operations_takes_the_owed_trigger_migration_with_every_ro
         applied,
         [
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28
+            25, 26, 27, 28, 29
         ],
         "0006 and each after it are applied"
     );

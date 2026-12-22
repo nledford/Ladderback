@@ -20,8 +20,8 @@ pub use commands::{CancelOpPayload, CommandResultPayload, RunPlanPayload};
 pub use reads::{ReadLinePayload, ReadPayload, ReadResultPayload};
 
 pub use live::{
-    HeartbeatAckPayload, HeartbeatPayload, LastRunPayload, PlanPayload, PlansAckPayload,
-    PlansPayload, ProgressPayload, RunningOpPayload, SkippedPayload,
+    ConditionPayload, HeartbeatAckPayload, HeartbeatPayload, LastRunPayload, PlanPayload,
+    PlansAckPayload, PlansPayload, ProgressPayload, RunningOpPayload, SkippedPayload,
 };
 
 /// The handshake's path.
