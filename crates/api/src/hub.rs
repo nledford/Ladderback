@@ -93,6 +93,10 @@ pub struct PairedHubDto {
     /// still proves the hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<TokenCertificateDto>,
+    /// What pairing changes on this machine, from its config, when its page
+    /// read the token for its pairing review (#2219); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PairingSummaryDto>,
 }
 
 /// A pairing token asked for: the address agents will use, the certificate
@@ -490,6 +494,7 @@ pub struct HubAgentDto {
 /// commands, and the first repositories its report to the hub leaves out,
 /// each list at most four names with how many more it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairingSummaryDto {
     pub pausing: Vec<String>,

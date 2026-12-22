@@ -2,18 +2,23 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use api::{ErrorCode, PairedHubDto, TokenCertificateDto};
+use api::{ErrorCode, PairedHubDto, PairingSummaryDto, TokenCertificateDto};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
-use domain::{AgentId, Timestamp, Uuid};
+use domain::planning::{
+    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+};
+use domain::secrets::SecretRef;
+use domain::{AgentId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
 
 use super::*;
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAdminPassword, InMemoryAgentRegistry, InMemoryApiTokenStore,
-    InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore, LoopbackHubConnector, SeededRandom,
+    InMemoryConfigStore, InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore,
+    LoopbackHubConnector, SeededRandom,
 };
 use crate::pairing::{AgentPairing, HubPairing, Refusal};
-use crate::ports::{AgentRegistry, HubConnector, HubLink, Identity, LinkError};
+use crate::ports::{AgentRegistry, ConfigStore, HubConnector, HubLink, Identity, LinkError};
 
 const PASSWORD: &str = "demo-admin-pass";
 
@@ -72,6 +77,7 @@ fn named(hostname: &'static str, agent_id: Result<AgentId, String>) -> PairingAs
         agent_id: Box::new(move || agent_id.clone()),
         hostname: Box::new(move || crate::pairing::own_name(None, || hostname.to_owned())),
         zone: None,
+        config: None,
     }
 }
 
@@ -167,10 +173,68 @@ async fn a_token_read_shows_its_hub_and_sends_nothing() {
             address: "https://hub.example:9443".to_owned(),
             fingerprint: fingerprint_of(&token),
             certificate: Some(TokenCertificateDto::Ca),
+            summary: None,
         })
     );
     assert!(world.sent_nothing());
     assert_eq!(world.identity.pin().await.unwrap(), None);
+}
+
+/// The review says what pairing changes on this machine from its config:
+/// repositories whose maintenance pauses, whether it takes hub commands,
+/// and repositories the report leaves out (#2219).
+#[tokio::test]
+async fn a_token_read_says_what_pairing_changes_from_the_machines_config() {
+    let world = world();
+    let config_store = Arc::new(InMemoryConfigStore::new());
+    let alias = |name: &str| RepositoryAlias::parse(name).unwrap();
+    let entry = |name: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id,
+        settings: RepositorySettings {
+            repository: format!("/srv/{name}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let repositories = [
+        (
+            alias("photos"),
+            entry(
+                "photos",
+                Some(RepositoryId::parse(&"01".repeat(32)).unwrap()),
+                Maintenance::Local,
+            ),
+        ),
+        (alias("spare"), entry("spare", None, Maintenance::Hub)),
+    ]
+    .into_iter()
+    .collect();
+    let config =
+        AgentConfig::new(AgentSettings::default(), Hooks::default(), repositories, vec![]).unwrap();
+    config_store.save(&config).await.unwrap();
+    let mut machine = laptop();
+    machine.config = Some(config_store);
+    let token = world.token().await;
+    let shown = world.page_as(machine).read(&token).await.unwrap();
+    assert_eq!(
+        shown.summary,
+        Some(PairingSummaryDto {
+            pausing: vec!["photos".to_owned()],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec!["spare".to_owned()],
+            left_out_more: 0,
+        })
+    );
+    assert!(world.sent_nothing());
 }
 
 /// A plain address off this computer would show the token to the network:

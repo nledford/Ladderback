@@ -3397,6 +3397,7 @@ async fn pairing_state_answers_the_hub_the_backend_names() {
         address: "https://hub.example".to_owned(),
         fingerprint: "ABCD-EFGH-JKMN-PQRS-TVWX".to_owned(),
         certificate: Some(api::TokenCertificateDto::Pinned),
+        summary: None,
     };
     // A plain http address shows no certificate, so none is named (#1372).
     let plain = api::PairedHubDto {

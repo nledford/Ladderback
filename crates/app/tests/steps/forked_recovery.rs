@@ -754,6 +754,7 @@ async fn opens_pairing(agent: &mut Agent) {
             agent_id: Box::new(move || Ok(machine.agent_id)),
             hostname: Box::new(|| app::pairing::own_name(None, || "laptop".to_owned())),
             zone: None,
+            config: None,
         },
         Arc::new(|| {}),
     );

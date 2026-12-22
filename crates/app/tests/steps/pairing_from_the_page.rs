@@ -5,14 +5,20 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use api::{ErrorCode, MachinePairedDto, MsgArg, PairedHubDto};
-use app::fakes::LoopbackHubConnector;
+use api::{ErrorCode, MachinePairedDto, MsgArg, PairedHubDto, PairingSummaryDto};
+use app::fakes::{InMemoryConfigStore, LoopbackHubConnector};
 use app::pairing::{
     PageAsk, PageRefused, PairFromPage, PairWithHub, PairingAs, Unpaired, paired_shown,
 };
+use app::ports::ConfigStore;
 use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
+use domain::planning::{
+    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+};
+use domain::secrets::SecretRef;
+use domain::{RepositoryAlias, RepositoryId};
 
 use super::{Agent, Hub, Machine, PairingWorld};
 
@@ -23,6 +29,9 @@ pub struct PageWorld {
     connector: Option<Arc<LoopbackHubConnector>>,
     read: Option<Result<PairedHubDto, Unpaired>>,
     paired: Option<Result<MachinePairedDto, PageRefused>>,
+    /// The machine's configuration, from which its pairing review says what
+    /// pairing changes on it (#2219).
+    config: Arc<InMemoryConfigStore>,
     /// The hub whose token the page read last, when it isn't the world's.
     other: Option<Hub>,
 }
@@ -51,6 +60,7 @@ impl PairingWorld {
                 agent_id: Box::new(move || Ok(agent_id)),
                 hostname: Box::new(move || app::pairing::own_name(None, || hostname.clone())),
                 zone: None,
+                config: Some(Arc::clone(&self.page.config) as Arc<dyn ConfigStore>),
             },
             Arc::new(|| {}),
         )
@@ -76,6 +86,40 @@ impl PairingWorld {
 
 fn hub_fingerprint(token: &PairingToken) -> String {
     Fingerprint::of_key(token.hub_key()).to_string()
+}
+
+#[given(expr = "the machine's config asks to maintain {string} itself and leaves {string} out")]
+async fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
+    let alias = |name: &str| RepositoryAlias::parse(name).expect("a repository alias");
+    let entry = |name: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
+        locations: Default::default(),
+        id,
+        settings: RepositorySettings {
+            repository: format!("/srv/{name}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: Default::default(),
+            options_hot: Default::default(),
+            options_cold: Default::default(),
+        },
+        maintenance,
+        group_by: GroupBy::default(),
+        hooks: Hooks::default(),
+        schedules: Default::default(),
+    };
+    let id = RepositoryId::parse(&"01".repeat(32)).expect("a repository ID");
+    let repositories = [
+        (
+            alias(&photos),
+            entry(&photos, Some(id), Maintenance::Local),
+        ),
+        (alias(&spare), entry(&spare, None, Maintenance::Hub)),
+    ]
+    .into_iter()
+    .collect();
+    let config =
+        AgentConfig::new(AgentSettings::default(), Hooks::default(), repositories, vec![]).expect("a config");
+    agent.pairing.page.config.save(&config).await.expect("the config saves");
 }
 
 #[when("the person pastes the token on the machine's page")]
@@ -154,6 +198,29 @@ async fn pastes_another(agent: &mut Agent) {
     world.page.other = Some(other);
     world.page.paired = None;
     world.token = Some(token);
+}
+
+#[then(
+    expr = "the page says what pairing changes on this machine: pauses {string}, leaves {string} out, and takes the hub's commands"
+)]
+fn says_summary(agent: &mut Agent, photos: String, spare: String) {
+    let shown = agent
+        .pairing
+        .page
+        .read
+        .clone()
+        .expect("a read")
+        .expect("the hub shown");
+    assert_eq!(
+        shown.summary,
+        Some(PairingSummaryDto {
+            pausing: vec![photos],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![spare],
+            left_out_more: 0,
+        })
+    );
 }
 
 #[then("the page shows the hub's address and the fingerprint of its key")]

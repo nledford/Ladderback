@@ -8,6 +8,7 @@ fn hub() -> PairedHubDto {
         address: "https://hub.example:9443".to_owned(),
         fingerprint: "AAAA-BBBB-CCCC-DDDD-EEEE".to_owned(),
         certificate: None,
+        summary: None,
     }
 }
 

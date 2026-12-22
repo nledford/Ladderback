@@ -1346,6 +1346,7 @@ pub(crate) fn page_pairing(
             }),
             hostname: Box::new(own_name),
             zone: machine_zone(),
+            config: None,
         },
         Arc::new(move || paired.notify_one()),
     )

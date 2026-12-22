@@ -330,6 +330,21 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     }
 }
 
+#[then(
+    expr = "the machine's terminal says what pairing changes on it: pauses {string}, leaves {string} out, and takes the hub's commands"
+)]
+fn says_pair_summary_here(agent: &mut Agent, photos: String, spare: String) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    for expected in [
+        format!("Pairing pauses maintenance from this machine on: {photos}."),
+        format!("Pairing leaves {spare} out of this machine's report to this hub."),
+        "This hub may run and cancel backups on this machine and read their run logs.".to_owned(),
+    ] {
+        assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
+    }
+}
+
 #[then("the terminal says the machine hasn't said what pairing changes on it")]
 fn says_summary_unknown(agent: &mut Agent) {
     let said = said(agent);

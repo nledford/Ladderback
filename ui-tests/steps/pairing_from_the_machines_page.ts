@@ -152,6 +152,35 @@ When("the hub approves the machine", async function (this: BrowserWorld) {
   assert.equal(approved.status, 200, `the hub approved nothing: ${approved.text}`);
 });
 
+// The daemon reads config.toml on each request, as it does for its own
+// settings, so the review sees repositories written while it runs (#2219).
+Given(
+  "the machine's config.toml asks to maintain {string} itself and leaves {string} out",
+  function (this: BrowserWorld, photos: string, spare: string) {
+    const own = this.ownServer;
+    assert.ok(own, "this scenario's daemon was never started");
+    const folder = path.join(own.scratch, "config");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      path.join(folder, "config.toml"),
+      [
+        "schema = 1",
+        "",
+        `[repositories.${photos}]`,
+        `repository = "/srv/${photos}"`,
+        `repository-id = "${"01".repeat(32)}"`,
+        'password-env = "DEMO_PASSWORD"',
+        'maintenance = "local"',
+        "",
+        `[repositories.${spare}]`,
+        `repository = "/srv/${spare}"`,
+        'password-env = "DEMO_PASSWORD"',
+        "",
+      ].join("\n"),
+    );
+  },
+);
+
 // A paste lands as one insertion, as the browser's own paste does.
 When("I paste the hub's pairing token", async function (this: BrowserWorld) {
   await this.page.keyboard.insertText(lastHub(this).token);

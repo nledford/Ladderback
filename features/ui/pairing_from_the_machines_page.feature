@@ -38,6 +38,23 @@ Feature: Pairing a machine from its own page
     And the page has no live region but the announcer's
     And the page has no accessibility violations
 
+  Scenario: The review says what pairing changes on this machine before confirming
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the dialog "Pair with this hub?" says "What pairing changes on this machine"
+    And the dialog "Pair with this hub?" says "Pairing pauses maintenance from this machine on photos."
+    And the dialog "Pair with this hub?" says "Pairing leaves spare out of its report to this hub."
+    And the dialog "Pair with this hub?" says "This hub may run and cancel backups on this machine and read their run logs."
+    And the page has no accessibility violations
+
   Scenario: With sign-in on, the review asks for the admin password
     Given a daemon with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"

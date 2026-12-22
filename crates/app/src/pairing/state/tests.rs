@@ -62,6 +62,7 @@ async fn a_pinned_hub_is_named_by_its_address_and_the_fingerprint_of_its_key() {
                 address: "https://hub.example:9898".to_owned(),
                 fingerprint: Fingerprint::of_key(&key(7)).to_string(),
                 certificate: Some(TokenCertificateDto::Ca),
+                summary: None,
             }),
         }
     );
@@ -120,6 +121,7 @@ fn the_page_pairs_only_where_its_pairing_was_given() {
             agent_id: Box::new(|| Err("none".to_owned())),
             hostname: Box::new(|| crate::pairing::own_name(None, || "laptop".to_owned())),
             zone: None,
+            config: None,
         },
         Arc::new(|| {}),
     ));
@@ -152,6 +154,7 @@ fn page_on(
                 agent_id: Box::new(|| Err("none".to_owned())),
                 hostname: Box::new(|| crate::pairing::own_name(None, || "laptop".to_owned())),
                 zone: None,
+                config: None,
             },
             Arc::new(|| {}),
         )
@@ -206,6 +209,7 @@ async fn the_page_shows_the_pinned_hub_and_what_it_said_of_the_machine() {
         address: "https://hub.example:9898".to_owned(),
         fingerprint: Fingerprint::of_key(&key(7)).to_string(),
         certificate: Some(TokenCertificateDto::Ca),
+        summary: None,
     };
     assert_eq!(
         state.machine().await.expect("an answer"),

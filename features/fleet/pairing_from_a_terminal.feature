@@ -18,6 +18,14 @@ Feature: Pairing a machine from a terminal
     And the hub's terminal lists no unused token
 
   @e2e
+  Scenario: The machine's terminal says what pairing changes on it before pairing
+    Given a hub with a pairing token made at its terminal
+    And the hub is serving on loopback
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When a machine named "e2e-laptop" pairs with the token from its terminal
+    Then the machine's terminal says what pairing changes on it: pauses "photos", leaves "spare" out, and takes the hub's commands
+
+  @e2e
   Scenario: The hub's terminal writes a new token's lapse time in the person's own time zone
     Given the hub's terminal runs in the time zone "Asia/Kolkata"
     When the person asks the hub's terminal for a pairing token

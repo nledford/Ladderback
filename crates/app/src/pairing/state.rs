@@ -93,6 +93,7 @@ pub(super) fn hub_shown(address: &HubAddress, tls: TokenTls, hub_key: &PublicKey
         address: address.as_str().to_owned(),
         fingerprint: Fingerprint::of_key(hub_key).to_string(),
         certificate,
+        summary: None,
     }
 }
 

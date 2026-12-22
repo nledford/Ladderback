@@ -25,6 +25,7 @@ use super::heard::HeardFromHub;
 use super::machine::{AskedName, NotAHostname, Unpaired};
 use super::state::hub_shown;
 use crate::access::{Access, StepUpRefused, confirm_step_up};
+use crate::ports::ConfigStore;
 
 /// What this machine pairs as: its machine ID, read as it pairs, since a
 /// new one taken since the daemon started is the one a pairing uses; its
@@ -36,6 +37,9 @@ pub struct PairingAs {
     /// The name it goes by, or the one a hub doesn't take, as it is.
     pub hostname: Box<dyn Fn() -> Result<AskedName, NotAHostname> + Send + Sync>,
     pub zone: Option<MachineZone>,
+    /// The machine's configuration, from which its pairing review says what
+    /// pairing changes on it; none when it has none to read.
+    pub config: Option<Arc<dyn ConfigStore>>,
 }
 
 /// A pairing the page asks for: the token pasted, the connection's address,
