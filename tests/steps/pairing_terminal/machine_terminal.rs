@@ -93,6 +93,87 @@ async fn machine_pairs_with_other(agent: &mut Agent, hostname: String) {
     pair(agent, &hostname, &format!("https://{address}")).await;
 }
 
+#[when(
+    expr = "a machine named {string} pairs with the token from its terminal without letting the hub run its commands"
+)]
+async fn machine_pairs_without_commands(agent: &mut Agent, hostname: String) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let token = agent.pairing_terminal.token.clone().expect("a token");
+    let said = on_machine(
+        agent,
+        &[
+            "pair",
+            &format!("http://{address}"),
+            "--hostname",
+            &hostname,
+            "--yes",
+            "--hub-commands=false",
+        ],
+        Some(format!("{token}\n")),
+    )
+    .await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+#[when(
+    expr = "a machine named {string} pairs with the token from its terminal and lets the hub run its commands"
+)]
+async fn machine_pairs_with_commands(agent: &mut Agent, hostname: String) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let token = agent.pairing_terminal.token.clone().expect("a token");
+    let said = on_machine(
+        agent,
+        &[
+            "pair",
+            &format!("http://{address}"),
+            "--hostname",
+            &hostname,
+            "--yes",
+            "--hub-commands",
+        ],
+        Some(format!("{token}\n")),
+    )
+    .await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+fn machine_pin(agent: &Agent) -> String {
+    let path = testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin");
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[then("the machine's hub-pin holds no consent to its hub's commands")]
+fn pin_holds_no_consent(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    let pin = machine_pin(agent);
+    assert!(
+        !pin.lines()
+            .any(|line| line.trim_start().starts_with("consent =")),
+        "{pin}"
+    );
+}
+
+#[then("the machine's hub-pin holds consent to its hub's commands, bound to its hub's key")]
+fn pin_holds_consent(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    let pin = machine_pin(agent);
+    let hub_key = pin
+        .lines()
+        .find_map(|line| line.strip_prefix("hub-key = "))
+        .unwrap_or_else(|| panic!("a hub key: {pin}"));
+    let key = domain::fleet::PublicKey::from_hex(hub_key).expect("the hub key reads");
+    let expected = format!(
+        "consent = {}",
+        domain::fleet::Fingerprint::of_key(&key).full_hex()
+    );
+    assert!(
+        pin.lines().any(|line| line == expected),
+        "{expected}: {pin}"
+    );
+}
+
 #[given(expr = "a machine named {string} paired with the token from its terminal")]
 async fn machine_paired_before(agent: &mut Agent, hostname: String) {
     machine_pairs(agent, hostname).await;
@@ -316,7 +397,7 @@ fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
 }
 
 #[then(
-    expr = "the terminal says approving pauses maintenance from the machine on {string}, leaves {string} out, and takes the hub's commands"
+    expr = "the terminal says approving pauses maintenance from the machine on {string}, leaves {string} out, and asks first whether the hub may run its commands"
 )]
 fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     let said = said(agent);
@@ -324,7 +405,7 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     for expected in [
         format!("Pairing pauses maintenance from the machine on: {photos}."),
         format!("Pairing leaves {spare} out of the machine's report to this hub."),
-        "This hub may run and cancel backups on the machine and read their run logs.".to_owned(),
+        "The machine asks first whether this hub may run and cancel backups on it and read their run logs.".to_owned(),
     ] {
         assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
     }

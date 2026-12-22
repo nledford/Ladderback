@@ -20,7 +20,7 @@ use app::hub_commands::{
     AnswerHubCommands, CommandAnswer, Heard, HubCancelRefused, HubRunRefused, HubRuns,
 };
 use app::pairing::{AgentChannel, ChannelError, CommandAsk, CommandAskRefused, ConnectToHub};
-use app::ports::{Clock, CommandLedger, ConfigStore};
+use app::ports::{Clock, CommandLedger, ConfigStore, Identity};
 use app::sync::SyncWithHub;
 use async_trait::async_trait;
 use base64::Engine;
@@ -31,7 +31,6 @@ use domain::fleet::{
     COMMAND_ANSWER_WITHIN, CommandId, EpochSeconds, HubCommand, MAX_COMMANDS_REMEMBERED,
     OutboxEpoch, PlansReport, ReportedPlan, WireName, cancel_op_kind, run_plan_kind,
 };
-use domain::planning::{AgentConfig, AgentSettings, HubCommands};
 use domain::{OperationId, PlanId, RepositoryId, SignedDuration, Uuid};
 use futures::future::{Either, join, select};
 
@@ -398,24 +397,18 @@ async fn has_plan(agent: &mut Agent, plan: String) {
         .expect("the configuration is kept");
 }
 
-#[given("the machine's configuration turns its hub's commands off")]
-async fn commands_off(agent: &mut Agent) {
-    let side = side(agent);
-    let config = side.config.load().await.expect("the configuration");
-    let off = AgentConfig::new(
-        AgentSettings {
-            hub_commands: HubCommands::Off,
-            ..config.agent().clone()
-        },
-        config.hooks().clone(),
-        config.repositories().clone(),
-        config.plans().to_vec(),
-    )
-    .expect("the configuration is valid");
-    side.config
-        .save(&off)
+#[given("the machine withdrew its consent to its hub's commands")]
+async fn consent_withdrawn(agent: &mut Agent) {
+    let machine = agent.pairing.first.as_ref().expect("the machine paired");
+    let mut pin = machine
+        .identity
+        .pin()
         .await
-        .expect("the configuration is kept");
+        .expect("the pin reads")
+        .expect("a pinned hub");
+    pin.set_commands_consent(false)
+        .expect("the pin holds the withdrawal");
+    machine.identity.write_pin(&pin).await.expect("the pin writes");
 }
 
 #[given("the machine is connected to its hub")]

@@ -470,7 +470,7 @@ async fn listed_waiting(agent: &mut Agent, hostname: String) {
 }
 
 #[then(
-    regex = r#"^the hub lists "([^"]+)" as pausing "([^"]+)" and "([^"]+)", with hub commands on, and leaving "([^"]+)" out$"#
+    regex = r#"^the hub lists "([^"]+)" as pausing "([^"]+)" and "([^"]+)", asking first whether the hub may run its commands, and leaving "([^"]+)" out$"#
 )]
 async fn lists_summary(
     agent: &mut Agent,
@@ -493,6 +493,7 @@ async fn lists_summary(
     let summary = machine
         .summary
         .unwrap_or_else(|| panic!("the hub heard no summary"));
+    assert!(summary.asks_consent(), "the machine asks first");
     assert!(summary.hub_commands, "hub commands are on");
     let names = |aliases: &[domain::RepositoryAlias]| -> Vec<String> {
         aliases

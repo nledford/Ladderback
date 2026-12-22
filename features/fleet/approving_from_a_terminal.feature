@@ -29,7 +29,7 @@ Feature: Approving a machine from the hub's terminal
     When the machine checks its link to the hub from its terminal
     And the hub has stopped
     When the person approves "e2e-laptop" at the hub's terminal with --yes
-    Then the terminal says approving pauses maintenance from the machine on "photos", leaves "spare" out, and takes the hub's commands
+    Then the terminal says approving pauses maintenance from the machine on "photos", leaves "spare" out, and asks first whether the hub may run its commands
 
   @e2e
   Scenario: The hub's terminal says an older machine hasn't said what approving changes

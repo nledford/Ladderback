@@ -6,8 +6,8 @@ Feature: The hub reads a machine's run log a page at a time
   the hub passes each page on without keeping, logging or announcing it
   (I4). The hub reads only a machine that named the read in its `accepts`,
   one read at a time, and waits 15 seconds for its answer. A machine that
-  turned its hub's commands off names no read and refuses one that still
-  arrives, and one holding as many unanswered reads as it takes refuses
+  withdrew its consent to its hub's commands names no read and refuses one
+  that still arrives, and one holding as many unanswered reads as it takes refuses
   the next at once (technical design §7.2; §16, decision 204).
 
   Background:
@@ -48,8 +48,8 @@ Feature: The hub reads a machine's run log a page at a time
     When a person on the hub opens that backup's log
     Then the hub told the person "run-log-on-machine"
 
-  Scenario: A machine that turned the hub's commands off sends no log
-    Given the machine's configuration turns its hub's commands off
+  Scenario: A machine that withdrew its consent sends no log
+    Given the machine withdrew its consent to its hub's commands
     And the machine is connected to its hub
     Then the machine told its hub it takes no commands
     When a person on the hub opens that backup's log
@@ -67,8 +67,8 @@ Feature: The hub reads a machine's run log a page at a time
     When the hub sends the machine a read of that backup's log
     Then the machine refused the read with "read-kind-not-accepted"
 
-  Scenario: A machine that turned the hub's commands off refuses a read that still arrives
-    Given the machine's configuration turns its hub's commands off
+  Scenario: A machine that withdrew its consent refuses a read that still arrives
+    Given the machine withdrew its consent to its hub's commands
     And the machine is connected to its hub
     When the hub sends the machine a read of that backup's log
     Then the machine refused the read with "run-log-not-sent"

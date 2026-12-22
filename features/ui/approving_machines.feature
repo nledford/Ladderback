@@ -63,7 +63,7 @@ Feature: Approving a waiting machine on the hub's page
     Then the dialog "Approve demo-laptop?" says "What pairing changes on it"
     And the dialog "Approve demo-laptop?" says "Pairing pauses maintenance from this machine on photos."
     And the dialog "Approve demo-laptop?" says "Pairing leaves spare out of its report to this hub."
-    And the dialog "Approve demo-laptop?" says "This hub may run and cancel backups on this machine and read their run logs."
+    And the dialog "Approve demo-laptop?" says "This machine asks first whether this hub may run and cancel backups on it and read their run logs."
     And the page has no accessibility violations
 
   Scenario: An older machine's row says it hasn't said what approving changes on it

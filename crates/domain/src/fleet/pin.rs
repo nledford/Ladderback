@@ -653,6 +653,20 @@ impl HubPin {
         Ok(())
     }
 
+    /// Whether this pin lets its pinned hub run and cancel backups and
+    /// read their run logs: its `consent` line names that hub's key's
+    /// fingerprint.
+    pub fn consents_to_commands(&self) -> bool {
+        todo!("#2220: read the consent line against the pinned hub key")
+    }
+
+    /// Grants or withdraws this machine's consent to its pinned hub's
+    /// commands, binding a grant to that hub's key's fingerprint. Says
+    /// whether the pin changed.
+    pub fn set_commands_consent(&mut self, _granted: bool) -> Result<bool, PinRefused> {
+        todo!("#2220: write or remove the consent line")
+    }
+
     /// The name the hub registered this machine under when a token last
     /// paired it, which its `Hello` carries (#2179); none in a pin kept
     /// before it was.

@@ -55,6 +55,13 @@ impl PairingSummary {
         }
     }
 
+    /// Whether the machine lists `consent` in its `Hello`: it asks first
+    /// for consent to this hub's commands, so the hub cannot show the old
+    /// on/off answer from its configuration.
+    pub fn asks_consent(&self) -> bool {
+        todo!("#2220: whether the machine asks for consent")
+    }
+
     /// Whether both lists are within [`MAX_SUMMARY_REPOSITORIES`]: what a
     /// frame and a stored row must hold.
     pub fn within_bounds(&self) -> bool {
