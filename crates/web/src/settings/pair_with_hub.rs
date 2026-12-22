@@ -44,7 +44,8 @@ use crate::components::{
 use crate::live::{reply, say};
 use crate::pairing::from_page::{
     Standing, WAITING_READ_EVERY, certificate_said, consent_not_kept_said, fork_said, held_said,
-    left_its_hub, read_again, refused_said, standing_said, step_up_failed_said, summary_said,
+    left_its_hub, read_again, refused_said, review_summary_words, standing_said,
+    step_up_failed_said,
 };
 use crate::pause;
 use crate::repositories::Sentence;
@@ -591,7 +592,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     shown
                         .get()
                         .map(|(_, PairingTokenReadDto { hub, summary })| {
-                            let changes = summary_said(summary.as_ref())
+                            let changes = review_summary_words(summary.as_ref())
                                 .iter()
                                 .map(|words| view! { <p>{worded(&localizer, words)}</p> })
                                 .collect_view();

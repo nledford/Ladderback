@@ -19,7 +19,7 @@ Feature: Pairing a machine from its own page
     Given a hub with a pairing token
     And the machine's config asks to maintain "photos" itself and leaves "spare" out
     When the person pastes the token on the machine's page
-    Then the page says the machine maintains "photos" only while the hub grants it, "spare" is left out, and the hub's commands are taken
+    Then the page says the machine maintains "photos" only while the hub grants it and "spare" is left out
     And the machine's page sent nothing to the hub
 
   Scenario: The page offers the configured default and writes the person's answer to the pin

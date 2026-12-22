@@ -412,7 +412,7 @@ async fn waits(agent: &mut Agent) {
 }
 
 #[then(
-    expr = "the page says the machine maintains {string} only while the hub grants it, {string} is left out, and the hub's commands are taken"
+    expr = "the page says the machine maintains {string} only while the hub grants it and {string} is left out"
 )]
 fn says_what_pairing_changes(agent: &mut Agent, photos: String, spare: String) {
     let read = agent.pairing.page.read.clone().expect("a read");

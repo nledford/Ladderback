@@ -54,8 +54,9 @@ Feature: Pairing a machine from its own page
     Then the dialog "Pair with this hub?" opens with focus inside it
     And the dialog "Pair with this hub?" has the heading "What pairing changes on this machine" one level under its title
     And the dialog "Pair with this hub?" says "Once paired, this machine maintains photos only while the hub grants it, which the hub does only for a machine a person approved there and a repository this machine's report names."
-    And the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs. To prevent that, cancel, set allow-hub-commands = false in the [agent] table of this machine's config.toml, then read the token again."
     And the dialog "Pair with this hub?" says "This machine leaves spare out of its report to the hub. The hub grants no maintenance of a repository while it is left out."
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
     And the hub lists no machine
     And the page has no accessibility violations
 
@@ -155,6 +156,7 @@ Feature: Pairing a machine from its own page
     When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
     And I press Space
     Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
     When I press Tab until focus is on the button "Pair" in the dialog
     And I press Enter
     Then the dialog "Pair with this hub?" is closed
@@ -174,6 +176,7 @@ Feature: Pairing a machine from its own page
     And I press Enter
     Then the dialog "Pair with this hub?" opens with focus inside it
     And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This machine refuses this hub's commands."
     When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
     And I press Space
     Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
