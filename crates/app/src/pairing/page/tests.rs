@@ -217,8 +217,13 @@ async fn a_token_read_says_what_pairing_changes_from_the_machines_config() {
     ]
     .into_iter()
     .collect();
-    let config =
-        AgentConfig::new(AgentSettings::default(), Hooks::default(), repositories, vec![]).unwrap();
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .unwrap();
     config_store.save(&config).await.unwrap();
     let mut machine = laptop();
     machine.config = Some(config_store);

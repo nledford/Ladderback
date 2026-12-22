@@ -109,17 +109,25 @@ async fn machine_config_summary(agent: &mut Agent, photos: String, spare: String
     };
     let id = RepositoryId::parse(&"01".repeat(32)).expect("a repository ID");
     let repositories = [
-        (
-            alias(&photos),
-            entry(&photos, Some(id), Maintenance::Local),
-        ),
+        (alias(&photos), entry(&photos, Some(id), Maintenance::Local)),
         (alias(&spare), entry(&spare, None, Maintenance::Hub)),
     ]
     .into_iter()
     .collect();
-    let config =
-        AgentConfig::new(AgentSettings::default(), Hooks::default(), repositories, vec![]).expect("a config");
-    agent.pairing.page.config.save(&config).await.expect("the config saves");
+    let config = AgentConfig::new(
+        AgentSettings::default(),
+        Hooks::default(),
+        repositories,
+        vec![],
+    )
+    .expect("a config");
+    agent
+        .pairing
+        .page
+        .config
+        .save(&config)
+        .await
+        .expect("the config saves");
 }
 
 #[when("the person pastes the token on the machine's page")]

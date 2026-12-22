@@ -1073,6 +1073,29 @@ cli-pair-read-plain = { $count ->
    *[other] Read { $count } characters.
 } The { -hub } is at { $address } and its key is { $fingerprint }. The address isn't encrypted, but the { -hub } key still proves that what answers there is the { -hub }. Compare the fingerprint with the one the { -hub } shows.
 
+# What `ladderback pair` says before it asks of what pairing changes on this machine (#2219), from its own config.
+# $names (text): repository aliases joined by commas.
+cli-pair-summary-pauses = Pairing pauses maintenance from this { -machine } on: { $names }.
+# The same when more repositories pause than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories pause.
+cli-pair-summary-pauses-more = Pairing pauses maintenance from this { -machine } on: { $names }, and on { $more } more.
+# Said when no repository's maintenance pauses.
+cli-pair-summary-pauses-none = Pairing pauses no maintenance from this { -machine }.
+# What pairing allows this hub to do on this machine.
+cli-pair-summary-commands-on = This { -hub } may run and cancel backups on this { -machine } and read their run logs.
+# Said when this machine refuses its hub's commands.
+cli-pair-summary-commands-off = This { -machine } refuses this { -hub }'s commands.
+# What pairing leaves out of this machine's report to the hub.
+# $names (text): repository aliases joined by commas.
+cli-pair-summary-left-out = Pairing leaves { $names } out of this { -machine }'s report to this { -hub }.
+# The same when more repositories are left out than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories are left out.
+cli-pair-summary-left-out-more = Pairing leaves { $names } and { $more } more out of this { -machine }'s report to this { -hub }.
+# Said when the report to the hub leaves nothing out.
+cli-pair-summary-left-out-none = Pairing leaves nothing out of this { -machine }'s report to this { -hub }.
+
 # `pair` asks before it sends anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
 cli-pair-confirm = Pair? { "[y/N]" }

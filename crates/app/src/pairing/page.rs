@@ -24,6 +24,7 @@ use super::client::PairWithHub;
 use super::heard::HeardFromHub;
 use super::machine::{AskedName, NotAHostname, Unpaired};
 use super::state::hub_shown;
+use super::summary::{pairing_summary, pairing_summary_dto};
 use crate::access::{Access, StepUpRefused, confirm_step_up};
 use crate::ports::ConfigStore;
 
@@ -135,13 +136,23 @@ impl PairFromPage {
 
     /// What the page shows of `token` before anything is sent: the hub it
     /// names, its address and how its certificate is checked, once this
-    /// machine would pair with it, or why it wouldn't, as `pair` says it.
+    /// machine would pair with it, or why it wouldn't, as `pair` says it;
+    /// and what pairing changes on this machine, from its config (#2219).
     pub async fn read(&self, token: &PairingToken) -> Result<api::PairedHubDto, Unpaired> {
-        self.pair
+        let mut hub = self
+            .pair
             .check(token)
             .await
             .map(|_| hub_shown(token.address(), token.tls(), token.hub_key()))
-            .map_err(|failure| failure.said(token.address().as_str()))
+            .map_err(|failure| failure.said(token.address().as_str()))?;
+        if let Some(config) = &self.machine.config {
+            hub.summary = config
+                .load()
+                .await
+                .ok()
+                .map(|config| pairing_summary_dto(&pairing_summary(&config)));
+        }
+        Ok(hub)
     }
 
     /// Pairs this machine with the hub `ask`'s token names, once its

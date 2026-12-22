@@ -76,12 +76,15 @@ pub struct PairingDto {
     pub hub: Option<PairedHubDto>,
 }
 
-/// The hub a machine is paired with, as the machine pinned it: the address
-/// it reaches the hub at, the fingerprint of the hub's key in full (as
+/// The hub a machine is paired with, as the machine pinned it, or the hub
+/// a pairing token names when the machine's page reads it: the address it
+/// reaches the hub at, the fingerprint of the hub's key in full (as
 /// [`HubDto`] has it, for a person to compare with the hub's page), and the
 /// certificate the machine trusts there, none for a plain `http://` address.
-/// All of it is public: the pin holds no secret, and no token is kept once
-/// used (I4).
+/// When the page reads a token for its pairing review, `summary` says what
+/// pairing changes on the machine from its config (#2219); paired hubs
+/// carry none. All of it is public: the pin holds no secret, and no token is
+/// kept once used (I4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

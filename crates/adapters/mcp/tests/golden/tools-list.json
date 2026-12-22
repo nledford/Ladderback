@@ -3674,11 +3674,59 @@
             },
             "fingerprint": {
               "type": "string"
+            },
+            "summary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PairingSummaryDto"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "address",
             "fingerprint"
+          ],
+          "type": "object"
+        },
+        "PairingSummaryDto": {
+          "additionalProperties": false,
+          "properties": {
+            "hub-commands": {
+              "type": "boolean"
+            },
+            "left-out": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "left-out-more": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pausing": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pausing-more": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pausing",
+            "pausing-more",
+            "hub-commands",
+            "left-out",
+            "left-out-more"
           ],
           "type": "object"
         },

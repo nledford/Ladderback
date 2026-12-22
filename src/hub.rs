@@ -17,8 +17,8 @@ use app::pairing::{
     forked_after, hello_name, hostname_or_own,
 };
 use app::ports::{
-    AgentRegistry as _, DeletionGuard, EventBus, Identity as _, IdentityError, Signing as _,
-    StoreError, ThisMachine as _,
+    AgentRegistry as _, ConfigStore, DeletionGuard, EventBus, Identity as _, IdentityError,
+    Signing as _, StoreError, ThisMachine as _,
 };
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
 use domain::execution::data_folder::DATABASE_FILE;
@@ -747,6 +747,44 @@ fn say_pairing_summary(
     Ok(())
 }
 
+/// The message IDs [`summary_lines`] uses for one perspective: the hub's
+/// `pairing-token --approve` (#2218), or the machine's own `pair` (#2219).
+struct SummaryWording {
+    pauses: MessageId,
+    pauses_more: MessageId,
+    pauses_none: MessageId,
+    commands_on: MessageId,
+    commands_off: MessageId,
+    left_out: MessageId,
+    left_out_more: MessageId,
+    left_out_none: MessageId,
+}
+
+/// What approving a machine says of its `Hello`'s summary (#2218).
+const APPROVE_SUMMARY_WORDING: SummaryWording = SummaryWording {
+    pauses: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+    pauses_more: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+    pauses_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
+    commands_on: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON,
+    commands_off: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF,
+    left_out: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+    left_out_more: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+    left_out_none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
+};
+
+/// What `ladderback pair` says of what pairing changes on this machine
+/// (#2219).
+const PAIR_SUMMARY_WORDING: SummaryWording = SummaryWording {
+    pauses: msg::CLI_PAIR_SUMMARY_PAUSES,
+    pauses_more: msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
+    pauses_none: msg::CLI_PAIR_SUMMARY_PAUSES_NONE,
+    commands_on: msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
+    commands_off: msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
+    left_out: msg::CLI_PAIR_SUMMARY_LEFT_OUT,
+    left_out_more: msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
+    left_out_none: msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE,
+};
+
 /// The lines [`say_pairing_summary`] says, in order.
 fn pairing_summary_lines(
     summary: Option<&domain::fleet::PairingSummary>,
@@ -754,6 +792,34 @@ fn pairing_summary_lines(
     let Some(summary) = summary else {
         return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
     };
+    summary_lines(summary, &APPROVE_SUMMARY_WORDING)
+}
+
+/// The lines `ladderback pair` says of this machine's config before it
+/// asks (#2219), in order.
+fn pair_summary_lines(
+    summary: &domain::fleet::PairingSummary,
+) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    summary_lines(summary, &PAIR_SUMMARY_WORDING)
+}
+
+/// Says what pairing changes on this machine, from its config, before
+/// `ladderback pair` asks when that config can be read.
+fn say_own_pairing_summary(localizer: &Localizer) -> io::Result<()> {
+    let Some(summary) = pairing_summary_here() else {
+        return Ok(());
+    };
+    for (id, args) in pair_summary_lines(&summary) {
+        say(localizer, id, &args)?;
+    }
+    Ok(())
+}
+
+/// Each part of `summary` in order, in the words of `wording`.
+fn summary_lines(
+    summary: &domain::fleet::PairingSummary,
+    wording: &SummaryWording,
+) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
     let names = |aliases: &[domain::RepositoryAlias]| -> MsgArg {
         text(
             aliases
@@ -764,18 +830,12 @@ fn pairing_summary_lines(
         )
     };
     let pauses = if summary.pausing.is_empty() {
-        (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
-            Vec::new(),
-        )
+        (wording.pauses_none, Vec::new())
     } else if summary.pausing_more == 0 {
-        (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
-            vec![("names", names(&summary.pausing))],
-        )
+        (wording.pauses, vec![("names", names(&summary.pausing))])
     } else {
         (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+            wording.pauses_more,
             vec![
                 ("names", names(&summary.pausing)),
                 ("more", MsgArg::Count(summary.pausing_more)),
@@ -784,25 +844,19 @@ fn pairing_summary_lines(
     };
     let commands = (
         if summary.hub_commands {
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON
+            wording.commands_on
         } else {
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF
+            wording.commands_off
         },
         Vec::new(),
     );
     let left_out = if summary.left_out.is_empty() {
-        (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
-            Vec::new(),
-        )
+        (wording.left_out_none, Vec::new())
     } else if summary.left_out_more == 0 {
-        (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
-            vec![("names", names(&summary.left_out))],
-        )
+        (wording.left_out, vec![("names", names(&summary.left_out))])
     } else {
         (
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+            wording.left_out_more,
             vec![
                 ("names", names(&summary.left_out)),
                 ("more", MsgArg::Count(summary.left_out_more)),
@@ -1071,6 +1125,7 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
             ("fingerprint", text(Fingerprint::of_key(token.hub_key()))),
         ],
     )?;
+    say_own_pairing_summary(localizer)?;
     if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
         return Ok(ExitCode::FAILURE);
     }
@@ -1323,6 +1378,7 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
 pub(crate) fn page_pairing(
     data_dir: &Path,
     store: Arc<SqliteStore>,
+    config: Arc<dyn ConfigStore>,
     sign_in: &http_adapter::SignIn,
     paired: Arc<tokio::sync::Notify>,
     heard: Arc<app::pairing::HeardFromHub>,
@@ -1346,7 +1402,7 @@ pub(crate) fn page_pairing(
             }),
             hostname: Box::new(own_name),
             zone: machine_zone(),
-            config: None,
+            config: Some(config),
         },
         Arc::new(move || paired.notify_one()),
     )
@@ -2329,6 +2385,74 @@ mod tests {
                 (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE, vec![]),
                 (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON, vec![]),
                 (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE, vec![]),
+            ]
+        );
+    }
+
+    /// Pairing says each part of what pairing changes on this machine,
+    /// with counts past the first four (#2219).
+    #[test]
+    fn pairing_says_each_part_of_the_machines_own_summary() {
+        let alias = |name: &str| domain::RepositoryAlias::parse(name).expect("an alias");
+        let summary = domain::fleet::PairingSummary::new(
+            vec![alias("photos"), alias("docs")],
+            false,
+            vec![alias("spare")],
+        );
+        assert_eq!(
+            pair_summary_lines(&summary),
+            [
+                (
+                    msg::CLI_PAIR_SUMMARY_PAUSES,
+                    vec![("names", MsgArg::Text("photos, docs".to_owned()))],
+                ),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_OFF, vec![]),
+                (
+                    msg::CLI_PAIR_SUMMARY_LEFT_OUT,
+                    vec![("names", MsgArg::Text("spare".to_owned()))],
+                ),
+            ]
+        );
+        let more = domain::fleet::PairingSummary {
+            pausing: vec![alias("photos")],
+            pausing_more: 2,
+            hub_commands: true,
+            left_out: vec![alias("spare")],
+            left_out_more: 3,
+        };
+        assert_eq!(
+            pair_summary_lines(&more),
+            [
+                (
+                    msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
+                    vec![
+                        ("names", MsgArg::Text("photos".to_owned())),
+                        ("more", MsgArg::Count(2)),
+                    ],
+                ),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (
+                    msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
+                    vec![
+                        ("names", MsgArg::Text("spare".to_owned())),
+                        ("more", MsgArg::Count(3)),
+                    ],
+                ),
+            ]
+        );
+        let none = domain::fleet::PairingSummary {
+            pausing: vec![],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![],
+            left_out_more: 0,
+        };
+        assert_eq!(
+            pair_summary_lines(&none),
+            [
+                (msg::CLI_PAIR_SUMMARY_PAUSES_NONE, vec![]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE, vec![]),
             ]
         );
     }

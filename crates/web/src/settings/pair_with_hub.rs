@@ -38,6 +38,7 @@ use crate::components::{
     refusal_alert, say_refusals,
 };
 use crate::live::{reply, say};
+use crate::machines_list::summary_words;
 use crate::pairing::from_page::{
     Standing, WAITING_READ_EVERY, certificate_said, fork_said, read_again, refused_said,
     standing_said, step_up_failed_said,
@@ -66,6 +67,9 @@ const BODY_ID: &str = "pair-with-hub-body";
 
 /// The `id` of the admin password's field in the review, with sign-in on.
 const STEP_UP_ID: &str = "pair-with-hub-password";
+
+/// The `id` of the pairing summary's heading in the review.
+const SUMMARY_HEADING_ID: &str = "pair-with-hub-summary-heading";
 
 /// How long the tab waits for the daemon to say how the pairing stands.
 const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -534,6 +538,35 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     shown
                         .get()
                         .map(|(_, hub)| {
+                            let summary = hub
+                                .summary
+                                .as_ref()
+                                .map(|summary| {
+                                    let heading = text(
+                                        &localizer,
+                                        msg::UI_PAIR_WITH_HUB_SUMMARY_HEADING,
+                                    );
+                                    let paragraphs = summary_words(summary)
+                                        .into_iter()
+                                        .map(|words| {
+                                            let said = text_with(&localizer, words.id, &words.args);
+                                            view! { <p>{said}</p> }
+                                        })
+                                        .collect_view();
+                                    view! {
+                                        <section
+                                            aria-labelledby=SUMMARY_HEADING_ID
+                                            class="flex flex-col gap-2"
+                                        >
+                                            <h3 id=SUMMARY_HEADING_ID class="font-semibold">
+                                                {heading}
+                                            </h3>
+                                            <div class="flex flex-col gap-2 [&>p]:my-0">
+                                                {paragraphs}
+                                            </div>
+                                        </section>
+                                    }
+                                });
                             view! {
                                 <dl>
                                     <dt>{text(&localizer, msg::UI_PAIRING_ADDRESS)}</dt>
@@ -545,6 +578,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                                     <dt>{text(&localizer, msg::UI_PAIRING_CERTIFICATE_LABEL)}</dt>
                                     <dd>{text(&localizer, certificate_said(hub.certificate))}</dd>
                                 </dl>
+                                {summary}
                             }
                         })
                 }}

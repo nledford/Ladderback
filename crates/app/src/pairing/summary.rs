@@ -1,5 +1,7 @@
-//! What a machine tells its hub pairing changes on it (#2218).
+//! What a machine tells its hub pairing changes on it (#2218), and what its
+//! own pairing review says from its config (#2219).
 
+use api::PairingSummaryDto;
 use domain::fleet::PairingSummary;
 use domain::maintenance::HeldLeases;
 use domain::planning::{AgentConfig, HubCommands, Maintenance};
@@ -27,6 +29,26 @@ pub fn pairing_summary(config: &AgentConfig) -> PairingSummary {
         config.agent().hub_commands == HubCommands::On,
         left_out,
     )
+}
+
+/// `summary` as the wire type the hub's page and a machine's pairing review
+/// read (#2218, #2219).
+pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
+    PairingSummaryDto {
+        pausing: summary
+            .pausing
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        pausing_more: summary.pausing_more,
+        hub_commands: summary.hub_commands,
+        left_out: summary
+            .left_out
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        left_out_more: summary.left_out_more,
+    }
 }
 
 #[cfg(test)]

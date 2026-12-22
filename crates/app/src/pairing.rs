@@ -52,7 +52,7 @@ pub use session::{
     SEQUENCE_ERROR, VERSION_MISMATCH,
 };
 pub use state::PairingState;
-pub use summary::pairing_summary;
+pub use summary::{pairing_summary, pairing_summary_dto};
 pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage, page_fits, weighs_most};
 pub(crate) use wire::{fitted, plans_in_one_frame};
 

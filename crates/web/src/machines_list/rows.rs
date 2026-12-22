@@ -3,7 +3,7 @@
 //! approving or rejecting a machine says. Decided here, on the host;
 //! `settings/machines.rs` draws it.
 
-use api::{AgentStatusDto, HubAgentDto, IanaZone, MsgArg};
+use api::{AgentStatusDto, HubAgentDto, IanaZone, MsgArg, PairingSummaryDto};
 use l10n::msg;
 
 use super::shown_ms;
@@ -225,6 +225,13 @@ pub(crate) fn summary_paragraphs(row: &HubAgentDto) -> Vec<Words> {
             args: vec![],
         }];
     };
+    summary_words(summary)
+}
+
+/// The sentences of a pairing `summary` (#2218, #2219), shared by the
+/// hub's approval review and a machine's own pairing review: what pauses,
+/// whether it takes hub commands, and what its report leaves out.
+pub(crate) fn summary_words(summary: &PairingSummaryDto) -> Vec<Words> {
     let names = |aliases: &[String]| MsgArg::Text(aliases.join(", "));
     let pauses = if summary.pausing.is_empty() {
         Words {

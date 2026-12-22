@@ -1167,6 +1167,9 @@ ui-pair-with-hub-review-title = Pair with this { -hub }?
 # What the review says above the hub's details.
 ui-pair-with-hub-review-body = Check that the address and the key fingerprint below are the ones the { -hub }'s page showed beside the token. Nothing has been sent to the { -hub } yet.
 
+# The heading of what pairing changes on this machine, from its config, in the review before confirming (#2219).
+ui-pair-with-hub-summary-heading = What pairing changes on this machine
+
 # What the review lists as the certificate of a plain http address.
 ui-pair-with-hub-certificate-none = None: the address starts with { "http://" }, so the connection isn't encrypted. The { -hub } key still proves that what answers there is the { -hub }.
 
