@@ -13,8 +13,8 @@ use crate::components::time_text::age_text;
 use crate::components::{CardFact, FactValue, MachineCard, TitleLevel};
 use crate::dashboard::{
     CardFacts, CardStatus, Fleet, NextRun, Telling, attention_words, card_facts, connection_line,
-    instant, last_good_told, plan_count_words, progress_reading, progress_words, repository_words,
-    version_words,
+    instant, last_good_told, left_out_words, plan_count_words, progress_reading, progress_words,
+    repository_words, version_words,
 };
 use crate::operations_page::badge_of;
 use crate::routes::text_with;
@@ -182,6 +182,7 @@ pub(super) fn card(
                             .iter()
                             .map(|attention| repository_words(attention, None)),
                     )
+                    .chain(left_out_words(facts))
                     .map(|words| text_with(&localizer, words.id, &words.args))
                     .collect()
             })
