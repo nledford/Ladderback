@@ -71,3 +71,40 @@ fn bounded(mut names: Vec<RepositoryAlias>) -> (Vec<RepositoryAlias>, u64) {
     names.truncate(MAX_SUMMARY_REPOSITORIES);
     (names, u64::try_from(more).unwrap_or(u64::MAX))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aliases(names: &[&str]) -> Vec<RepositoryAlias> {
+        names
+            .iter()
+            .map(|name| RepositoryAlias::parse(name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn new_keeps_the_first_four_and_counts_the_rest() {
+        let summary = PairingSummary::new(
+            aliases(&["a", "b", "c", "d", "e", "f"]),
+            true,
+            aliases(&["g", "h", "i", "j", "k"]),
+        );
+        assert_eq!(summary.pausing, aliases(&["a", "b", "c", "d"]));
+        assert_eq!(summary.pausing_more, 2);
+        assert_eq!(summary.left_out, aliases(&["g", "h", "i", "j"]));
+        assert_eq!(summary.left_out_more, 1);
+        assert!(summary.within_bounds());
+    }
+
+    #[test]
+    fn within_bounds_checks_both_lists() {
+        let mut summary = PairingSummary::new(aliases(&["a", "b", "c", "d"]), false, aliases(&[]));
+        assert!(summary.within_bounds());
+        summary.pausing.push(RepositoryAlias::parse("e").unwrap());
+        assert!(!summary.within_bounds());
+        summary.pausing.truncate(MAX_SUMMARY_REPOSITORIES);
+        summary.left_out = aliases(&["a", "b", "c", "d", "e"]);
+        assert!(!summary.within_bounds());
+    }
+}

@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, ApprovalsRefused, Fingerprint,
-    Leaving, ListedAgent, PublicKey, RemovalRefused,
+    Leaving, ListedAgent, PairingSummary, PublicKey, RemovalRefused,
 };
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -89,6 +89,10 @@ pub(super) async fn approve(
                     None
                 });
             let refused_connection = pairing.refused_connection(record.agent_id);
+            let summary = pairing.summary_of(&record).await.unwrap_or_else(|error| {
+                log::warn!("the approved machine's summary can't be read: {error:?}");
+                None
+            });
             let listed = ListedAgent {
                 record,
                 looks_like: None,
@@ -97,7 +101,7 @@ pub(super) async fn approve(
                 held_after_leaving,
                 refused_connection,
                 intake: None,
-                summary: None,
+                summary,
             };
             let at = approved_at(&listed.record);
             axum::Json(agent_dto(&listed, at)).into_response()
@@ -175,32 +179,38 @@ pub(super) async fn approve_list(State(state): State<AppState>, request: Request
     // Run on its own task: a browser that goes away midway, as on a
     // reload, drops this request, and the list may be applied by then, so
     // it goes on to be logged and told.
+    let summary_pairing = pairing.clone();
     match tokio::spawn(async move { pairing.approve_list_asked(ask).await }).await {
-        Ok(Ok(Ok(approved))) => axum::Json(api::HubAgentsDto {
-            machines: approved
-                .into_iter()
-                .map(|record| {
-                    let at = approved_at(&record);
-                    let listed = ListedAgent {
-                        record,
-                        looks_like: None,
-                        second_machine_at: None,
-                        old_hub_gone: None,
-                        // A machine back after a recovery never told this
-                        // hub of a hold.
-                        held_after_leaving: None,
-                        // A waiting machine isn't in the registry until the
-                        // list commits, so the hub holds no refused
-                        // connection for it.
-                        refused_connection: None,
-                        intake: None,
-                        summary: None,
-                    };
-                    agent_dto(&listed, at)
-                })
-                .collect(),
-        })
-        .into_response(),
+        Ok(Ok(Ok(approved))) => {
+            let mut machines = Vec::with_capacity(approved.len());
+            for record in approved {
+                let at = approved_at(&record);
+                let summary = summary_pairing
+                    .summary_of(&record)
+                    .await
+                    .unwrap_or_else(|error| {
+                        log::warn!("an approved machine's summary can't be read: {error:?}");
+                        None
+                    });
+                let listed = ListedAgent {
+                    record,
+                    looks_like: None,
+                    second_machine_at: None,
+                    old_hub_gone: None,
+                    // A machine back after a recovery never told this
+                    // hub of a hold.
+                    held_after_leaving: None,
+                    // A waiting machine isn't in the registry until the
+                    // list commits, so the hub holds no refused
+                    // connection for it.
+                    refused_connection: None,
+                    intake: None,
+                    summary,
+                };
+                machines.push(agent_dto(&listed, at));
+            }
+            axum::Json(api::HubAgentsDto { machines }).into_response()
+        }
         Ok(Ok(Err(refused))) => list_refusal(refused),
         Ok(Err(refused)) => ask_refusal(refused),
         Err(stopped) => {
@@ -339,6 +349,24 @@ fn shown_for(until: Timestamp, now: Timestamp) -> u64 {
 }
 
 /// The agent as the page lists it, `now` the time the list was read.
+fn summary_dto(summary: &PairingSummary) -> api::PairingSummaryDto {
+    api::PairingSummaryDto {
+        pausing: summary
+            .pausing
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        pausing_more: summary.pausing_more,
+        hub_commands: summary.hub_commands,
+        left_out: summary
+            .left_out
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        left_out_more: summary.left_out_more,
+    }
+}
+
 fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
     let record = &listed.record;
     let (status, since) = match record.status {
@@ -384,6 +412,7 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
             .refused_connection
             .as_ref()
             .map(super::machines::refused_connection_dto),
+        summary: listed.summary.as_ref().map(summary_dto),
         recovered: listed.intake.is_some(),
         shares_name: listed
             .intake

@@ -31,6 +31,26 @@ fn losing_released(leasing: &Leasing) -> crate::sync::SyncWithHub {
     )
 }
 
+/// A sync says in its `Hello` what pairing changes on the machine, from
+/// its configuration (#2218).
+#[tokio::test]
+async fn a_sync_says_what_pairing_changes_in_its_hello() {
+    let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+    leasing.sync.sync_once().await.unwrap();
+    let hellos = sent_of(&leasing.connector, &domain::fleet::hello_kind());
+    let hello = api::sync::HelloPayload::from_bytes(hellos.last().unwrap()).unwrap();
+    assert_eq!(
+        hello.summary,
+        Some(api::sync::PairingSummaryPayload {
+            pausing: vec!["photos".to_owned()],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![],
+            left_out_more: 0,
+        })
+    );
+}
+
 /// A machine lets go of a lease before it sends its release, so a release
 /// the hub took but whose answer was lost leaves the machine holding
 /// nothing: were the entry to ask to maintain the repository again, it

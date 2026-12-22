@@ -25,6 +25,7 @@ mod leases;
 mod locations;
 mod outbox;
 mod ownership;
+mod pairing_summary;
 mod pre_update_copy;
 mod proposals;
 mod report;

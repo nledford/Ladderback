@@ -297,7 +297,9 @@ fn machine_holds_no_pin(agent: &mut Agent) {
 
 const PHOTOS_ID: &str = "0101010101010101010101010101010101010101010101010101010101010101";
 
-#[given(expr = "the machine's config.toml asks to maintain {string} itself and leaves {string} out")]
+#[given(
+    expr = "the machine's config.toml asks to maintain {string} itself and leaves {string} out"
+)]
 fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
     let folder = testkit::daemon::config_dir(&machine_root(agent));
     std::fs::create_dir_all(&folder).expect("the machine's config folder");
@@ -333,8 +335,7 @@ fn says_summary_unknown(agent: &mut Agent) {
     let said = said(agent);
     assert!(said.success, "{said:?}");
     assert!(
-        said
-            .stderr
+        said.stderr
             .contains("The machine hasn't said what pairing changes on it."),
         "{said:?}"
     );

@@ -713,6 +713,11 @@ async fn approve(
             ("fingerprint", text(Fingerprint::of_key(&agent.key))),
         ],
     )?;
+    let summary = match pairing.summary_of(&agent).await {
+        Ok(summary) => summary,
+        Err(error) => return hub_refused(localizer, &error),
+    };
+    say_pairing_summary(localizer, summary.as_ref())?;
     if !confirmed(localizer, &APPROVE, terminal::stdin_is_terminal(), yes)? {
         return Ok(ExitCode::FAILURE);
     }
@@ -728,6 +733,83 @@ async fn approve(
         Ok(Err(refused)) => approval_refused(localizer, refused, &name),
         Err(error) => hub_refused(localizer, &error),
     }
+}
+
+/// Says what pairing changes on the machine `summary` describes, or that
+/// the machine hasn't said, before `pairing-token --approve` asks.
+fn say_pairing_summary(
+    localizer: &Localizer,
+    summary: Option<&domain::fleet::PairingSummary>,
+) -> io::Result<()> {
+    for (id, args) in pairing_summary_lines(summary) {
+        say(localizer, id, &args)?;
+    }
+    Ok(())
+}
+
+/// The lines [`say_pairing_summary`] says, in order.
+fn pairing_summary_lines(
+    summary: Option<&domain::fleet::PairingSummary>,
+) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
+    let Some(summary) = summary else {
+        return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
+    };
+    let names = |aliases: &[domain::RepositoryAlias]| -> MsgArg {
+        text(
+            aliases
+                .iter()
+                .map(domain::RepositoryAlias::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    };
+    let pauses = if summary.pausing.is_empty() {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
+            Vec::new(),
+        )
+    } else if summary.pausing_more == 0 {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+            vec![("names", names(&summary.pausing))],
+        )
+    } else {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+            vec![
+                ("names", names(&summary.pausing)),
+                ("more", MsgArg::Count(summary.pausing_more)),
+            ],
+        )
+    };
+    let commands = (
+        if summary.hub_commands {
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON
+        } else {
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF
+        },
+        Vec::new(),
+    );
+    let left_out = if summary.left_out.is_empty() {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
+            Vec::new(),
+        )
+    } else if summary.left_out_more == 0 {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+            vec![("names", names(&summary.left_out))],
+        )
+    } else {
+        (
+            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+            vec![
+                ("names", names(&summary.left_out)),
+                ("more", MsgArg::Count(summary.left_out_more)),
+            ],
+        )
+    };
+    vec![pauses, commands, left_out]
 }
 
 /// `pairing-token --forget-computer`: forgets the computer the hub took
@@ -1192,6 +1274,14 @@ fn own_name() -> Result<AskedName, NotAHostname> {
     )
 }
 
+/// What pairing changes on this machine, from its config, when it can be
+/// read; none when there is no config or it can't be read.
+fn pairing_summary_here() -> Option<domain::fleet::PairingSummary> {
+    dirs::config_dir()
+        .and_then(|folder| crate::check_keyring::read_config(&folder.join("config.toml")).ok())
+        .map(|config| app::pairing::pairing_summary(&config))
+}
+
 /// Says that `name` isn't a hostname a hub takes.
 fn say_not_a_hostname(localizer: &Localizer, NotAHostname(name): NotAHostname) -> io::Result<()> {
     say(
@@ -1562,7 +1652,7 @@ async fn connect_to_hub(
         }
     };
     let outcome = connecting(Arc::clone(&identity), data_dir)
-        .connect(agent_id, hostname, machine_zone())
+        .connect_with_summary(agent_id, hostname, machine_zone(), pairing_summary_here())
         .await;
     // Two hubs recovered from one Recovery Kit that the pin keeps are said
     // after the connection, from the pin read again: one this connection
@@ -2168,6 +2258,78 @@ mod tests {
         );
         let (id, _) = start_refusal(&HubPairingError::TokenLife);
         assert_eq!(id, msg::CLI_HUB_KEYS_FAILED);
+    }
+
+    /// Approving a machine says each part of its pairing summary, with
+    /// counts past the first four, or that it hasn't said (#2218).
+    #[test]
+    fn approving_says_each_part_of_the_summary_or_that_the_machine_hasnt_said() {
+        let alias = |name: &str| domain::RepositoryAlias::parse(name).expect("an alias");
+        assert_eq!(
+            pairing_summary_lines(None),
+            [(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())]
+        );
+        let summary = domain::fleet::PairingSummary::new(
+            vec![alias("photos"), alias("docs")],
+            false,
+            vec![alias("spare")],
+        );
+        assert_eq!(
+            pairing_summary_lines(Some(&summary)),
+            [
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+                    vec![("names", MsgArg::Text("photos, docs".to_owned()))],
+                ),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+                    vec![("names", MsgArg::Text("spare".to_owned()))],
+                ),
+            ]
+        );
+        let more = domain::fleet::PairingSummary {
+            pausing: vec![alias("photos")],
+            pausing_more: 2,
+            hub_commands: true,
+            left_out: vec![alias("spare")],
+            left_out_more: 3,
+        };
+        assert_eq!(
+            pairing_summary_lines(Some(&more)),
+            [
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+                    vec![
+                        ("names", MsgArg::Text("photos".to_owned())),
+                        ("more", MsgArg::Count(2)),
+                    ],
+                ),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON, vec![]),
+                (
+                    msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+                    vec![
+                        ("names", MsgArg::Text("spare".to_owned())),
+                        ("more", MsgArg::Count(3)),
+                    ],
+                ),
+            ]
+        );
+        let none = domain::fleet::PairingSummary {
+            pausing: vec![],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec![],
+            left_out_more: 0,
+        };
+        assert_eq!(
+            pairing_summary_lines(Some(&none)),
+            [
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE, vec![]),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE, vec![]),
+            ]
+        );
     }
 
     /// A registry the hub can't read stops its start with the message that

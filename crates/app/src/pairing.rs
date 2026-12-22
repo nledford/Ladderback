@@ -24,6 +24,7 @@ pub use agent::{
 };
 pub use channel::{AgentChannel, ChannelError, HubGrants};
 pub use client::{PairFailure, PairWithHub};
+pub(crate) use connection::Introduction;
 pub use connection::{
     AfterLeaving, ConnectFailure, ConnectToHub, Connected, ForkMarkFailed, Forked,
 };

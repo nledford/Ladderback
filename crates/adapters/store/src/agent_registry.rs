@@ -9,10 +9,10 @@ use domain::fleet::{
     HostnameKey, IntakeApproval, IntakeApprovalView, IntakeApprovals, IntakeApprovalsView,
     IntakeEntry, IntakeRead, IntakeRequest, IntakeView, KEY_BYTES, Leaving, MachineCheck,
     MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE, PairRefusal, PairRequest,
-    Pairing, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey, RemovalRefused,
-    SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token, decide_approval,
-    decide_intake, decide_intake_approval, decide_intake_approvals, decide_pairing, decide_proof,
-    decide_removal, voids_tokens_for_new_key,
+    Pairing, PairingSummary, PairingView, ProofRefusal, ProofRequest, ProofView, Proved, PublicKey,
+    RemovalRefused, SecondMachine, TokenId, TokenRecord, TokenUse, Tombstone, admits_unused_token,
+    decide_approval, decide_intake, decide_intake_approval, decide_intake_approvals,
+    decide_pairing, decide_proof, decide_removal, voids_tokens_for_new_key,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -212,6 +212,22 @@ async fn spend(tx: &mut SqliteConnection, request: &PairRequest) -> Result<(), S
         .await
         .map_err(unavailable)?;
     Ok(())
+}
+
+/// The pairing summary the waiting entry for `agent_id` and `key` holds,
+/// before the entry is dropped (#2218).
+async fn intake_summary(
+    conn: &mut SqliteConnection,
+    agent_id: AgentId,
+    key: &PublicKey,
+) -> Result<Option<String>, StoreError> {
+    let found: Option<Option<String>> = sqlx::query_scalar(sql::INTAKE_SUMMARY)
+        .bind(row::agent_id_text(agent_id))
+        .bind(key.as_bytes().as_slice())
+        .fetch_optional(conn)
+        .await
+        .map_err(unavailable)?;
+    Ok(found.flatten())
 }
 
 #[async_trait]
@@ -502,6 +518,51 @@ impl AgentRegistry for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_summary(
+        &self,
+        agent_id: AgentId,
+        summary: &PairingSummary,
+    ) -> Result<(), StoreError> {
+        let encoded = crate::pairing_summary::encode(summary)?;
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        sqlx::query(sql::RECORD_SUMMARY)
+            .bind(encoded)
+            .bind(row::agent_id_text(agent_id))
+            .execute(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn record_intake_summary(
+        &self,
+        agent_id: AgentId,
+        key: &PublicKey,
+        summary: &PairingSummary,
+    ) -> Result<(), StoreError> {
+        let encoded = crate::pairing_summary::encode(summary)?;
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        sqlx::query(sql::RECORD_INTAKE_SUMMARY)
+            .bind(encoded)
+            .bind(row::agent_id_text(agent_id))
+            .bind(key.as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, PairingSummary)>, StoreError> {
+        let _call = self.call().await;
+        let rows = sqlx::query(sql::SUMMARIES)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::pairing_summary).collect()
     }
 
     async fn record_seen(&self, agent_id: AgentId, now: Timestamp) -> Result<(), StoreError> {
@@ -856,6 +917,11 @@ impl AgentRegistry for SqliteStore {
         };
         let decided = decide_intake_approval(&view, agent_id, &key, now);
         let approved = decided.approved.as_ref().ok();
+        let summary = if approved.is_some() {
+            intake_summary(&mut tx, agent_id, &key).await?
+        } else {
+            None
+        };
         let gone = approved
             .map(|approved| (approved.record.agent_id, approved.record.key))
             .into_iter()
@@ -870,6 +936,14 @@ impl AgentRegistry for SqliteStore {
         }
         if let Some(approved) = approved {
             write_agent(&mut tx, &approved.record, true).await?;
+            if let Some(summary) = summary {
+                sqlx::query(sql::RECORD_SUMMARY)
+                    .bind(summary)
+                    .bind(id.as_str())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unavailable)?;
+            }
             sqlx::query(sql::KEEP_MACHINE_BINDING)
                 .bind(id.as_str())
                 .bind(i64::from(approved.kind.byte()))
@@ -945,9 +1019,18 @@ impl AgentRegistry for SqliteStore {
             IntakeApprovals::Applied { approved, dropped } => {
                 for approved in approved {
                     let record = &approved.record;
+                    let id = row::agent_id_text(record.agent_id);
+                    let summary = intake_summary(&mut tx, record.agent_id, &record.key).await?;
                     drop_intake_entry(&mut tx, record.agent_id, &record.key).await?;
                     write_agent(&mut tx, record, true).await?;
-                    let id = row::agent_id_text(record.agent_id);
+                    if let Some(summary) = summary {
+                        sqlx::query(sql::RECORD_SUMMARY)
+                            .bind(summary)
+                            .bind(id.as_str())
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(unavailable)?;
+                    }
                     sqlx::query(sql::KEEP_MACHINE_BINDING)
                         .bind(id.as_str())
                         .bind(i64::from(approved.kind.byte()))

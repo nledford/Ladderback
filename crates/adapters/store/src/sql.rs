@@ -748,6 +748,26 @@ pub(crate) mod hub {
     /// none, over the one it held. Parameters: the version, the agent ID.
     pub(crate) const RECORD_VERSION: &str = "UPDATE machines SET version = ? WHERE id = ?";
 
+    /// Keeps what an agent's `Hello` said pairing changes on it, NULL for
+    /// none, over the one it held. Parameters: the summary JSON, the agent
+    /// ID.
+    pub(crate) const RECORD_SUMMARY: &str = "UPDATE machines SET summary_json = ? WHERE id = ?";
+
+    /// Keeps what a waiting machine's `Hello` said pairing changes on it,
+    /// over the one it held. Parameters: the summary JSON, the machine ID,
+    /// the pubkey.
+    pub(crate) const RECORD_INTAKE_SUMMARY: &str =
+        "UPDATE hub_intake SET summary_json = ? WHERE machine_id = ? AND pubkey = ?";
+
+    /// Every machine whose row holds a pairing summary: registered agents
+    /// and those waiting after a recovery.
+    pub(crate) const SUMMARIES: &str = concat!(
+        "SELECT id AS machine_id, pubkey, summary_json FROM machines ",
+        "WHERE summary_json IS NOT NULL UNION ALL ",
+        "SELECT machine_id, pubkey, summary_json FROM hub_intake ",
+        "WHERE summary_json IS NOT NULL"
+    );
+
     /// Keeps when the hub last heard from an agent: when its live
     /// connection ended (decision 159). Parameters: the time in
     /// milliseconds, the agent ID.
@@ -882,6 +902,11 @@ pub(crate) mod hub {
     /// order: the agent ID, the key.
     pub(crate) const DROP_INTAKE_ENTRY: &str =
         "DELETE FROM hub_intake WHERE machine_id = ? AND pubkey = ?";
+
+    /// The pairing summary a waiting machine's entry holds, or NULL when
+    /// it holds none. Parameters, in order: the agent ID, the key.
+    pub(crate) const INTAKE_SUMMARY: &str =
+        "SELECT summary_json FROM hub_intake WHERE machine_id = ? AND pubkey = ?";
 
     /// Drops the machine waiting under an agent ID and key that began
     /// waiting after a moment, and answers it in the columns

@@ -11,26 +11,26 @@ use api::MsgArg;
 use api::sync::{
     AckPayload, AgentApproval, AgentFrame, FloorPayload, GrantPayload, GrantsPayload,
     HandoverFrame, HeldAfterLeavingPayload, HelloPayload, HolderFrame, HubFrame, MAX_FRAME_BYTES,
-    OldHubGonePayload, OutboxPayload, RecoveryFrame, RefusedPayload, ReleasePayload,
-    ReleasedPayload, RepoPayload, ReportPayload, ReposPayload, WarningCountPayload, WelcomePayload,
-    WithheldPayload,
+    OldHubGonePayload, OutboxPayload, PairingSummaryPayload, RecoveryFrame, RefusedPayload,
+    ReleasePayload, ReleasedPayload, RepoPayload, ReportPayload, ReposPayload, WarningCountPayload,
+    WelcomePayload, WithheldPayload,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain::fleet::{
     Accepts, Ack, AgentEnvelope, AgentReport, Approval, BindingKind, Challenge, Connect,
     EpochSeconds, FailureDetail, FailureWords, Handshakes, Happening, Hello, Holder, Hostname,
-    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MachineFingerprint, MachineVersion, MachineZone, Nonce,
-    OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired, Proof, Protocols, PublicKey, Recovery,
-    Refused, ReportSeq, SIGNATURE_BYTES, ShapesRead, Signature, WarningCount, WarningCounts,
-    Welcome, WireName,
+    HubEnvelope, KEY_BYTES, MAX_RECOVERIES, MAX_SUMMARY_REPOSITORIES, MachineFingerprint,
+    MachineVersion, MachineZone, Nonce, OutboxEpoch, OutboxPosition, Pair, PairAnswer, Paired,
+    PairingSummary, Proof, Protocols, PublicKey, Recovery, Refused, ReportSeq, SIGNATURE_BYTES,
+    ShapesRead, Signature, WarningCount, WarningCounts, Welcome, WireName,
 };
 use domain::maintenance::{
     Grant, LeaseEpoch, MAX_HELD_BY_BYTES, OldHubGone, Refusal, RepoGrants, ReportedFloor,
     ReportedHold, RepositoryReport,
 };
 use domain::planning::Maintenance;
-use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
+use domain::{AgentId, OperationId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
 
 use super::proven::HubBuild;
 
@@ -259,8 +259,55 @@ pub fn hello_payload(hello: &Hello) -> Vec<u8> {
             .as_ref()
             .map(held_after_leaving_payload),
         reads: reads_names(hello.reads),
+        summary: hello.summary.as_ref().map(pairing_summary_payload),
     }
     .to_bytes()
+}
+
+/// A machine's pairing summary on the wire (#2218).
+fn pairing_summary_payload(summary: &PairingSummary) -> PairingSummaryPayload {
+    PairingSummaryPayload {
+        pausing: summary
+            .pausing
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        pausing_more: summary.pausing_more,
+        hub_commands: summary.hub_commands,
+        left_out: summary
+            .left_out
+            .iter()
+            .map(|alias| alias.as_str().to_owned())
+            .collect(),
+        left_out_more: summary.left_out_more,
+    }
+}
+
+/// The pairing summary a `Hello` carries, read where it enters (#2218):
+/// each list at most [`MAX_SUMMARY_REPOSITORIES`] valid aliases, a longer
+/// list or a name that isn't one refusing the frame.
+fn pairing_summary(payload: PairingSummaryPayload) -> Result<PairingSummary, WireRefused> {
+    let mut pausing = Vec::with_capacity(payload.pausing.len());
+    if payload.pausing.len() > MAX_SUMMARY_REPOSITORIES {
+        return Err(WireRefused);
+    }
+    for name in payload.pausing {
+        pausing.push(RepositoryAlias::parse(&name).map_err(|_| WireRefused)?);
+    }
+    if payload.left_out.len() > MAX_SUMMARY_REPOSITORIES {
+        return Err(WireRefused);
+    }
+    let mut left_out = Vec::with_capacity(payload.left_out.len());
+    for name in payload.left_out {
+        left_out.push(RepositoryAlias::parse(&name).map_err(|_| WireRefused)?);
+    }
+    Ok(PairingSummary {
+        pausing,
+        pausing_more: payload.pausing_more,
+        hub_commands: payload.hub_commands,
+        left_out,
+        left_out_more: payload.left_out_more,
+    })
 }
 
 /// Where an outbox stands, on the wire: its epoch as its UUID's text.
@@ -312,7 +359,7 @@ pub fn read_hello(bytes: &[u8]) -> Result<Hello, WireRefused> {
             .as_ref()
             .and_then(held_after_leaving),
         reads: reads_of(payload.reads.as_ref()),
-        summary: None,
+        summary: payload.summary.map(pairing_summary).transpose()?,
     })
 }
 

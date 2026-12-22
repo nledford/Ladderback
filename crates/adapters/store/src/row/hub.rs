@@ -6,8 +6,8 @@
 use app::ports::StoreError;
 use domain::fleet::{
     AgentRecord, AgentStatus, BindingKind, Hostname, IntakeEntry, IntakeFrom, KEY_BYTES,
-    MachineFingerprint, MachineVersion, MachineZone, PublicKey, SecondMachine, TokenRecord,
-    TokenUse, Tombstone,
+    MachineFingerprint, MachineVersion, MachineZone, PairingSummary, PublicKey, SecondMachine,
+    TokenRecord, TokenUse, Tombstone,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
 use domain::{AgentId, Uuid};
@@ -35,6 +35,16 @@ pub(crate) fn agent_id_text(id: AgentId) -> String {
 }
 
 impl Reader<'_> {
+    /// A row's `summary_json` column: the pairing summary the machine's
+    /// `Hello` gave (#2218), or none.
+    fn pairing_summary(&self, column: &str) -> Result<Option<PairingSummary>, StoreError> {
+        let Some(text) = self.text(column)? else {
+            return Ok(None);
+        };
+        crate::pairing_summary::decode(&text)
+            .map(Some)
+            .map_err(|why| self.corrupt(column, why))
+    }
     fn key(&self, column: &str) -> Result<Option<PublicKey>, StoreError> {
         let Some(bytes) = self.blob(column)? else {
             return Ok(None);
@@ -269,6 +279,26 @@ pub(crate) fn intake_entry(row: &SqliteRow) -> Result<IntakeEntry, StoreError> {
         last_seen: reader.required_time("last_seen")?,
         machine: reader.machine()?,
     })
+}
+
+/// A row of `machines` or `hub_intake` with a pairing summary (#2218): the
+/// machine's ID, key and what its `Hello` said pairing changes on it.
+pub(crate) fn pairing_summary(
+    row: &SqliteRow,
+) -> Result<(AgentId, PublicKey, PairingSummary), StoreError> {
+    let mut reader = Reader {
+        row,
+        scope: "a pairing summary".to_owned(),
+    };
+    let agent_id = reader
+        .agent_id("machine_id")?
+        .ok_or_else(|| reader.corrupt("machine_id", "is NULL"))?;
+    reader.scope = format!("the pairing summary of {}", agent_id_text(agent_id));
+    let key = reader.required_key("pubkey")?;
+    let summary = reader
+        .pairing_summary("summary_json")?
+        .ok_or_else(|| reader.corrupt("summary_json", "is NULL"))?;
+    Ok((agent_id, key, summary))
 }
 
 /// A row of `agents` under whose ID a second computer was refused: its ID

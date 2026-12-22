@@ -1,4 +1,6 @@
-use api::sync::{AgentFrame, HelloPayload, HolderFrame, HubFrame, WelcomePayload};
+use api::sync::{
+    AgentFrame, HelloPayload, HolderFrame, HubFrame, PairingSummaryPayload, WelcomePayload,
+};
 use domain::fleet::{
     BindingKind, Challenge, Connect, EpochSeconds, Handshakes, Holder, Hostname, KEY_BYTES,
     MAX_READS, MAX_READS_NAME_BYTES, MachineZone, Nonce, Pair, PairAnswer, Paired, PublicKey,
@@ -504,8 +506,8 @@ fn hello() -> Hello {
 
 #[test]
 fn a_hello_carries_the_summary_of_what_pairing_changes_on_the_machine() {
-    use domain::fleet::PairingSummary;
     use domain::RepositoryAlias;
+    use domain::fleet::PairingSummary;
 
     let summary = PairingSummary::new(
         vec![RepositoryAlias::parse("photos").unwrap()],
@@ -517,6 +519,33 @@ fn a_hello_carries_the_summary_of_what_pairing_changes_on_the_machine() {
         ..hello()
     };
     assert_eq!(read_hello(&hello_payload(&told)), Ok(told));
+}
+
+#[test]
+fn a_hello_refuses_a_summary_past_its_bounds_or_without_aliases() {
+    let base = || HelloPayload::from_bytes(&hello_payload(&hello())).unwrap();
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let summary = |pausing: Vec<String>, left_out: Vec<String>| PairingSummaryPayload {
+        pausing,
+        pausing_more: 0,
+        hub_commands: true,
+        left_out,
+        left_out_more: 0,
+    };
+    let bound = ["a", "b", "c", "d"];
+    let mut at_bound = base();
+    at_bound.summary = Some(summary(names(&bound), names(&bound)));
+    assert!(read_hello(&at_bound.to_bytes()).unwrap().summary.is_some());
+    for summary in [
+        summary(names(&["a", "b", "c", "d", "e"]), names(&[])),
+        summary(names(&[]), names(&["a", "b", "c", "d", "e"])),
+        summary(names(&["bad/alias"]), names(&[])),
+        summary(names(&[]), names(&["bad/alias"])),
+    ] {
+        let mut payload = base();
+        payload.summary = Some(summary);
+        assert_eq!(read_hello(&payload.to_bytes()), Err(WireRefused));
+    }
 }
 
 #[test]

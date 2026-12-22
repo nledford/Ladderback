@@ -28,7 +28,9 @@ use crate::leases::MaintenanceLeases;
 use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
-use crate::pairing::{AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected};
+use crate::pairing::{
+    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, Introduction,
+};
 use crate::ports::{
     Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
 };
@@ -360,15 +362,27 @@ impl SyncWithHub {
             },
             None => crate::pairing::AfterLeaving::default(),
         };
+        let summary = match &self.leases {
+            Some(leasing) => leasing
+                .config
+                .load()
+                .await
+                .ok()
+                .map(|config| crate::pairing::pairing_summary(&config)),
+            None => None,
+        };
         let connected = self
             .connect
-            .connect_stating(
+            .connect_introducing(
                 self.agent_id,
-                self.hostname.clone(),
-                self.zone.clone(),
-                stated,
-                accepts,
-                leaving,
+                Introduction {
+                    hostname: self.hostname.clone(),
+                    zone: self.zone.clone(),
+                    outbox: stated,
+                    accepts,
+                    leaving,
+                    summary,
+                },
             )
             .await;
         if let Some(standing) = &self.standing {

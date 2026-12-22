@@ -70,6 +70,7 @@ Feature: Approving a waiting machine on the hub's page
     Given a hub with sign-in off
     And a machine named "demo-laptop" waits for approval on the hub
     When I open the address "/settings#machines"
+    And I skip to the content
     Then the table "Waiting for approval" says "Hasn't said what pairing changes on it"
     When I press Tab until focus is on the button "Approve demo-laptop"
     And I press Enter

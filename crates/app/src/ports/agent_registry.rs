@@ -3,8 +3,8 @@ use domain::fleet::{
     AgentRecord, ApprovalRefused, ApprovalSelection, Fingerprint, Intake, IntakeApproval,
     IntakeApprovals, IntakeEntry, IntakeRead, IntakeRefusal, IntakeRequest, Leaving, MachineCheck,
     MachineFingerprint, MachineVersion, MachineZone, PairRefusal, PairRequest, Pairing,
-    ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused, SecondMachine, TokenId,
-    TokenRecord, Tombstone,
+    PairingSummary, ProofRefusal, ProofRequest, Proved, PublicKey, RemovalRefused, SecondMachine,
+    TokenId, TokenRecord, Tombstone,
 };
 use domain::maintenance::HeardOldHubGone;
 use domain::{AgentId, Timestamp};
@@ -102,6 +102,30 @@ pub trait AgentRegistry: Send + Sync {
         agent_id: AgentId,
         version: Option<&MachineVersion>,
     ) -> Result<(), StoreError>;
+
+    /// Keeps `summary` on the pending machine's row for the agent
+    /// registered under `agent_id` (#2218). An ID it doesn't hold changes
+    /// nothing.
+    async fn record_summary(
+        &self,
+        agent_id: AgentId,
+        summary: &PairingSummary,
+    ) -> Result<(), StoreError>;
+
+    /// Keeps `summary` on the waiting machine's row for the entry of the
+    /// intake under `agent_id` and `key` (#2218). None it doesn't hold
+    /// changes nothing.
+    async fn record_intake_summary(
+        &self,
+        agent_id: AgentId,
+        key: &PublicKey,
+        summary: &PairingSummary,
+    ) -> Result<(), StoreError>;
+
+    /// Every pairing summary the registry holds, from the rows of
+    /// registered agents and of machines waiting after a recovery (#2218),
+    /// each by the machine's ID and key.
+    async fn summaries(&self) -> Result<Vec<(AgentId, PublicKey, PairingSummary)>, StoreError>;
 
     /// Keeps `now` as when the hub last heard from the agent registered
     /// under `agent_id`: when its live connection ended, so a machine that

@@ -5,10 +5,9 @@ use domain::fleet::{
     FIRST_SEQUENCE, Fingerprint, Followed, ForkId, ForkedHubs, Hello, Hostname, HubAddress,
     HubEnvelope, HubPin, HubRoute, MachineFingerprint, MachineIdentifier, MachineVersion,
     MachineZone, Nonce, OutboxPosition, PROTOCOLS, PairAnswer, PairingSummary, PayloadDigest,
-    PinRefused, Proof,
-    PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile, ShapesRead, SignedMessage,
-    SigningSeed, Welcome, WelcomeRefused, follow_recoveries, fork_between, hello_kind,
-    welcome_kind,
+    PinRefused, Proof, PublicKey, Recovery, Refused, RouteRefused, RouteSession, SeedFile,
+    ShapesRead, SignedMessage, SigningSeed, Welcome, WelcomeRefused, follow_recoveries,
+    fork_between, hello_kind, welcome_kind,
 };
 use domain::maintenance::OldHubGone;
 use domain::{AgentId, SignedDuration};
@@ -197,17 +196,17 @@ pub struct AfterLeaving {
 /// zone, none when its zone has no IANA name, and where its outbox stands,
 /// none when the connection carries no reports or the outbox holds none
 /// yet.
-struct Introduction {
-    hostname: Hostname,
-    zone: Option<MachineZone>,
-    outbox: Option<OutboxPosition>,
+pub(crate) struct Introduction {
+    pub(crate) hostname: Hostname,
+    pub(crate) zone: Option<MachineZone>,
+    pub(crate) outbox: Option<OutboxPosition>,
     /// The commands it takes from its hub; none said when the caller takes
     /// none (decision 176).
-    accepts: Option<Accepts>,
+    pub(crate) accepts: Option<Accepts>,
     /// What it tells of the hub the machine left (#2078).
-    leaving: AfterLeaving,
+    pub(crate) leaving: AfterLeaving,
     /// What pairing changes on the machine (#2218).
-    summary: Option<PairingSummary>,
+    pub(crate) summary: Option<PairingSummary>,
 }
 
 impl ConnectToHub {
@@ -263,14 +262,16 @@ impl ConnectToHub {
         zone: Option<MachineZone>,
         summary: Option<PairingSummary>,
     ) -> Result<Connected, ConnectFailure> {
-        self.connect_stating_with_summary(
+        self.connect_introducing(
             agent_id,
-            hostname,
-            zone,
-            None,
-            None,
-            AfterLeaving::default(),
-            summary,
+            Introduction {
+                hostname,
+                zone,
+                outbox: None,
+                accepts: None,
+                leaving: AfterLeaving::default(),
+                summary,
+            },
         )
         .await
         .map(|(connected, _)| connected)
@@ -325,24 +326,35 @@ impl ConnectToHub {
         accepts: Option<Accepts>,
         leaving: AfterLeaving,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
-        self.connect_stating_with_summary(
-            agent_id, hostname, zone, outbox, accepts, leaving, None,
+        self.connect_introducing(
+            agent_id,
+            Introduction {
+                hostname,
+                zone,
+                outbox,
+                accepts,
+                leaving,
+                summary: None,
+            },
         )
         .await
     }
 
-    /// [`Self::connect_stating`], its `Hello` carrying `summary` of what
-    /// pairing changes on the machine (#2218).
-    pub async fn connect_stating_with_summary(
+    /// [`Self::connect_stating`], its `Hello` saying what `introduction`
+    /// gives, including what pairing changes on the machine (#2218).
+    pub(crate) async fn connect_introducing(
         &self,
         agent_id: AgentId,
-        hostname: Hostname,
-        zone: Option<MachineZone>,
-        outbox: Option<OutboxPosition>,
-        accepts: Option<Accepts>,
-        leaving: AfterLeaving,
-        summary: Option<PairingSummary>,
+        introduction: Introduction,
     ) -> Result<(Connected, AgentChannel), ConnectFailure> {
+        let Introduction {
+            hostname,
+            zone,
+            outbox,
+            accepts,
+            leaving,
+            summary,
+        } = introduction;
         let (pin, seed) = self.paired().await?;
         let mut first = None;
         let mut chosen: Option<Opened> = None;

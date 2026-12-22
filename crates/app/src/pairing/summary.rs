@@ -1,31 +1,50 @@
 //! What a machine tells its hub pairing changes on it (#2218).
 
 use domain::fleet::PairingSummary;
-use domain::planning::AgentConfig;
+use domain::maintenance::HeldLeases;
+use domain::planning::{AgentConfig, HubCommands, Maintenance};
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it pauses, whether it takes its
 /// hub's commands, and repositories its report to a hub leaves out.
+///
+/// A repository is left out when its entry records no ID, or when even a
+/// hub that reads report pages would leave it out of the report.
 pub fn pairing_summary(config: &AgentConfig) -> PairingSummary {
-    let _ = config;
-    todo!()
+    let plan = crate::leases::report_plan(config, true, &HeldLeases::default());
+    let mut pausing = Vec::new();
+    let mut left_out = Vec::new();
+    for (alias, entry) in config.repositories() {
+        if entry.maintenance == Maintenance::Local {
+            pausing.push(alias.clone());
+        }
+        if entry.id.as_ref().is_none_or(|id| plan.leaves_out(id)) {
+            left_out.push(alias.clone());
+        }
+    }
+    PairingSummary::new(
+        pausing,
+        config.agent().hub_commands == HubCommands::On,
+        left_out,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use domain::RepositoryAlias;
+    use domain::RepositoryId;
     use domain::planning::{
         AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
-    use domain::RepositoryId;
 
     fn alias(name: &str) -> RepositoryAlias {
         RepositoryAlias::parse(name).unwrap()
     }
 
     fn entry(
+        name: &str,
         id: Option<RepositoryId>,
         maintenance: domain::planning::Maintenance,
     ) -> RepositoryConfig {
@@ -33,7 +52,7 @@ mod tests {
             locations: Default::default(),
             id,
             settings: RepositorySettings {
-                repository: "/srv/demo".to_owned(),
+                repository: format!("/srv/{name}"),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: Default::default(),
@@ -51,8 +70,11 @@ mod tests {
     fn the_summary_names_what_pauses_commands_and_what_is_left_out() {
         let id = RepositoryId::parse(&"01".repeat(32)).unwrap();
         let repositories = [
-            (alias("photos"), entry(Some(id), Maintenance::Local)),
-            (alias("spare"), entry(None, Maintenance::Hub)),
+            (
+                alias("photos"),
+                entry("photos", Some(id), Maintenance::Local),
+            ),
+            (alias("spare"), entry("spare", None, Maintenance::Hub)),
         ]
         .into_iter()
         .collect();
@@ -67,5 +89,37 @@ mod tests {
             pairing_summary(&config),
             PairingSummary::new(vec![alias("photos")], true, vec![alias("spare")])
         );
+    }
+
+    #[test]
+    fn the_summary_counts_the_repositories_past_a_pages_limit_and_obeying_no_hub_commands() {
+        let repositories = (0..73_u8)
+            .map(|n| {
+                let id = RepositoryId::parse(&format!("{:02x}", n + 1).repeat(32)).unwrap();
+                (
+                    alias(&format!("repo-{n:02}")),
+                    entry(&format!("repo-{n:02}"), Some(id), Maintenance::Local),
+                )
+            })
+            .collect();
+        let settings = AgentSettings {
+            hub_commands: domain::planning::HubCommands::Off,
+            ..AgentSettings::default()
+        };
+        let config = AgentConfig::new(settings, Hooks::default(), repositories, vec![]).unwrap();
+        let summary = pairing_summary(&config);
+        assert!(!summary.hub_commands);
+        assert_eq!(
+            summary.pausing,
+            vec![
+                alias("repo-00"),
+                alias("repo-01"),
+                alias("repo-02"),
+                alias("repo-03")
+            ]
+        );
+        assert_eq!(summary.pausing_more, 69);
+        assert_eq!(summary.left_out, vec![alias("repo-72")]);
+        assert_eq!(summary.left_out_more, 0);
     }
 }

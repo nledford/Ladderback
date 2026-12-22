@@ -91,6 +91,25 @@ async fn the_rows_the_cases_start_from_are_good() {
     );
 }
 
+#[tokio::test]
+async fn a_pairing_summary_past_its_bounds_is_refused_as_corrupt() {
+    let scratch = Scratch::new();
+    let store = scratch.open().await;
+    let mut raw = scratch.raw().await;
+    insert_agent(&mut raw, "00000000000000000001").await;
+    sqlx::query(
+        "UPDATE machines SET summary_json = '{\"pausing\":[\"a\",\"b\",\"c\",\"d\",\"e\"],\
+         \"pausing_more\":0,\"hub_commands\":true,\"left_out\":[],\"left_out_more\":0}' \
+         WHERE id = ?",
+    )
+    .bind(AGENT_ID)
+    .execute(&mut raw)
+    .await
+    .expect("the summary is changed");
+    let detail = corrupt(store.summaries().await, "a summary past its bounds");
+    assert!(detail.contains("summary_json"), "{detail}");
+}
+
 async fn write_counter(raw: &mut SqliteConnection, counter: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO machines (id, pubkey, hostname, hostname_key, status, status_at, counter, \

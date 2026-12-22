@@ -4,8 +4,8 @@
 
 use app::ports::{AgentRegistry, Clock};
 use cucumber::{given, when};
-use domain::fleet::PairingSummary;
 use domain::RepositoryAlias;
+use domain::fleet::PairingSummary;
 
 use super::{Agent, Machine};
 

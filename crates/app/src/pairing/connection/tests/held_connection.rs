@@ -81,6 +81,31 @@ async fn a_sync_taking_commands_names_them_in_its_hello() {
     );
 }
 
+/// A pending machine's `Hello` keeps its pairing summary for approval, and
+/// the hub lists it and answers it by the machine's ID and key (#2218).
+#[tokio::test]
+async fn a_pending_machines_hello_keeps_its_summary_for_approval() {
+    let hub = hub(1);
+    let identity = paired(&hub, 1).await;
+    let connector = Arc::new(LoopbackHubConnector::to(hub.pairing.clone()));
+    let summary = domain::fleet::PairingSummary::new(
+        vec![domain::RepositoryAlias::parse("photos").unwrap()],
+        true,
+        vec![domain::RepositoryAlias::parse("spare").unwrap()],
+    );
+    connecting(identity, connector)
+        .connect_with_summary(agent_id(1), hostname(1), None, Some(summary.clone()))
+        .await
+        .unwrap();
+    let listed = hub.pairing.agents().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].summary, Some(summary.clone()));
+    assert_eq!(
+        hub.pairing.summary_of(&listed[0].record).await.unwrap(),
+        Some(summary)
+    );
+}
+
 /// A task's waker that counts how often it was woken.
 #[derive(Default)]
 struct Woken(std::sync::atomic::AtomicUsize);

@@ -43,7 +43,7 @@ mod hub;
 
 pub(crate) use hub::{
     agent, agent_id_text, counter_text, held_machine, intake_entry, machine_binding, old_hub_gone,
-    pairing_token, second_machine, tombstone,
+    pairing_summary, pairing_token, second_machine, tombstone,
 };
 
 /// One row, and what a report calls it.

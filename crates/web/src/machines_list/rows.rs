@@ -3,7 +3,7 @@
 //! approving or rejecting a machine says. Decided here, on the host;
 //! `settings/machines.rs` draws it.
 
-use api::{HubAgentDto, IanaZone, MsgArg};
+use api::{AgentStatusDto, HubAgentDto, IanaZone, MsgArg};
 use l10n::msg;
 
 use super::shown_ms;
@@ -207,10 +207,72 @@ pub(crate) fn row_notes(row: &HubAgentDto) -> Vec<Words> {
         row.refused_connection
             .as_ref()
             .map(|refused| crate::dashboard::refused_connection_words(&row.hostname, refused)),
+        (row.status == AgentStatusDto::Pending && row.summary.is_none())
+            .then(|| bare(msg::UI_MACHINES_SUMMARY_UNKNOWN_NOTE)),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The sentences the approval review says of what pairing changes on
+/// `row` (#2218): what pauses, whether it takes hub commands, and what its
+/// report leaves out, or that the machine hasn't said.
+pub(crate) fn summary_paragraphs(row: &HubAgentDto) -> Vec<Words> {
+    let Some(summary) = &row.summary else {
+        return vec![Words {
+            id: msg::UI_MACHINES_SUMMARY_UNKNOWN,
+            args: vec![],
+        }];
+    };
+    let names = |aliases: &[String]| MsgArg::Text(aliases.join(", "));
+    let pauses = if summary.pausing.is_empty() {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_PAUSES_NONE,
+            args: vec![],
+        }
+    } else if summary.pausing_more == 0 {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_PAUSES,
+            args: vec![("names", names(&summary.pausing))],
+        }
+    } else {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_PAUSES_MORE,
+            args: vec![
+                ("names", names(&summary.pausing)),
+                ("more", MsgArg::Count(summary.pausing_more)),
+            ],
+        }
+    };
+    let commands = Words {
+        id: if summary.hub_commands {
+            msg::UI_MACHINES_SUMMARY_COMMANDS_ON
+        } else {
+            msg::UI_MACHINES_SUMMARY_COMMANDS_OFF
+        },
+        args: vec![],
+    };
+    let left_out = if summary.left_out.is_empty() {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE,
+            args: vec![],
+        }
+    } else if summary.left_out_more == 0 {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_LEFT_OUT,
+            args: vec![("names", names(&summary.left_out))],
+        }
+    } else {
+        Words {
+            id: msg::UI_MACHINES_SUMMARY_LEFT_OUT_MORE,
+            args: vec![
+                ("names", names(&summary.left_out)),
+                ("more", MsgArg::Count(summary.left_out_more)),
+            ],
+        }
+    };
+    vec![pauses, commands, left_out]
 }
 
 /// The name of `row`'s checkbox in the review of approving several machines

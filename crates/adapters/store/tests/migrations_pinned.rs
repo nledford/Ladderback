@@ -162,6 +162,11 @@ const PINNED: &[(i64, &str, &str)] = &[
         "sync repository conditions",
         "666fc962937f694431376ca1ab9be9ab6c0fe9a3ebeeb9bde814227eab26651880a06027472e60ebace7808da3ed9f66",
     ),
+    (
+        30,
+        "pairing summary",
+        "a5e95b45300e623473d38d1125181988561b9ea23029c0f48aef49e131d6d6f8f2c7a84c10620805cba3e7da1736168f",
+    ),
 ];
 
 /// The migration's file name, as `sqlx::migrate!` reads it: sqlx turns the

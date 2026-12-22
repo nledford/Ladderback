@@ -10,11 +10,11 @@ use async_trait::async_trait;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, BindingKind, Fingerprint, Hostname, KEY_BYTES,
     Leaving, MachineCheck, MachineFingerprint, MachineVersion, MachineZone, PENDING_LIFE,
-    PENDING_LIMIT, PairRefusal, PairRequest, Pairing, ProofRefusal, ProofRequest, PublicKey,
-    RemovalRefused, SecondMachine, TokenRecord, TokenUse, Tombstone,
+    PENDING_LIMIT, PairRefusal, PairRequest, Pairing, PairingSummary, ProofRefusal, ProofRequest,
+    PublicKey, RemovalRefused, SecondMachine, TokenRecord, TokenUse, Tombstone,
 };
 use domain::maintenance::{HeardOldHubGone, OldHubGone};
-use domain::{AgentId, Timestamp, Uuid};
+use domain::{AgentId, RepositoryAlias, Timestamp, Uuid};
 
 use crate::ports::{Added, AgentRegistry};
 
@@ -167,6 +167,10 @@ async fn proofs_approvals_and_machines(harness: &dyn AgentRegistryHarness) {
     the_tls_key_is_recorded_once_and_outlives_the_hub(harness).await;
     the_machine_zone_an_agent_reported_last_is_kept(harness).await;
     the_version_an_agent_gave_last_is_kept(harness).await;
+    an_agents_summary_is_kept_and_dropped_with_its_row(harness).await;
+    a_waiting_machines_summary_survives_single_approval(harness).await;
+    a_waiting_machines_summary_survives_list_approval(harness).await;
+    a_waiting_machines_summary_is_dropped_on_rejection_or_lapse(harness).await;
     when_the_hub_last_heard_from_an_agent_is_kept(harness).await;
     the_first_machine_is_kept_and_a_second_is_refused_and_listed(harness).await;
     a_refused_second_machine_leaves_the_first_taken(harness).await;
@@ -204,6 +208,10 @@ fn zone(name: &str) -> Option<MachineZone> {
 
 fn version(text: &str) -> Option<MachineVersion> {
     ok(MachineVersion::parse(text), "a test version")
+}
+
+fn alias(name: &str) -> Option<RepositoryAlias> {
+    ok(RepositoryAlias::parse(name), "a test repository alias")
 }
 
 /// The token whose pairing key is `key(byte)`, made at `made` and lapsing
@@ -892,6 +900,218 @@ async fn the_version_an_agent_gave_last_is_kept(harness: &dyn AgentRegistryHarne
         "recording no version",
     );
     assert_eq!(version_of(reopened.as_ref()).await, Some(None));
+}
+
+/// The summary a machine's `Hello` gives of what pairing changes on it is
+/// kept on the row of a registered agent, across a restart and an
+/// approval, and dropped with its row (#2218).
+async fn an_agents_summary_is_kept_and_dropped_with_its_row(harness: &dyn AgentRegistryHarness) {
+    let (Some(token), Some(request), Some(proving), Some(photos), Some(spare)) = (
+        token(1, 0),
+        request(1, 1, "laptop"),
+        proof(1, 5),
+        alias("photos"),
+        alias("spare"),
+    ) else {
+        return;
+    };
+    let summary = PairingSummary::new(vec![photos], true, vec![spare]);
+    let registry = harness.empty().await;
+    ok(
+        registry.record_summary(agent_id(9), &summary).await,
+        "recording the summary of no agent",
+    );
+    add(registry.as_ref(), &token).await;
+    let paired = pair(registry.as_ref(), &request, at(10)).await;
+    assert!(matches!(paired, Some(Ok(Pairing::New(_)))), "{paired:?}");
+    ok(
+        registry.record_summary(request.agent_id, &summary).await,
+        "recording a summary",
+    );
+    let expected = vec![(request.agent_id, request.agent_key, summary.clone())];
+    assert_eq!(
+        ok(registry.summaries().await, "listing summaries"),
+        Some(expected.clone())
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        ok(reopened.summaries().await, "listing summaries"),
+        Some(expected)
+    );
+    prove_and_approve(reopened.as_ref(), &proving, &request).await;
+    assert_eq!(
+        ok(
+            reopened.summaries().await,
+            "listing an approved machine's summary"
+        ),
+        Some(vec![(request.agent_id, request.agent_key, summary)])
+    );
+    assert!(remove(reopened.as_ref(), &request, at(40)).await.is_some());
+    assert_eq!(
+        ok(
+            reopened.summaries().await,
+            "listing summaries after removal"
+        ),
+        Some(vec![])
+    );
+}
+
+/// The summary a waiting machine's `Hello` gives stays on its row when
+/// the machine is approved, singly or in a list, across a restart (#2218).
+async fn a_waiting_machines_summary_survives_single_approval(harness: &dyn AgentRegistryHarness) {
+    let (Some(single), Some(left)) = (intake::waiting(2, "single", 2), alias("left")) else {
+        return;
+    };
+    let summary = PairingSummary::new(vec![], false, vec![left]);
+    let registry = harness.empty().await;
+    if let Some(key) = key(9) {
+        ok(
+            registry
+                .record_intake_summary(agent_id(9), &key, &summary)
+                .await,
+            "recording the summary of no waiting machine",
+        );
+    }
+    assert_eq!(
+        ok(registry.summaries().await, "listing summaries"),
+        Some(vec![])
+    );
+    crate::contract::agent_registry::intake::take(registry.as_ref(), &single, at(10)).await;
+    ok(
+        registry
+            .record_intake_summary(single.agent_id, &single.key, &summary)
+            .await,
+        "recording a waiting machine's summary",
+    );
+    let approved = ok(
+        registry
+            .approve_intake(single.agent_id, single.key, at(20))
+            .await,
+        "approving a waiting machine",
+    );
+    assert!(
+        matches!(
+            approved,
+            Some(domain::fleet::IntakeApproval {
+                approved: Ok(_),
+                ..
+            })
+        ),
+        "{approved:?}"
+    );
+    let expected = vec![(single.agent_id, single.key, summary)];
+    assert_eq!(
+        ok(
+            registry.summaries().await,
+            "listing the approved machine's summary"
+        ),
+        Some(expected.clone())
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        ok(
+            reopened.summaries().await,
+            "listing the approved machine's summary"
+        ),
+        Some(expected)
+    );
+}
+
+async fn a_waiting_machines_summary_survives_list_approval(harness: &dyn AgentRegistryHarness) {
+    let (Some(listed), Some(left)) = (intake::waiting(3, "listed", 3), alias("left")) else {
+        return;
+    };
+    let summary = PairingSummary::new(vec![], false, vec![left]);
+    let registry = harness.empty().await;
+    crate::contract::agent_registry::intake::take(registry.as_ref(), &listed, at(10)).await;
+    ok(
+        registry
+            .record_intake_summary(listed.agent_id, &listed.key, &summary)
+            .await,
+        "recording a listed waiting machine's summary",
+    );
+    let chosen = ok(
+        domain::fleet::ApprovalSelection::new(vec![(listed.agent_id, listed.key)]),
+        "a selection",
+    );
+    let Some(chosen) = chosen else {
+        return;
+    };
+    let approved = ok(
+        registry.approve_intake_list(&chosen, at(20)).await,
+        "approving a list",
+    );
+    assert!(
+        matches!(
+            approved,
+            Some(domain::fleet::IntakeApprovals::Applied { .. })
+        ),
+        "{approved:?}"
+    );
+    let expected = vec![(listed.agent_id, listed.key, summary)];
+    assert_eq!(
+        ok(registry.summaries().await, "listing summaries"),
+        Some(expected.clone())
+    );
+    let reopened = harness.reopened().await;
+    assert_eq!(
+        ok(reopened.summaries().await, "listing summaries"),
+        Some(expected)
+    );
+}
+
+/// A waiting machine's summary is dropped when the machine is rejected
+/// or its entry lapses (#2218).
+async fn a_waiting_machines_summary_is_dropped_on_rejection_or_lapse(
+    harness: &dyn AgentRegistryHarness,
+) {
+    let (Some(rejected), Some(lapsed), Some(left)) = (
+        intake::waiting(2, "rejected", 2),
+        intake::waiting(3, "lapsed", 3),
+        alias("left"),
+    ) else {
+        return;
+    };
+    let summary = PairingSummary::new(vec![], false, vec![left]);
+    let registry = harness.empty().await;
+    crate::contract::agent_registry::intake::take(registry.as_ref(), &rejected, at(10)).await;
+    ok(
+        registry
+            .record_intake_summary(rejected.agent_id, &rejected.key, &summary)
+            .await,
+        "recording a waiting machine's summary",
+    );
+    let dropped = ok(
+        registry
+            .reject_intake(rejected.agent_id, rejected.key, at(20))
+            .await,
+        "rejecting a waiting machine",
+    );
+    assert!(dropped.is_some());
+    assert_eq!(
+        ok(
+            registry.summaries().await,
+            "listing summaries after rejection"
+        ),
+        Some(vec![])
+    );
+    crate::contract::agent_registry::intake::take(registry.as_ref(), &lapsed, at(10)).await;
+    ok(
+        registry
+            .record_intake_summary(lapsed.agent_id, &lapsed.key, &summary)
+            .await,
+        "recording a waiting machine's summary",
+    );
+    crate::contract::agent_registry::intake::take(
+        registry.as_ref(),
+        &lapsed,
+        at(10) + PENDING_LIFE,
+    )
+    .await;
+    assert_eq!(
+        ok(registry.summaries().await, "listing summaries after lapse"),
+        Some(vec![])
+    );
 }
 
 fn machine(byte: u8) -> Option<MachineFingerprint> {

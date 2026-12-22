@@ -66,7 +66,7 @@ use crate::live::{reply, say};
 use crate::machines_list::{
     Heard, Listed, RowAction, WaysBack, action_words, heard, held_after_leaving, in_viewer_zone,
     newly_noted, newly_refused, old_hub_gone, read_again_in, reject_body, review_body,
-    review_warnings, row_control_id, row_notes, shown_ms, ways_back,
+    review_warnings, row_control_id, row_notes, shown_ms, summary_paragraphs, ways_back,
 };
 use crate::pairing::unused::UnusedTokens;
 use crate::pairing::{Paired, paired};
@@ -907,6 +907,14 @@ fn review(
     let approve = action_words(&agent, RowAction::Approve, rows);
     let label = text_with(localizer, approve.id, &approve.args);
     let body = of_machine(localizer, review_body(&agent), hostname);
+    let summary_heading = text(localizer, msg::UI_MACHINES_SUMMARY_HEADING);
+    let summary = summary_paragraphs(&agent)
+        .into_iter()
+        .map(|words| {
+            let sentence = text_with(localizer, words.id, &words.args);
+            view! { <p>{sentence}</p> }
+        })
+        .collect_view();
     let fingerprint_name = of_machine(localizer, msg::UI_MACHINES_FINGERPRINT, hostname);
     let returns_to = approve_id(&agent);
     let working = Working {
@@ -934,6 +942,12 @@ fn review(
         >
             <p id=REVIEW_BODY_ID>{body}</p>
             <Fingerprint value=fingerprint name=fingerprint_name />
+            <section aria-labelledby="machines-review-summary-heading" class="flex flex-col gap-2">
+                <h3 id="machines-review-summary-heading" class="font-semibold">
+                    {summary_heading}
+                </h3>
+                <div class="flex flex-col gap-2 [&>p]:my-0">{summary}</div>
+            </section>
             {warnings}
             {move || {
                 problem.get().map(|sentence| dialog_refusal_alert(&problem_localizer, sentence))

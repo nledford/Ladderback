@@ -10,8 +10,8 @@ use std::sync::PoisonError;
 use domain::fleet::{
     AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
     IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
-    PairRefusal, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind, intake_flags,
-    list_agents, starts_new_epoch, welcome_kind,
+    PairRefusal, PairingSummary, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
+    intake_flags, list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -40,9 +40,14 @@ impl HubPairing {
         let waiting = self.waiting().await?;
         let registered = self.registered().await?;
         let flags = intake_flags(&waiting, &registered);
+        let summaries = self.registry.summaries().await?;
         let mut listed = list_agents(registered);
         for agent in &mut listed {
             agent.refused_connection = self.refused_connection(agent.record.agent_id);
+            agent.summary = summaries
+                .iter()
+                .find(|(id, key, _)| *id == agent.record.agent_id && *key == agent.record.key)
+                .map(|(_, _, summary)| summary.clone());
         }
         for second in self.registry.second_machines().await? {
             if let Some(agent) = listed
@@ -74,22 +79,37 @@ impl HubPairing {
         }
         // A waiting machine's lookalike is listed where a pending agent's
         // is, so the page flags both alike.
-        listed.extend(
-            waiting
-                .iter()
-                .zip(flags)
-                .map(|(entry, mut flags)| ListedAgent {
-                    record: super::approval::waiting_record(entry),
-                    looks_like: flags.looks_like.take(),
-                    second_machine_at: None,
-                    old_hub_gone: None,
-                    held_after_leaving: None,
-                    refused_connection: None,
-                    intake: Some(flags),
-                    summary: None,
-                }),
-        );
+        listed.extend(waiting.iter().zip(flags).map(|(entry, mut flags)| {
+            ListedAgent {
+                record: super::approval::waiting_record(entry),
+                looks_like: flags.looks_like.take(),
+                second_machine_at: None,
+                old_hub_gone: None,
+                held_after_leaving: None,
+                refused_connection: None,
+                intake: Some(flags),
+                summary: summaries
+                    .iter()
+                    .find(|(id, key, _)| *id == entry.agent_id && *key == entry.key)
+                    .map(|(_, _, summary)| summary.clone()),
+            }
+        }));
         Ok(listed)
+    }
+
+    /// What `agent`'s latest `Hello` said pairing changes on it (#2218),
+    /// or none when it hasn't said.
+    pub async fn summary_of(
+        &self,
+        agent: &AgentRecord,
+    ) -> Result<Option<PairingSummary>, HubPairingError> {
+        Ok(self
+            .registry
+            .summaries()
+            .await?
+            .into_iter()
+            .find(|(id, key, _)| *id == agent.agent_id && *key == agent.key)
+            .map(|(_, _, summary)| summary))
     }
 
     /// When the hold after leaving `agent` told the hub of ends, while it
@@ -221,6 +241,13 @@ impl HubPairing {
                 .record_version(agent.agent_id, version.as_ref())
                 .await?;
         }
+        // What pairing changes on it, for a person to see before approving
+        // it (#2218).
+        if let Some(summary) = &read.summary {
+            self.registry
+                .record_summary(agent.agent_id, summary)
+                .await?;
+        }
         // A statement naming this hub as the one gone isn't heard: a hub
         // isn't told it is gone (#2078).
         let statement = read
@@ -285,10 +312,10 @@ impl HubPairing {
     /// since its proof, or the intake is full, holds another computer under
     /// its ID and key, or a person removed it; and no answer when the
     /// registry took its ID meanwhile, whose next connection takes the
-    /// registry's path. Nothing else its `Hello` says is kept: a waiting
-    /// machine is granted nothing and its reports are acted on in no way
-    /// (I1), so neither a hold after leaving nor a statement that the hub it
-    /// left is gone is heard.
+    /// registry's path. Its summary is kept on the waiting entry for the
+    /// approval; nothing else it says is acted on (I1): neither a hold after
+    /// leaving nor a statement that the hub it left is gone is heard, and its
+    /// reports are acted on in no way.
     pub async fn welcome_waiting(
         &self,
         keys: &HubKeys,
@@ -351,6 +378,11 @@ impl HubPairing {
                 return Ok(Ok(HelloAnswer::Refused(refused)));
             }
         };
+        if let Some(summary) = &read.summary {
+            self.registry
+                .record_intake_summary(request.agent_id, &request.key, summary)
+                .await?;
+        }
         if let Intake::Entered(entry) = &intake {
             log::info!("{}", logged::waiting_after_recovery(entry));
             self.tell(fleet::waiting_after_recovery(entry)).await;

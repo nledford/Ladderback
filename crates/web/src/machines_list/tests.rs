@@ -24,6 +24,7 @@ fn agent(hostname: &str, status: AgentStatusDto, seconds_ago: u64) -> HubAgentDt
         old_hub_gone: None,
         held_after_leaving: None,
         refused_connection: None,
+        summary: None,
         recovered: false,
         shares_name: false,
         shares_id: false,
@@ -276,7 +277,7 @@ fn the_banner_counts_rows_that_came_went_or_changed_not_ones_that_only_aged() {
         ),
         1
     );
-    let changes: [fn(&mut HubAgentDto); 7] = [
+    let changes: [fn(&mut HubAgentDto); 8] = [
         |row| row.hostname = "demo-laptop-2".to_owned(),
         |row| row.key = "key-other".to_owned(),
         |row| row.fingerprint = "fingerprint-other".to_owned(),
@@ -295,6 +296,15 @@ fn the_banner_counts_rows_that_came_went_or_changed_not_ones_that_only_aged() {
                 stated_at: "2026-11-01T12:00:00Z".to_owned(),
                 hold_until: None,
                 shown_for: 3_600,
+            });
+        },
+        |row| {
+            row.summary = Some(api::PairingSummaryDto {
+                pausing: vec!["photos".to_owned()],
+                pausing_more: 0,
+                hub_commands: true,
+                left_out: vec![],
+                left_out_more: 0,
             });
         },
     ];
@@ -1445,19 +1455,20 @@ fn lookalike(hostname: &str) -> LookalikeDto {
 #[test]
 fn a_rows_notes_say_each_flag_in_order() {
     let plain = agent("laptop", AgentStatusDto::Pending, 5);
-    assert_eq!(row_notes(&plain), []);
+    let unknown = || words(msg::UI_MACHINES_SUMMARY_UNKNOWN_NOTE, &[]);
+    assert_eq!(row_notes(&plain), [unknown()]);
     let mut paired_lookalike = plain.clone();
     paired_lookalike.looks_like = Some(lookalike("lapt0p"));
     assert_eq!(
         row_notes(&paired_lookalike),
-        [words(
-            msg::UI_MACHINES_LOOKS_LIKE,
-            &[("hostname", "lapt0p")]
-        )]
+        [
+            words(msg::UI_MACHINES_LOOKS_LIKE, &[("hostname", "lapt0p")]),
+            unknown(),
+        ]
     );
     assert_eq!(
         row_notes(&back("laptop")),
-        [words(msg::UI_MACHINES_RECOVERED, &[])]
+        [words(msg::UI_MACHINES_RECOVERED, &[]), unknown()]
     );
     let mut both = back("laptop");
     both.shares_name = true;
@@ -1470,14 +1481,91 @@ fn a_rows_notes_say_each_flag_in_order() {
             words(msg::UI_MACHINES_SHARES_ID, &[]),
             words(msg::UI_MACHINES_SHARES_NAME, &[]),
             words(msg::UI_MACHINES_LOOKS_LIKE, &[("hostname", "lapt0p")]),
+            unknown(),
         ]
     );
     let mut refused = plain;
     refused.second_machine_at = Some("2026-11-21T10:00:00Z".to_owned());
-    let notes = row_notes(&refused);
     assert_eq!(
-        notes,
-        [second_computer(&refused).expect("the refusal's note")]
+        row_notes(&refused),
+        [
+            second_computer(&refused).expect("the refusal's note"),
+            unknown()
+        ]
+    );
+}
+
+/// A waiting row with a summary no longer notes that it hasn't said, and
+/// the review says what pauses, whether hub commands are on, and what the
+/// report leaves out, with counts past the first four (#2218).
+#[test]
+fn a_summary_says_what_pauses_commands_and_what_is_left_out() {
+    let mut row = agent("laptop", AgentStatusDto::Pending, 5);
+    row.summary = Some(api::PairingSummaryDto {
+        pausing: vec!["photos".to_owned(), "docs".to_owned()],
+        pausing_more: 0,
+        hub_commands: true,
+        left_out: vec!["spare".to_owned()],
+        left_out_more: 0,
+    });
+    assert_eq!(row_notes(&row), []);
+    assert_eq!(
+        summary_paragraphs(&row),
+        [
+            words(
+                msg::UI_MACHINES_SUMMARY_PAUSES,
+                &[("names", "photos, docs")]
+            ),
+            words(msg::UI_MACHINES_SUMMARY_COMMANDS_ON, &[]),
+            words(msg::UI_MACHINES_SUMMARY_LEFT_OUT, &[("names", "spare")]),
+        ]
+    );
+    row.summary = Some(api::PairingSummaryDto {
+        pausing: vec!["photos".to_owned()],
+        pausing_more: 2,
+        hub_commands: false,
+        left_out: vec!["spare".to_owned()],
+        left_out_more: 3,
+    });
+    assert_eq!(
+        summary_paragraphs(&row),
+        [
+            Words {
+                id: msg::UI_MACHINES_SUMMARY_PAUSES_MORE,
+                args: vec![
+                    ("names", MsgArg::Text("photos".to_owned())),
+                    ("more", MsgArg::Count(2)),
+                ],
+            },
+            words(msg::UI_MACHINES_SUMMARY_COMMANDS_OFF, &[]),
+            Words {
+                id: msg::UI_MACHINES_SUMMARY_LEFT_OUT_MORE,
+                args: vec![
+                    ("names", MsgArg::Text("spare".to_owned())),
+                    ("more", MsgArg::Count(3)),
+                ],
+            },
+        ]
+    );
+    row.summary = Some(api::PairingSummaryDto {
+        pausing: vec![],
+        pausing_more: 0,
+        hub_commands: false,
+        left_out: vec![],
+        left_out_more: 0,
+    });
+    assert_eq!(
+        summary_paragraphs(&row),
+        [
+            words(msg::UI_MACHINES_SUMMARY_PAUSES_NONE, &[]),
+            words(msg::UI_MACHINES_SUMMARY_COMMANDS_OFF, &[]),
+            words(msg::UI_MACHINES_SUMMARY_LEFT_OUT_NONE, &[]),
+        ]
+    );
+    row.summary = None;
+    assert_eq!(
+        summary_paragraphs(&row),
+        [words(msg::UI_MACHINES_SUMMARY_UNKNOWN, &[])]
     );
 }
 
