@@ -614,6 +614,7 @@ fn the_hubs_own_card_carries_its_repositories_that_need_attention() {
         repository_id: Some("a".repeat(64)),
         condition: api::RepositoryConditionDto::IndexIncomplete,
         clears_here: true,
+        restic_locks_unseen: false,
     }];
     let status = StatusDto {
         repository_attention: damaged.clone(),

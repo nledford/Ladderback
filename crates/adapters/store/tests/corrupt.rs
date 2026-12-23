@@ -1319,6 +1319,38 @@ async fn a_skipped_run_this_version_did_not_write_is_reported() {
     assert!(report.contains("demo-home"), "{report}");
 }
 
+/// What a scheduled prune found of restic that this version didn't write is
+/// reported, naming the column, never passed over: a repository restic
+/// writes to would then need no attention (decision 255).
+#[tokio::test]
+async fn a_corrupt_judgment_of_restic_is_reported_with_its_column() {
+    for (column, activity, began, ended) in [
+        ("activity", "asleep", ms(0), ms(60)),
+        ("began_at", "active", i64::MIN, ms(60)),
+        ("ended_at", "active", ms(0), i64::MIN),
+    ] {
+        let scratch = Scratch::new();
+        let store = scratch.open().await;
+        let mut raw = scratch.unchecked().await;
+        sqlx::query(
+            "INSERT INTO restic_judgments (repo_uuid, repo_alias, activity, began_at, ended_at) \
+             VALUES ('00', 'demo-nas', ?, ?, ?)",
+        )
+        .bind(activity)
+        .bind(began)
+        .bind(ended)
+        .execute(&mut raw)
+        .await
+        .expect("the raw judgment is inserted");
+        let alias = domain::RepositoryAlias::parse("demo-nas").expect("a valid alias");
+        let found = store
+            .restic_judgments(app::ports::RepositoryKey::Alias(&alias))
+            .await;
+        let report = corrupt(found, column);
+        assert!(report.contains(column), "{column}: {report}");
+    }
+}
+
 /// An API token row this version didn't write is reported, naming the token
 /// and the column, never read as a token that lets more or less than it was
 /// given (§10.1).

@@ -560,7 +560,15 @@ pub struct RepositoryAttentionDto {
     /// and so runs the check that ends the condition. Otherwise no check
     /// ends it yet, the maintenance owner's included: only a check on this
     /// machine, once its maintenance of the repository is `local` here.
+    /// `restic-writing` is told only by a machine that maintains the
+    /// repository, whose own scheduled prune ends it.
     pub clears_here: bool,
+    /// For `restic-writing`: whether a later scheduled prune couldn't see
+    /// restic's locks, so nothing tells whether it still writes (§16,
+    /// decision 255). Left out when false, and never known of another
+    /// machine's repository.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restic_locks_unseen: bool,
 }
 
 /// What a repository needs attention for (§16, decision 231).
@@ -575,6 +583,9 @@ pub enum RepositoryConditionDto {
     /// or of another size than it says, until a check that began after
     /// it was noticed ran to its end and counted none (#2234).
     PacksMissing,
+    /// A scheduled prune found restic writing to the repository and was
+    /// refused, until a later one finds restic quiet (#2446; decision 255).
+    ResticWriting,
     /// A condition of a later release.
     #[serde(other)]
     Unknown,

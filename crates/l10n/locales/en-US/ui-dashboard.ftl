@@ -271,6 +271,15 @@ ui-dashboard-attention-packs-missing = { $clears ->
    *[owner] Some { -pack(form: "other") } of { $repository } on { $hostname } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole. For now, only a check on { $hostname } ends this: set the maintenance of { $repository } to { "local" } there, then run a check that finds them all.
 }
 
+# A link after ui-dashboard-summary to the page of a machine that maintains a repository a scheduled prune found the separate backup program restic writing to, as ui-machine-card-restic-writing says it, beside any other reason the machine needs attention (§16, decision 255). Also said on its own, assertively, through the screen reader's announcer, after ui-dashboard-news-attention. Keep "restic" as it is.
+# $hostname (string): the machine's name.
+# $repository (string): the repository's alias on the machine.
+# $locks (string): "unseen" when a later scheduled prune found no snapshot restic made in the last 7 days but couldn't see its locks, said of the hub's own machine alone; "seen" otherwise, and always of another machine, whose locks may be unseen too, so keep it true of both.
+ui-dashboard-attention-restic-writing = { $locks ->
+    [unseen] A scheduled prune of { $repository } on { $hostname } found { "restic" } writing to it, and { -brand-name } can't see { "restic" }'s locks there now, so it can't tell whether { "restic" } has stopped.
+   *[seen] A scheduled prune of { $repository } on { $hostname } found { "restic" } writing to it and was refused. One that finds { "restic" } has stopped ends this.
+}
+
 # A link after ui-dashboard-summary to the page of a machine one of whose repositories needs attention for a reason this page, older than the hub, can't name (§16, decision 231). Also said on its own, assertively, through the screen reader's announcer, after ui-dashboard-news-attention.
 # $hostname (string): the machine's name.
 # $repository (string): the repository's alias on the machine.
@@ -374,6 +383,14 @@ ui-machine-card-index-incomplete = { $clears ->
 ui-machine-card-packs-missing = { $clears ->
     [here] Some { -pack(form: "other") } of { $repository } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole until a check here finds them all.
    *[owner] Some { -pack(form: "other") } of { $repository } are gone from its storage or aren't the size its { -index } says, so { -snapshot(form: "other") } that use them may not restore whole. For now, only a check on this { -machine } ends this: set the maintenance of { $repository } to { "local" } here, then run a check that finds them all.
+}
+
+# Why a card needs attention, beside any other reason (§16, decision 255): a scheduled prune found the separate backup program restic writing to a repository this machine maintains, and was refused; one that finds restic quiet ends it. No check and no person does. Keep "restic" as it is.
+# $repository (string): the repository's alias on the machine.
+# $locks (string): "unseen" when a later scheduled prune found no snapshot restic made in the last 7 days but couldn't see its locks, said on the hub's own card alone; "seen" otherwise, and always on another machine's card, where its locks may be unseen too, so keep it true of both.
+ui-machine-card-restic-writing = { $locks ->
+    [unseen] A scheduled prune of { $repository } found { "restic" } writing to it, and { -brand-name } can't see { "restic" }'s locks there now, so it can't tell whether { "restic" } has stopped.
+   *[seen] A scheduled prune of { $repository } found { "restic" } writing to it and was refused. One that finds { "restic" } has stopped ends this.
 }
 
 # Why a card needs attention, beside any other reason: one of its repositories needs it for a reason this page, older than the hub, can't name (§16, decision 231).

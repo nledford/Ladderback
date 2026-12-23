@@ -96,6 +96,7 @@ fn a_repository_that_starts_needing_attention_is_a_change() {
             repository_id: None,
             condition: api::RepositoryConditionDto::IndexIncomplete,
             clears_here: true,
+            restic_locks_unseen: false,
         }],
         ..machine("demo-a", AT)
     };

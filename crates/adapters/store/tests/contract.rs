@@ -247,6 +247,26 @@ async fn sqlite_store_meets_the_schedule_store_contract_for_told_overdue_episode
 }
 
 #[tokio::test]
+async fn sqlite_store_keeps_what_scheduled_prunes_found_of_restic() {
+    within(
+        120,
+        "the judgments of restic contract suite",
+        contract::schedule_store::run_restic_judgments(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn sqlite_store_lets_no_later_look_bring_back_restic_writing() {
+    within(
+        120,
+        "the quiet judgments of restic contract suite",
+        contract::schedule_store::run_restic_quiet(&SqliteFiles::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn sqlite_store_meets_the_schedule_store_contract_for_queued_runs() {
     within(
         120,

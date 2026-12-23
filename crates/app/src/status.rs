@@ -27,6 +27,7 @@ use domain::notifications::Untold;
 use domain::planning::{
     AgentConfig, CountedFrom, DataRead, Maintenance, Plan, ScheduledMaintenance,
 };
+use domain::repository_activity::{ResticWriting, restic_writing};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
@@ -84,10 +85,11 @@ pub struct Status {
     pub maintained: Vec<MaintainedRepository>,
     /// Each configured repository that needs attention for what it holds,
     /// in the order of their aliases, maintained here or not (§16,
-    /// decision 231): beside `coverage`, never ranked with it. Today, an
-    /// index found incomplete: an operation noticed it, and no check that
-    /// began after it ended ran to its end, walked every tree and found
-    /// nothing no index file lists (decision 223). Nothing else ends it.
+    /// decision 231): beside `coverage`, never ranked with it. An index
+    /// found incomplete or packs found missing, until a check that began
+    /// after finds it whole (decision 223); and restic found writing by a
+    /// scheduled prune, until a later one finds it quiet (decision 255).
+    /// Nothing else ends one.
     pub repository_attention: Vec<RepositoryAttention>,
     /// Whether this machine is covered (decision 198), on its own clock.
     pub coverage: Coverage,
@@ -425,7 +427,9 @@ impl ReadStatus {
     /// in alias order, each one's conditions in their own order: the
     /// operations that noticed each condition are looked up through the
     /// store's own lookup, and only a condition one noticed has the
-    /// repository's checks read.
+    /// repository's checks read. Restic writing to it comes from what its
+    /// scheduled prunes found, never from the log (decision 255, points 10
+    /// to 12).
     async fn repository_attention(
         &self,
         config: &AgentConfig,
@@ -449,6 +453,19 @@ impl ReadStatus {
                 if !self.ended_since(condition, alias, key, &noticed).await? {
                     attention.push(RepositoryAttention::of(alias, entry, condition));
                 }
+            }
+            // About this machine's scheduled prunes, so only where it runs
+            // them: with no schedule, none is refused and none can end it.
+            if entry.maintenance == Maintenance::Local && entry.schedules.prune.is_some() {
+                let judgments = self
+                    .schedules
+                    .restic_judgments(key)
+                    .await
+                    .map_err(StatusError::Store)?;
+                attention.extend(restic_writing(&judgments).map(|writing| {
+                    let condition = RepositoryCondition::ResticWriting(writing);
+                    RepositoryAttention::of(alias, entry, condition)
+                }));
             }
         }
         Ok(attention)
@@ -875,8 +892,13 @@ pub fn repository_attention_dto(
                     api::RepositoryConditionDto::IndexIncomplete
                 }
                 RepositoryCondition::PacksMissing => api::RepositoryConditionDto::PacksMissing,
+                RepositoryCondition::ResticWriting(_) => api::RepositoryConditionDto::ResticWriting,
             },
             clears_here: attention.clears_here,
+            restic_locks_unseen: matches!(
+                attention.condition,
+                RepositoryCondition::ResticWriting(ResticWriting { locks_unseen: true })
+            ),
         })
         .collect()
 }
@@ -928,6 +950,8 @@ fn ends(
                 summary.index.trees_walked && summary.index.incomplete == 0
             }
             RepositoryCondition::PacksMissing => summary.index.packs_missing == Some(0),
+            // Only a scheduled prune ends it (decision 255, point 11).
+            RepositoryCondition::ResticWriting(_) => false,
         }
 }
 

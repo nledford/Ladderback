@@ -948,7 +948,13 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
   sayCondition(world, alias, ["index-incomplete"], plan);
 }
 
-function sayCondition(world: BrowserWorld, alias: string, conditions: string[], plan?: string): void {
+function sayCondition(
+  world: BrowserWorld,
+  alias: string,
+  conditions: string[],
+  plan?: string,
+  facts: Record<string, unknown> = {},
+): void {
   const saying = { said: true };
   indexSaidIncomplete.set(world, saying);
   world.contextRoutes.push(async (context) => {
@@ -966,6 +972,7 @@ function sayCondition(world: BrowserWorld, alias: string, conditions: string[], 
           repository: alias,
           condition,
           "clears-here": clearsHere,
+          ...facts,
         }));
         if (plan !== undefined && body.coverage) {
           body.coverage.attention = { reason: "failed", plan };
@@ -986,6 +993,16 @@ Given("the daemon says packs of {string} are missing", function (this: BrowserWo
 
 Given("the daemon says the index of {string} is incomplete and packs of it are missing", function (this: BrowserWorld, alias: string) {
   sayCondition(this, alias, ["index-incomplete", "packs-missing"]);
+});
+
+// Restic writing is judged by the scheduled prunes the daemon runs, which the
+// use case's scenarios try over (features/maintenance/restic_writing_attention.feature).
+Given("the daemon says restic is writing to {string}", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["restic-writing"]);
+});
+
+Given("the daemon says restic was writing to {string}, whose locks can't be seen now", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["restic-writing"], undefined, { "restic-locks-unseen": true });
 });
 
 Then("the page offers exactly one button {string}", async function (this: BrowserWorld, name: string) {

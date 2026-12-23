@@ -152,6 +152,22 @@ impl ScheduleStore for LockedSchedules {
     async fn forget_overdue_told(&self, _: &PlanId) -> Result<(), StoreError> {
         Err(locked())
     }
+
+    async fn record_restic_judgment(
+        &self,
+        _: &domain::RepositoryId,
+        _: &RepositoryAlias,
+        _: &domain::repository_activity::ResticJudgment,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn restic_judgments(
+        &self,
+        _: crate::ports::RepositoryKey<'_>,
+    ) -> Result<Vec<domain::repository_activity::ResticJudgment>, StoreError> {
+        Err(locked())
+    }
 }
 
 fn at(text: &str) -> Timestamp {

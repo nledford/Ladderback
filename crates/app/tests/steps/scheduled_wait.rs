@@ -36,19 +36,22 @@ use app::ports::{BackupJob, FakeEnd, FakeJob, RepositoryAccess, SavedEntry, Snap
 use app::ports::{
     CheckSummary, Clock as _, ConfigError, ConfigStore, Engine, EngineError, EngineEvent,
     EngineResult, EventBus, HistoryPage, HistoryQuery, Identity as _, Job, JobControl,
-    OperationDetail, OperationStore, Owing, PruneSummary, RecordError, Recovered, RunningJob,
-    ScheduleStore as _, Start, StoreError,
+    OperationDetail, OperationStore, Owing, PruneSummary, RecordError, Recovered, RepositoryKey,
+    RunningJob, ScheduleStore as _, Start, StoreError,
 };
 use app::queue::{MaintenanceQueue, Place};
 use app::running::{BackupRunning, RunningBackups};
 use app::secrets::ResolveRepository;
+use app::status::ReadStatus;
 use app::who_prunes::{Judged, WhoPrunes};
 use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::deadline::{KeepDelete, backup_budget};
 use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX, PlanTags};
 use domain::execution::skipped::{ScheduledRun, SkipReason, SkippedRun};
-use domain::execution::{FailureReason, Operation, OperationKind, OperationStatus, Trigger};
+use domain::execution::{
+    FailureReason, Operation, OperationKind, OperationStatus, Trigger, WarningKind,
+};
 use domain::fleet::{
     AgentRecord, AgentStatus, Hostname, HubAddress, HubPin, PublicKey, Signature, TokenTls,
 };
@@ -59,8 +62,11 @@ use domain::planning::{
     MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
 };
+use domain::repository_activity::LockCheck;
 use domain::secrets::{SecretRef, SecretValue};
-use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
+use domain::{
+    OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
+};
 use futures::stream::BoxStream;
 use futures::{StreamExt as _, stream};
 use tokio::task::JoinHandle;
@@ -587,9 +593,9 @@ fn ran(operation: OperationId, ended: ScheduledEnd) -> Outcome {
 #[derive(Default)]
 struct Immediate {
     opened: AtomicUsize,
-    /// Whether restic holds a lock its listings see in the repository's
-    /// `locks/`.
-    restic_locked: AtomicBool,
+    /// What its listings see in the repository's `locks/`: no lock restic
+    /// refreshed, unless a step says otherwise.
+    locks: Mutex<Option<LockCheck>>,
     keep_deletes: Mutex<Vec<KeepDelete>>,
     reads: Mutex<Vec<DataRead>>,
     prunes: Stall,
@@ -598,6 +604,11 @@ struct Immediate {
 }
 
 impl Immediate {
+    /// From now on, its listings see `locks`.
+    fn shows(&self, locks: LockCheck) {
+        *self.locks.lock().unwrap_or_else(PoisonError::into_inner) = Some(locks);
+    }
+
     fn ran(&self, kind: ScheduledMaintenance) {
         self.ran
             .lock()
@@ -660,13 +671,11 @@ impl Engine for Immediate {
             index_read_at: due_at(),
             repository: None,
         };
-        // A listing finds in the repository's `locks/` a lock restic
-        // refreshed just now, once a step gave it one, and none otherwise.
-        let locks = if self.restic_locked.load(Ordering::SeqCst) {
-            domain::repository_activity::LockCheck::Fresh
-        } else {
-            domain::repository_activity::LockCheck::Absent
-        };
+        let locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or(LockCheck::Absent);
         let looked = matches!(job, Job::Ls(_)).then_some(EngineEvent::Locks(locks));
         Ok(RunningJob {
             events: stream::iter(
@@ -1682,11 +1691,116 @@ fn ended_unscheduled(agent: &mut Agent, kind: String, name: String) {
 #[when(expr = "restic takes a lock on the repository {string}")]
 fn restic_locked(agent: &mut Agent, name: String) {
     the_repository(&name);
-    agent
+    agent.scheduled_wait.engine.shows(LockCheck::Fresh);
+}
+
+#[when(expr = "restic lets go of its lock on the repository {string}")]
+fn restic_let_go(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduled_wait.engine.shows(LockCheck::Absent);
+}
+
+#[when(expr = "restic's locks on the repository {string} can no longer be looked at")]
+fn restic_locks_unseen(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    agent.scheduled_wait.engine.shows(LockCheck::Unchecked);
+}
+
+#[then(
+    expr = "the scheduled prune of the repository {string} ran, warning that it couldn't look at restic's locks"
+)]
+async fn ran_unseeing(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let world = &agent.scheduled_wait;
+    let ran = world
+        .store
+        .get(world.ran())
+        .await
+        .expect("the log answers")
+        .expect("the run is in the log");
+    assert_eq!(ran.record.status, OperationStatus::SucceededWithWarnings);
+    assert_eq!(
+        ran.record.warning_kinds,
+        [WarningKind::ResticLocksUnchecked]
+    );
+}
+
+/// Read by the daemon's own status use case, over the configuration, the
+/// operation log and the schedule store the scheduled run used.
+#[when("an AI agent reads this machine's status summary")]
+async fn reads_status(agent: &mut Agent) {
+    let world = &agent.scheduled_wait;
+    let config = world.config.load().await.expect("the configuration loads");
+    let mut read = ReadStatus::new(
+        world.config.clone(),
+        world.store.clone(),
+        world.skips.clone(),
+        world.clock.clone(),
+        TimeZone::UTC,
+        Arc::new(app::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
+    );
+    if let Some(leases) = &world.leases {
+        read = read.with_leases(Arc::clone(leases));
+    }
+    let status = read.read().await.expect("the summary is read");
+    agent.status.was_read(config, status);
+}
+
+#[when(expr = "a person prunes the repository {string}, and is refused")]
+async fn person_refused(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let refused = agent
         .scheduled_wait
-        .engine
-        .restic_locked
-        .store(true, Ordering::SeqCst);
+        .use_case()
+        .assess(
+            OperationId::from_uuid(Uuid::from_u128(0xdd)),
+            &nas(),
+            MaintenanceKind::Prune,
+        )
+        .await;
+    assert!(
+        matches!(refused, Err(MaintenanceError::ResticActive)),
+        "the person's prune is refused"
+    );
+}
+
+#[given("the schedule store refuses to keep what scheduled prunes find of restic")]
+fn store_refuses_judgments(agent: &mut Agent) {
+    agent.scheduled_wait.skips.refuse_restic_judgments();
+}
+
+#[then(
+    expr = "nothing is kept of what scheduled prunes of the repository {string} found of restic"
+)]
+async fn no_judgment_kept(agent: &mut Agent, name: String) {
+    the_repository(&name);
+    let kept = agent
+        .scheduled_wait
+        .skips
+        .restic_judgments(RepositoryKey::Alias(&nas()))
+        .await;
+    assert_eq!(kept, Ok(Vec::new()));
+}
+
+#[then(expr = "live pages are told to read what repositories need attention for again")]
+fn attention_announced(agent: &mut Agent) {
+    let told = agent
+        .scheduled_wait
+        .told
+        .as_mut()
+        .expect("the run came due");
+    let mut topics = Vec::new();
+    while let Some(Some(event)) = futures::FutureExt::now_or_never(told.next()) {
+        if let UiEvent::Changed { topics: changed } = event {
+            topics.extend(changed);
+        }
+    }
+    assert!(
+        topics.contains(&api::Topic::RepositoryAttention),
+        "live pages were told {topics:?}"
+    );
 }
 
 #[then(

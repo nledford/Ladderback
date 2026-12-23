@@ -60,6 +60,7 @@ use domain::execution::{
 };
 use domain::fleet::RepositoryCondition;
 use domain::planning::ScheduledMaintenance;
+use domain::repository_activity::{ResticActivity, ResticJudgment, restic_writing};
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp};
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -964,6 +965,8 @@ impl OperationStore for SqliteStore {
             RepositoryCondition::PacksMissing => {
                 (sql::PACKS_NOTICED_BY_ID, sql::PACKS_NOTICED_BY_ALIAS)
             }
+            // Judged by scheduled prunes, not read from the log.
+            RepositoryCondition::ResticWriting(_) => return Ok(None),
         };
         let (ended, named) = match repository {
             RepositoryKey::Id(id) => {
@@ -1293,6 +1296,67 @@ impl ScheduleStore for SqliteStore {
             .await
             .map_err(unavailable)?;
         Ok(())
+    }
+
+    async fn record_restic_judgment(
+        &self,
+        repository: &RepositoryId,
+        alias: &RepositoryAlias,
+        judgment: &ResticJudgment,
+    ) -> Result<(), StoreError> {
+        let _call = self.call().await;
+        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        // One transaction: a judgment that ends restic writing is kept and
+        // those that found it active dropped, or neither. Dropped before the
+        // commit, it rolls back.
+        let mut tx = conn
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(sql::RECORD_RESTIC_JUDGMENT)
+            .bind(repository.as_str())
+            .bind(alias.as_str())
+            .bind(judgment.activity.as_str())
+            .bind(judgment.began.as_millisecond())
+            .bind(judgment.ended.as_millisecond())
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let rows = sqlx::query(sql::RESTIC_JUDGMENTS_BY_ID)
+            .bind(repository.as_str())
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        let known = rows
+            .iter()
+            .map(row::restic_judgment)
+            .collect::<Result<Vec<_>, _>>()?;
+        if restic_writing(&known).is_none() {
+            sqlx::query(sql::FORGET_RESTIC_JUDGMENTS)
+                .bind(repository.as_str())
+                .bind(ResticActivity::Active.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(unavailable)?;
+        }
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn restic_judgments(
+        &self,
+        repository: RepositoryKey<'_>,
+    ) -> Result<Vec<ResticJudgment>, StoreError> {
+        let _call = self.call().await;
+        let (query, key) = match repository {
+            RepositoryKey::Id(id) => (sql::RESTIC_JUDGMENTS_BY_ID, id.as_str()),
+            RepositoryKey::Alias(alias) => (sql::RESTIC_JUDGMENTS_BY_ALIAS, alias.as_str()),
+        };
+        let rows = sqlx::query(query)
+            .bind(key)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(unavailable)?;
+        rows.iter().map(row::restic_judgment).collect()
     }
 }
 

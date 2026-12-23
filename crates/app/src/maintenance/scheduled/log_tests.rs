@@ -88,8 +88,10 @@ struct Stuck(crate::event_bus::BroadcastEventBus);
 
 #[async_trait]
 impl EventBus for Stuck {
-    async fn publish(&self, _event: api::UiEvent) {
-        futures::future::pending::<()>().await;
+    async fn publish(&self, event: api::UiEvent) {
+        if !matches!(event, UiEvent::Changed { .. }) {
+            futures::future::pending::<()>().await;
+        }
     }
 
     async fn subscribe_from(&self, after: Option<api::EventCursor>) -> EventSubscription {
@@ -324,6 +326,45 @@ async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
 
     let cut_off = machine.cut_off().await;
     assert!(cut_off.is_empty(), "{cut_off:?}");
+}
+
+/// Decision 255, point 10: a prune whose turn comes at once looks for
+/// restic again as it takes its slot, and that look is kept too.
+#[tokio::test]
+async fn the_look_at_a_turn_that_came_at_once_is_kept() {
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let use_case = machine.use_case();
+    let due = due(SignedDuration::from_hours(24));
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    let started = at_once(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due,
+        machine.skips.as_ref(),
+        || Some(()),
+    ))
+    .await;
+    let Ok(ScheduledStart::Queued { queued, .. }) = started else {
+        panic!("the run has its place");
+    };
+    assert!(matches!(*queued, Queued::Turn(_)), "its turn came at once");
+    machine.clock.advance(SignedDuration::from_mins(1));
+    let _ = at_once(use_case.run_scheduled(
+        scheduled_operation(),
+        *queued,
+        &due,
+        machine.skips.as_ref(),
+        std::future::pending(),
+    ))
+    .await;
+    let began: Vec<_> = machine
+        .skips
+        .restic_judgments(crate::ports::RepositoryKey::Alias(&nas()))
+        .await
+        .expect("the judgments are read")
+        .into_iter()
+        .map(|judgment| judgment.began)
+        .collect();
+    assert_eq!(began, [machine.clock.now()]);
 }
 
 /// A prune refused for restic at its assessment is no longer the stop's
