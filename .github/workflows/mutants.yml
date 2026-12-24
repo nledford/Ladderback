@@ -63,7 +63,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: plan
@@ -125,7 +125,7 @@ jobs:
       # `cargo_mutants_version` line says why); `just mutants` refuses another.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       # Two mutants at a time: each builds in its own copy of the tree, and the
@@ -246,7 +246,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants
@@ -374,7 +374,7 @@ jobs:
       # cargo-mutants at the version the Justfile pins, as in `mutants-shard`.
       - id: cargo-mutants
         run: echo "version=$(just --evaluate cargo_mutants_version)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-mutants@${{ steps.cargo-mutants.outputs.version }}
       - id: mutants

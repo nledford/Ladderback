@@ -102,7 +102,7 @@ jobs:
       # Check the exact offered languages in the commit being packaged.
       - name: Check release translations
         run: node scripts/translations.ts check
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just,trunk
       # dist builds with `cargo auditable build` (dist-workspace.toml), so the
@@ -110,7 +110,7 @@ jobs:
       # the SHA-256 install-action's manifest records for it; `fallback: none`,
       # so a release missing from that manifest fails the step rather than
       # installing an unchecked build with cargo-binstall.
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-auditable@0.7.7
           fallback: none
