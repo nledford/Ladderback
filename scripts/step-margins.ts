@@ -158,7 +158,7 @@ export function report(found: Margin[], runs: number): string {
     "|---|---|---|---|---|---|---|",
     ...rows,
     "",
-    "What to do, and where each limit comes from: [development.md §13.8](https://github.com/nledford/Ladderback/blob/main/docs/design/development.md#138-pull-requests-and-merging), \"The `Check` jobs' test steps\". Make the step's work shorter or split it; a limit is raised only from a new measurement by that rule, never to fit a slow run.",
+    "What to do, and where each limit comes from: [development.md §13.8](https://github.com/nledford/Ladderback/blob/main/docs/design/development.md#138-pull-requests-and-merging), \"The `Check` jobs' test steps\". Make the step's work shorter; a limit is raised only from a new measurement by that rule, never to fit a slow run.",
   ].join("\n");
 }
 
