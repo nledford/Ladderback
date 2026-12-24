@@ -319,10 +319,13 @@ error-machine-offline-next-run = That { -machine } isn't connected to the { -hub
 error-machine-commands-unsupported = That { -machine } runs a release that takes no commands from the { -hub }. Update Ladderback on it first.
 
 # The machine said, when it last connected, that it takes no commands from
-# its hub, or refused this one as turned off. Its configuration may have
-# changed since: turning the commands back on takes effect when it connects
-# again.
-error-machine-commands-off = That { -machine } has turned off commands from the { -hub }. If it turned them back on, they work once it connects to the { -hub } again.
+# its hub, or refused this one: it holds no consent to this hub's commands.
+# Its person refused them, or an upgrade or a recovery of the hub left it
+# with no answer: the hub can't tell which. A person may have given consent
+# since, which takes effect when it connects again.
+# `ladderback pair` and `--hub-commands` are typed as they are: keep them
+# string literals.
+error-machine-commands-off = That { -machine } refuses commands from the { -hub }: they were refused there, or not allowed again since its Ladderback was upgraded or the { -hub } was recovered. To allow them, run { "ladderback pair" } on the { -machine } with the { -hub }'s address and { "--hub-commands" }. They work once it connects to the { -hub } again.
 
 # The Recovery Kit holds the hub's recovery seed, its root key. The web page
 # shows it only with sign-in on, over a connection that used the hybrid key
@@ -393,9 +396,9 @@ error-run-log-on-machine = This run's log is on the { -machine }, which isn't co
 # The machine runs a release that doesn't send its runs' logs to the hub.
 error-run-log-unsupported = That { -machine } runs a release that can't send its logs to the { -hub }. Update { -brand-name } on it, or read the log on the { -machine }'s own Operations page.
 
-# The machine turned its hub's commands off, which also keeps the hub from
-# reading its runs' logs.
-error-run-log-not-sent = That { -machine } doesn't send its logs to the { -hub }: it has turned off commands from the { -hub }. Read the log on the { -machine }'s own Operations page.
+# The machine holds no consent to its hub's commands, which also keeps the
+# hub from reading its runs' logs.
+error-run-log-not-sent = That { -machine } doesn't send its logs to the { -hub }: it refuses commands from the { -hub }. Read the log on the { -machine }'s own Operations page.
 
 # The hub asked the machine for a page of a run's log and heard nothing
 # within 15 seconds, or the machine's connection ended first.

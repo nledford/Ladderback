@@ -18,8 +18,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use domain::fleet::{
-    AckRefused, Approval, Hostname, MachineCheck, MachineZone, PairRefusal, PlansReport,
-    ReportedProgress,
+    AckRefused, Approval, Fingerprint, Hostname, MachineCheck, MachineZone, PairRefusal,
+    PlansReport, PublicKey, ReportedProgress,
 };
 use domain::{AgentId, RepositoryId, SignedDuration};
 
@@ -29,7 +29,7 @@ use crate::machine::MachineStanding;
 use crate::notifications::{Notify, Report};
 use crate::others_snapshots::{ListingsDue, OthersSnapshots};
 use crate::pairing::{
-    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, Introduction,
+    AgentChannel, ChannelError, ConnectFailure, ConnectToHub, Connected, Introduction, Takes,
 };
 use crate::ports::{
     Clock, ConfigError, ConfigStore, DriveFlush, OperationStore, Outbox, StoreError,
@@ -351,9 +351,9 @@ impl SyncWithHub {
         // nothing sent, as a new epoch that can't be started does: stated as
         // none, its reports at places the hub took would be let go of.
         let stated = self.outbox.position().await.map_err(SyncFailure::Store)?;
-        let accepts = match &self.commands {
-            Some(answer) => Some(answer.accepts().await),
-            None => None,
+        let takes = match &self.commands {
+            Some(answer) => Takes::AnsweredBy(Arc::clone(answer)),
+            None => Takes::Said(None),
         };
         let leaving = match &self.leases {
             Some(leasing) => crate::pairing::AfterLeaving {
@@ -377,7 +377,7 @@ impl SyncWithHub {
                     hostname: self.hostname.clone(),
                     zone: self.zone.clone(),
                     outbox: stated,
-                    accepts,
+                    takes,
                     leaving,
                     summary,
                 },
@@ -492,6 +492,8 @@ impl SyncWithHub {
         // Each streak of failures is logged once, at its first.
         let mut failing = false;
         let mut holding = Holding::default();
+        let mut told_of = None;
+        self.tell_refusing(&mut told_of).await;
         loop {
             if self.stalled(&mut holding) {
                 // Let go of on purpose: no outage of the hub to count.
@@ -500,7 +502,13 @@ impl SyncWithHub {
                 continue;
             }
             let mut fresh = false;
-            let failure = match self.open(&mut holding).await {
+            let opened = self.open(&mut holding).await;
+            if opened.is_ok() {
+                // The connection may have followed a recovery, which drops
+                // the consent.
+                self.tell_refusing(&mut told_of).await;
+            }
+            let failure = match opened {
                 Ok((connected, Some(channel))) => {
                     let ended = self.hold(&connected, channel, &mut holding).await;
                     let answered = std::mem::take(&mut holding.answered);
@@ -542,6 +550,32 @@ impl SyncWithHub {
             wait = Some(next);
             self.after_session(&mut holding, next).await;
         }
+    }
+}
+
+impl SyncWithHub {
+    /// Logs, once for each hub the machine comes to pin (`told_of` is the
+    /// last), that it refuses that hub's commands, and how to allow them:
+    /// nothing else on the machine says so after an upgrade or a recovery
+    /// left its pin with no consent (decision 259). The person may have
+    /// refused them on purpose, so it is no warning.
+    async fn tell_refusing(&self, told_of: &mut Option<PublicKey>) {
+        let Some(answers) = &self.commands else {
+            return;
+        };
+        let Some(pin) = answers.pin().await else {
+            return;
+        };
+        if told_of.replace(pin.hub_key) == Some(pin.hub_key) || pin.consents_to_commands() {
+            return;
+        }
+        log::info!(
+            "this machine refuses the commands of its hub {}; if you allowed them before \
+             Ladderback was upgraded or the hub was recovered, allow them again with \
+             `ladderback pair {} --hub-commands`",
+            Fingerprint::of_key(&pin.hub_key),
+            pin.given_address.as_ref().unwrap_or(&pin.address).as_str(),
+        );
     }
 }
 

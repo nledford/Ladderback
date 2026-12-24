@@ -43,14 +43,16 @@ pub struct PairingAs {
 
 /// A pairing the page asks for: the token pasted, the connection's address,
 /// whose sign-in waits a wrong password counts against, whether the request
-/// came from beyond loopback, and the step-up confirmation, `None` when
-/// nothing was typed. Its `Debug` shows neither the token nor the
-/// confirmation (I4).
+/// came from beyond loopback, the step-up confirmation, `None` when
+/// nothing was typed, and whether this hub may run commands on this
+/// machine, as the review the person confirmed said it (decision 259). Its
+/// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,
     pub peer: IpAddr,
     pub beyond_loopback: bool,
     pub confirmation: Option<StepUpConfirmation>,
+    pub consent: bool,
 }
 
 impl fmt::Debug for PageAsk {
@@ -202,7 +204,13 @@ impl PairFromPage {
         let address = ask.token.address().as_str().to_owned();
         let paired = self
             .pair
-            .pair(ask.token, agent_id, hostname, self.machine.zone.clone())
+            .pair_with_commands_consent(
+                ask.token,
+                agent_id,
+                hostname,
+                self.machine.zone.clone(),
+                ask.consent,
+            )
             .await
             .map_err(|failure| PageRefused::Unpaired(failure.said(&address)))?;
         self.heard.paired(&paired);
@@ -213,7 +221,8 @@ impl PairFromPage {
 
 /// What the page shows of `paired`: whether the hub holds this machine
 /// approved already, this machine's key fingerprint in full, the hostname
-/// the hub holds it under when that isn't its own, and the hub it pins.
+/// the hub holds it under when that isn't its own, the hub it pins, and
+/// whether a consent to its commands wasn't kept.
 #[must_use]
 pub fn paired_shown(paired: &PairedHub) -> api::MachinePairedDto {
     api::MachinePairedDto {
@@ -221,6 +230,7 @@ pub fn paired_shown(paired: &PairedHub) -> api::MachinePairedDto {
         fingerprint: Fingerprint::of_key(&paired.agent_key).to_string(),
         held_as: paired.held_as.as_ref().map(|name| name.as_str().to_owned()),
         hub: hub_shown(&paired.pin.address, paired.pin.tls, &paired.pin.hub_key),
+        consent_not_kept: paired.consent_not_kept,
     }
 }
 

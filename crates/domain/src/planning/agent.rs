@@ -159,8 +159,9 @@ pub struct AgentSettings {
     pub nice: Option<Nice>,
     /// Whether the hub may restore files onto this machine (§10.4).
     pub allow_hub_restore: bool,
-    /// Whether it takes its hub's commands to run a plan's backup or cancel
-    /// one (§16, decision 176).
+    /// The default answer pairing offers when it asks whether the hub may
+    /// run and cancel this machine's backups and read their run logs
+    /// (§16, decisions 176 and 259).
     pub hub_commands: HubCommands,
     /// The language of its notifications, when it isn't the system's (§8.4).
     pub locale: Option<Locale>,
@@ -192,9 +193,10 @@ pub enum UpdateCheck {
     Off,
 }
 
-/// Whether the machine takes its hub's commands (§16, decision 176): on
-/// unless `[agent] allow-hub-commands = false` turns them off, when its
-/// `Hello` says it takes none and it refuses any it is sent.
+/// The default answer pairing offers when it asks whether the hub may run
+/// and cancel this machine's backups and read their run logs: on unless
+/// `[agent] allow-hub-commands = false` changes it. The answer given is
+/// kept in the pin's `consent` line (§16, decisions 176 and 259).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HubCommands {
     #[default]

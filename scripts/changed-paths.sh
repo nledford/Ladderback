@@ -156,7 +156,7 @@ script_lanes() {
     # joining crates (decision 235).
     estimate-mutant-shards.sh | mutant-packages.sh) feeds='' ;;
     # Run by hand alone.
-    gen-go-print-table.py | pr-size.ts | ui-timings.ts) feeds='' ;;
+    gen-go-print-table.py | migrate-hub-consent.py | pr-size.ts | ui-timings.ts) feeds='' ;;
     *) return 1 ;;
   esac
 }

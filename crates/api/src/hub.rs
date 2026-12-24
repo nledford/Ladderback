@@ -150,14 +150,17 @@ pub struct PairingTokenReadDto {
 
 /// The machine's page pairing it with the hub a token names, once the
 /// person confirmed what [`PAIRING_TOKEN_PATH`] read of it: the token as
-/// pasted, and the step-up confirmation, the admin password with sign-in
-/// on and the token's hub key's fingerprint otherwise (§16, decisions 120
-/// and 193). Its `Debug` hides both (I4).
+/// pasted, the step-up confirmation, the admin password with sign-in on and
+/// the token's hub key's fingerprint otherwise (§16, decisions 120 and
+/// 193), and whether this hub may run and cancel this machine's backups and
+/// read their run logs, as the review the person confirmed said it
+/// (decision 259). Its `Debug` hides the token and the confirmation (I4).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairWithHubDto {
     pub token: String,
     pub confirmation: String,
+    pub consent: bool,
 }
 
 impl std::fmt::Debug for PairWithHubDto {
@@ -170,8 +173,10 @@ impl std::fmt::Debug for PairWithHubDto {
 /// the machine approved already, as a machine that pairs again may be, or
 /// waiting for a person's approval there; this machine's key fingerprint
 /// in full, for the person to compare with the hub's screen; the hostname
-/// the hub holds it under, when that isn't this machine's own; and the hub
-/// it now pins.
+/// the hub holds it under, when that isn't this machine's own; the hub it
+/// now pins; and whether the person let that hub run commands here but the
+/// machine's key file had no room to keep it, so it refuses them
+/// (decision 259).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachinePairedDto {
@@ -180,6 +185,8 @@ pub struct MachinePairedDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_as: Option<String>,
     pub hub: PairedHubDto,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub consent_not_kept: bool,
 }
 
 /// How this machine's pairing stands, as its page shows it: the hub it
@@ -499,8 +506,10 @@ pub struct HubAgentDto {
 
 /// What a machine's `Hello` said pairing changes on it (#2218): the first
 /// repositories whose maintenance from it is paused until its hub grants it,
-/// whether it takes its hub's commands, and the first repositories its report to the hub leaves out,
-/// each list at most four names with how many more it has.
+/// whether its configuration takes its hub's commands, and the first
+/// repositories its report to the hub leaves out, each list at most four
+/// names with how many more it has. A machine's own page reads its own the
+/// same way (#2219).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairingSummaryDto {
@@ -509,6 +518,11 @@ pub struct PairingSummaryDto {
     pub hub_commands: bool,
     pub left_out: Vec<String>,
     pub left_out_more: u64,
+    /// Whether the machine lists `consent` in its `Hello` (#2220): it asks
+    /// first before it takes a hub's commands, so `hub-commands` is only the
+    /// answer it offers. False on a machine's own page.
+    #[serde(default)]
+    pub consent: bool,
 }
 
 /// The hold after leaving a machine told its next hub of, as that hub keeps

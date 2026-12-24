@@ -161,6 +161,7 @@ fn page_on(
 
 fn heard_from(hub_key: PublicKey, approved: bool) -> crate::pairing::PairedHub {
     crate::pairing::PairedHub {
+        consent_not_kept: false,
         pin: HubPin::new(
             hub_key,
             TokenTls::Ca,

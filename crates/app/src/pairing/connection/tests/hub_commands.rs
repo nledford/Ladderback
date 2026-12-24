@@ -124,7 +124,7 @@ async fn the_hub_hears_the_machines_answer_to_its_read() {
     assert!(hub.pairing.is_online(agent_id(1)));
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     let answers = crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(&hub).await,
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(StartsOne),
         Arc::new(FakeClock::new(hub.clock.now())),
@@ -178,6 +178,124 @@ async fn live_reader(hub: &Hub) -> crate::pairing::AgentChannel {
     channel
 }
 
+/// A held connection answers for the hub that proved it, never for the one
+/// the machine's pin names by then: after the pin moves to hub B with
+/// consent, as a token from the other hub of a forked recovery moves it
+/// (decision 212), hub A's command and read on the connection it still
+/// holds are refused, and nothing runs (I9, decision 259).
+#[tokio::test]
+async fn a_hub_the_machine_left_commands_nothing_under_the_consent_to_the_next() {
+    use crate::hub_commands::CommandAnswer;
+    use crate::pairing::ReadAskRefused;
+
+    let left = keeping_reports(1);
+    let mut channel = live_reader(&left).await;
+    let next = hub(2);
+    let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
+    let identity = consenting(&left).await;
+    let answers = crate::hub_commands::AnswerHubCommands::new(
+        identity.clone(),
+        Arc::new(crate::fakes::InMemoryCommandLedger::default()),
+        Arc::new(StartsOne),
+        Arc::new(FakeClock::new(left.clock.now())),
+    )
+    .with_reads(crate::hub_commands::HubReads {
+        operations: run_log.operations(),
+        run_logs: run_log,
+    });
+    let left_key = *channel.hub_key();
+    assert_eq!(left_key, *left.pairing.keys().await.unwrap().key());
+    assert_eq!(
+        answers.accepts(&left_key).await,
+        domain::fleet::Accepts::all()
+    );
+
+    let moved = consenting(&next).await.pin().await.unwrap().unwrap();
+    identity.write_pin(&moved).await.unwrap();
+
+    let within = std::time::Duration::from_secs(5);
+    let (commanded, answered) = tokio::time::timeout(
+        within,
+        futures::future::join(
+            left.pairing.command_asked(photos_asked_of(agent_id(1))),
+            answers.answer_next(&mut channel),
+        ),
+    )
+    .await
+    .expect("the machine answered the command within 5 seconds");
+    answered.unwrap();
+    assert_eq!(
+        commanded,
+        Ok(CommandAnswer::Refused {
+            code: api::ErrorCode::MachineCommandsOff,
+            retry_at: None,
+        })
+    );
+    let (read, answered) = tokio::time::timeout(
+        within,
+        futures::future::join(
+            left.pairing.read_asked(read_of_0f()),
+            answers.answer_next(&mut channel),
+        ),
+    )
+    .await
+    .expect("the machine answered the read within 5 seconds");
+    answered.unwrap();
+    assert_eq!(read, Err(ReadAskRefused::NotSent));
+    assert_eq!(
+        answers.accepts(&left_key).await,
+        domain::fleet::Accepts::none()
+    );
+    let next_key = *next.pairing.keys().await.unwrap().key();
+    assert_eq!(
+        answers.accepts(&next_key).await,
+        domain::fleet::Accepts::all()
+    );
+}
+
+/// The answer given with an address the machine follows is kept for the hub
+/// it connected to, either way, and never for another its pin moved to
+/// meanwhile, nor in a pin with no room for it (decision 259).
+#[tokio::test]
+async fn an_answer_on_the_hubs_commands_is_kept_for_the_hub_connected_to() {
+    use crate::pairing::ConnectFailure;
+
+    let (hub, other) = (hub(1), self::hub(2));
+    let hub_key = *hub.pairing.keys().await.unwrap().key();
+    let other_key = *other.pairing.keys().await.unwrap().key();
+    let identity = paired(&hub, 1).await;
+    let connecting = connecting(
+        identity.clone(),
+        Arc::new(LoopbackHubConnector::to(hub.pairing.clone())),
+    );
+    for granted in [true, true, false, false] {
+        assert_eq!(connecting.answer_commands(&hub_key, granted).await, Ok(()));
+        let pin = identity.pin().await.unwrap().unwrap();
+        assert_eq!(pin.consents_to_commands_of(&hub_key), granted);
+    }
+
+    let moved = consenting(&other).await.pin().await.unwrap().unwrap();
+    identity.write_pin(&moved).await.unwrap();
+    assert_eq!(
+        connecting.answer_commands(&hub_key, false).await,
+        Err(ConnectFailure::PinChanged)
+    );
+    let pin = identity.pin().await.unwrap().unwrap();
+    assert!(pin.consents_to_commands_of(&other_key));
+
+    let mut text = moved.to_text().replace("consent = ", "x = ");
+    while text.len() + 14 <= domain::fleet::MAX_PIN_BYTES {
+        text.push_str(&format!("x{:07} = 1\n", text.len()));
+    }
+    let full = HubPin::parse(&text).unwrap();
+    identity.write_pin(&full).await.unwrap();
+    assert_eq!(
+        connecting.answer_commands(&other_key, true).await,
+        Err(ConnectFailure::PinFull)
+    );
+    assert_eq!(identity.pin().await.unwrap(), Some(full));
+}
+
 /// The hub's read of the newest page of the run `0x0f` on the machine.
 fn read_of_0f() -> crate::pairing::ReadAsk {
     crate::pairing::ReadAsk {
@@ -200,7 +318,7 @@ async fn a_machine_with_no_answer_to_a_read_sends_none_and_keeps_its_connection(
     let run_log = Arc::new(crate::fakes::InMemoryRunLog::default());
     run_log.operations().fails_to_get();
     let answers = crate::hub_commands::AnswerHubCommands::new(
-        Arc::new(crate::fakes::InMemoryConfigStore::new()),
+        consenting(&hub).await,
         Arc::new(crate::fakes::InMemoryCommandLedger::default()),
         Arc::new(StartsOne),
         Arc::new(FakeClock::new(hub.clock.now())),

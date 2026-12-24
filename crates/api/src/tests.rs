@@ -1224,6 +1224,7 @@ fn the_machines_pairing_dtos_name_themselves_and_hide_the_token_in_debug() {
     };
     assert_eq!(format!("{read:?}"), "PairingTokenTextDto { .. }");
     let pair = PairWithHubDto {
+        consent: true,
         token: "canary-token".to_owned(),
         confirmation: "canary-admin-password".to_owned(),
     };

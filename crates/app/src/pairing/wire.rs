@@ -290,6 +290,8 @@ fn pairing_summary(payload: &PairingSummaryPayload) -> Option<PairingSummary> {
         pausing: FirstRepositories::told(&payload.pausing, payload.pausing_more)?,
         hub_commands: payload.hub_commands,
         left_out: FirstRepositories::told(&payload.left_out, payload.left_out_more)?,
+        // The hub marks it from the same `Hello`'s `reads`.
+        consent: false,
     })
 }
 

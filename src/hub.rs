@@ -797,19 +797,12 @@ impl ListMessages {
 /// hub (#2218), or at the machine that pairs (#2219).
 struct SummaryMessages {
     pauses: ListMessages,
-    commands_on: MessageId,
-    commands_off: MessageId,
     left_out: ListMessages,
 }
 
 impl SummaryMessages {
-    /// The lines of `summary`, in order.
-    fn lines(&self, summary: &domain::fleet::PairingSummary) -> [Line; 3] {
-        let commands = if summary.hub_commands {
-            self.commands_on
-        } else {
-            self.commands_off
-        };
+    /// The lines of `summary`, in order, `commands` said of the hub's.
+    fn lines(&self, summary: &domain::fleet::PairingSummary, commands: MessageId) -> [Line; 3] {
         [
             self.pauses.line(&summary.pausing),
             (commands, Vec::new()),
@@ -825,8 +818,6 @@ const OF_A_WAITING_MACHINE: SummaryMessages = SummaryMessages {
         all: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
         first: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
     },
-    commands_on: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON,
-    commands_off: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF,
     left_out: ListMessages {
         none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
         all: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
@@ -841,8 +832,6 @@ const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
         all: msg::CLI_PAIR_SUMMARY_PAUSES,
         first: msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
     },
-    commands_on: msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
-    commands_off: msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
     left_out: ListMessages {
         none: msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE,
         all: msg::CLI_PAIR_SUMMARY_LEFT_OUT,
@@ -855,14 +844,41 @@ fn pairing_summary_lines(summary: Option<&domain::fleet::PairingSummary>) -> Vec
     let Some(summary) = summary else {
         return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
     };
+    let commands = if summary.asks_consent() {
+        msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK
+    } else if summary.hub_commands {
+        msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON
+    } else {
+        msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF
+    };
     let mut lines = vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, Vec::new())];
-    lines.extend(OF_A_WAITING_MACHINE.lines(summary));
+    lines.extend(OF_A_WAITING_MACHINE.lines(summary, commands));
     lines
 }
 
-/// What `pair` says pairing changes on this machine, in order (#2219).
-fn own_summary_lines(summary: &domain::fleet::PairingSummary) -> [Line; 3] {
-    OF_THIS_MACHINE.lines(summary)
+/// What `pair` says pairing changes on this machine, in order (#2219). Of
+/// the hub's commands it says the answer it will keep once that is
+/// `settled`, and otherwise that the person is asked (decision 259).
+fn own_summary_lines(summary: &domain::fleet::PairingSummary, settled: Option<bool>) -> [Line; 3] {
+    let commands = match settled {
+        Some(true) => msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
+        Some(false) => msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
+        None => msg::CLI_PAIR_SUMMARY_COMMANDS_ASKED,
+    };
+    OF_THIS_MACHINE.lines(summary, commands)
+}
+
+/// Whether the hub may run commands on this machine, once `pair` needn't
+/// ask: the person's `--hub-commands`, or else `offered`, the
+/// configuration's answer, when `yes` or nobody at a terminal leaves nobody
+/// to ask (decision 259).
+fn settled_consent(
+    hub_commands: Option<bool>,
+    offered: bool,
+    at_terminal: bool,
+    yes: bool,
+) -> Option<bool> {
+    hub_commands.or_else(|| (yes || !at_terminal).then_some(offered))
 }
 
 /// `pairing-token --forget-computer`: forgets the computer the hub took
@@ -1029,6 +1045,9 @@ pub(crate) struct PairAsk {
     pub(crate) address: Option<String>,
     pub(crate) hostname: Option<String>,
     pub(crate) yes: bool,
+    /// Whether the hub may run commands on this machine; none when the
+    /// person didn't say.
+    pub(crate) hub_commands: Option<bool>,
 }
 
 /// `ladderback pair`: reads a token at the terminal without echo, or as
@@ -1063,6 +1082,7 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
             &data_dir,
             address,
             ask.hostname.clone(),
+            ask.hub_commands,
         )?
     {
         return Ok(code);
@@ -1128,13 +1148,20 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
         Ok(config) => config,
         Err(code) => return Ok(code),
     };
-    for (id, args) in own_summary_lines(&own_summary(&config)) {
+    let summary = own_summary(&config);
+    let offered = summary.hub_commands;
+    let settled = settled_consent(ask.hub_commands, offered, at_terminal, ask.yes);
+    for (id, args) in own_summary_lines(&summary, settled) {
         say(localizer, id, &args)?;
     }
     if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
         return Ok(ExitCode::FAILURE);
     }
-    runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname))
+    let consent = match settled {
+        Some(consent) => consent,
+        None => crate::confirm::command_consent(localizer, offered)?,
+    };
+    runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname, consent))
 }
 
 /// What `pair` asks before it sends anything.
@@ -1200,6 +1227,7 @@ async fn on_the_agent(
     data_dir: &Path,
     token: PairingToken,
     hostname: AskedName,
+    consent: bool,
 ) -> io::Result<ExitCode> {
     let agent_id = match platform::agent_id::load_or_create(data_dir) {
         Ok(id) => id,
@@ -1258,7 +1286,7 @@ async fn on_the_agent(
     let asked = hostname.clone().into_hostname();
     let outcome = PairWithHub::new(pairing, Arc::new(connector))
         .with_version(own_build())
-        .pair(token, agent_id, hostname, machine_zone())
+        .pair_with_commands_consent(token, agent_id, hostname, machine_zone(), consent)
         .await;
     store.close().await;
     match outcome {
@@ -1281,6 +1309,9 @@ async fn on_the_agent(
                 )?,
                 None => say(localizer, one_name, &[fingerprint])?,
             }
+            if paired.consent_not_kept {
+                say(localizer, msg::CLI_PAIR_CONSENT_NOT_KEPT, &[])?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Err(failure) => unpaired(localizer, &failure, &address),
@@ -1289,18 +1320,22 @@ async fn on_the_agent(
 
 /// `ladderback pair <address>` before any token is read: a machine that
 /// paired follows its hub to the new address, which needs no token
-/// (decision 120, "Addresses and the transport statement"). `None` when the
-/// pairing with a token follows, which then gives the exit code.
+/// (decision 120, "Addresses and the transport statement"), and keeps what
+/// `hub_commands` says of that hub's commands, when the person said it
+/// (decision 259). `None` when the pairing with a token follows, which then
+/// gives the exit code.
 fn follow(
     localizer: &Localizer,
     runtime: &tokio::runtime::Runtime,
     data_dir: &Path,
     address: &str,
     hostname: Option<String>,
+    hub_commands: Option<bool>,
 ) -> io::Result<Option<ExitCode>> {
     let agent_id = platform::agent_id::load(data_dir).ok().flatten();
     let identity = Arc::new(FileIdentity::in_data_dir(data_dir));
-    let followed = runtime.block_on(connecting(identity, data_dir).follow(
+    let connecting = connecting(identity, data_dir);
+    let followed = runtime.block_on(connecting.follow(
         agent_id,
         address,
         hostname,
@@ -1329,18 +1364,58 @@ fn follow(
                 &[("address", text(address))],
             )?;
             say_connected(localizer, &connected)?;
-            Ok(Some(ExitCode::SUCCESS))
+            let Some(granted) = hub_commands else {
+                return Ok(Some(ExitCode::SUCCESS));
+            };
+            let kept =
+                runtime.block_on(connecting.answer_commands(&connected.pin.hub_key, granted));
+            commands_answered(localizer, kept, granted, address).map(Some)
         }
         Followed::PairsAgain(failure) => {
             let _ = say_unconnected(localizer, &failure, address)?;
+            // The pairing with a token that follows may still keep it.
+            if hub_commands.is_some() {
+                say(localizer, msg::CLI_PAIR_COMMANDS_NOT_KEPT, &[])?;
+            }
             Ok(None)
         }
         Followed::NotKept(failure) => {
             let code = say_unconnected(localizer, &failure, address)?;
             say(localizer, msg::CLI_PAIR_ADDRESS_NOT_KEPT, &[])?;
+            if hub_commands.is_some() {
+                say(localizer, msg::CLI_PAIR_COMMANDS_NOT_KEPT, &[])?;
+            }
             Ok(Some(code))
         }
     }
+}
+
+/// Says whether this machine `kept` that its hub at `address` may run
+/// commands on it, or not, as `granted`. One it didn't keep fails the
+/// command: the person asked for it, and the hub can do what it could.
+fn commands_answered(
+    localizer: &Localizer,
+    kept: Result<(), ConnectFailure>,
+    granted: bool,
+    address: &str,
+) -> io::Result<ExitCode> {
+    if let Err(failure) = kept {
+        let code = if failure == ConnectFailure::PinFull {
+            say(localizer, msg::CLI_PAIR_COMMANDS_NO_ROOM, &[])?;
+            ExitCode::FAILURE
+        } else {
+            say_unconnected(localizer, &failure, address)?
+        };
+        say(localizer, msg::CLI_PAIR_COMMANDS_NOT_KEPT, &[])?;
+        return Ok(code);
+    }
+    let said = if granted {
+        msg::CLI_PAIR_COMMANDS_ALLOWED
+    } else {
+        msg::CLI_PAIR_COMMANDS_REFUSED
+    };
+    say(localizer, said, &[])?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `hostname`, or the machine's, when it is one; `None` once it said why
@@ -1600,7 +1675,7 @@ pub(crate) async fn reporting(
     // which a read never changes (decision 204, I9).
     let answer = Arc::new(
         app::hub_commands::AnswerHubCommands::new(
-            Arc::clone(&config),
+            Arc::clone(&identity) as Arc<dyn app::ports::Identity>,
             Arc::<SqliteStore>::clone(&store) as Arc<dyn app::ports::CommandLedger>,
             runs,
             Arc::new(SystemClock),
@@ -2409,6 +2484,17 @@ mod tests {
                 ),
             ]
         );
+        // A machine that asks first says nothing of its configuration's
+        // answer, on or off (#2220).
+        for offered in [true, false] {
+            let asking = summary(&[], offered, &[]).with_consent(true);
+            let lines = pairing_summary_lines(Some(&asking));
+            assert_eq!(
+                lines.get(2),
+                Some(&(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ASK, vec![])),
+                "{offered}"
+            );
+        }
         let six = ["a", "b", "c", "d", "e", "f"];
         assert_eq!(
             pairing_summary_lines(Some(&summary(&six, true, &six[..5]))),
@@ -2436,6 +2522,26 @@ mod tests {
         );
     }
 
+    /// `pair` settles the hub's commands without asking by the person's own
+    /// answer first, whatever the configuration offers, and by the
+    /// configuration's only when nobody is asked (decision 259).
+    #[test]
+    fn the_persons_answer_on_the_hubs_commands_comes_before_the_configurations() {
+        for offered in [true, false] {
+            for (at_terminal, yes) in [(true, false), (true, true), (false, true), (false, false)] {
+                for said in [true, false] {
+                    assert_eq!(
+                        settled_consent(Some(said), offered, at_terminal, yes),
+                        Some(said)
+                    );
+                }
+            }
+            assert_eq!(settled_consent(None, offered, true, false), None);
+            assert_eq!(settled_consent(None, offered, true, true), Some(offered));
+            assert_eq!(settled_consent(None, offered, false, true), Some(offered));
+        }
+    }
+
     /// `pair` says each part of what pairing changes on this machine, with
     /// counts past the first four (#2219).
     #[test]
@@ -2451,7 +2557,7 @@ mod tests {
         };
         let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
         assert_eq!(
-            own_summary_lines(&summary(&["photos", "docs"], false, &["spare"])),
+            own_summary_lines(&summary(&["photos", "docs"], true, &["spare"]), Some(false)),
             [
                 (msg::CLI_PAIR_SUMMARY_PAUSES, vec![names("photos, docs")]),
                 (msg::CLI_PAIR_SUMMARY_COMMANDS_OFF, vec![]),
@@ -2460,7 +2566,7 @@ mod tests {
         );
         let six = ["a", "b", "c", "d", "e", "f"];
         assert_eq!(
-            own_summary_lines(&summary(&six, true, &six[..5])),
+            own_summary_lines(&summary(&six, false, &six[..5]), Some(true)),
             [
                 (
                     msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
@@ -2474,10 +2580,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            own_summary_lines(&summary(&[], true, &[])),
+            own_summary_lines(&summary(&[], true, &[]), None),
             [
                 (msg::CLI_PAIR_SUMMARY_PAUSES_NONE, vec![]),
-                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ASKED, vec![]),
                 (msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE, vec![]),
             ]
         );

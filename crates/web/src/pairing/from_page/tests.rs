@@ -35,6 +35,7 @@ fn a_review_says_what_pairing_changes_on_this_machine_or_that_it_cant_tell() {
         hub_commands: true,
         left_out: vec!["spare".to_owned()],
         left_out_more: 0,
+        consent: false,
     };
     assert_eq!(
         summary_said(Some(&summary)),
@@ -70,6 +71,7 @@ fn a_review_says_what_pairing_changes_on_this_machine_or_that_it_cant_tell() {
         hub_commands: false,
         left_out: vec![],
         left_out_more: 0,
+        consent: false,
     };
     assert_eq!(
         summary_said(Some(&nothing)),
@@ -95,8 +97,59 @@ fn a_review_that_cant_tell_what_pairing_changes_holds_pair() {
         hub_commands: false,
         left_out: vec![],
         left_out_more: 0,
+        consent: false,
     };
     assert_eq!(held_said(Some(&nothing)), None);
+}
+
+/// Confirming the review sends the answer it showed, and none when it
+/// couldn't tell (decision 259).
+#[test]
+fn a_review_consents_to_the_hubs_commands_only_as_it_said() {
+    let shown = |hub_commands| PairingSummaryDto {
+        pausing: vec![],
+        pausing_more: 0,
+        hub_commands,
+        left_out: vec![],
+        left_out_more: 0,
+        consent: false,
+    };
+    assert!(consent_shown(Some(&shown(true))));
+    assert!(!consent_shown(Some(&shown(false))));
+    assert!(!consent_shown(None));
+}
+
+/// What the tab said of its last pairing holds until the machine is read as
+/// paired with no hub: a read that hasn't come says nothing of it.
+#[test]
+fn a_machine_left_its_hub_only_once_it_is_read_as_paired_with_none() {
+    let read = |hub| MachinePairingDto {
+        hub,
+        heard: None,
+        fork: None,
+        refused: None,
+    };
+    assert!(left_its_hub(Some(&read(None))));
+    assert!(!left_its_hub(Some(&read(Some(hub())))));
+    assert!(!left_its_hub(None));
+}
+
+/// A consent the machine had no room to keep is said once it paired
+/// (decision 259).
+#[test]
+fn a_consent_that_wasnt_kept_is_said() {
+    let done = |consent_not_kept| MachinePairedDto {
+        approved: false,
+        fingerprint: "FFFF-GGGG-HHHH-JJJJ-KKKK".to_owned(),
+        held_as: None,
+        hub: hub(),
+        consent_not_kept,
+    };
+    assert_eq!(
+        consent_not_kept_said(&done(true)),
+        Some(msg::UI_PAIR_WITH_HUB_CONSENT_NOT_KEPT)
+    );
+    assert_eq!(consent_not_kept_said(&done(false)), None);
 }
 
 #[test]

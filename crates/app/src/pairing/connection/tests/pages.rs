@@ -4,7 +4,9 @@
 
 use api::sync::{GrantsPayload, MAX_FRAME_BYTES};
 use domain::RepositoryId;
-use domain::fleet::{BindingKind, Connect, IntakeFrom, ShapesRead, release_kind, repos_kind};
+use domain::fleet::{
+    BindingKind, Connect, IntakeFrom, Shape, ShapesRead, release_kind, repos_kind,
+};
 use domain::maintenance::RepositoryReport;
 use domain::planning::Maintenance;
 
@@ -321,6 +323,18 @@ async fn welcomed(
     crate::pairing::HubSession,
     impl Fn(u64, WireName, Vec<u8>) -> AgentFrame,
 ) {
+    welcomed_with_summary(leasing, reads, None).await
+}
+
+/// [`welcomed`], with `summary` in its `Hello`.
+async fn welcomed_with_summary(
+    leasing: &Leasing,
+    reads: ShapesRead,
+    summary: Option<domain::fleet::PairingSummary>,
+) -> (
+    crate::pairing::HubSession,
+    impl Fn(u64, WireName, Vec<u8>) -> AgentFrame,
+) {
     let hub = &leasing.hub;
     let seed = leasing
         .identity
@@ -397,7 +411,7 @@ async fn welcomed(
         old_hub_gone: None,
         held_after_leaving: None,
         reads,
-        summary: None,
+        summary,
     });
     let step = hub
         .pairing
@@ -405,6 +419,36 @@ async fn welcomed(
         .await;
     assert!(matches!(step, HubStep::Reply(_)), "a Welcome: {step:?}");
     (session, signed)
+}
+
+/// A paired machine's summary is kept as asking first only when its `Hello`
+/// lists `consent`; one that doesn't, of an earlier release, has its
+/// configuration's answer kept as it said it (#2220).
+#[tokio::test]
+async fn a_paired_machines_summary_asks_first_only_when_it_lists_consent() {
+    for (reads, asks) in [
+        (ShapesRead::NONE, false),
+        (ShapesRead::of([Shape::Consent]), true),
+    ] {
+        let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
+        let summary = domain::fleet::PairingSummary::new(vec![], true, vec![]);
+        let (_session, _signed) =
+            welcomed_with_summary(&leasing, reads, Some(summary.clone())).await;
+        let listed = leasing.hub.pairing.agents().await.unwrap();
+        let recorded = listed
+            .iter()
+            .find(|agent| agent.record.agent_id == agent_id(1))
+            .unwrap();
+        assert_eq!(
+            leasing
+                .hub
+                .pairing
+                .summary_of(&recorded.record)
+                .await
+                .unwrap(),
+            Some(summary.with_consent(asks))
+        );
+    }
 }
 
 /// A report page that isn't the last gets no answer from the hub: it

@@ -76,8 +76,11 @@ pub struct PairingSummary {
     /// Repositories the machine asks to maintain itself, whose maintenance
     /// from it is paused until its hub grants it, in alias order.
     pub pausing: FirstRepositories,
-    /// Whether this machine takes its hub's commands (`allow-hub-commands`
-    /// on), as its configuration says. The same `Hello`'s
+    /// Whether this machine takes its hub's commands. In a `Hello` it is
+    /// the answer the machine's pin keeps for that hub (decision 259), or,
+    /// from a release before consent, its configuration's
+    /// (`allow-hub-commands`); in the review before it pairs, the answer
+    /// the configuration offers. The same `Hello`'s
     /// [`Accepts`](super::Accepts) can't stand for it: that names what the
     /// connection it opens takes, and `ladderback hub-status`, whose
     /// connection takes none, says a summary too.
@@ -86,6 +89,10 @@ pub struct PairingSummary {
     /// no recorded ID and those past the most pages a report may take, in
     /// alias order.
     pub left_out: FirstRepositories,
+    /// Whether the machine asks first before it takes a hub's commands, as
+    /// its `Hello` lists `consent` among its `reads` (#2220): set by the
+    /// hub that heard it, never by the machine's own summary.
+    pub consent: bool,
 }
 
 impl PairingSummary {
@@ -100,7 +107,21 @@ impl PairingSummary {
             pausing: FirstRepositories::of(pausing),
             hub_commands,
             left_out: FirstRepositories::of(left_out),
+            consent: false,
         }
+    }
+
+    /// Whether the machine asks its own person first before it takes a
+    /// hub's commands.
+    pub fn asks_consent(&self) -> bool {
+        self.consent
+    }
+
+    /// The same summary, marked whether the machine asks first before it
+    /// takes a hub's commands.
+    #[must_use]
+    pub fn with_consent(self, consent: bool) -> Self {
+        Self { consent, ..self }
     }
 }
 
@@ -160,6 +181,20 @@ mod tests {
             FirstRepositories::told(&[], 0),
             Some(FirstRepositories::default())
         );
+    }
+
+    /// A summary asks first only once it is marked so, and the mark leaves
+    /// the rest of what the machine said as it was (#2220).
+    #[test]
+    fn a_summary_marked_as_asking_first_keeps_what_the_machine_said() {
+        let said = PairingSummary::new(aliases(&["photos"]), true, aliases(&["spare"]));
+        assert!(!said.asks_consent());
+        let asking = said.clone().with_consent(true);
+        assert!(asking.asks_consent());
+        assert_eq!(asking.pausing, said.pausing);
+        assert_eq!(asking.hub_commands, said.hub_commands);
+        assert_eq!(asking.left_out, said.left_out);
+        assert_eq!(asking.with_consent(false), said);
     }
 
     #[test]

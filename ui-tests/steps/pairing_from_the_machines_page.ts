@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -21,7 +21,8 @@ import { patienceMs } from "../support/patience.ts";
 import { tearDown } from "../support/teardown.ts";
 import { type BrowserWorld, startServer } from "../support/world.ts";
 import { ownBase } from "./api_tokens.ts";
-import { ISOLATION_MARKS } from "./pairing_dialog.ts";
+import { pressUntilFocusIsOn, tabInDialog } from "./accessibility.ts";
+import { ISOLATION_MARKS, tabTo } from "./pairing_dialog.ts";
 import { folders } from "./sign_in.ts";
 
 /** A hub of the scenario's own: its daemon, its folders, its address, its
@@ -81,17 +82,91 @@ Given(/^a (?:second )?hub on another port that made a pairing token for its own 
   assert.equal(key.status, 200, `the hub's key could not be read: ${key.text}`);
   const { fingerprint } = JSON.parse(key.text) as { fingerprint: string };
   hub.fingerprint = fingerprint;
-  const made = await ask(url, "/api/v1/hub/pairing-tokens", { address: url, confirmation: fingerprint });
+  await makeToken(hub);
+});
+
+/** `hub` makes the pairing token the person pastes next. */
+async function makeToken(hub: Hub): Promise<void> {
+  const made = await ask(hub.base, "/api/v1/hub/pairing-tokens", { address: hub.base, confirmation: hub.fingerprint });
   assert.equal(made.status, 201, `the hub made no token: ${made.text}`);
   const { token } = JSON.parse(made.text) as { token: string };
   hub.token = token;
+}
+
+Given("that hub made another pairing token for its own address", async function (this: BrowserWorld) {
+  await makeToken(lastHub(this));
 });
 
 // Paired through the machine's own route, as its page pairs it.
-Given("the daemon is paired with that hub", async function (this: BrowserWorld) {
-  const hub = lastHub(this);
-  const paired = await ask(ownBase(this), "/api/v1/pairing", { token: hub.token, confirmation: hub.fingerprint });
+async function pairWith(world: BrowserWorld, consent: boolean): Promise<void> {
+  const hub = lastHub(world);
+  const paired = await ask(ownBase(world), "/api/v1/pairing", { token: hub.token, confirmation: hub.fingerprint, consent });
   assert.equal(paired.status, 201, `the machine didn't pair: ${paired.text}`);
+}
+
+Given("the daemon is paired with that hub", async function (this: BrowserWorld) {
+  await pairWith(this, true);
+});
+
+Given("the daemon is paired with that hub, refusing its commands", async function (this: BrowserWorld) {
+  await pairWith(this, false);
+});
+
+/** The hub-pin of the scenario's machine, which keeps the hub it pairs with
+ *  and its consent to that hub's commands. */
+function ownPin(world: BrowserWorld): string {
+  const own = world.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  return path.join(own.scratch, "data", "hub-pin");
+}
+
+// Filled with names this release doesn't know, which it keeps, to the most
+// bytes of a pin it reads (64 KiB).
+Given("the machine's hub-pin has no room left", function (this: BrowserWorld) {
+  const lines: string[] = [];
+  const line = (n: number) => `x${String(n).padStart(7, "0")} = 1\n`;
+  const kept = readFileSync(ownPin(this), "utf8");
+  for (let size = kept.length; size + line(0).length <= 64 * 1024; size += line(0).length) lines.push(line(lines.length));
+  writeFileSync(ownPin(this), kept + lines.join(""), { mode: 0o600 });
+});
+
+const NOT_KEPT = /This machine paired, but its hub-pin file has no room to keep/;
+
+Then("the page says that the machine kept no consent to the hub's commands", async function (this: BrowserWorld) {
+  await expect(this.page.getByRole("main").getByText(NOT_KEPT)).toBeVisible();
+});
+
+// The machine reads its hub again every 5 seconds while it waits for the
+// approval.
+Then("the page no longer says that the machine kept no consent to the hub's commands", async function (this: BrowserWorld) {
+  await expect(this.page.getByRole("main").getByText(NOT_KEPT)).toHaveCount(0, { timeout: patienceMs() });
+});
+
+// The token was used, so the hub refuses this pairing: the alert is about
+// the one before, and goes as this one begins.
+When("I pair again with the token I pasted before", async function (this: BrowserWorld) {
+  // The review closed onto the button after the field.
+  await pressUntilFocusIsOn(this, "Shift+Tab", "textbox", "Pairing token");
+  await this.page.keyboard.insertText(lastHub(this).token);
+  await tabTo(this, "button", "Read the token");
+  await this.page.keyboard.press("Enter");
+  await tabInDialog(this, "button", "Pair");
+  await this.page.keyboard.press("Enter");
+});
+
+// As `ladderback unpair` leaves the machine, which needs its daemon stopped.
+When("the machine leaves its hub meanwhile", function (this: BrowserWorld) {
+  rmSync(ownPin(this));
+});
+
+Then("the machine's hub-pin holds consent to the hub's commands", function (this: BrowserWorld) {
+  assert.match(readFileSync(ownPin(this), "utf8"), /^consent = [0-9a-f]{64}$/m);
+});
+
+Then("the machine's hub-pin holds no consent to the hub's commands", function (this: BrowserWorld) {
+  const pin = readFileSync(ownPin(this), "utf8");
+  assert.match(pin, /^hub-key = /m);
+  assert.doesNotMatch(pin, /^consent = /m);
 });
 
 // A page the browser doesn't hold to be a secure context, as one that came
@@ -161,6 +236,10 @@ function writeOwnConfig(world: BrowserWorld, text: string): void {
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, "config.toml"), text);
 }
+
+Given("the machine's config.toml turns the hub's commands off", function (this: BrowserWorld) {
+  writeOwnConfig(this, "schema = 1\n\n[agent]\nallow-hub-commands = false\n");
+});
 
 Given("the machine's config.toml can't be read", function (this: BrowserWorld) {
   writeOwnConfig(this, "schema = 1\n\n[agent\n");

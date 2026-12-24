@@ -135,6 +135,16 @@ async fn pair_as(
     pair_answered(hub, agent, token, hostname, |_| {}).await
 }
 
+/// [`pair`], the person letting the hub run commands on the machine or not.
+async fn pair_consenting(
+    hub: &Hub,
+    agent: &AgentPairing,
+    token: PairingToken,
+    consent: bool,
+) -> Result<PairedHub, AgentPairingError> {
+    pair_consenting_answered(hub, agent, token, laptop(), consent, |_| {}).await
+}
+
 /// [`pair_as`], the hub's answer changed by `edit` on its way.
 async fn pair_answered(
     hub: &Hub,
@@ -143,8 +153,22 @@ async fn pair_answered(
     hostname: impl Into<AskedName>,
     edit: impl FnOnce(&mut PairAnswer),
 ) -> Result<PairedHub, AgentPairingError> {
+    pair_consenting_answered(hub, agent, token, hostname, false, edit).await
+}
+
+/// [`pair_answered`], the person letting the hub run commands or not.
+async fn pair_consenting_answered(
+    hub: &Hub,
+    agent: &AgentPairing,
+    token: PairingToken,
+    hostname: impl Into<AskedName>,
+    consent: bool,
+    edit: impl FnOnce(&mut PairAnswer),
+) -> Result<PairedHub, AgentPairingError> {
     let keys = hub.pairing.keys().await.unwrap();
-    let (connect, handshake) = agent.connect(token, agent_id(), hostname, None).await?;
+    let (connect, handshake) = agent
+        .connect_consenting(token, agent_id(), hostname, None, consent)
+        .await?;
     let (challenge, hub_side) = hub
         .pairing
         .challenge(&keys, &connect, Some(EXPORTER))
@@ -977,6 +1001,39 @@ async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
     let paired = pair(&hub, &agent(identity.clone()), token).await.unwrap();
     assert_eq!(paired.pin, full);
     assert_eq!(identity.pin().await.unwrap(), Some(full));
+}
+
+/// A pin with no room for the consent the person gave pairs all the same,
+/// takes none of the hub's commands, and the outcome says that it wasn't
+/// kept (decision 259); a pairing that asked for none says nothing of it.
+#[tokio::test]
+async fn a_consent_the_pin_has_no_room_for_is_said_not_kept() {
+    let hub = Hub::new(1);
+    let keys = hub.pairing.keys().await.unwrap();
+    let mut text = domain::fleet::HubPin::new(
+        *keys.key(),
+        pinned(),
+        *keys.recovery_key(),
+        HubAddress::parse("https://hub.example:9443").unwrap(),
+    )
+    .to_text();
+    let mut n = 0;
+    while text.len() + 14 <= domain::fleet::MAX_PIN_BYTES {
+        text.push_str(&format!("x{n:07} = 1\n"));
+        n += 1;
+    }
+    let full = domain::fleet::HubPin::parse(&text).unwrap();
+    for (consent, not_kept) in [(true, true), (false, false)] {
+        let identity = Arc::new(InMemoryIdentity::default());
+        identity.write_pin(&full).await.unwrap();
+        let token = hub.token(pinned()).await;
+        let paired = pair_consenting(&hub, &agent(identity.clone()), token, consent)
+            .await
+            .unwrap();
+        assert_eq!(paired.consent_not_kept, not_kept, "{consent}");
+        let kept = identity.pin().await.unwrap().unwrap();
+        assert!(!kept.consents_to_commands_of(keys.key()), "{consent}");
+    }
 }
 
 /// A kept pin too full to say when it paired again, whose forked recovery

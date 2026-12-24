@@ -54,10 +54,73 @@ Feature: Pairing a machine from its own page
     Then the dialog "Pair with this hub?" opens with focus inside it
     And the dialog "Pair with this hub?" has the heading "What pairing changes on this machine" one level under its title
     And the dialog "Pair with this hub?" says "Once paired, this machine maintains photos only while the hub grants it, which the hub does only for a machine a person approved there and a repository this machine's report names."
-    And the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs. To prevent that, set allow-hub-commands = false in the [agent] table of this machine's config.toml."
+    And the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs. To prevent that, cancel, set allow-hub-commands = false in the [agent] table of this machine's config.toml, then read the token again."
     And the dialog "Pair with this hub?" says "This machine leaves spare out of its report to the hub. The hub grants no maintenance of a repository while it is left out."
     And the hub lists no machine
     And the page has no accessibility violations
+
+  # The review says the answer pairing keeps on the hub's commands, so a
+  # config.toml changed while it is open changes nothing (decision 259).
+  Scenario: Pairing keeps the answer the review showed on the hub's commands
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs."
+    When the machine's config.toml turns the hub's commands off
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the machine's hub-pin holds consent to the hub's commands
+
+  Scenario: A machine whose hub-pin has no room for its consent says it wasn't kept
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon is paired with that hub, refusing its commands
+    And the machine's hub-pin has no room left
+    And that hub made another pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    When I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the page says "This machine paired, but its hub-pin file has no room to keep that the hub can run and cancel its backups and read their run logs, so this machine refuses the hub's commands."
+    And the polite region comes to contain "so this machine refuses the hub's commands"
+    And the page has no accessibility violations
+    And the machine's hub-pin holds no consent to the hub's commands
+
+  Scenario Outline: The page stops saying that a consent wasn't kept <when>
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the daemon is paired with that hub, refusing its commands
+    And the machine's hub-pin has no room left
+    And that hub made another pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the page says that the machine kept no consent to the hub's commands
+    When <happens>
+    Then the page no longer says that the machine kept no consent to the hub's commands
+
+    Examples:
+      | when                              | happens                                     |
+      | once another pairing begins       | I pair again with the token I pasted before |
+      | once the machine has left its hub | the machine leaves its hub meanwhile        |
 
   Scenario: The review holds Pair while the machine can't tell what pairing changes, as its configuration can't be read
     Given a daemon with sign-in off

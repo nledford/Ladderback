@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use api::{
-    IanaZone, MachineForkDto, MachinePairingDto, MsgArg, PairingSummaryDto, TokenCertificateDto,
+    IanaZone, MachineForkDto, MachinePairedDto, MachinePairingDto, MsgArg, PairingSummaryDto,
+    TokenCertificateDto,
 };
 use l10n::{MessageId, msg};
 use leptos::prelude::*;
@@ -356,6 +357,7 @@ const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
     },
     commands_on: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_ON,
     commands_off: msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF,
+    commands_ask: None,
     left_out: ListMessages {
         none: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT_NONE,
         all: msg::UI_PAIR_WITH_HUB_SUMMARY_LEFT_OUT,
@@ -367,6 +369,26 @@ const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
 /// (#2219), or that it can't tell, as when its configuration can't be read.
 pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
     OF_THIS_MACHINE.say(summary)
+}
+
+/// Whether confirming the review lets the hub run commands on this
+/// machine: only as it said so ([`summary_said`]), so a configuration that
+/// changed since changes nothing the person confirmed (decision 259).
+pub(crate) fn consent_shown(summary: Option<&PairingSummaryDto>) -> bool {
+    summary.is_some_and(|summary| summary.hub_commands)
+}
+
+/// What the tab says of a pairing that came to `done` when the machine had
+/// no room to keep that the hub may run commands on it.
+pub(crate) fn consent_not_kept_said(done: &MachinePairedDto) -> Option<MessageId> {
+    done.consent_not_kept
+        .then_some(msg::UI_PAIR_WITH_HUB_CONSENT_NOT_KEPT)
+}
+
+/// Whether the machine is known to be paired with no hub, as `pairing` was
+/// last read: what the tab said of its last pairing then holds no longer.
+pub(crate) fn left_its_hub(pairing: Option<&MachinePairingDto>) -> bool {
+    pairing.is_some_and(|pairing| pairing.hub.is_none())
 }
 
 /// Why the review can't be confirmed: the machine can't tell what pairing

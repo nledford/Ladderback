@@ -17,6 +17,7 @@ fn pin_of(hub: u8) -> HubPin {
 
 fn paired(hub: u8, agent: u8, approved: bool, held_as: Option<&str>) -> PairedHub {
     PairedHub {
+        consent_not_kept: false,
         pin: pin_of(hub),
         agent_key: key(agent),
         held_as: held_as.map(|name| Hostname::parse(name).unwrap()),

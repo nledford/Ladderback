@@ -1,5 +1,7 @@
 # Decision 191: What a hub command may make a machine do
 
+**Amended by [decision 259](259-consent-to-hub-commands-is-given-to-one-hub.md)** (2026-12-22, #2220): the off switch is the pin's `consent` bound to the pinned hub key's fingerprint; `allow-hub-commands` is only the default answer pairing offers.
+
 **What a hub command may make a machine do becomes safety invariant I9 in §0. A hub command only starts or cancels a backup, until `RestoreRequest` adds a restore into a new folder. The machine acts on a command only while `allow-hub-commands` is on, and only when it was signed on its connection, requested within 15 minutes of the hub's time and not already remembered. It runs only a plan its configuration names, at most 12 hub backups an hour and one per plan every 5 minutes. A cancel reaches any running or waiting backup, whoever started it. No command reaches maintenance or a restore in place, and none carries a plan's contents, a path, a repository's settings or a secret** (recorded 2026-11-30, §0, §7.2; #1751; the maintainer's decision). It states the bounds [decision 176](176-the-hub-runs-and-cancels-a-machines-backups.md) built as an invariant, and changes no behavior.
 
 ## Why
