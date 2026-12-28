@@ -5,7 +5,9 @@ use super::*;
 /// log, when there is no such folder, it can't be made or files can't be
 /// made in it: the workers then run without a cache, which costs each job
 /// time and nothing else, instead of each job warning about it again.
-pub(crate) fn workers_cache(dir: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+pub(in crate::composition) fn workers_cache(
+    dir: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
     let Some(dir) = dir else {
         log::warn!(
             "workers run without a cache: there is no home directory to keep one under; set LADDERBACK_CACHE_DIR to give them one"

@@ -67,7 +67,7 @@ pub(crate) fn report_line(localizer: &l10n::Localizer, report: &Report) -> Strin
 /// Says in the log what became of the ID of a repository a job opened,
 /// whose entry recorded none. It names the entry by its alias and the
 /// repository by its ID, neither of which opens it (I4).
-pub(crate) fn log_recording(recording: Recording) {
+pub(in crate::composition) fn log_recording(recording: Recording) {
     match recording {
         Recording::Recorded { alias, id } => log::info!(
             "recorded the repository ID {} in the entry {} of the configuration: a job opened it",
@@ -137,7 +137,7 @@ pub(super) fn log_baseline_copy(copy: &store::BaselineCopy) {
 /// each job on a repository reached at several, which location it used and
 /// why each earlier one was skipped, by position and outcome code, never an
 /// address or a network's name.
-pub(crate) fn log_location(report: LocationReport) {
+pub(in crate::composition) fn log_location(report: LocationReport) {
     match report {
         LocationReport::ExposedCredentials {
             alias,

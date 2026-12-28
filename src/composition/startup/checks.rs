@@ -206,7 +206,7 @@ pub(super) async fn notify_over(
 /// gives is said in the log, and a run nobody waits on holds for the
 /// session's keyring service while the daemon, which started at the
 /// monotonic time `started` by `clock`, starts (§5, decision 116).
-pub(crate) fn daemon_resolve(
+pub(in crate::composition) fn daemon_resolve(
     secrets: Arc<dyn app::ports::SecretResolver>,
     clock: Arc<dyn Clock>,
     started: domain::SignedDuration,

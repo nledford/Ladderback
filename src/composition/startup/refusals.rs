@@ -2,7 +2,7 @@ use super::*;
 
 /// An operation log that couldn't end what an earlier run left unfinished, as
 /// the message for whoever started the daemon.
-pub(crate) fn recovery_refused(
+pub(in crate::composition) fn recovery_refused(
     database: &std::path::Path,
     error: &app::ports::StoreError,
 ) -> Refused {

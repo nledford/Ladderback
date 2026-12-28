@@ -64,15 +64,20 @@ mod checks;
 mod logging;
 mod paths;
 mod refusals;
+mod sources;
 
-#[cfg(test)]
 pub(super) use background::resume_queued;
 pub(crate) use background::{Background, RunConditions};
-pub(crate) use cache::workers_cache;
-pub(crate) use checks::daemon_resolve;
-pub(crate) use logging::{log_location, log_recording, report_line};
+pub(super) use cache::workers_cache;
+pub(super) use checks::daemon_resolve;
+pub(crate) use logging::report_line;
+pub(super) use logging::{log_location, log_recording};
+#[cfg(test)]
+pub(super) use paths::DATA_DIR_IN_USE;
 pub(crate) use paths::lock_refused;
-pub(crate) use refusals::{config_refused, log_refused, recovery_refused, store_refused};
+pub(super) use refusals::recovery_refused;
+pub(crate) use refusals::{config_refused, log_refused, store_refused};
+pub(super) use sources::WithinLimit;
 
 use background::{RELEASES_URL_VARIABLE, log_backup_copy, releases};
 use cache::{recorded_repositories, renew_claims_hourly, tidy_workers_cache};
@@ -82,49 +87,13 @@ use checks::{
 };
 use logging::{log_baseline_copy, log_inline_secrets, log_never_matching_globs};
 use paths::deletion_holds;
+use sources::SOURCES_LOOK_LIMIT;
 
-/// The refusal of a data folder another process holds, named and unnamed. On
-/// Linux and macOS that process may be the installed service, which its
-/// manager starts again once killed (#1035): the message names the manager's
-/// stop and `remove-service`.
-#[cfg(target_os = "linux")]
-pub(crate) const DATA_DIR_IN_USE: [MessageId; 2] = [
-    msg::CLI_DATA_DIR_IN_USE_SYSTEMD,
-    msg::CLI_DATA_DIR_IN_USE_UNNAMED_SYSTEMD,
-];
-#[cfg(target_os = "macos")]
-pub(crate) const DATA_DIR_IN_USE: [MessageId; 2] = [
-    msg::CLI_DATA_DIR_IN_USE_LAUNCHD,
-    msg::CLI_DATA_DIR_IN_USE_UNNAMED_LAUNCHD,
-];
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) const DATA_DIR_IN_USE: [MessageId; 2] =
-    [msg::CLI_DATA_DIR_IN_USE, msg::CLI_DATA_DIR_IN_USE_UNNAMED];
-
-/// How long the daemon waits on one look at a plan's sources for its globs
-/// (#510): a source on a mount that stopped answering is then read as
-/// written, and holds nothing, so neither the daemon's start nor the plans
-/// list waits on it.
-const SOURCES_LOOK_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// `S`, with each look at the disk given up after its limit, as one that
-/// can't be resolved.
-pub(super) struct WithinLimit<S>(pub(super) S, pub(super) std::time::Duration);
-
-#[async_trait]
-impl<S: NormalizeSources> NormalizeSources for WithinLimit<S> {
-    async fn normalized(
-        &self,
-        sources: &[domain::planning::Source],
-    ) -> Result<Vec<domain::planning::Source>, app::ports::SourcesError> {
-        tokio::time::timeout(self.1, self.0.normalized(sources))
-            .await
-            .unwrap_or_else(|_| {
-                Err(app::ports::SourcesError::Unreadable {
-                    detail: format!("no answer within {:?}", self.1),
-                })
-            })
-    }
+/// What the release check asks (decision 107): its feed, and the version it
+/// compares the feed's newest release with.
+pub(crate) struct Releases {
+    feed: Arc<dyn ReleaseFeed>,
+    running: Version,
 }
 
 /// What the daemon's router runs against (§4.2), with `sign_in` deciding who

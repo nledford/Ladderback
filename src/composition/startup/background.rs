@@ -79,13 +79,6 @@ pub(crate) struct Background {
     pub(super) hold: Arc<app::recovery_hold::CountedHold>,
 }
 
-/// What the release check asks (decision 107): its feed, and the version it
-/// compares the feed's newest release with.
-pub(crate) struct Releases {
-    feed: Arc<dyn ReleaseFeed>,
-    running: Version,
-}
-
 impl Background {
     /// The leases the runner's maintenance reads, for a test of what the
     /// daemon wires.
@@ -282,7 +275,7 @@ impl Background {
         });
         let operations = Arc::clone(&self.store);
         let scheduling = async {
-            resume_queued(
+            super::resume_queued(
                 self.queued,
                 self.config.as_ref(),
                 self.store,
@@ -424,7 +417,7 @@ pub(super) fn log_backup_copy(error: DailyCopyError) {
 /// why (decision 73): left queued, it would show as queued with nothing to
 /// run it until the next start. Each that ends is announced on `events`,
 /// and each backup run again marks the scheduler's `pulse` (decision 196).
-pub(crate) async fn resume_queued(
+pub(in crate::composition) async fn resume_queued(
     queued: Vec<OperationRecord>,
     config: &dyn ConfigStore,
     store: Arc<dyn OperationStore>,
