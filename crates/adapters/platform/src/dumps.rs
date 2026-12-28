@@ -44,9 +44,12 @@ fn core_dumps() -> Option<Unprotected> {
 }
 
 #[cfg(not(unix))]
-fn core_dumps() -> Option<Unprotected> {
+fn core_dumps_other() -> Option<Unprotected> {
     None
 }
+
+#[cfg(not(unix))]
+use core_dumps_other as core_dumps;
 
 #[cfg(target_os = "linux")]
 fn debugger_attach() -> Option<Unprotected> {
@@ -56,9 +59,12 @@ fn debugger_attach() -> Option<Unprotected> {
 
 /// Only Linux has a dumpable flag.
 #[cfg(not(target_os = "linux"))]
-fn debugger_attach() -> Option<Unprotected> {
+fn debugger_attach_not_linux() -> Option<Unprotected> {
     None
 }
+
+#[cfg(not(target_os = "linux"))]
+use debugger_attach_not_linux as debugger_attach;
 
 #[cfg(all(test, unix))]
 mod tests {

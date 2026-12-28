@@ -114,9 +114,12 @@ fn send(socket: &Socket, message: &[u8]) -> std::io::Result<()> {
 
 /// No platform but Unix has the socket systemd listens on.
 #[cfg(not(unix))]
-fn send(_: &Socket, _: &[u8]) -> std::io::Result<()> {
+fn send_other(_: &Socket, _: &[u8]) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
+
+#[cfg(not(unix))]
+use send_other as send;
 
 #[cfg(test)]
 #[cfg(unix)]

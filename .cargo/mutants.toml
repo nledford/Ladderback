@@ -436,6 +436,29 @@ exclude_re = [
     # store maps it to its own corrupt-row text and the wire to its refusal,
     # so its Display is there for `Error` alone.
     "<impl fmt::Display for InvalidZoneName>",
+    # Platform code for other operating systems compiles out on Linux, where
+    # the mutation gate runs, so its mutants build unchanged and cannot be
+    # caught. Its non-Linux functions carry `_other`, `_macos`, `_fallback`,
+    # `_not_linux` or `_not_linux` module names, so these entries exclude only
+    # that code, never the Linux implementations. macOS's Check tests run the
+    # macOS code; a macOS mutation run is by hand when it changes.
+    'crates/adapters/platform/src/agent_id\.rs.*: replace same_file_other -> io::Result<bool> with Ok\(true\)$',
+    'crates/adapters/platform/src/dirs\.rs.*: replace (platform_dir_macos|platform_dir_other|rustic_dir_macos|rustic_dir_other) ',
+    'crates/adapters/platform/src/dumps\.rs.*: replace (core_dumps_other|debugger_attach_not_linux) ',
+    'crates/adapters/platform/src/network_link\.rs.*: .*network_manager_not_linux::current_network.*',
+    'crates/adapters/platform/src/os_user\.rs.*: replace (current_uid_other|name_other|owns_other) ',
+    'crates/adapters/platform/src/priority\.rs.*: replace (fallback_current_nice|fallback_disk|fallback_disk_wrappers|macos_current_nice|macos_disk|macos_disk_wrappers|not_linux_idle_io) ',
+    'crates/adapters/platform/src/service/notices\.rs.*: replace send_other ',
+    'crates/adapters/platform/src/terminal\.rs.*: .*(cannot_hide|start_other|stdin_tty_other).*',
+    'crates/adapters/platform/src/this_machine\.rs.*: replace (fallback_system_identifier|macos_system_identifier) ',
+    'crates/adapters/platform/src/this_machine\.rs.*: .* in (fallback_system_identifier|macos_system_identifier)$',
+    # `move_earlier_names`' `!moved` guard only decides whether a move with
+    # nothing staged also syncs the data folder: `move_file` already synced
+    # it, and the extra fsync's durability is no behavior a test can observe.
+    'crates/adapters/platform/src/agent_id\.rs:\d+:29: delete ! in move_earlier_names$',
+    # `lower`'s `>` -> `>=` asks `current_nice` for nice 0, but `asks` only
+    # reads the current nice when nice > 0, so the answer is never used.
+    'crates/adapters/platform/src/priority\.rs:\d+:\d+: replace > with >= in <impl ProcessPriority for SystemPriority>::lower$',
     # `web`'s `main` mounts the app into the page's `#app` through `web-sys`,
     # which only works in a browser: on the host the mutant builds and nothing
     # calls `main`. The `@ui` scenarios run it in Chromium, where a `main` that

@@ -1,5 +1,6 @@
 use std::process::Child;
-use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc};
 use std::time::Instant;
 
 use app::contract::process_priority::{self, ProcessPriorityHarness};
@@ -775,4 +776,114 @@ fn maintenance_leaves_a_process_already_idle_on_the_disk_there() {
     let _ = idle.wait();
     assert_eq!(refused, Vec::new());
     assert_eq!(class, "idle");
+}
+
+#[test]
+fn probe_keeps_what_it_found_for_the_next_start() {
+    let _alone = alone();
+    if let Some(tool) = missing_start_tool() {
+        testkit::skip!("{tool} isn't installed here");
+    }
+    let before = STARTS.lock().unwrap_or_else(PoisonError::into_inner).take();
+    SystemPriority.probe();
+    let probed = STARTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    *STARTS.lock().unwrap_or_else(PoisonError::into_inner) = before;
+    let probed = probed.expect("probe kept what it found");
+    assert!(probed.settled, "{probed:?}");
+}
+
+#[test]
+fn a_tool_given_up_on_before_it_starts_never_starts() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let given_up = AtomicBool::new(true);
+    let started = AtomicBool::new(false);
+    let args = vec!["-c".to_owned(), format!("touch '{}'", ran.display())];
+    let error = run_until_given_up("/bin/sh", &args, &given_up, &started).unwrap_err();
+    assert!(
+        error.contains("was given up on before it started"),
+        "{error}"
+    );
+    assert!(!started.load(Ordering::SeqCst));
+    assert!(!ran.exists(), "the tool ran after it was given up on");
+}
+
+#[test]
+fn a_tool_given_up_on_while_the_gate_is_held_returns_without_waiting() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let (held, holding) = mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        spawn_gate::hold(|| {
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+    });
+    holding.recv().unwrap();
+    let given_up = AtomicBool::new(true);
+    let started = AtomicBool::new(false);
+    let args = vec!["-c".to_owned(), format!("touch '{}'", ran.display())];
+    let at = Instant::now();
+    let result = run_until_given_up("/bin/sh", &args, &given_up, &started);
+    let elapsed = at.elapsed();
+    holder.join().unwrap();
+    assert!(elapsed < Duration::from_millis(250), "{elapsed:?}");
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("was given up on before it started"),
+        "{error}"
+    );
+    assert!(!started.load(Ordering::SeqCst));
+    assert!(!ran.exists(), "the tool ran after it was given up on");
+}
+
+#[test]
+fn a_tool_given_up_on_while_running_is_killed_and_refused() {
+    let _alone = alone();
+    let given_up = std::sync::Arc::new(AtomicBool::new(false));
+    let started = std::sync::Arc::new(AtomicBool::new(false));
+    let (done, outcome) = mpsc::channel();
+    let caller = {
+        let given_up = std::sync::Arc::clone(&given_up);
+        let started = std::sync::Arc::clone(&started);
+        std::thread::spawn(move || {
+            let _ = done.send(run_until_given_up(
+                "/bin/sleep",
+                &["1".to_owned()],
+                &given_up,
+                &started,
+            ));
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !started.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the tool never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        outcome.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the tool ended before it was given up on"
+    );
+    let at = Instant::now();
+    given_up.store(true, Ordering::SeqCst);
+    let result = outcome
+        .recv_timeout(Duration::from_millis(600))
+        .expect("the tool didn't end after it was given up on");
+    let elapsed = at.elapsed();
+    let _ = caller.join();
+    assert!(elapsed < Duration::from_millis(300), "{elapsed:?}");
+    let error = result.unwrap_err();
+    assert!(error.contains("was given up on before it ended"), "{error}");
+}
+
+#[test]
+fn a_tool_that_fails_without_stderr_names_its_exit_status() {
+    let _beside = beside_others();
+    let refused = run_tool(&["/bin/sh"], &["-c".to_owned(), "exit 3".to_owned()]).unwrap_err();
+    assert_eq!(refused.detail, "/bin/sh ended with exit status: 3");
 }

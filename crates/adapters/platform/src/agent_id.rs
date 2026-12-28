@@ -160,10 +160,20 @@ fn move_file(from: &Path, to: &Path) -> Result<(), MoveError> {
         }
         Err(error) => return Err(error.into()),
     }
-    match to.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => sync_dir(folder)?,
-        _ => sync_dir(Path::new("."))?,
+    sync_dir(parent_folder(to))?;
+    remove_file_if_there(from)
+}
+
+/// The folder `path` is in, or `.` for a name with none.
+fn parent_folder(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
     }
+}
+
+/// Removes `from`, treating a name already gone as removed.
+fn remove_file_if_there(from: &Path) -> Result<(), MoveError> {
     match fs::remove_file(from) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -188,9 +198,12 @@ fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
 /// Off Unix there is no inode to compare: two names are taken for two
 /// files, the safe answer.
 #[cfg(not(unix))]
-fn same_file(_a: &Path, _b: &Path) -> io::Result<bool> {
+fn same_file_other(_a: &Path, _b: &Path) -> io::Result<bool> {
     Ok(false)
 }
+
+#[cfg(not(unix))]
+use same_file_other as same_file;
 
 /// Deletes `staged`, what an earlier build staged beside its key and ID
 /// files and a crash left.
@@ -471,6 +484,7 @@ mod tests {
         let error = load_or_create(data.path()).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(error.to_string().contains("agent-id"), "{error}");
         assert_eq!(names(data.path()), before);
     }
 
@@ -668,5 +682,268 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, [MACHINE_ID_FILE], "only the ID file remains");
+    }
+
+    #[test]
+    fn a_machine_id_that_cannot_be_read_is_an_error_when_only_loaded() {
+        let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join(MACHINE_ID_FILE)).unwrap();
+        let error = load(data.path()).unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn earlier_beside_missing_damaged_and_unreadable() {
+        let data = tempfile::tempdir().unwrap();
+        assert_eq!(earlier_beside(data.path()).unwrap(), None);
+        fs::write(data.path().join("agent-id"), "not an id").unwrap();
+        let damaged = earlier_beside(data.path()).unwrap_err();
+        assert_eq!(damaged.kind(), io::ErrorKind::InvalidData);
+        fs::remove_file(data.path().join("agent-id")).unwrap();
+        fs::create_dir(data.path().join("agent-id")).unwrap();
+        let unreadable = earlier_beside(data.path()).unwrap_err();
+        assert_ne!(unreadable.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn an_earlier_id_with_nothing_staged_is_left() {
+        let data = tempfile::tempdir().unwrap();
+        write_private(data.path(), "agent-id", &format!("{EARLIER_ID}\n"));
+        assert!(earlier_names_left(data.path()).unwrap());
+    }
+
+    #[test]
+    fn earlier_names_left_reports_a_look_error() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("not-a-folder");
+        fs::write(&file, "x").unwrap();
+        let not_a_folder = earlier_names_left(&file).unwrap_err();
+        assert_ne!(not_a_folder.kind(), io::ErrorKind::NotFound);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let locked = dir.path().join("locked");
+            fs::create_dir(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+            let readable = fs::read_dir(&locked).is_ok();
+            let looked = if readable {
+                None
+            } else {
+                Some(earlier_names_left(&locked).unwrap_err())
+            };
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+            if readable {
+                testkit::skip!("root ignores folder permissions");
+            }
+            let error = looked.unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn same_file_compares_dev_and_inode_and_handles_missing_or_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        let c = root.path().join("c");
+        fs::write(&a, "same").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        fs::write(&c, "other").unwrap();
+        assert!(same_file(&a, &b).unwrap());
+        assert!(!same_file(&a, &c).unwrap());
+        let missing = root.path().join("missing");
+        assert!(!same_file(&a, &missing).unwrap());
+        assert!(!same_file(&missing, &a).unwrap());
+        assert!(same_file(&a.join("child"), &a).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_file_reports_unexpected_link_or_remove_errors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        move_file(&missing, &root.path().join("unused")).unwrap();
+
+        let dir = root.path().join("dir");
+        fs::create_dir(&dir).unwrap();
+        let linked = move_file(&dir, &root.path().join("to")).unwrap_err();
+        assert!(matches!(linked, MoveError::Io(_)), "{linked:?}");
+
+        let from_dir = root.path().join("readonly");
+        fs::create_dir(&from_dir).unwrap();
+        let from = from_dir.join("file");
+        fs::write(&from, "x").unwrap();
+        let dest = root.path().join("dest");
+        fs::set_permissions(&from_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let can_remove = fs::remove_file(&from).is_ok();
+        let removed = if can_remove {
+            None
+        } else {
+            Some(move_file(&from, &dest).unwrap_err())
+        };
+        fs::set_permissions(&from_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if can_remove {
+            testkit::skip!("root removes files from a read-only folder");
+        }
+        let removed = removed.unwrap();
+        assert!(matches!(removed, MoveError::Io(_)), "{removed:?}");
+    }
+
+    #[test]
+    fn remove_staged_skips_missing_files_and_reports_other_errors() {
+        let data = tempfile::tempdir().unwrap();
+        let gone = data.path().join("gone");
+        remove_staged(vec![gone.clone()]).unwrap();
+        assert!(!gone.exists());
+
+        let staged = data.path().join("staged");
+        fs::write(&staged, "x").unwrap();
+        remove_staged(vec![staged.clone()]).unwrap();
+        assert!(!staged.exists());
+
+        let dir = data.path().join("dir");
+        fs::create_dir(&dir).unwrap();
+        let error = remove_staged(vec![dir]).unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_or_create_reports_a_stage_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        fs::create_dir(&data).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o500)).unwrap();
+        let can_write = fs::write(data.join("probe"), "x").is_ok();
+        if can_write {
+            let _ = fs::remove_file(data.join("probe"));
+        }
+        let result = load_or_create(&data);
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        if can_write {
+            testkit::skip!("root writes into a read-only folder");
+        }
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_or_create_accepts_another_writers_machine_id_and_cleans_staged() {
+        use std::os::unix::fs::symlink;
+
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().join(MACHINE_ID_FILE);
+        symlink(data.path().join("missing-target"), &path).unwrap();
+        let error = load_or_create(data.path()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            names(data.path())
+                .iter()
+                .all(|name| !name.ends_with(".tmp")),
+            "{:?}",
+            names(data.path())
+        );
+    }
+
+    #[test]
+    fn a_256_byte_id_file_is_accepted_and_a_257_byte_one_is_refused() {
+        let data = tempfile::tempdir().unwrap();
+        let path = data.path().join(MACHINE_ID_FILE);
+        let id = "0190a6e4-7a3b-7c3d-8e4f-0123456789ab";
+        let exact = format!(
+            "{id}{}",
+            " ".repeat((MAX_ID_FILE_BYTES as usize) - id.len())
+        );
+        assert_eq!(exact.len(), MAX_ID_FILE_BYTES as usize);
+        fs::write(&path, &exact).unwrap();
+        assert_eq!(
+            load(data.path())
+                .unwrap()
+                .unwrap()
+                .as_uuid()
+                .hyphenated()
+                .to_string(),
+            id
+        );
+        fs::write(&path, format!("{exact} ")).unwrap();
+        let error = load(data.path()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_dir_reports_a_missing_directory() {
+        let data = tempfile::tempdir().unwrap();
+        let error = sync_dir(&data.path().join("missing")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn move_earlier_names_skips_a_missing_data_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let lock = DataDirLock::acquire(&data).unwrap();
+        fs::rename(&data, root.path().join("moved")).unwrap();
+        move_earlier_names(&data, &lock).unwrap();
+    }
+
+    #[test]
+    fn parent_folder_is_the_folder_or_dot() {
+        assert_eq!(parent_folder(Path::new("/a/b")), Path::new("/a"));
+        assert_eq!(parent_folder(Path::new("plain")), Path::new("."));
+        assert_eq!(parent_folder(Path::new("/")), Path::new("."));
+    }
+
+    #[test]
+    fn remove_file_if_there_skips_missing_and_reports_other_errors() {
+        let data = tempfile::tempdir().unwrap();
+        let missing = data.path().join("missing");
+        remove_file_if_there(&missing).unwrap();
+        let file = data.path().join("file");
+        fs::write(&file, "x").unwrap();
+        remove_file_if_there(&file).unwrap();
+        assert!(!file.exists());
+        let dir = data.path().join("dir");
+        fs::create_dir(&dir).unwrap();
+        let error = remove_file_if_there(&dir).unwrap_err();
+        assert!(matches!(error, MoveError::Io(_)), "{error:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn move_earlier_names_reports_a_look_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = tempfile::tempdir().unwrap();
+        let lock = DataDirLock::acquire(data.path()).unwrap();
+        fs::set_permissions(data.path(), fs::Permissions::from_mode(0o100)).unwrap();
+        let readable = fs::read_dir(data.path()).is_ok();
+        let looked = if readable {
+            None
+        } else {
+            Some(move_earlier_names(data.path(), &lock))
+        };
+        fs::set_permissions(data.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        drop(lock);
+        if readable {
+            testkit::skip!("root ignores folder permissions");
+        }
+        let error = looked.unwrap().unwrap_err();
+        assert!(matches!(error, MoveError::Io(_)), "{error:?}");
     }
 }

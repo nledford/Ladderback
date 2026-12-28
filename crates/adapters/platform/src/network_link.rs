@@ -789,7 +789,7 @@ mod network_manager {
 /// NetworkManager is a Linux service: elsewhere the kernel's reader has no
 /// name to give.
 #[cfg(not(target_os = "linux"))]
-mod network_manager {
+mod network_manager_not_linux {
     use app::ports::PlatformError;
     use domain::planning::CurrentNetworkName;
 
@@ -805,6 +805,9 @@ mod network_manager {
         })
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+use network_manager_not_linux as network_manager;
 
 /// This machine's network link: `route` and `networksetup` on macOS, the
 /// kernel's elsewhere.

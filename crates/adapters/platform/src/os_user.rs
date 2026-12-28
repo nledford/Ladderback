@@ -17,7 +17,7 @@ pub fn name() -> Option<String> {
 /// The name of the user this process runs as, or `None` when the system
 /// gives none.
 #[cfg(not(unix))]
-pub fn name() -> Option<String> {
+pub fn name_other() -> Option<String> {
     std::env::var("USERNAME").ok()
 }
 
@@ -31,7 +31,7 @@ pub fn current_uid() -> u32 {
 /// The effective user ID this process runs as, for naming a path only this
 /// user can reach without a user-database lookup.
 #[cfg(not(unix))]
-pub fn current_uid() -> u32 {
+pub fn current_uid_other() -> u32 {
     0
 }
 
@@ -48,9 +48,16 @@ pub fn owns(folder: &std::path::Path) -> std::io::Result<bool> {
 /// data folder lies in the user's own profile, which only its user and the
 /// system's administrators reach.
 #[cfg(not(unix))]
-pub fn owns(_folder: &std::path::Path) -> std::io::Result<bool> {
+pub fn owns_other(_folder: &std::path::Path) -> std::io::Result<bool> {
     Ok(true)
 }
+
+#[cfg(not(unix))]
+use current_uid_other as current_uid;
+#[cfg(not(unix))]
+use name_other as name;
+#[cfg(not(unix))]
+use owns_other as owns;
 
 /// The user ID of the account `name` in the user database, or `None` when
 /// it has no such account.
