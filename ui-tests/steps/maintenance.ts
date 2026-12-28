@@ -149,21 +149,18 @@ Given(
 
 // A second repository beside `demo`, holding the same snapshots, so a picker
 // of two shows which one the page has.
-Given(
-  "the repository {string} is also configured with a tiny scratch repository",
-  async function (this: BrowserWorld, alias: string) {
-    const own = this.ownServer;
-    assert.ok(own, "this scenario's daemon was never started");
-    const folder = path.join(own.scratch, alias);
-    await cp(path.join(own.scratch, "repo"), folder, { recursive: true });
-    const file = configPath(this);
-    const config = await readFile(file, "utf8");
-    await writeFile(
-      file,
-      `${config.trimEnd()}\n\n[repositories.${alias}]\nrepository = ${JSON.stringify(folder)}\npassword = ${JSON.stringify(PASSWORD)}\nmaintenance = "local"\n`,
-    );
-  },
-);
+Given("the repository {string} is also configured with a tiny scratch repository", async function (this: BrowserWorld, alias: string) {
+  const own = this.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  const folder = path.join(own.scratch, alias);
+  await cp(path.join(own.scratch, "repo"), folder, { recursive: true });
+  const file = configPath(this);
+  const config = await readFile(file, "utf8");
+  await writeFile(
+    file,
+    `${config.trimEnd()}\n\n[repositories.${alias}]\nrepository = ${JSON.stringify(folder)}\npassword = ${JSON.stringify(PASSWORD)}\nmaintenance = "local"\n`,
+  );
+});
 
 Given("the plan {string} has been backed up {int} times", async function (this: BrowserWorld, plan: string, times: number) {
   for (let done = 0; done < times; done += 1) {

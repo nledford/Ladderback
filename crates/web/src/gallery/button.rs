@@ -195,8 +195,8 @@ pub(super) fn ButtonDemo(localizer: Arc<Localizer>) -> impl IntoView {
             // A button whose words change as it is pressed, keeping the room
             // of both (`reserve`), so the button beside it and the rows
             // under it stay put; then a button that can't be used, still in
-            // the Tab order, and a toggle, bolder with an inset edge while
-            // pressed.
+            // the Tab order, a toggle, bolder with an inset edge while
+            // pressed, and the current one of a group, bolder.
             <p class=ACTIONS>
                 <Button
                     content=Content::IconAndText {
@@ -221,6 +221,11 @@ pub(super) fn ButtonDemo(localizer: Arc<Localizer>) -> impl IntoView {
                     content=Content::Text(t(msg::UI_GALLERY_BUTTON_HIDDEN_FILES).into())
                     pressed=hidden_files
                     on_press=Callback::new(move |()| hidden_files.update(|on| *on = !*on))
+                />
+                <Button
+                    content=Content::Text(t(msg::UI_GALLERY_BUTTON_CURRENT).into())
+                    current=true
+                    on_press=count
                 />
             </p>
             // A submit button sends its small form, which says so politely,

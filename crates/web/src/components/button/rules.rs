@@ -266,7 +266,7 @@ pub fn pressed(pressed: Option<bool>) -> Option<&'static str> {
 /// The button's `aria-current`: `true` while it is the current one of a group,
 /// as a repository picker's is.
 pub fn current(is_current: bool) -> Option<&'static str> {
-    todo!()
+    is_current.then_some("true")
 }
 
 #[cfg(test)]
