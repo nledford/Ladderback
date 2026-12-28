@@ -158,13 +158,15 @@ Then("the line {string} stands 1em below the paragraph before it", async functio
 // The same, counting only paragraphs the reader can see: an unseen copy in a
 // toast's room has a box too, and must not hide a gap above what follows.
 Then("the line {string} stands 1em below the visible paragraph before it", async function (this: BrowserWorld, words: string) {
-  const line = this.page.getByRole("main").getByText(words).filter({ visible: true }).first();
+  const main = this.page.getByRole("main");
+  const group = main.getByRole("radiogroup", { name: words, exact: true });
+  const line = (await group.count()) > 0 ? group.first() : main.getByRole("paragraph").filter({ hasText: words }).first();
   await expect(line).toBeVisible();
   await expect
     .poll(
       () =>
         line.evaluate((element) => {
-          const block = element.closest("p") ?? element;
+          const block = element.querySelector(":scope > legend") ?? element.closest("p") ?? element;
           const { top } = block.getBoundingClientRect();
           const above = [...document.querySelectorAll("main p")]
             .filter((paragraph) => {
