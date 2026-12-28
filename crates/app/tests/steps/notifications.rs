@@ -24,8 +24,8 @@ use domain::notifications::{
     Template,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Locale, Maintenance, Plan, RepositoryConfig,
-    RepositorySettings, Source, Violation,
+    AgentConfig, AgentSettings, Hooks, Locale, Plan, RepositoryConfig, RepositorySettings, Source,
+    Violation,
 };
 use domain::secrets::SecretRef;
 use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
@@ -260,22 +260,14 @@ fn a_plan(agent: &mut Agent, plan: String, repository: String) {
 fn back_up(world: &mut NotificationsWorld, plans: &[String], repository: &str) {
     world.repositories.insert(
         alias(repository),
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: format!("/srv/{repository}"),
-                repo_hot: None,
-                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::default(),
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+        RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: format!("/srv/{repository}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        }),
     );
     for id in plans {
         let source = Source::parse(&format!("/home/demo/{id}")).expect("a source");

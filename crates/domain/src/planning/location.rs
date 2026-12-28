@@ -794,15 +794,9 @@ mod tests {
 
     #[test]
     fn an_entry_counts_its_locations_and_warns_by_position() {
-        let mut entry = RepositoryConfig {
-            settings: location("/srv/one", &[]).with_password(SecretRef::Env("PW".to_owned())),
-            locations: Locations::default(),
-            id: None,
-            maintenance: super::super::Maintenance::None,
-            group_by: super::super::GroupBy::default(),
-            hooks: super::super::Hooks::default(),
-            schedules: Default::default(),
-        };
+        let mut entry = RepositoryConfig::test().with_settings(
+            location("/srv/one", &[]).with_password(SecretRef::Env("PW".to_owned())),
+        );
         assert_eq!(entry.location_count(), 1);
         assert!(!entry.has_several_locations());
         assert_eq!(entry.location_warnings(), Vec::new());
@@ -1013,21 +1007,16 @@ mod tests {
     }
 
     fn entry(first: &str, further: &[&str], id: Option<&str>) -> RepositoryConfig {
-        RepositoryConfig {
-            settings: location(first, &[]).with_password(SecretRef::Env("PW".to_owned())),
-            locations: Locations {
+        RepositoryConfig::test()
+            .with_settings(location(first, &[]).with_password(SecretRef::Env("PW".to_owned())))
+            .with_locations(Locations {
                 first_when: None,
                 further: further
                     .iter()
                     .map(|address| location(address, &[]))
                     .collect(),
-            },
-            id: id.map(|hex| crate::RepositoryId::parse(&hex.repeat(32)).unwrap()),
-            maintenance: super::super::Maintenance::None,
-            group_by: super::super::GroupBy::default(),
-            hooks: super::super::Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id.map(|hex| crate::RepositoryId::parse(&hex.repeat(32)).unwrap()))
     }
 
     fn ruled(kinds: &[NetworkKind]) -> Option<LocationRule> {

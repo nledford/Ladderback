@@ -1673,25 +1673,17 @@ mod tests {
     /// backup, and `docs`, which doesn't.
     fn home_retries_docs_does_not() -> AgentConfig {
         let nas = RepositoryAlias::parse("nas").unwrap();
-        let repository = RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: "/srv/demo-repo".to_owned(),
-                repo_hot: None,
-                password: SecretRef::File {
-                    path: "/srv/demo-password".to_owned(),
-                    read: FileRead::FirstLine,
-                },
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
+        let repository = RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: "/srv/demo-repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::File {
+                path: "/srv/demo-password".to_owned(),
+                read: FileRead::FirstLine,
             },
-            maintenance: Default::default(),
-            group_by: Default::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        });
         let plan = |id: PlanId| {
             let source = Source::parse(&format!("/home/demo/{}", id.as_str())).unwrap();
             Plan::new(id, nas.clone(), vec![source])

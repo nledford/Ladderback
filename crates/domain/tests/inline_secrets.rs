@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 
 use domain::RepositoryAlias;
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Location, Locations, Maintenance, RepositoryConfig,
-    RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Location, Locations, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{
     FileRead, InlineSecret, KeyringEntry, Redactor, SecretRef, SecretValue, rclone_location,
@@ -498,18 +497,12 @@ fn a_password_read_from_a_source_is_masked_only_as_written() {
 }
 
 fn repository(settings: RepositorySettings, further: Vec<Location>) -> RepositoryConfig {
-    RepositoryConfig {
-        settings,
-        locations: Locations {
+    RepositoryConfig::test()
+        .with_settings(settings)
+        .with_locations(Locations {
             first_when: None,
             further,
-        },
-        id: None,
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
 }
 
 #[test]

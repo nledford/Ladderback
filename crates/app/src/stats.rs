@@ -167,7 +167,7 @@ mod tests {
     use async_trait::async_trait;
     use domain::execution::FailureReason;
     use domain::maintenance::{RepositoryStats, StatsReading};
-    use domain::planning::{Maintenance, RepositoryConfig, RepositorySettings};
+    use domain::planning::{RepositoryConfig, RepositorySettings};
     use domain::secrets::{SecretRef, SecretValue};
     use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
     use futures::{StreamExt, poll, stream};
@@ -278,22 +278,16 @@ mod tests {
     /// The configuration's entry for the repository, recording `id`, with
     /// its password from `password`.
     fn entry(id: Option<RepositoryId>, password: SecretRef) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/home/demo/scratch/repo".to_owned(),
                 repo_hot: None,
                 password,
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            id,
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id)
     }
 
     fn inline() -> SecretRef {

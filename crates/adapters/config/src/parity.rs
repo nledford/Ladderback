@@ -361,26 +361,20 @@ fn config_grouped_by(group_by: GroupBy) -> domain::planning::AgentConfig {
 
     use domain::RepositoryAlias;
     use domain::planning::{
-        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
 
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::None,
-        group_by,
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_group_by(group_by);
     let alias = RepositoryAlias::parse("nas");
     AgentConfig::new(
         AgentSettings::default(),

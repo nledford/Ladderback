@@ -43,22 +43,16 @@ fn started(recorded: &str) -> (MachineRoute, Arc<FakeThisMachine>) {
 async fn maintaining_one() -> Arc<InMemoryConfigStore> {
     use domain::planning::{AgentConfig, Maintenance, RepositoryConfig, RepositorySettings};
     use domain::secrets::{SecretRef, SecretValue};
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(Maintenance::Local);
     let alias = domain::RepositoryAlias::parse("demo").unwrap();
     let config = AgentConfig::new(
         Default::default(),

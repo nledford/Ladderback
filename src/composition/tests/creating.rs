@@ -455,21 +455,17 @@ async fn demo_catalog(
     demo_id: Option<RepositoryId>,
 ) -> ConfigCatalog {
     let config = Arc::new(InMemoryConfigStore::new());
-    let entry = |name: &str, id| domain::planning::RepositoryConfig {
-        locations: Default::default(),
-        settings: domain::planning::RepositorySettings {
-            repository: format!("/srv/{name}/repo"),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: Default::default(),
-            options_hot: Default::default(),
-            options_cold: Default::default(),
-        },
-        id,
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
+    let entry = |name: &str, id| {
+        domain::planning::RepositoryConfig::test()
+            .with_settings(domain::planning::RepositorySettings {
+                repository: format!("/srv/{name}/repo"),
+                repo_hot: None,
+                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+                options: Default::default(),
+                options_hot: Default::default(),
+                options_cold: Default::default(),
+            })
+            .with_id(id)
     };
     let plan = domain::planning::Plan::new(
         domain::PlanId::parse("demo-home").expect("a plan ID"),

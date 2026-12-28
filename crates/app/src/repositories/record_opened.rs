@@ -473,22 +473,16 @@ mod tests {
 
     /// A hot/cold entry at `cold`, recording `id`.
     fn entry(cold: &str, id: Option<RepositoryId>) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: cold.to_owned(),
                 repo_hot: Some("/srv/demo/hot".to_owned()),
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            id,
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id)
     }
 
     async fn holding(entries: Vec<(&str, RepositoryConfig)>) -> Arc<Counted> {

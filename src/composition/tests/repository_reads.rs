@@ -64,15 +64,7 @@ async fn catalog_at(
                 Default::default(),
                 std::collections::BTreeMap::from([(
                     RepositoryAlias::parse(alias).expect("an alias"),
-                    domain::planning::RepositoryConfig {
-                        locations: Default::default(),
-                        id: None,
-                        settings,
-                        maintenance: domain::planning::Maintenance::None,
-                        group_by: Default::default(),
-                        hooks: Default::default(),
-                        schedules: Default::default(),
-                    },
+                    domain::planning::RepositoryConfig::test().with_settings(settings),
                 )]),
                 Vec::new(),
             )
@@ -160,22 +152,17 @@ fn numbered_entry(
     digit: char,
     maintenance: domain::planning::Maintenance,
 ) -> domain::planning::RepositoryConfig {
-    domain::planning::RepositoryConfig {
-        locations: Default::default(),
-        id: Some(numbered_id(digit)),
-        settings: RepositorySettings {
+    domain::planning::RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{digit}"),
             repo_hot: None,
             password: SecretRef::Inline(domain::secrets::SecretValue::new("canary")),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(Some(numbered_id(digit)))
+        .with_maintenance(maintenance)
 }
 
 fn numbered_id(digit: char) -> domain::RepositoryId {
@@ -325,10 +312,9 @@ async fn the_repositories_list_says_a_repository_left_out_of_the_report_is() {
         .map(|n| {
             (
                 alias(&format!("local-{n}")),
-                domain::planning::RepositoryConfig {
-                    id: Some(domain::RepositoryId::parse(&format!("{n:064x}")).expect("an ID")),
-                    ..numbered_entry('1', Maintenance::Local)
-                },
+                numbered_entry('1', Maintenance::Local).with_id(Some(
+                    domain::RepositoryId::parse(&format!("{n:064x}")).expect("an ID"),
+                )),
             )
         })
         .chain([(alias("given"), numbered_entry('a', Maintenance::Hub))])

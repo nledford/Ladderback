@@ -944,9 +944,7 @@ fn warn_once_started(
 mod tests {
     use std::collections::BTreeMap;
 
-    use domain::planning::{
-        GroupBy, Hooks, Locations, Maintenance, RepositoryConfig, RepositorySettings,
-    };
+    use domain::planning::{Locations, RepositoryConfig, RepositorySettings};
     use domain::secrets::{SecretError, SecretRef};
     use domain::{Timestamp, Uuid};
 
@@ -1027,9 +1025,9 @@ mod tests {
     /// A job's access to the entry "nas", which records the repository's ID
     /// and whose locations are `first`, then `/srv/public`.
     async fn nas(resolve: &ResolveRepository, first: RepositorySettings) -> RepositoryAccess {
-        let entry = RepositoryConfig {
-            settings: first,
-            locations: Locations {
+        let entry = RepositoryConfig::test()
+            .with_settings(first)
+            .with_locations(Locations {
                 first_when: None,
                 further: vec![Location {
                     when: None,
@@ -1039,13 +1037,8 @@ mod tests {
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
                 }],
-            },
-            id: Some(RepositoryId::parse(ID).expect("an ID")),
-            maintenance: Maintenance::None,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+            })
+            .with_id(Some(RepositoryId::parse(ID).expect("an ID")));
         let alias = RepositoryAlias::parse("nas").expect("an alias");
         resolve
             .resolve_saved(&alias, &entry)
@@ -1138,9 +1131,9 @@ mod tests {
         }
         let saved = SavedEntry {
             alias: RepositoryAlias::parse("nas").expect("an alias"),
-            entry: RepositoryConfig {
-                settings: first("/srv/lan", &[]),
-                locations: Locations {
+            entry: RepositoryConfig::test()
+                .with_settings(first("/srv/lan", &[]))
+                .with_locations(Locations {
                     first_when: None,
                     further: further
                         .iter()
@@ -1149,13 +1142,8 @@ mod tests {
                             ..Location::default()
                         })
                         .collect(),
-                },
-                id: id.map(|id| RepositoryId::parse(id).expect("an ID")),
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                })
+                .with_id(id.map(|id| RepositoryId::parse(id).expect("an ID"))),
         };
         let probed = Arc::new(Mutex::new(Vec::new()));
         let tested = ChooseLocation::new(
@@ -1354,21 +1342,16 @@ mod tests {
         let (choose, _access, clock) = choosing(&sites).await;
         let saved = SavedEntry {
             alias: RepositoryAlias::parse("nas").expect("an alias"),
-            entry: RepositoryConfig {
-                settings: first("/srv/lan", &[]),
-                locations: Locations {
+            entry: RepositoryConfig::test()
+                .with_settings(first("/srv/lan", &[]))
+                .with_locations(Locations {
                     first_when: None,
                     further: vec![Location {
                         repository: "/srv/public".to_owned(),
                         ..Location::default()
                     }],
-                },
-                id: Some(RepositoryId::parse(ID).expect("an ID")),
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                })
+                .with_id(Some(RepositoryId::parse(ID).expect("an ID"))),
         };
         let mut tested = choose.test_each(op(), &saved).boxed();
         assert!(

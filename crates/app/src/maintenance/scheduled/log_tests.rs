@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use domain::execution::Trigger;
 use domain::execution::skipped::WAIT_LOOK_EVERY;
 use domain::planning::{
-    AgentSettings, Concurrency, CronExpression, GroupBy, Hooks, RepositorySettings, Schedule,
+    AgentSettings, Concurrency, CronExpression, Hooks, RepositorySettings, Schedule,
     ScheduledPrune, parse_keep_delete,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -127,22 +127,18 @@ fn config(pruned: bool) -> AgentConfig {
         schedule: Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron expression")),
         keep_delete: parse_keep_delete("7d").expect("a keep-delete"),
     });
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(nas_id()),
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/nas/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules { check: None, prune },
-    };
+        })
+        .with_id(Some(nas_id()))
+        .with_maintenance(Maintenance::Local)
+        .with_schedules(MaintenanceSchedules { check: None, prune });
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

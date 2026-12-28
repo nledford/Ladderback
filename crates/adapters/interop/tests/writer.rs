@@ -62,15 +62,8 @@ fn export() -> PlanExport {
             RepositoryAlias::parse("nas").expect("an alias"),
             vec![Source::parse("/home/demo").expect("a source")],
         ),
-        repository: RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: settings("/srv/demo-repo", file_password()),
-            maintenance: domain::planning::Maintenance::None,
-            group_by: domain::planning::GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+        repository: RepositoryConfig::test()
+            .with_settings(settings("/srv/demo-repo", file_password())),
         agent_hooks: Hooks::default(),
         agent: domain::planning::AgentSettings::default(),
         tags: PlanTags::new(id("home"), agent()),
