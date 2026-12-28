@@ -439,9 +439,11 @@ exclude_re = [
     # Platform code for other operating systems compiles out on Linux, where
     # the mutation gate runs, so its mutants build unchanged and cannot be
     # caught. Its non-Linux functions carry `_other`, `_macos`, `_fallback`,
-    # `_not_linux` or `_not_linux` module names, so these entries exclude only
-    # that code, never the Linux implementations. macOS's Check tests run the
-    # macOS code; a macOS mutation run is by hand when it changes.
+    # `_not_linux` or `cannot_hide` names, and its non-Linux module carries
+    # `_not_linux`, so these entries exclude only that code, never the Linux
+    # implementations. macOS's Check runs the macOS tests, not mutants;
+    # `exclude_re` applies on every host, so a macOS mutation run must edit
+    # these entries or pass `--no-config` with its own filters.
     'crates/adapters/platform/src/agent_id\.rs.*: replace same_file_other -> io::Result<bool> with Ok\(true\)$',
     'crates/adapters/platform/src/dirs\.rs.*: replace (platform_dir_macos|platform_dir_other|rustic_dir_macos|rustic_dir_other) ',
     'crates/adapters/platform/src/dumps\.rs.*: replace (core_dumps_other|debugger_attach_not_linux) ',

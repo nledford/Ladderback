@@ -10,7 +10,7 @@ CI writes the pull request's diff against the base to a file and runs `cargo mut
   - `l10n` (the code-to-message mapping and the formatters);
   - `web` (the announcer's timing and the page titles; its DOM glue runs only in a browser and is excluded, covered by the `@ui` scenarios);
   - `adapters/config`;
-  - `adapters/platform` (I4: scrubbed service and manager environments, private secret files, core dumps and terminal echo; its non-Linux code is excluded by file or function name);
+  - `adapters/platform` (I4: scrubbed service and manager environments, private secret files, core dumps and terminal echo; its non-Linux code is excluded by function or module name);
   - `adapters/hooks`;
   - `adapters/interop`;
   - `adapters/secrets` (where I4 is kept, so a surviving mutant there is a security gap);

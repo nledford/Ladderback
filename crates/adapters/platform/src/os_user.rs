@@ -53,11 +53,11 @@ pub fn owns_other(_folder: &std::path::Path) -> std::io::Result<bool> {
 }
 
 #[cfg(not(unix))]
-use current_uid_other as current_uid;
+pub use current_uid_other as current_uid;
 #[cfg(not(unix))]
-use name_other as name;
+pub use name_other as name;
 #[cfg(not(unix))]
-use owns_other as owns;
+pub use owns_other as owns;
 
 /// The user ID of the account `name` in the user database, or `None` when
 /// it has no such account.
