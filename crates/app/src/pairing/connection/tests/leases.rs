@@ -454,7 +454,7 @@ async fn i1_the_sync_loop_asks_for_grants_at_its_start_and_every_15_minutes() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -511,7 +511,7 @@ async fn a_sync_loop_waits_longer_after_each_failed_listing_than_its_exchanges_d
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -619,7 +619,7 @@ async fn an_unreadable_configuration_keeps_the_connection_to_the_hub() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });

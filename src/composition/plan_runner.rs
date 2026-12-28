@@ -1589,7 +1589,7 @@ impl app::hub_commands::HubRuns for PlanRunner {
             .ok_or(HubRunRefused::UnknownPlan)?;
         self.left_out
             .for_backup(&planned.sources)
-            .map_err(&refused)?;
+            .map_err(refused)?;
         let target = Target {
             plan: Some(plan.clone()),
             repository: repository.id.clone(),

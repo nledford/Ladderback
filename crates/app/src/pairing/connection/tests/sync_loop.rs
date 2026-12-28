@@ -35,7 +35,7 @@ async fn logged_by_the_sync_loop(
         let lines = runtime.block_on(async {
             crate::test_log::capture_the_log();
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
             crate::test_log::logged_by("app::sync")
@@ -411,7 +411,7 @@ async fn told_once_a_connection(
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });

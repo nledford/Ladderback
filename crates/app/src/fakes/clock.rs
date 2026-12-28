@@ -318,7 +318,7 @@ mod tests {
     #[tokio::test]
     async fn next_sleeper_waits_for_a_sleep_to_wait() {
         let clock = FakeClock::new(at(0));
-        let mut next = Box::pin(clock.next_sleeper());
+        let mut next = std::pin::pin!(clock.next_sleeper());
         assert!(poll!(next.as_mut()).is_pending(), "nothing sleeps yet");
         let mut sleep = clock.sleep(SignedDuration::from_secs(30));
         assert!(poll!(&mut sleep).is_pending());
