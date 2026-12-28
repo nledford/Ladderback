@@ -167,8 +167,9 @@ async fn a_live_machine_that_doesnt_answer_in_15_seconds_is_no_answer() {
 async fn a_third_read_of_a_busy_machine_is_refused_at_once() {
     let daemon = Daemon::hub(false);
     let (machine, mut queue) = live(&daemon, Some(Accepts::all())).await;
-    let mut first = Box::pin(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
-    let mut second = Box::pin(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
+    let mut first = std::pin::pin!(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
+    let mut second =
+        std::pin::pin!(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
     assert!(futures::poll!(first.as_mut()).is_pending());
     assert!(futures::poll!(second.as_mut()).is_pending());
     let third = tokio::time::timeout(

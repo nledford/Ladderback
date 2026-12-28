@@ -50,7 +50,7 @@ fn an_inner_run_marks_its_own_lines_and_gives_the_outer_its_back() {
 #[test]
 fn a_run_that_waits_is_marked_again_each_time_it_is_polled() {
     let (sender, receiver) = futures::channel::oneshot::channel::<()>();
-    let mut run = Box::pin(running(id(3), async move {
+    let mut run = std::pin::pin!(running(id(3), async move {
         let _ = receiver.await;
         current()
     }));
@@ -145,7 +145,7 @@ fn the_writer_waits_until_a_single_line_comes_and_the_line_wakes_it() {
     let woken = Arc::new(Woken::default());
     let waker = futures::task::waker(Arc::clone(&woken));
     let mut cx = Context::from_waker(&waker);
-    let mut waited = Box::pin(queue.waited());
+    let mut waited = std::pin::pin!(queue.waited());
     assert!(
         waited.as_mut().poll(&mut cx).is_pending(),
         "nothing waits yet"

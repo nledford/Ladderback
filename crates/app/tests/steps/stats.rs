@@ -403,7 +403,7 @@ async fn check_canceled_while_reading(agent: &mut Agent, named: String) {
         .unwrap_or_else(PoisonError::into_inner) = Some(asked);
     let (use_case, prepared) = started_check(agent).await;
     let (cancel, canceled) = oneshot::channel::<()>();
-    let mut run = Box::pin(use_case.execute(prepared, async move {
+    let mut run = std::pin::pin!(use_case.execute(prepared, async move {
         let _ = canceled.await;
     }));
     // The check runs until the engine has its stats job, which it never
