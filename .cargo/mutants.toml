@@ -436,11 +436,6 @@ exclude_re = [
     # store maps it to its own corrupt-row text and the wire to its refusal,
     # so its Display is there for `Error` alone.
     "<impl fmt::Display for InvalidZoneName>",
-    # `store`'s `drive_flush::full_flush` runs only on macOS, where it asks
-    # the drive's write-ahead log for a full flush; the mutation gate runs
-    # on Linux, where the function is compiled out and its replacement builds
-    # unchanged. The macOS tests cover it.
-    'crates/adapters/store/src/drive_flush\.rs:\d+:\d+: replace full_flush -> Result<\(\), StoreError> with Ok\(\(\)\)$',
     # `web`'s `main` mounts the app into the page's `#app` through `web-sys`,
     # which only works in a browser: on the host the mutant builds and nothing
     # calls `main`. The `@ui` scenarios run it in Chromium, where a `main` that
