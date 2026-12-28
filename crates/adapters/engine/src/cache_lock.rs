@@ -109,9 +109,12 @@ fn is_same_folder(opened: &fs::Metadata, at_path: &fs::Metadata) -> bool {
 /// Whether `opened` and `at_path` are the one folder, as far as can be told
 /// without a file's identity: Ladderback targets macOS and Linux.
 #[cfg(not(unix))]
-fn is_same_folder(_opened: &fs::Metadata, at_path: &fs::Metadata) -> bool {
+fn is_same_folder_other(_opened: &fs::Metadata, at_path: &fs::Metadata) -> bool {
     at_path.is_dir()
 }
+
+#[cfg(not(unix))]
+use is_same_folder_other as is_same_folder;
 
 /// Makes `dir`, and every folder missing above it, readable and writable by
 /// the daemon's user alone (mode 0700): rustic's files then sit under a

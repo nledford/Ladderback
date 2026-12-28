@@ -277,9 +277,12 @@ fn identity_of(folder: &Path) -> String {
 
 /// No identity: Ladderback targets macOS and Linux.
 #[cfg(not(unix))]
-fn identity_of(_folder: &Path) -> String {
+fn identity_of_other(_folder: &Path) -> String {
     String::new()
 }
+
+#[cfg(not(unix))]
+use identity_of_other as identity_of;
 
 /// Whether the claim at `claim` was last renewed more than [`KEPT_FOR`]
 /// before `now`. A claim whose date can't be read wasn't.
@@ -350,12 +353,15 @@ fn path_of(bytes: &[u8]) -> Option<&Path> {
 /// The path a claim holds, as far as it is UTF-8: Ladderback targets macOS
 /// and Linux.
 #[cfg(not(unix))]
-fn path_of(bytes: &[u8]) -> Option<&Path> {
+fn path_of_other(bytes: &[u8]) -> Option<&Path> {
     std::str::from_utf8(bytes)
         .ok()
         .filter(|path| !path.is_empty())
         .map(Path::new)
 }
+
+#[cfg(not(unix))]
+use path_of_other as path_of;
 
 /// The 64-bit FNV-1a hash of `bytes`: stable across builds and platforms,
 /// unlike the standard library's hasher, so a claim keeps its name.
