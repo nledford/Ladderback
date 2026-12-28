@@ -18,10 +18,25 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 2 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Plan home"
     And the plan "home" shows 2 snapshot rows
+
+  Scenario: The repository picker marks the repository it shows, by weight and aria-current
+    Given a demo plan "home" with a tiny scratch repository
+    And the repository "copy" is also configured with a tiny scratch repository
+    When I open the address "/snapshots"
+    And I skip to the content
+    And I press Tab until focus is on the button "demo"
+    Then the button "demo" is not marked as current, drawn at its resting weight
+    When I press Enter
+    Then the button "demo" is marked as current, drawn bolder
+    And the button "copy" is not marked as current, drawn at its resting weight
+    When I press Shift+Tab until focus is on the button "copy"
+    And I press Enter
+    Then the button "copy" is marked as current, drawn bolder
+    And the button "demo" is not marked as current, drawn at its resting weight
 
   Scenario: A repository this agent does not maintain shows its history and says why it offers no maintenance
     Given a demo plan "home" with a tiny scratch repository
@@ -30,7 +45,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository "demo" has no maintenance setting
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Orphaned history"
     And the page lists 2 snapshots
@@ -48,7 +63,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says maintenance of "demo" from this machine is paused since "2026-11-01T12:00:00Z"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Maintenance from this machine has been paused since Nov 1, 2026, because its hub hasn't granted it a lease on this repository yet."
     And the page offers the button "Forget snapshots"
@@ -60,7 +75,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the hub refused this machine's claim of "demo" on "2026-11-03T12:00:00Z", paused since "2026-11-01T12:00:00Z", as "Nick's NAS" maintains it
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Nick's NAS maintains this repository, so the hub refused this machine's claim on Nov 3, 2026. Maintenance from this machine has been paused since Nov 1, 2026. Stop maintaining it from this machine, or set its maintenance to hub."
     And the page has no accessibility violations
@@ -76,7 +91,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 2 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Leave this repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line. Only one place may maintain a repository, and Ladderback can't stop them. A restic prune deletes at once data that Ladderback keeps for a while in case a backup still needs it, which can break snapshots. A restic check is safe, but don't run the prune it suggests."
     And the page has no accessibility violations
@@ -87,7 +102,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository "demo" is left to the hub to maintain
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the main content shows the line "This machine does not maintain this repository, so it cannot forget, prune or check it, or adopt history into its plans."
     And the page shows a warning alert containing "Leave this repository's maintenance to Ladderback: don't run forget, prune, rewrite or repair on it with restic or the rustic command line."
@@ -98,7 +113,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository "demo" has no maintenance setting
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Maintain from this machine"
     And I press Enter
@@ -126,7 +141,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says maintenance of "demo" from this machine is paused since "2026-11-01T12:00:00Z" once it maintains it
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Maintain from this machine"
     And I press Enter
@@ -140,7 +155,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 2 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Stop maintaining from this machine"
     And I press Enter
@@ -163,7 +178,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon refuses each change of who maintains a repository
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Stop maintaining from this machine"
     And I press Enter
@@ -182,7 +197,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository "demo" has no maintenance setting
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Maintain from this machine"
     And I press Enter
@@ -195,7 +210,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -214,7 +229,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -227,7 +242,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -244,7 +259,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 2 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -262,7 +277,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "away" keeps the last 1 snapshots
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -277,7 +292,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And another machine called "demo-desktop" has backed up the plan "home" once
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the main content warns "This repository holds snapshots from another host, demo-desktop. Ladderback forgets and prunes it from here, and cannot tell whether that host does too. Make sure only one machine maintains it."
     When I press Tab until focus is on the button "Forget snapshots"
@@ -292,7 +307,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" is now called "away"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Orphaned history"
 
@@ -302,7 +317,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" is now called "away"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the adoption button into the plan "away"
     And I press Enter
@@ -319,7 +334,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository holds data no snapshot uses
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Prune unused data"
     And I press Enter
@@ -332,7 +347,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Check the repository"
     And I press Enter
@@ -349,7 +364,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And a backup killed before it saved its index left a pack in the repository that no index lists
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Check the repository"
     And I press Enter
@@ -368,7 +383,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And a pack of the repository is 7 bytes longer than the index lists it
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Check the repository"
     And I press Enter
@@ -385,7 +400,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the main content shows the line "No check of this repository has run to its end on this machine yet."
     When I press Tab until focus is on the button "Check the repository"
@@ -405,7 +420,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the scheduled prunes of "demo" were skipped three times in a row, the last because "held-by-backups"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: this repository's scheduled prune didn't run at least three times in a row, each time skipped or refused, the last skip on Nov 28, 2026"
     And the page shows a warning alert containing "Backups to it were still running when the next one came due."
@@ -421,7 +436,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the index of "demo" is incomplete
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses, so that snapshot may not restore whole."
     And the page shows a warning alert containing "Check the repository now: only a check that finds the index whole ends this."
@@ -443,7 +458,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the index of "demo" is incomplete
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
     And the page shows a warning alert containing "For now, only a check on this machine ends this: maintain the repository from this machine, then check it."
@@ -458,11 +473,11 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the index of "demo" is incomplete
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
     When the daemon no longer says the index of "demo" is incomplete
-    And I press Shift+Tab until focus is on the button "Snapshots of demo"
+    And I press Shift+Tab until focus is on the button "demo"
     And I press Enter
     Then the page comes to show no warning alert containing "index of this repository"
     And the page offers no link "What to do about damage, in the guide on GitHub (goes to another site)"
@@ -479,7 +494,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon answers each read of its status only after the history read with it
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Check demo now"
     And I press Enter
@@ -501,7 +516,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says the index of "demo" is incomplete and packs of it are missing
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: the index of this repository doesn't list data a snapshot uses"
     And the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage"
@@ -524,7 +539,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says packs of "demo" are missing
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage or aren't the size the index says, so snapshots that use them may not restore whole."
     And the page shows a warning alert containing "Check that the disk or the service the repository is on still holds its files, then check the repository: only a check that finds every pack ends this."
@@ -546,7 +561,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says packs of "demo" are missing
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: some packs the index of this repository lists are gone from its storage"
     And the page shows a warning alert containing "For now, only a check on this machine ends this: maintain the repository from this machine, then check it."
@@ -561,7 +576,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says restic is writing to "demo"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: a scheduled prune found restic writing to this repository and was refused. Nothing dismisses this."
     And the page shows a warning alert containing "A later scheduled prune ends this once restic has stopped: 7 days after its last snapshot, and once its lock on the repository is gone."
@@ -577,7 +592,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon says restic was writing to "demo", whose locks can't be seen now
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows a warning alert containing "Needs attention: a scheduled prune found restic writing to this repository, and Ladderback can't see restic's locks there now, so it can't tell whether restic has stopped."
     And the page shows a warning alert containing "Make sure restic isn't running against the repository while it's pruned. While its locks can't be seen, as on a REST server or through rclone, this ends only once this machine no longer prunes the repository on a schedule."
@@ -591,7 +606,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" keeps the last 0 snapshots
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -605,7 +620,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "away" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Plan away"
     And the page shows the section heading "Orphaned history"
@@ -619,9 +634,9 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 2 times
     And the daemon's answers to the UI are delayed by 3 seconds
     When I open the address "/snapshots"
-    Then the page shows the button "Snapshots of demo"
+    Then the page shows the button "demo"
     When I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the paragraph "Loading…"
     When I press Tab until focus is on the button "Forget snapshots"
@@ -635,9 +650,9 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     And the daemon's answers to the UI are delayed by 3 seconds
     When I open the address "/snapshots"
-    Then the page shows the button "Snapshots of demo"
+    Then the page shows the button "demo"
     When I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -658,7 +673,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -677,7 +692,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the daemon answers each maintenance start as waiting for its turn
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -698,7 +713,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And each read of a maintenance run says it is running
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -719,7 +734,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the repository has been removed
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows an error alert containing "No repository was found at this location"
     And the assertive region comes to contain "No repository was found at this location"
@@ -732,7 +747,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -753,9 +768,9 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     And the daemon's answers to the UI are delayed by 4 seconds
     When I open the address "/snapshots"
-    Then the page shows the button "Snapshots of demo"
+    Then the page shows the button "demo"
     When I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -763,7 +778,7 @@ Feature: Maintenance of a repository on the Snapshots page
     When I press Tab until focus is on the button "Forget 2 snapshots"
     And I press Enter
     Then the main content shows the line "A forget is running."
-    When I press Shift+Tab until focus is on the button "Snapshots of demo"
+    When I press Shift+Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the paragraph "Loading…"
     And the main content shows the line "A forget is running."
@@ -775,9 +790,9 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     And the daemon's answers to the UI are delayed by 4 seconds
     When I open the address "/snapshots"
-    Then the page shows the button "Snapshots of demo"
+    Then the page shows the button "demo"
     When I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -794,7 +809,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the config names no plan
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the main content shows the line "No snapshots yet."
     When I press Tab until focus is on the button "Forget snapshots"
@@ -809,7 +824,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the config names no plan
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Orphaned history"
     And the main content shows the line "No plan of this machine could take this history, so it cannot be adopted."
@@ -839,7 +854,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And a viewport of 320 by 256 pixels
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the section heading "Orphaned history"
     And no word of a table is broken across lines
@@ -857,7 +872,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And a viewport of 320 by 256 pixels
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -879,7 +894,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the reader increases the text spacing
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -896,7 +911,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -913,7 +928,7 @@ Feature: Maintenance of a repository on the Snapshots page
     And the reader increases the text spacing
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter

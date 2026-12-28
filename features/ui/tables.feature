@@ -84,7 +84,7 @@ Feature: The app's tables
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan home" has 3 rows
     And the table "Snapshots of plan home" sits in a frame of its own that Tab stops on, named as the table is

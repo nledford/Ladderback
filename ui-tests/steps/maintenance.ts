@@ -6,7 +6,7 @@
 // found by role and accessible name.
 
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -17,7 +17,7 @@ import { ISOLATION, journey, namePattern, pressUntilFocused } from "../support/k
 import { patienceMs, untilStepLimit } from "../support/patience.ts";
 import { stopDaemon } from "../support/teardown.ts";
 import { type BrowserWorld, startServer } from "../support/world.ts";
-import { rowNamed, serveDemoPlans, table, untilCellLists } from "./live.ts";
+import { PASSWORD, rowNamed, serveDemoPlans, table, untilCellLists } from "./live.ts";
 
 // The alias of the scratch repository every demo plan backs up to.
 const ALIAS = "demo";
@@ -144,6 +144,24 @@ Given(
   "a demo plan {string} with a tiny scratch repository on a machine whose clock runs in {string}",
   async function (this: BrowserWorld, plan: string, zone: string) {
     await serveDemoPlans(this, [plan], "tiny", { TZ: zone });
+  },
+);
+
+// A second repository beside `demo`, holding the same snapshots, so a picker
+// of two shows which one the page has.
+Given(
+  "the repository {string} is also configured with a tiny scratch repository",
+  async function (this: BrowserWorld, alias: string) {
+    const own = this.ownServer;
+    assert.ok(own, "this scenario's daemon was never started");
+    const folder = path.join(own.scratch, alias);
+    await cp(path.join(own.scratch, "repo"), folder, { recursive: true });
+    const file = configPath(this);
+    const config = await readFile(file, "utf8");
+    await writeFile(
+      file,
+      `${config.trimEnd()}\n\n[repositories.${alias}]\nrepository = ${JSON.stringify(folder)}\npassword = ${JSON.stringify(PASSWORD)}\nmaintenance = "local"\n`,
+    );
   },
 );
 
@@ -391,7 +409,7 @@ async function tabUntilFocused(world: BrowserWorld, target: Locator, description
  *  repository's button, and Enter on it. */
 async function readAgain(world: BrowserWorld): Promise<void> {
   const keys = journey(world.page);
-  const picker = keys.byRole("button", { name: namePattern(`Snapshots of ${ALIAS}`) });
+  const picker = keys.byRole("button", { name: namePattern(ALIAS) });
   await pressUntilFocused(world.page, "Shift+Tab", picker, "the repository's button");
   await keys.press("Enter");
 }

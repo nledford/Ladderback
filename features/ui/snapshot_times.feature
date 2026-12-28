@@ -15,7 +15,7 @@ Feature: The time a listed snapshot was taken
     And the plan "home" has been backed up 2 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan home" has 2 rows
     And the table "Snapshots of plan home" shows its "Time" column as a clock in "UTC" read it, with the offset "UTC+00:00"
@@ -27,7 +27,7 @@ Feature: The time a listed snapshot was taken
     And the plan "home" has been backed up 3 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the button "Forget snapshots"
     And I press Enter
@@ -46,7 +46,7 @@ Feature: The time a listed snapshot was taken
     And the browser is in the time zone "Pacific/Honolulu"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan home" shows these times in its "Time" column:
       | 11/10/26, 11:30:00 PM           |
@@ -58,7 +58,7 @@ Feature: The time a listed snapshot was taken
     And the plan "home" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan home" has 1 rows
     And the table "Snapshots of plan home" shows its "Time" column in the time zone "America/Chicago"
@@ -74,7 +74,7 @@ Feature: The time a listed snapshot was taken
     And the browser is in the time zone "America/Chicago"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan home" shows these times in its "Time" column:
       | 11/1/26, 11:30:00 PM |
