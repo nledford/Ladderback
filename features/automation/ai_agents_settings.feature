@@ -45,6 +45,14 @@ Feature: Choosing in Settings what AI agents may do without a token
     When I reload the page
     Then the group "Backup runs" has "No access" chosen
 
+  Scenario: The AI agents tab leaves no empty band for a toast before any toast shows
+    Given a daemon with sign-in on and the admin password "demo-admin-pass"
+    And the admin is signed in with "demo-admin-pass"
+    And a viewport of 1100 by 800 pixels
+    When I open the address "/settings#ai-agents"
+    Then the line "Backups" stands 1em below the visible paragraph before it
+    And the page shows no toast
+
   Scenario: With sign-in on, a wrong admin password is the field's own error, which focus reads once, and the tab has no live region of its own
     Given a daemon with sign-in on and the admin password "demo-admin-pass"
     And the admin is signed in with "demo-admin-pass"
