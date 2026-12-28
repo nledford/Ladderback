@@ -52,7 +52,7 @@ const URL: &str = "https://github.com/nledford/Ladderback.git";
 const WASM_BINDGEN: &str = "0.2.105";
 
 /// The Rust each release pins in its `rust-toolchain.toml`.
-const PINNED: &str = "1.100.0";
+const PINNED: &str = "1.101.0";
 
 /// The system the stand-in rustup's toolchains are for.
 const HOST: &str = "x86_64-unknown-linux-gnu";
@@ -726,7 +726,7 @@ fn every_tool_installed(agent: &mut Agent) {
     // shows that it is enough.
     set(agent, "node-version", "26.0.0");
     set(agent, "just-version", "1.43.0");
-    set(agent, "rustc-version", "1.100.0");
+    set(agent, "rustc-version", "1.101.0");
     set(agent, "uname-s", "Linux");
     set(agent, "uname-m", "x86_64");
     set(agent, "glibc", "2.39");

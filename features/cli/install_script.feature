@@ -328,26 +328,26 @@ Feature: Install Ladderback with one command
       Given Rust "1.99.0" is installed without rustup
       When the owner runs the install script with "--yes"
       Then the command exits with status 1
-      And standard error says "Rust 1.99.0 is older than 1.100.0"
+      And standard error says "Rust 1.99.0 is older than 1.101.0"
       And no release was installed
 
     Scenario: Without rustup, a Rust without the WebAssembly target is refused
-      Given Rust "1.100.0" is installed without rustup or the WebAssembly target
+      Given Rust "1.101.0" is installed without rustup or the WebAssembly target
       When the owner runs the install script with "--yes"
       Then the command exits with status 1
       And standard error says "wasm32-unknown-unknown"
       And no release was installed
 
     Scenario: Without rustup, the Rust the owner's environment names is left as it is
-      Given Rust "1.100.0" is installed without rustup
-      And the owner's environment sets RUSTC to "/opt/rust-1.100.0/bin/rustc"
+      Given Rust "1.101.0" is installed without rustup
+      And the owner's environment sets RUSTC to "/opt/rust-1.101.0/bin/rustc"
       When the owner runs the install script with "--yes"
       Then the command exits with status 0
-      And the release was built with "/opt/rust-1.100.0/bin/rustc", the Rust the owner's environment names
+      And the release was built with "/opt/rust-1.101.0/bin/rustc", the Rust the owner's environment names
       And standard output doesn't say "Ignoring"
 
     Scenario: Without rustup, a missing just is named with where to get it
-      Given Rust "1.100.0" is installed without rustup
+      Given Rust "1.101.0" is installed without rustup
       And just isn't installed
       When the owner runs the install script with "--yes"
       Then the command exits with status 1
@@ -382,7 +382,7 @@ Feature: Install Ladderback with one command
         | macOS | x86_64  | x86_64-apple-darwin        |
 
     Scenario: Without rustup, a missing trunk is taken from its release too
-      Given Rust "1.100.0" is installed without rustup
+      Given Rust "1.101.0" is installed without rustup
       And trunk isn't installed
       When the owner runs the install script with "--yes"
       Then the command exits with status 0
@@ -433,7 +433,7 @@ Feature: Install Ladderback with one command
         | riscv64 | 64     | 4    |
 
     Scenario: Without rustup, where trunk publishes no release, trunk is named with rustup
-      Given Rust "1.100.0" is installed without rustup
+      Given Rust "1.101.0" is installed without rustup
       And the system is Linux on "riscv64"
       And trunk isn't installed
       When the owner runs the install script with "--yes"
@@ -482,7 +482,7 @@ Feature: Install Ladderback with one command
       When the owner runs the install script
       Then the command exits with status 0
       And standard output says "Ignoring <variable>=<value>"
-      And the release was built with the Rust it pins, "1.100.0"
+      And the release was built with the Rust it pins, "1.101.0"
 
       Examples:
         | variable          | value                      |
@@ -519,7 +519,7 @@ Feature: Install Ladderback with one command
       And the owner's environment sets RUSTUP_TOOLCHAIN to "1.99.1"
       When the owner runs the install script with "--yes"
       Then the command exits with status 0
-      And wasm-bindgen was built with the Rust the release pins, "1.100.0"
+      And wasm-bindgen was built with the Rust the release pins, "1.101.0"
 
     Scenario: A release that pins no Rust is refused
       Given Ladderback has since released "v0.2.1", which pins no Rust
