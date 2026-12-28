@@ -304,6 +304,8 @@ fn the_permission_table_names_each_route_a_token_may_use_and_no_other() {
         (Method::GET, "/api/v1/log", Some(DaemonLog)),
         (Method::HEAD, "/api/v1/log", Some(DaemonLog)),
         (Method::GET, "/api/v1/operations/x/log", Some(DaemonLog)),
+        (Method::POST, "/api/v1/operations/x/log", None),
+        (Method::DELETE, "/api/v1/operations/x/log", None),
         (Method::DELETE, "/api/v1/log", None),
         (Method::GET, "/api/v1/operations", Some(Backups)),
         (Method::HEAD, "/api/v1/operations", Some(Backups)),
@@ -1342,7 +1344,10 @@ async fn an_events_stream_ends_once_the_token_that_opened_it_is_revoked() {
     futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
         .await
         .unwrap();
-    match socket.next().await {
+    let pong = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("a kept token's stream answers a ping within 5 s");
+    match pong {
         Some(Ok(Message::Pong(payload))) => assert_eq!(payload.as_ref(), [7]),
         other => panic!("a kept token's stream answers a ping: {other:?}"),
     }
@@ -1800,6 +1805,48 @@ async fn with_sign_in_on_a_session_reads_every_permission_whatever_mark_it_carri
 }
 
 #[tokio::test]
+async fn a_session_reads_and_changes_what_ai_agents_may_do_without_a_token() {
+    let daemon = Daemon::new();
+    let (cookie, csrf) = daemon.signed_in().await;
+    let config = Arc::new(app::fakes::InMemoryConfigStore::new());
+    let mut state = daemon.state();
+    state.without_token = crate::request_checks::tests::without_token_over(config.clone());
+    let app = router(Arc::new(NoUi), RequestChecks::default(), state);
+    let send = |request: Request| {
+        let app = app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let response = send(get(WITHOUT_TOKEN_PATH, &[("cookie", &cookie)])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let before = json(response).await;
+    assert_eq!(before["daemon-log"], "none", "{before}");
+    let changed = serde_json::json!({
+        "permissions": { "backups": "read", "daemon-log": "read" },
+        "current-password": PASSWORD,
+    })
+    .to_string();
+    let response = send(put(
+        WITHOUT_TOKEN_PATH,
+        &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+        &changed,
+    ))
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let kept = json(response).await;
+    assert_eq!(kept["backups"], "read", "{kept}");
+    assert_eq!(kept["daemon-log"], "read", "{kept}");
+    let after = json(send(get(WITHOUT_TOKEN_PATH, &[("cookie", &cookie)])).await).await;
+    assert_eq!(after, kept, "the change is kept");
+    let loaded = app::ports::ConfigStore::load(config.as_ref())
+        .await
+        .unwrap();
+    assert!(
+        loaded.without_token().grants(Permission::DaemonLog),
+        "the configuration keeps daemon-log"
+    );
+}
+
+#[tokio::test]
 async fn a_change_without_the_csrf_token_or_with_a_wrong_password_leaves_the_permissions() {
     let daemon = Daemon::new();
     let token = daemon.token(&[Permission::Backups]).await;
@@ -1881,7 +1928,10 @@ async fn answers_a_ping(mut socket: EventSocket) -> EventSocket {
     futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
         .await
         .unwrap();
-    match socket.next().await {
+    let pong = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("an open stream answers a ping within 5 s");
+    match pong {
         Some(Ok(Message::Pong(payload))) => assert_eq!(payload.as_ref(), [7]),
         other => panic!("an open stream answers a ping: {other:?}"),
     }
@@ -1954,8 +2004,6 @@ async fn with_sign_in_off_an_ai_agents_stream_ends_once_the_table_takes_backups_
 
 #[tokio::test]
 async fn an_events_stream_shows_a_warnings_file_only_to_a_token_with_snapshot_contents() {
-    use tokio_tungstenite::tungstenite::Message;
-
     let daemon = Daemon::new();
     let without = daemon.token(&[Permission::Backups]).await;
     let with = daemon
@@ -1983,12 +2031,7 @@ async fn an_events_stream_shows_a_warnings_file_only_to_a_token_with_snapshot_co
             serde_json::json!([{ "type": "text", "value": "/home/demo/tax-2026.pdf" }]),
         ),
     ] {
-        let seen = match socket.next().await {
-            Some(Ok(Message::Text(text))) => {
-                serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()
-            }
-            other => panic!("the warning arrives as text: {other:?}"),
-        };
+        let seen = next_event(&mut *socket).await;
         assert_eq!(seen["code"], "source-unreadable", "{seen}");
         assert_eq!(seen["args"], args, "{seen}");
     }
@@ -2164,8 +2207,6 @@ fn the_status_shows_each_operation_in_it_as_the_operation_itself_is_shown() {
 
 #[tokio::test]
 async fn an_events_stream_tells_a_failures_words_only_to_a_token_with_snapshot_contents() {
-    use tokio_tungstenite::tungstenite::Message;
-
     let daemon = Daemon::new();
     let without = daemon.token(&[Permission::Backups]).await;
     let with = daemon
@@ -2199,12 +2240,7 @@ async fn an_events_stream_tells_a_failures_words_only_to_a_token_with_snapshot_c
         (&mut hidden, serde_json::json!([])),
         (&mut shown, serde_json::to_value(words).unwrap()),
     ] {
-        let seen = match socket.next().await {
-            Some(Ok(Message::Text(text))) => {
-                serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()
-            }
-            other => panic!("the failure arrives as text: {other:?}"),
-        };
+        let seen = next_event(socket).await;
         assert_eq!(seen["code"], "entry-unknown", "{seen}");
         assert_eq!(seen["finished_at"], "2026-11-09T10:00:02Z", "{seen}");
         assert_eq!(seen["args"], args, "{seen}");
@@ -2310,8 +2346,6 @@ async fn the_status_tells_a_failures_words_only_to_a_token_with_snapshot_content
 #[tokio::test]
 async fn an_open_events_stream_stops_telling_a_failures_words_once_its_token_loses_snapshot_contents()
  {
-    use tokio_tungstenite::tungstenite::Message;
-
     let daemon = Daemon::new();
     let token = daemon
         .token(&[Permission::Backups, Permission::SnapshotContents])
@@ -2348,12 +2382,7 @@ async fn an_open_events_stream_stops_telling_a_failures_words_once_its_token_los
         },
     )
     .await;
-    let seen = match socket.next().await {
-        Some(Ok(Message::Text(text))) => {
-            serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()
-        }
-        other => panic!("the failure arrives as text: {other:?}"),
-    };
+    let seen = next_event(&mut socket).await;
     assert_eq!(seen["code"], "entry-unknown", "{seen}");
     assert_eq!(seen["args"], serde_json::json!([]), "{seen}");
 }
@@ -2479,8 +2508,6 @@ fn machine_events_are_shown_only_where_the_hubs_machines_are() {
 /// and still hears the next event of another kind.
 #[tokio::test]
 async fn a_tokens_events_stream_tells_nothing_of_the_hubs_machines() {
-    use tokio_tungstenite::tungstenite::Message;
-
     let daemon = Daemon::new();
     let token = daemon.token(&Permission::ALL).await;
     let events = Arc::new(app::fakes::InMemoryEventBus::new());
@@ -2499,25 +2526,29 @@ async fn a_tokens_events_stream_tells_nothing_of_the_hubs_machines() {
         },
     )
     .await;
-    let seen = match socket.next().await {
+    let seen = next_event(&mut socket).await;
+    assert_eq!(seen["type"], "proposal-changed", "{seen}");
+}
+
+/// The next event `socket` hears, failing in 5 s instead of waiting for a
+/// stream a mutant left without one.
+async fn next_event(socket: &mut EventSocket) -> serde_json::Value {
+    use tokio_tungstenite::tungstenite::Message;
+
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("an event arrives within 5 s");
+    match frame {
         Some(Ok(Message::Text(text))) => {
             serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()
         }
         other => panic!("the next event arrives as text: {other:?}"),
-    };
-    assert_eq!(seen["type"], "proposal-changed", "{seen}");
+    }
 }
 
 /// The type of the next event `socket` hears.
 async fn next_type(socket: &mut EventSocket) -> serde_json::Value {
-    use tokio_tungstenite::tungstenite::Message;
-
-    match socket.next().await {
-        Some(Ok(Message::Text(text))) => {
-            serde_json::from_str::<serde_json::Value>(text.as_str()).unwrap()["type"].clone()
-        }
-        other => panic!("the next event arrives as text: {other:?}"),
-    }
+    next_event(socket).await["type"].clone()
 }
 
 /// Publishes that a machine's claims were decided, then a proposal's
