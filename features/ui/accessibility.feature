@@ -354,7 +354,7 @@ Feature: Accessibility of the app shell
     When I open the address "/snapshots"
     Then the page is titled "Snapshots – Ladderback"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the page shows the paragraph "No snapshots yet."
     And the page has no accessibility violations
@@ -372,7 +372,7 @@ Feature: Accessibility of the app shell
     And the table "Operations" has a row "demo-home" that shows "Succeeded"
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     Then the table "Snapshots of plan demo-home" has 2 rows
     And the table "Snapshots of plan demo-home" shows its "Time" column newest first

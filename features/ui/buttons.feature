@@ -22,7 +22,7 @@ Feature: Buttons on every page
       | Plans        | /plans                   | Add a plan                | filled in Ladder Blue           |
       | Plans        | /plans                   | Delete demo-home          | outlined in the color of errors |
       | Repositories | /repositories            | Test the repository       | outlined                        |
-      | Snapshots    | /snapshots               | Snapshots of demo         | outlined                        |
+      | Snapshots    | /snapshots               | demo                      | outlined                        |
       | Log          | /log                     | Copy for a bug report     | outlined                        |
       | Settings     | /settings#admin-password | Set the admin password    | filled in Ladder Blue           |
 

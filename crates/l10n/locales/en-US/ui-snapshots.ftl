@@ -16,9 +16,6 @@ ui-column-snapshot = Snapshot
 # The snapshots table's column of the instants snapshots were taken.
 ui-column-time = Time
 
-# The button that shows one repository's snapshots, named with the repository.
-ui-snapshots-of = Snapshots of { $alias }
-
 # What the snapshots page says when the repository holds no snapshots.
 ui-no-snapshots = No snapshots yet.
 

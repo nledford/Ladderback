@@ -752,11 +752,11 @@ mod tests {
         assert_eq!(
             text_with(
                 &Localizer::new(&[]),
-                msg::UI_SNAPSHOTS_OF,
+                msg::UI_MAINTENANCE_HEADING,
                 &[("alias", MsgArg::Text("demo".to_owned()))],
             )
             .replace(['\u{2066}', '\u{2069}'], ""),
-            "Snapshots of demo",
+            "Maintenance of demo",
             "isolation marks aside, the catalog's text and nothing else"
         );
     }

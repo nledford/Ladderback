@@ -65,8 +65,10 @@ impl Content {
 /// A busy button shows a spinner in its icon's place, or before a label
 /// that has none, which a screen reader skips: the button keeps its name.
 /// `pressed` makes it a toggle (`aria-pressed`), drawn bolder with an inset
-/// edge while pressed, so the state is never color alone. `expanded` makes
-/// it a disclosure's button (`aria-expanded`), which says whether what it
+/// edge while pressed, so the state is never color alone. `current` marks
+/// the current one of a group of buttons (`aria-current="true"`), drawn
+/// bolder, so the state is never color alone. `expanded` makes it a
+/// disclosure's button (`aria-expanded`), which says whether what it
 /// `controls` (`aria-controls`, that element's `id`) shows.
 ///
 /// What the page needs of the element itself it passes as props, never as
@@ -105,6 +107,7 @@ pub fn Button(
     #[prop(optional, into)] busy: Signal<bool>,
     #[prop(optional, into)] disabled: Signal<bool>,
     #[prop(optional, into)] pressed: Option<Signal<bool>>,
+    #[prop(optional, into)] current: Option<Signal<bool>>,
     #[prop(optional, into)] on_press: Option<Callback<()>>,
     #[prop(optional, into)] id: Option<String>,
     #[prop(optional)] node_ref: NodeRef<leptos::html::Button>,
@@ -149,6 +152,7 @@ pub fn Button(
             aria-describedby=move || described_by.get()
             aria-disabled=move || rules::unavailable(disabled.get(), busy.get())
             aria-pressed=move || rules::pressed(pressed.map(|pressed| pressed.get()))
+            aria-current=move || current.and_then(|current| rules::current(current.get()))
             aria-expanded=move || {
                 expanded.map(|expanded| if expanded.get() { "true" } else { "false" })
             }

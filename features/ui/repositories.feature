@@ -407,7 +407,7 @@ Feature: Repositories page
     And the page has no accessibility violations
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of copy"
+    And I press Tab until focus is on the button "copy"
     And I press Enter
     Then the main content shows the line "Each of these shows what it would do first. Nothing changes until you confirm."
     And the page offers the button "Check the repository"

@@ -367,6 +367,24 @@ Then("the button {string} is drawn bolder, with an inset edge", async function (
   assert.ok(drawn.weight >= 600 && drawn.edge === "inset", `"${name}": ${JSON.stringify(drawn)}`);
 });
 
+// Current (the one of a group a page shows): `aria-current="true"`, and said
+// to sighted readers by weight alone (The Weight Not Color Rule).
+Then("the button {string} is marked as current, drawn bolder", async function (this: BrowserWorld, name: string) {
+  const button = this.page.getByRole("button", { name: namePattern(name) });
+  await expect(button).toHaveCount(1);
+  await expect(button).toHaveAttribute("aria-current", "true");
+  const weight = await button.evaluate((element) => Number(getComputedStyle(element).fontWeight));
+  assert.ok(weight >= 600, `the button "${name}" is drawn at weight ${weight}, not bolder`);
+});
+
+Then("the button {string} is not marked as current, drawn at its resting weight", async function (this: BrowserWorld, name: string) {
+  const button = this.page.getByRole("button", { name: namePattern(name) });
+  await expect(button).toHaveCount(1);
+  await expect(button).not.toHaveAttribute("aria-current");
+  const weight = await button.evaluate((element) => Number(getComputedStyle(element).fontWeight));
+  assert.ok(weight < 600, `the button "${name}" is drawn at weight ${weight}, not its resting weight`);
+});
+
 // Forced colors (the reader's own palette): every button in the reader's
 // button colors, its label and edge `ButtonText` on `ButtonFace`, whatever
 // its appearance and tone, and an unavailable one's label and edge

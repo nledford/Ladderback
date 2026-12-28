@@ -82,11 +82,11 @@ Feature: A page's first load
     Given a demo plan "demo-home" with a scratch repository
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And the daemon has stopped
     And I press Enter
     Then the page shows the heading "Cannot reach Ladderback"
-    And focus is on the button "Snapshots of demo"
+    And focus is on the button "demo"
 
   Scenario: A page whose answer comes within a fifth of a second never shows its wait
     Given a demo plan "demo-home" with a scratch repository
@@ -132,7 +132,7 @@ Feature: A page's first load
     And the daemon holds back its answer to the Snapshots page's reading of the repository's history
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And the main content shows the line "No stats have been read yet."
     And I press Tab until focus is on the button "Read the stats now"

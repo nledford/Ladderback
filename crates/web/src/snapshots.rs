@@ -644,7 +644,6 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
         repositories.update(|rows| maintenance::remember(rows, &alias, maintained));
         read_list.run(false);
     });
-    let picker = Arc::clone(&localizer);
     // Whether the reading reached no daemon counts only until the list has
     // come: a later reading that fails says so in the heading, and leaves
     // the buttons, and the focus on one, as they were.
@@ -675,21 +674,27 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
                 aliases
                     .into_iter()
                     .map(|(alias, maintained, ..)| {
-                        let label = text_with(
-                            &picker,
-                            msg::UI_SNAPSHOTS_OF,
-                            &[("alias", MsgArg::Text(alias.clone()))],
-                        );
-                        // A reading that reached no daemon brings no repositories: the
-                        // page says it can't reach Ladderback, and waits for nothing.
+                        let shown = alias.clone();
+                        // The alias is data, in its own <bdi>, so it runs its own way
+                        // and a pseudolocale leaves it as it is. A reading that reached
+                        // no daemon brings no repositories: the page says it can't reach
+                        // Ladderback, and waits for nothing.
                         view! {
-                            <Button
-                                content=Content::Text(label.into())
-                                on_press=Callback::new(move |()| {
-                                    chosen.set(Some((alias.clone(), maintained)));
-                                    picks.update(|picks| *picks = picks.wrapping_add(1));
-                                })
-                            />
+                            <bdi>
+                                <Button
+                                    content=Content::Text(Signal::stored(alias.clone()))
+                                    current=Signal::derive(move || {
+                                        chosen
+                                            .with(|chosen| {
+                                                chosen.as_ref().is_some_and(|(picked, _)| *picked == shown)
+                                            })
+                                    })
+                                    on_press=Callback::new(move |()| {
+                                        chosen.set(Some((alias.clone(), maintained)));
+                                        picks.update(|picks| *picks = picks.wrapping_add(1));
+                                    })
+                                />
+                            </bdi>
                         }
                     })
                     .collect_view()
