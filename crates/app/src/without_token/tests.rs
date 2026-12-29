@@ -200,3 +200,29 @@ fn with_sign_in_off_a_change_needs_no_password() {
         widened()
     );
 }
+
+#[test]
+fn with_sign_in_on_a_wrong_password_is_refused_even_when_the_rows_are_held() {
+    let access = access();
+    let held = widened();
+    let (without_token, store) = over(AgentConfig::default().with_without_token(held));
+    let refused = without_token
+        .change(
+            Some(&access),
+            HOME,
+            Some(&password("not-the-password")),
+            held,
+        )
+        .now_or_never()
+        .unwrap();
+    assert_matches!(
+        refused,
+        Err(WithoutTokenChangeRefused::Password(
+            PasswordRefused::WrongPassword
+        ))
+    );
+    assert_eq!(
+        store.load().now_or_never().unwrap().unwrap(),
+        AgentConfig::default().with_without_token(held)
+    );
+}

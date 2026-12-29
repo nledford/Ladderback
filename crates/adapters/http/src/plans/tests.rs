@@ -19,6 +19,7 @@ type Call = (&'static str, Option<String>, Option<Value>);
 #[derive(Default)]
 struct Scripted {
     refusal: Option<PlansError>,
+    walks_data_folder: bool,
     calls: Mutex<Vec<Call>>,
 }
 
@@ -26,7 +27,7 @@ impl Scripted {
     fn refusing(refusal: PlansError) -> Self {
         Self {
             refusal: Some(refusal),
-            calls: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -66,7 +67,7 @@ impl Plans for Scripted {
     async fn plan(&self, id: String) -> Result<api::PlanReadDto, PlansError> {
         let plan = api::PlanReadDto {
             plan: demo(),
-            walks_data_folder: false,
+            walks_data_folder: self.walks_data_folder,
         };
         self.answer("plan", Some(id), None, plan)
     }
@@ -148,6 +149,31 @@ async fn a_plan_sent_back_with_its_note_is_taken_without_it() {
         [
             ("change", Some("home".to_owned()), Some(sent.clone())),
             ("create", None, Some(sent)),
+        ]
+    );
+}
+
+/// A plan sent back as its read answered it, the daemon's note on the plan
+/// over the data folder included, is accepted with nothing changed: the
+/// note reaches no plan the daemon reads (§4.2, #1868).
+#[tokio::test]
+async fn a_plan_put_accepts_its_get_unchanged() {
+    let plans = Arc::new(Scripted {
+        walks_data_folder: true,
+        ..Scripted::default()
+    });
+    let (status, read) = send(&plans, Method::GET, "/api/v1/plans/home", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["walks-data-folder"], true, "{read}");
+    let (status, saved) = send(&plans, Method::PUT, "/api/v1/plans/home", &read.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let sent: Value = serde_json::from_str(PLAN).unwrap();
+    assert_eq!(saved, sent);
+    assert_eq!(
+        plans.calls(),
+        [
+            ("plan", Some("home".to_owned()), None),
+            ("change", Some("home".to_owned()), Some(sent)),
         ]
     );
 }
