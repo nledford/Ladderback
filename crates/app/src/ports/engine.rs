@@ -1347,26 +1347,18 @@ mod tests {
     /// noticed; one with no entry logs none.
     #[test]
     fn a_backup_made_from_an_entry_logs_its_alias() {
-        use domain::planning::{GroupBy, Hooks, Maintenance, RepositorySettings};
+        use domain::planning::RepositorySettings;
         use domain::secrets::SecretRef;
 
         let alias = RepositoryAlias::parse("nas").expect("an alias");
-        let entry = RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: "/srv/demo/repo".to_owned(),
-                repo_hot: None,
-                password: SecretRef::Inline(SecretValue::new("demo-password")),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::None,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+        let entry = RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: "/srv/demo/repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        });
         let backup = |entry: Option<SavedEntry>| {
             Job::Backup(BackupJob {
                 repository: RepositoryAccess {
@@ -1400,25 +1392,17 @@ mod tests {
 
     #[test]
     fn the_redactor_of_a_runs_hooks_masks_its_resolved_written_and_environment_secrets() {
-        use domain::planning::{AgentSettings, GroupBy, Hooks, Maintenance, RepositorySettings};
+        use domain::planning::{AgentSettings, Hooks, RepositorySettings};
         use domain::secrets::SecretRef;
 
-        let written = RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: "/srv/other/repo".to_owned(),
-                repo_hot: None,
-                password: SecretRef::Inline(SecretValue::new("canary-written")),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::None,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+        let written = RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: "/srv/other/repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("canary-written")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        });
         let config = AgentConfig::new(
             AgentSettings::default(),
             Hooks::default(),

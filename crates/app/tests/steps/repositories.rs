@@ -181,15 +181,9 @@ fn config_recording(
     settings: &RepositorySettings,
     recorded: Option<RepositoryId>,
 ) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: recorded,
-        settings: settings.clone(),
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+    let repository = RepositoryConfig::test()
+        .with_settings(settings.clone())
+        .with_id(recorded);
     AgentConfig::new(
         Default::default(),
         Default::default(),
@@ -1104,15 +1098,7 @@ async fn configured_twice(agent: &mut super::Agent, name: String, other: String)
     let mut elsewhere = settings.clone();
     elsewhere.repository = "/media/demo/cold".to_owned();
     elsewhere.repo_hot = Some("/media/demo/hot".to_owned());
-    let entry = |settings: RepositorySettings| RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings,
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+    let entry = |settings: RepositorySettings| RepositoryConfig::test().with_settings(settings);
     let config = AgentConfig::new(
         Default::default(),
         Default::default(),

@@ -13,8 +13,7 @@ use domain::notifications::{
     Channel, ChannelKind, ChannelName, Event, EventKind, Notifications, Rule, RuleName,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Location, Locations, Maintenance, RepositoryConfig,
-    RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::SecretRef;
 use domain::{AgentId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
@@ -132,25 +131,16 @@ async fn hub_config(secrets: &FakeSecrets) -> Arc<InMemoryConfigStore> {
         )]),
     )
     .unwrap();
-    let photos = RepositoryConfig {
-        settings: RepositorySettings {
+    let photos = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/photos".to_owned(),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        locations: Locations {
-            first_when: None,
-            further: Vec::<Location>::new(),
-        },
-        id: Some(repository('a')),
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(Some(repository('a')));
     let config = AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

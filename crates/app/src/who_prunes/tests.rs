@@ -6,7 +6,7 @@ use domain::maintenance::{
     Grant, LEASE_LIFE, LeaseEpoch, RepoGrants, RepositoryReport, RepositoryReports,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, GroupBy, Hooks, Maintenance, MaintenanceSchedules,
+    AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, MaintenanceSchedules,
     RepositoryConfig, RepositorySettings, Schedule, ScheduledPrune,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -43,28 +43,24 @@ fn this_machine() -> AgentId {
 /// The entry of `photos` asking for `maintenance`, its scheduled prune
 /// keeping what it marks for 36 hours.
 fn entry(maintenance: Maintenance) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(photos()),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/photos".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules {
+        })
+        .with_id(Some(photos()))
+        .with_maintenance(maintenance)
+        .with_schedules(MaintenanceSchedules {
             prune: Some(ScheduledPrune {
                 schedule: Schedule::new(CronExpression::parse("0 4 * * 0").unwrap()),
                 keep_delete: KeepDelete::new(hours(36)).unwrap(),
             }),
             ..Default::default()
-        },
-    }
+        })
 }
 
 fn saved(maintenance: Maintenance) -> SavedEntry {
@@ -401,10 +397,7 @@ async fn i3_an_entry_that_names_another_repository_at_the_turn_says_nothing_of_w
     let other = RepositoryId::parse(&"c".repeat(64)).unwrap();
     // Another ID, the same address.
     machine
-        .keeps(RepositoryConfig {
-            id: Some(other.clone()),
-            ..entry(Maintenance::Local)
-        })
+        .keeps(entry(Maintenance::Local).with_id(Some(other.clone())))
         .await;
     let judged = machine
         .who()
@@ -412,13 +405,13 @@ async fn i3_an_entry_that_names_another_repository_at_the_turn_says_nothing_of_w
         .await;
     assert_eq!(judged.pruner, Pruner::Unknown);
     // Another address, no ID recorded at the turn or when it was built.
-    let moved = |path: &str| RepositoryConfig {
-        id: None,
-        settings: RepositorySettings {
-            repository: path.to_owned(),
-            ..entry(Maintenance::Local).settings
-        },
-        ..entry(Maintenance::Local)
+    let moved = |path: &str| {
+        entry(Maintenance::Local)
+            .with_id(None)
+            .with_settings(RepositorySettings {
+                repository: path.to_owned(),
+                ..entry(Maintenance::Local).settings
+            })
     };
     machine.keeps(moved("/srv/other")).await;
     let built = SavedEntry {

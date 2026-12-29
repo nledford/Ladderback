@@ -461,6 +461,11 @@ exclude_re = [
     # `lower`'s `>` -> `>=` asks `current_nice` for nice 0, but `asks` only
     # reads the current nice when nice > 0, so the answer is never used.
     'crates/adapters/platform/src/priority\.rs:\d+:\d+: replace > with >= in <impl ProcessPriority for SystemPriority>::lower$',
+    # `store`'s `drive_flush::full_flush` runs only on macOS, where it asks
+    # the drive's write-ahead log for a full flush; the mutation gate runs
+    # on Linux, where the function is compiled out and its replacement builds
+    # unchanged. The macOS tests cover it.
+    'crates/adapters/store/src/drive_flush\.rs:\d+:\d+: replace full_flush -> Result<\(\), StoreError> with Ok\(\(\)\)$',
     # `web`'s `main` mounts the app into the page's `#app` through `web-sys`,
     # which only works in a browser: on the host the mutant builds and nothing
     # calls `main`. The `@ui` scenarios run it in Chromium, where a `main` that

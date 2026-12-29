@@ -5,8 +5,7 @@ use crate::RepositoryAlias;
 use crate::execution::plan_tags::UserTag;
 use crate::maintenance::{ForgetComparison, ForgetPreview, ForgetSide, LeftAlone, PlanForget};
 use crate::planning::{
-    GroupBy, Hooks, Hostname, KeepCount, Maintenance, RepositoryConfig, RepositorySettings, Source,
-    Violation,
+    Hooks, Hostname, KeepCount, RepositoryConfig, RepositorySettings, Source, Violation,
 };
 use crate::secrets::SecretRef;
 
@@ -33,21 +32,15 @@ fn config(plans: &[&str]) -> AgentConfig {
 
 /// A repository for each of `repositories` and a plan for each of `plans`.
 fn config_over(repositories: &[&str], plans: &[&str]) -> AgentConfig {
-    let entry = |name: &str| RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let entry = |name: &str| {
+        RepositoryConfig::test().with_settings(RepositorySettings {
             repository: format!("/srv/{name}"),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+        })
     };
     AgentConfig::new(
         Default::default(),

@@ -18,7 +18,7 @@ use domain::execution::plan_tags;
 use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX};
 use domain::execution::{Operation, OperationKind, Target, Trigger, WarningKind};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Hostname, Maintenance, Plan, RepositoryConfig,
+    AgentConfig, AgentSettings, Hooks, Hostname, Maintenance, Plan, RepositoryConfig,
     RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -256,22 +256,16 @@ impl ForgetWorld {
     pub async fn repository(&mut self) {
         self.repositories.insert(
             alias(),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: "/srv/demo/repo".to_owned(),
                     repo_hot: None,
                     password: SecretRef::Inline(SecretValue::new("demo-password")),
                     options: Default::default(),
                     options_hot: Default::default(),
                     options_cold: Default::default(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                })
+                .with_maintenance(Maintenance::Local),
         );
         self.save().await;
     }

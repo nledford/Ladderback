@@ -139,19 +139,12 @@ impl Agent {
     /// alias of its own, recording no ID: a read opens whatever is at the
     /// location.
     pub(super) fn snapshot_entry(&self) -> domain::planning::RepositoryConfig {
-        domain::planning::RepositoryConfig {
-            locations: Default::default(),
-            settings: self
-                .snapshots
+        domain::planning::RepositoryConfig::test().with_settings(
+            self.snapshots
                 .settings
                 .clone()
                 .expect("the scenario set a location"),
-            id: None,
-            maintenance: domain::planning::Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        }
+        )
     }
 }
 

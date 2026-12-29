@@ -24,7 +24,7 @@ async fn maintaining(leasing: &Leasing, ids: &[RepositoryId]) {
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, RepositoryConfig, RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::{SecretRef, SecretValue};
 
@@ -34,22 +34,17 @@ async fn maintaining(leasing: &Leasing, ids: &[RepositoryId]) {
         .iter()
         .enumerate()
         .map(|(n, id)| {
-            let entry = RepositoryConfig {
-                locations: Default::default(),
-                id: Some(id.clone()),
-                settings: RepositorySettings {
+            let entry = RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: format!("/srv/{n}"),
                     repo_hot: None,
                     password: SecretRef::Inline(SecretValue::new("demo-password")),
                     options: BTreeMap::new(),
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            };
+                })
+                .with_id(Some(id.clone()))
+                .with_maintenance(Maintenance::Local);
             (
                 domain::RepositoryAlias::parse(&format!("local-{n}")).unwrap(),
                 entry,

@@ -666,26 +666,21 @@ fn photos_config(maintenance: domain::planning::Maintenance) -> domain::planning
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, RepositoryConfig, RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::{SecretRef, SecretValue};
 
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(photos()),
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/photos".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(Some(photos()))
+        .with_maintenance(maintenance);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

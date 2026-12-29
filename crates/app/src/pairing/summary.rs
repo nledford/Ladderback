@@ -75,7 +75,7 @@ pub(super) mod tests {
     use domain::fleet::{SIGNATURE_BYTES, Signature};
     use domain::maintenance::{EpochFloor, FloorProof, HeldLeases, LeaseEpoch};
     use domain::planning::{
-        AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+        AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
 
@@ -93,22 +93,17 @@ pub(super) mod tests {
         id: Option<RepositoryId>,
         maintenance: domain::planning::Maintenance,
     ) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            id,
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: format!("/srv/{name}"),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: Default::default(),
                 options_hot: Default::default(),
                 options_cold: Default::default(),
-            },
-            maintenance,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id)
+            .with_maintenance(maintenance)
     }
 
     /// A configuration that asks to maintain `photos` itself, and whose

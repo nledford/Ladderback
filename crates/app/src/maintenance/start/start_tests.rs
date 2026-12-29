@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use domain::planning::{
-    AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
-};
+use domain::planning::{AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{AgentId, OperationId, Timestamp, Uuid};
 
@@ -18,22 +16,16 @@ fn alias() -> RepositoryAlias {
 }
 
 fn config(maintenance: Maintenance) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(maintenance);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),
