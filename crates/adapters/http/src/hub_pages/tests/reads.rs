@@ -287,9 +287,12 @@ async fn only_a_session_reads_a_machines_log() {
 
     let on = Daemon::hub(true);
     let (machine, mut queue) = live(&on, Some(Accepts::all())).await;
-    let unsigned = on
-        .send(read_log(LOOPBACK, &[], &machine, &failed(), None))
-        .await;
+    let unsigned = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        on.send(read_log(LOOPBACK, &[], &machine, &failed(), None)),
+    )
+    .await
+    .expect("an unsigned read is refused within 5 s");
     assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
     assert!(queue.try_recv().is_err(), "nothing was sent");
     let session = on.signed_in().await;
