@@ -752,6 +752,17 @@ async fn start_in_transaction(
     Ok(Start::Started)
 }
 
+/// `at` rounded up to the whole millisecond the operations table keeps.
+/// `since` is inclusive and `until` exclusive, so a bound below the next
+/// millisecond belongs with the next row in the store's millisecond column;
+/// truncating it would move either edge the wrong way.
+fn ceiling_millisecond(at: Timestamp) -> i64 {
+    let nanos = at.as_nanosecond();
+    let millis = nanos.div_euclid(1_000_000)
+        + i128::from(nanos.rem_euclid(1_000_000) != 0);
+    i64::try_from(millis).unwrap_or(if millis < 0 { i64::MIN } else { i64::MAX })
+}
+
 #[async_trait]
 impl OperationStore for SqliteStore {
     async fn save(
@@ -844,8 +855,8 @@ impl OperationStore for SqliteStore {
         let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let after = query.after.map(|after| after.as_uuid().to_string());
         let plan = query.plan.as_ref().map(PlanId::as_str);
-        let since = query.since.map(|at| at.as_millisecond());
-        let until = query.until.map(|at| at.as_millisecond());
+        let since = query.since.map(ceiling_millisecond);
+        let until = query.until.map(ceiling_millisecond);
         let _call = self.call().await;
         // One read transaction: the rows and their warning codes are one
         // snapshot, so a save that lands in between can't be seen half done.

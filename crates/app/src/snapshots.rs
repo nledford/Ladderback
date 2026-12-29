@@ -94,7 +94,7 @@ impl ListSnapshots {
             listed = pin!(listing.fuse()) => listed?,
             () = pin!(give_up.fuse()) => return Err(SnapshotError::TimedOut),
         };
-        snapshots.sort_by_key(|s| std::cmp::Reverse(s.time));
+        snapshots.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
         Ok(snapshots)
     }
 }

@@ -22,24 +22,27 @@ impl PageLimits {
 
     /// The page size for a request's `limit`: the default when absent, and
     /// otherwise a whole number from 1 to the maximum. Nothing is clamped.
-    pub fn parse(self, _given: Option<&str>) -> Result<usize, LimitProblem> {
-        todo!("the strict page-size parser")
+    pub fn parse(self, given: Option<&str>) -> Result<usize, LimitProblem> {
+        let Some(text) = given else {
+            return Ok(self.default);
+        };
+        let Ok(value) = text.parse::<usize>() else {
+            return Err(LimitProblem::NotANumber);
+        };
+        if value == 0 || value > self.maximum {
+            return Err(LimitProblem::OutOfRange);
+        }
+        Ok(value)
     }
 }
 
 /// Operations history keeps the 50-operation default and 200-operation cap
 /// it had before the shared contract (#2048).
-pub const OPERATIONS_LIMITS: PageLimits = PageLimits {
-    default: 0,
-    maximum: 0,
-};
+pub const OPERATIONS_LIMITS: PageLimits = PageLimits::new(50, 200);
 
 /// A repository's snapshot list pages like operations: 50 by default, at
 /// most 200 (#2048).
-pub const SNAPSHOTS_LIMITS: PageLimits = PageLimits {
-    default: 0,
-    maximum: 0,
-};
+pub const SNAPSHOTS_LIMITS: PageLimits = PageLimits::new(50, 200);
 
 /// Why a `limit` was refused. The route reports both as
 /// `400 invalid-arguments` naming `limit` with problem `invalid`.
@@ -80,20 +83,33 @@ impl TimeWindow {
     /// Parses the query's `since` and `until`; each must be RFC 3339 when
     /// present. The window includes its `since` instant and excludes its
     /// `until` instant.
-    pub fn parse(_since: Option<&str>, _until: Option<&str>) -> Result<Self, TimeBoundError> {
-        todo!("the since/until window parser")
+    pub fn parse(since: Option<&str>, until: Option<&str>) -> Result<Self, TimeBoundError> {
+        let since = since
+            .map(|text| text.parse::<Timestamp>().map_err(|_| TimeBoundError::Since))
+            .transpose()?;
+        let until = until
+            .map(|text| text.parse::<Timestamp>().map_err(|_| TimeBoundError::Until))
+            .transpose()?;
+        Ok(Self { since, until })
     }
 
     /// Whether `at` falls in `[since, until)`.
-    pub fn contains(self, _at: Timestamp) -> bool {
-        todo!("the since-inclusive until-exclusive check")
+    pub fn contains(self, at: Timestamp) -> bool {
+        self.since.is_none_or(|since| at >= since) && self.until.is_none_or(|until| at < until)
     }
 
     /// The canonical filter pairs this window contributes to a cursor. The
     /// parsed instants are written in UTC, so equivalent RFC 3339 spellings
     /// keep one cursor scope.
     pub fn filters(self) -> Vec<(&'static str, String)> {
-        todo!("the canonical window filters")
+        let mut filters = Vec::new();
+        if let Some(since) = self.since {
+            filters.push(("since", since.to_string()));
+        }
+        if let Some(until) = self.until {
+            filters.push(("until", until.to_string()));
+        }
+        filters
     }
 }
 
@@ -104,7 +120,7 @@ impl TimeWindow {
 #[serde(rename_all = "kebab-case")]
 pub struct PageDto<T> {
     pub items: Vec<T>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
 }
 
@@ -160,25 +176,58 @@ pub enum CursorError {
 
 impl PageCursor {
     /// A cursor for `list` under `filters`, whose last item had `key`.
-    pub fn new(_list: &str, _filters: &[(&str, &str)], _key: &str) -> Self {
-        todo!("an opaque list- and filter-bound cursor")
+    pub fn new(list: &str, filters: &[(&str, &str)], key: &str) -> Self {
+        Self {
+            list: list.to_owned(),
+            filters: canonical_filters(filters),
+            key: key.to_owned(),
+        }
     }
 
     /// The keyset key the next page continues after.
     pub fn key(&self) -> &str {
-        todo!("a cursor key")
+        &self.key
     }
 
     /// The cursor's opaque token: `v1.` followed by the lower-case hex of
     /// its JSON payload.
     pub fn token(&self) -> String {
-        todo!("an opaque cursor token")
+        let payload = CursorPayload {
+            v: CURSOR_VERSION,
+            list: self.list.clone(),
+            filters: self.filters.clone(),
+            key: self.key.clone(),
+        };
+        format!("v1.{}", hex_encode(&cursor_payload(&payload)))
     }
 
     /// Decodes `token` for `list` under `filters`, refusing a malformed token
     /// and one issued for another list or filters.
-    pub fn decode(_token: &str, _list: &str, _filters: &[(&str, &str)]) -> Result<Self, CursorError> {
-        todo!("an opaque cursor decoder bound to its list and filters")
+    pub fn decode(token: &str, list: &str, filters: &[(&str, &str)]) -> Result<Self, CursorError> {
+        if token.len() > MAX_TOKEN_BYTES {
+            return Err(CursorError::Malformed);
+        }
+        let Some(encoded) = token.strip_prefix("v1.") else {
+            return Err(CursorError::Malformed);
+        };
+        let bytes = hex_decode(encoded).ok_or(CursorError::Malformed)?;
+        let payload: CursorPayload =
+            serde_json::from_slice(&bytes).map_err(|_| CursorError::Malformed)?;
+        if payload.v != CURSOR_VERSION
+            || payload.key.is_empty()
+            || payload.key.len() > MAX_KEY_BYTES
+        {
+            return Err(CursorError::Malformed);
+        }
+        let filters = canonical_filters(filters);
+        if payload.list != list || payload.filters != filters {
+            return Err(CursorError::AnotherScope);
+        }
+        Ok(Self {
+            list: payload.list,
+            filters: payload.filters,
+            key: payload.key,
+        })
     }
 }
 
@@ -204,14 +253,34 @@ fn canonical_filters(filters: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 /// `bytes` as lower-case hex.
-fn hex_encode(_bytes: &[u8]) -> String {
-    todo!("lower-case hex encoding")
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let high = usize::from(byte >> 4);
+        let low = usize::from(byte & 0x0f);
+        if let (Some(high), Some(low)) = (HEX.get(high), HEX.get(low)) {
+            text.push(char::from(*high));
+            text.push(char::from(*low));
+        }
+    }
+    text
 }
 
 /// The bytes lower-case `text` writes in hex, or `None` when it is not an
 /// even number of hex digits.
-fn hex_decode(_text: &str) -> Option<Vec<u8>> {
-    todo!("lower-case hex decoding")
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut decoded = Vec::with_capacity(bytes.len() / 2);
+    for &[high_byte, low_byte] in bytes.as_chunks::<2>().0 {
+        let high = nibble(high_byte)?;
+        let low = nibble(low_byte)?;
+        decoded.push((high << 4) | low);
+    }
+    Some(decoded)
 }
 
 /// One lower-case hex digit's value.
