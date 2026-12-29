@@ -1,9 +1,11 @@
 use std::assert_matches;
 use std::net::{IpAddr, Ipv4Addr};
 
+use async_trait::async_trait;
 use domain::Timestamp;
 use domain::access::permissions::{Level, Permission};
-use domain::planning::{AgentConfig, DryRunAllowlist, DryRunFolder};
+use domain::planning::{AgentConfig, DryRunAllowlist, DryRunFolder, RepositoryConfig};
+use domain::{RepositoryAlias, RepositoryId};
 use futures::FutureExt;
 
 use super::*;
@@ -11,6 +13,7 @@ use crate::fakes::{
     FakeClock, InMemoryAdminPassword, InMemoryApiTokenStore, InMemoryConfigStore,
     InMemorySessionStore, SeededRandom,
 };
+use crate::ports::RecordError;
 
 const HOME: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
 
@@ -117,6 +120,66 @@ fn with_sign_in_on_a_change_with_the_current_admin_password_is_kept_with_the_res
         store.load().now_or_never().unwrap().unwrap(),
         allowlisted().with_without_token(widened())
     );
+}
+
+/// With sign-in on, a body that asks for what is already held changes
+/// nothing, so it is accepted without the admin password: a PUT takes its
+/// GET's answer unchanged (§4.2, #1868).
+#[test]
+fn with_sign_in_on_a_change_to_what_is_held_needs_no_password() {
+    let access = access();
+    let held = widened();
+    let (without_token, store) = over(AgentConfig::default().with_without_token(held));
+    let accepted = without_token
+        .change(Some(&access), HOME, None, held)
+        .now_or_never()
+        .unwrap();
+    assert_matches!(accepted, Ok(kept) if kept == held);
+    assert_eq!(
+        store.load().now_or_never().unwrap().unwrap(),
+        AgentConfig::default().with_without_token(held)
+    );
+}
+
+/// A store whose file can't be read.
+struct Unreadable;
+
+fn unavailable() -> ConfigError {
+    ConfigError::Unavailable {
+        file: "config.toml".to_owned(),
+        detail: "permission denied".to_owned(),
+    }
+}
+
+#[async_trait]
+impl ConfigStore for Unreadable {
+    async fn load(&self) -> Result<AgentConfig, ConfigError> {
+        Err(unavailable())
+    }
+
+    async fn save(&self, _: &AgentConfig) -> Result<(), ConfigError> {
+        Err(unavailable())
+    }
+
+    async fn record_id(
+        &self,
+        _: &RepositoryAlias,
+        _: &RepositoryConfig,
+        _: &RepositoryId,
+    ) -> Result<(), RecordError> {
+        Err(RecordError::Store(unavailable()))
+    }
+}
+
+#[test]
+fn with_sign_in_on_a_change_without_a_password_needs_the_configuration() {
+    let access = access();
+    let without_token = WithoutToken::new(Arc::new(Unreadable), Arc::default());
+    let refused = without_token
+        .change(Some(&access), HOME, None, widened())
+        .now_or_never()
+        .unwrap();
+    assert_matches!(refused, Err(WithoutTokenChangeRefused::Unavailable(_)));
 }
 
 #[test]
