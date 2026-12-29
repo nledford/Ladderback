@@ -506,10 +506,10 @@ pub struct HubAgentDto {
 
 /// What a machine's `Hello` said pairing changes on it (#2218): the first
 /// repositories whose maintenance from it is paused until its hub grants it,
-/// whether its configuration takes its hub's commands, and the first
-/// repositories its report to the hub leaves out, each list at most four
-/// names with how many more it has. A machine's own page reads its own the
-/// same way (#2219).
+/// whether the pin consents to its hub's commands (decision 260), and the
+/// first repositories its report to the hub leaves out, each list at most
+/// four names with how many more it has. A machine's own page reads its own
+/// the same way (#2219).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairingSummaryDto {

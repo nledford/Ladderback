@@ -45,7 +45,7 @@ Feature: A machine answers its hub's commands
     And the machine refused the command with "machine-commands-off"
 
   # A connection outlives a change of the machine's pin: the hub it left
-  # isn't let by the consent given to the next (§16, decisions 212 and 259).
+  # isn't let by the consent given to the next (§16, decisions 212 and 260).
   Scenario: A hub the machine left commands nothing on the connection it still holds
     Given the machine is connected to its hub
     And the machine has moved to another hub and consents to that one's commands

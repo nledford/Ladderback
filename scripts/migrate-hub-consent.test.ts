@@ -96,6 +96,20 @@ test("a pin that would grow past what Ladderback reads is left as it is, and the
   }
 });
 
+/// A pin whose lines are written compactly fits as it is on disk, but
+/// Ladderback rewrites every line as `name = value`, so the script must
+/// measure that form and leave the pin alone.
+test("a pin that fits as written but not as Ladderback rewrites it is left as it is", { skip }, (t) => {
+  const room = maxPinBytes - Buffer.byteLength(consent) - Buffer.byteLength(pinned) - "x=\n".length;
+  const compact = `${pinned}x=${"1".repeat(room)}\n`;
+  for (const args of [[], ["--dry-run"]]) {
+    const refused = migrated(t, compact, "schema = 1\n", ...args);
+    assert.equal(refused.status, 1, refused.said);
+    assert.match(refused.said, /hub-pin would take 65538 bytes, more than the 65536 Ladderback reads/);
+    assert.equal(refused.pin, compact);
+  }
+});
+
 // Ladderback holds the first lock while it runs, and the second while it
 // reads and writes the pin: a pin the script wrote meanwhile could be
 // written back as it was, the consent a person withdrew with it.

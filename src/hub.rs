@@ -1075,6 +1075,7 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
         Ok(copy) => upgrade::tell(localizer, copy.as_ref())?,
         Err(refusal) => return said_refusal(localizer, &refusal),
     }
+    let mut commands_pending = false;
     if let Some(address) = ask.address.as_deref()
         && let Some(code) = follow(
             localizer,
@@ -1083,85 +1084,99 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
             address,
             ask.hostname.clone(),
             ask.hub_commands,
+            &mut commands_pending,
         )?
     {
         return Ok(code);
     }
-    let at_terminal = terminal::stdin_is_terminal();
-    if at_terminal {
-        to_stderr(&format!(
-            "{} ",
-            localizer.message(msg::CLI_PAIR_PROMPT, &[])
-        ))?;
-    }
-    let pasted = read_pasted();
-    if at_terminal {
-        to_stderr("\n")?;
-    }
-    let (count, mut token) = match pasted {
-        Ok(line) => match PairingToken::parse_pasted(&line) {
-            Ok(token) => (line.chars().count(), token),
+    let mut resolved = false;
+    let outcome = (|| -> io::Result<ExitCode> {
+        let at_terminal = terminal::stdin_is_terminal();
+        if at_terminal {
+            to_stderr(&format!(
+                "{} ",
+                localizer.message(msg::CLI_PAIR_PROMPT, &[])
+            ))?;
+        }
+        let pasted = read_pasted();
+        if at_terminal {
+            to_stderr("\n")?;
+        }
+        let (count, mut token) = match pasted {
+            Ok(line) => match PairingToken::parse_pasted(&line) {
+                Ok(token) => (line.chars().count(), token),
+                Err(_) => {
+                    say(localizer, msg::CLI_PAIR_UNREADABLE_TOKEN, &[])?;
+                    return Ok(ExitCode::from(2));
+                }
+            },
             Err(_) => {
                 say(localizer, msg::CLI_PAIR_UNREADABLE_TOKEN, &[])?;
                 return Ok(ExitCode::from(2));
             }
-        },
-        Err(_) => {
-            say(localizer, msg::CLI_PAIR_UNREADABLE_TOKEN, &[])?;
-            return Ok(ExitCode::from(2));
+        };
+        if let Some(address) = ask.address {
+            let Ok(parsed) = HubAddress::parse(&address) else {
+                say(
+                    localizer,
+                    msg::CLI_PAIRING_TOKEN_BAD_ADDRESS,
+                    &[("address", text(address))],
+                )?;
+                return Ok(ExitCode::from(2));
+            };
+            token = token.with_address(parsed);
         }
-    };
-    if let Some(address) = ask.address {
-        let Ok(parsed) = HubAddress::parse(&address) else {
-            say(
-                localizer,
-                msg::CLI_PAIRING_TOKEN_BAD_ADDRESS,
-                &[("address", text(address))],
-            )?;
+        let Some(hostname) = hostname_or_said(localizer, ask.hostname)? else {
             return Ok(ExitCode::from(2));
         };
-        token = token.with_address(parsed);
+        // Each kind of address has its own whole sentence, not a phrase put
+        // into one. A plain address shows no certificate, so its sentence
+        // names none.
+        let read = match (token.address().scheme(), token.tls()) {
+            (HubScheme::Http, _) => msg::CLI_PAIR_READ_PLAIN,
+            (HubScheme::Https, TokenTls::Ca) => msg::CLI_PAIR_READ_CA,
+            (HubScheme::Https, TokenTls::Pinned(_)) => msg::CLI_PAIR_READ_PINNED,
+        };
+        say(
+            localizer,
+            read,
+            &[
+                (
+                    "count",
+                    MsgArg::Count(u64::try_from(count).unwrap_or(u64::MAX)),
+                ),
+                ("address", text(token.address().as_str())),
+                ("fingerprint", text(Fingerprint::of_key(token.hub_key()))),
+            ],
+        )?;
+        let config = match runtime.block_on(asks_to_pair(localizer, &data_dir, &token))? {
+            Ok(config) => config,
+            Err(code) => return Ok(code),
+        };
+        let summary = own_summary(&config);
+        let offered = summary.hub_commands;
+        let settled = settled_consent(ask.hub_commands, offered, at_terminal, ask.yes);
+        for (id, args) in own_summary_lines(&summary, settled) {
+            say(localizer, id, &args)?;
+        }
+        if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
+            return Ok(ExitCode::FAILURE);
+        }
+        let consent = match settled {
+            Some(consent) => consent,
+            None => crate::confirm::command_consent(localizer, offered)?,
+        };
+        let code =
+            runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname, consent))?;
+        if code == ExitCode::SUCCESS {
+            resolved = true;
+        }
+        Ok(code)
+    })();
+    if commands_pending && !resolved {
+        say(localizer, msg::CLI_PAIR_COMMANDS_NOT_KEPT, &[])?;
     }
-    let Some(hostname) = hostname_or_said(localizer, ask.hostname)? else {
-        return Ok(ExitCode::from(2));
-    };
-    // Each kind of address has its own whole sentence, not a phrase put into
-    // one. A plain address shows no certificate, so its sentence names none.
-    let read = match (token.address().scheme(), token.tls()) {
-        (HubScheme::Http, _) => msg::CLI_PAIR_READ_PLAIN,
-        (HubScheme::Https, TokenTls::Ca) => msg::CLI_PAIR_READ_CA,
-        (HubScheme::Https, TokenTls::Pinned(_)) => msg::CLI_PAIR_READ_PINNED,
-    };
-    say(
-        localizer,
-        read,
-        &[
-            (
-                "count",
-                MsgArg::Count(u64::try_from(count).unwrap_or(u64::MAX)),
-            ),
-            ("address", text(token.address().as_str())),
-            ("fingerprint", text(Fingerprint::of_key(token.hub_key()))),
-        ],
-    )?;
-    let config = match runtime.block_on(asks_to_pair(localizer, &data_dir, &token))? {
-        Ok(config) => config,
-        Err(code) => return Ok(code),
-    };
-    let summary = own_summary(&config);
-    let offered = summary.hub_commands;
-    let settled = settled_consent(ask.hub_commands, offered, at_terminal, ask.yes);
-    for (id, args) in own_summary_lines(&summary, settled) {
-        say(localizer, id, &args)?;
-    }
-    if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
-        return Ok(ExitCode::FAILURE);
-    }
-    let consent = match settled {
-        Some(consent) => consent,
-        None => crate::confirm::command_consent(localizer, offered)?,
-    };
-    runtime.block_on(on_the_agent(localizer, &data_dir, token, hostname, consent))
+    outcome
 }
 
 /// What `pair` asks before it sends anything.
@@ -1331,6 +1346,7 @@ fn follow(
     address: &str,
     hostname: Option<String>,
     hub_commands: Option<bool>,
+    commands_pending: &mut bool,
 ) -> io::Result<Option<ExitCode>> {
     let agent_id = platform::agent_id::load(data_dir).ok().flatten();
     let identity = Arc::new(FileIdentity::in_data_dir(data_dir));
@@ -1373,10 +1389,9 @@ fn follow(
         }
         Followed::PairsAgain(failure) => {
             let _ = say_unconnected(localizer, &failure, address)?;
-            // The pairing with a token that follows may still keep it.
-            if hub_commands.is_some() {
-                say(localizer, msg::CLI_PAIR_COMMANDS_NOT_KEPT, &[])?;
-            }
+            // The pairing with a token that follows may still keep the
+            // answer; run_pair says so when that pairing doesn't.
+            *commands_pending = hub_commands.is_some();
             Ok(None)
         }
         Followed::NotKept(failure) => {

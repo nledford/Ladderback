@@ -325,7 +325,7 @@ error-machine-commands-unsupported = That { -machine } runs a release that takes
 # since, which takes effect when it connects again.
 # `ladderback pair` and `--hub-commands` are typed as they are: keep them
 # string literals.
-error-machine-commands-off = That { -machine } refuses commands from the { -hub }: they were refused there, or not allowed again since its Ladderback was upgraded or the { -hub } was recovered. To allow them, run { "ladderback pair" } on the { -machine } with the { -hub }'s address and { "--hub-commands" }. They work once it connects to the { -hub } again.
+error-machine-commands-off = That { -machine } refuses commands from the { -hub }: they were refused there, or not allowed again since its Ladderback was upgraded or the { -hub } was recovered. To allow them, on a newer machine run { "ladderback pair" } with the { -hub }'s address and { "--hub-commands" }; on an earlier release, set { "allow-hub-commands = true" } in its config.toml. They work once it connects to the { -hub } again.
 
 # The Recovery Kit holds the hub's recovery seed, its root key. The web page
 # shows it only with sign-in on, over a connection that used the hybrid key

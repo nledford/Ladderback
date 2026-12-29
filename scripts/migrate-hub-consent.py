@@ -135,8 +135,24 @@ def migrate_pin(text: str, allowed: bool) -> tuple[str, str]:
     )
 
 
+def canonical_size(text: str) -> int:
+    """The bytes Ladderback's HubPin::to_text writes for `text`: every
+    non-blank line as `name = value\n`, in UTF-8."""
+    size = 0
+    for line in text.split("\n"):
+        line = line.removesuffix("\r")
+        if not line.strip():
+            continue
+        if "=" in line:
+            name, value = (part.strip() for part in line.split("=", 1))
+            size += len(f"{name} = {value}\n".encode("utf-8"))
+        else:
+            size += len(line.encode("utf-8")) + 1
+    return size
+
+
 def check_fits(text: str) -> None:
-    size = len(text.encode("utf-8"))
+    size = canonical_size(text)
     if size > MAX_PIN_BYTES:
         raise ValueError(
             f"hub-pin would take {size} bytes, more than the {MAX_PIN_BYTES} "
