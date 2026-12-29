@@ -23,8 +23,7 @@ use domain::notifications::{
     Auth, Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, Plan, RepositoryConfig,
-    RepositorySettings, Source,
+    AgentConfig, AgentSettings, Hooks, Plan, RepositoryConfig, RepositorySettings, Source,
 };
 use domain::secrets::{FileRead, SecretRef, SecretWarning};
 use domain::{OperationId, PlanId, RepositoryAlias, Timestamp, Uuid};
@@ -98,22 +97,14 @@ fn config_sending_to(ops: Channel) -> AgentConfig {
 /// [`config`], its channel "ops" being `ops` and its rule "ops" sending
 /// the events `kinds`.
 fn config_telling(ops: Channel, kinds: BTreeSet<EventKind>) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
-            repository: "/srv/nas".to_owned(),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::default(),
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+    let repository = RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: "/srv/nas".to_owned(),
+        repo_hot: None,
+        password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    });
     let source = Source::parse("/home/demo/home").expect("a source");
     let channel = ChannelName::parse("ops").expect("a channel name");
     let notifications = Notifications::new(

@@ -6,7 +6,7 @@
 // found by role and accessible name.
 
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -17,7 +17,7 @@ import { ISOLATION, journey, namePattern, pressUntilFocused } from "../support/k
 import { patienceMs, untilStepLimit } from "../support/patience.ts";
 import { stopDaemon } from "../support/teardown.ts";
 import { type BrowserWorld, startServer } from "../support/world.ts";
-import { rowNamed, serveDemoPlans, table, untilCellLists } from "./live.ts";
+import { PASSWORD, rowNamed, serveDemoPlans, table, untilCellLists } from "./live.ts";
 
 // The alias of the scratch repository every demo plan backs up to.
 const ALIAS = "demo";
@@ -146,6 +146,21 @@ Given(
     await serveDemoPlans(this, [plan], "tiny", { TZ: zone });
   },
 );
+
+// A second repository beside `demo`, holding the same snapshots, so a picker
+// of two shows which one the page has.
+Given("the repository {string} is also configured with a tiny scratch repository", async function (this: BrowserWorld, alias: string) {
+  const own = this.ownServer;
+  assert.ok(own, "this scenario's daemon was never started");
+  const folder = path.join(own.scratch, alias);
+  await cp(path.join(own.scratch, "repo"), folder, { recursive: true });
+  const file = configPath(this);
+  const config = await readFile(file, "utf8");
+  await writeFile(
+    file,
+    `${config.trimEnd()}\n\n[repositories.${alias}]\nrepository = ${JSON.stringify(folder)}\npassword = ${JSON.stringify(PASSWORD)}\nmaintenance = "local"\n`,
+  );
+});
 
 Given("the plan {string} has been backed up {int} times", async function (this: BrowserWorld, plan: string, times: number) {
   for (let done = 0; done < times; done += 1) {
@@ -391,7 +406,7 @@ async function tabUntilFocused(world: BrowserWorld, target: Locator, description
  *  repository's button, and Enter on it. */
 async function readAgain(world: BrowserWorld): Promise<void> {
   const keys = journey(world.page);
-  const picker = keys.byRole("button", { name: namePattern(`Snapshots of ${ALIAS}`) });
+  const picker = keys.byRole("button", { name: namePattern(ALIAS) });
   await pressUntilFocused(world.page, "Shift+Tab", picker, "the repository's button");
   await keys.press("Enter");
 }
@@ -529,6 +544,19 @@ Then("the dialog {string} says {string}", async function (this: BrowserWorld, na
   }
   assert.ok(read.toLowerCase().includes(wanted), `the dialog "${name}" does not say "${text}" (it reads ${JSON.stringify(read)})`);
 });
+
+// A section of a dialog is found inside it by a reader who goes by headings.
+Then(
+  "the dialog {string} has the heading {string} one level under its title",
+  async function (this: BrowserWorld, name: string, heading: string) {
+    const dialog = dialogOf(this, name);
+    const level = async (named: string) =>
+      dialog
+        .getByRole("heading", { name: namePattern(named) })
+        .evaluate((element) => Number(element.tagName.slice(1)), undefined, { timeout: patienceMs() });
+    assert.equal(await level(heading), (await level(name)) + 1, `"${heading}" under "${name}"`);
+  },
+);
 
 // What a screen reader reads as the dialog opens, after its name: the text of
 // the elements its aria-describedby names, without bidi isolation marks.
@@ -935,7 +963,13 @@ function sayIndexIncomplete(world: BrowserWorld, alias: string, plan?: string): 
   sayCondition(world, alias, ["index-incomplete"], plan);
 }
 
-function sayCondition(world: BrowserWorld, alias: string, conditions: string[], plan?: string): void {
+function sayCondition(
+  world: BrowserWorld,
+  alias: string,
+  conditions: string[],
+  plan?: string,
+  facts: Record<string, unknown> = {},
+): void {
   const saying = { said: true };
   indexSaidIncomplete.set(world, saying);
   world.contextRoutes.push(async (context) => {
@@ -953,6 +987,7 @@ function sayCondition(world: BrowserWorld, alias: string, conditions: string[], 
           repository: alias,
           condition,
           "clears-here": clearsHere,
+          ...facts,
         }));
         if (plan !== undefined && body.coverage) {
           body.coverage.attention = { reason: "failed", plan };
@@ -973,6 +1008,16 @@ Given("the daemon says packs of {string} are missing", function (this: BrowserWo
 
 Given("the daemon says the index of {string} is incomplete and packs of it are missing", function (this: BrowserWorld, alias: string) {
   sayCondition(this, alias, ["index-incomplete", "packs-missing"]);
+});
+
+// Restic writing is judged by the scheduled prunes the daemon runs, which the
+// use case's scenarios try over (features/maintenance/restic_writing_attention.feature).
+Given("the daemon says restic is writing to {string}", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["restic-writing"]);
+});
+
+Given("the daemon says restic was writing to {string}, whose locks can't be seen now", function (this: BrowserWorld, alias: string) {
+  sayCondition(this, alias, ["restic-writing"], undefined, { "restic-locks-unseen": true });
 });
 
 Then("the page offers exactly one button {string}", async function (this: BrowserWorld, name: string) {

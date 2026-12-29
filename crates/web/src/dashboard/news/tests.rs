@@ -864,6 +864,7 @@ fn a_repository_that_starts_needing_attention_is_told_assertively() {
         repository_id: None,
         condition: api::RepositoryConditionDto::IndexIncomplete,
         clears_here: false,
+        restic_locks_unseen: false,
     }];
     assert_eq!(
         tell(&mut news, std::slice::from_ref(&damaged)),
@@ -898,6 +899,7 @@ fn a_repository_condition_already_told_isnt_told_again_when_its_details_change()
         repository_id: repository_id.map(str::to_owned),
         condition: api::RepositoryConditionDto::IndexIncomplete,
         clears_here,
+        restic_locks_unseen: false,
     };
     let with = |attention| HubMachineDto {
         repository_attention: vec![attention],
@@ -936,6 +938,7 @@ fn a_condition_several_machines_report_on_one_repository_is_told_once() {
         repository_id: id.map(str::to_owned),
         condition: api::RepositoryConditionDto::PacksMissing,
         clears_here,
+        restic_locks_unseen: false,
     };
     let with = |hostname: &str, attention: Vec<api::RepositoryAttentionDto>| HubMachineDto {
         repository_attention: attention,
@@ -1029,6 +1032,7 @@ fn conditions_a_report_counts_but_doesnt_name_are_told_once() {
                 repository_id: None,
                 condition: api::RepositoryConditionDto::PacksMissing,
                 clears_here: true,
+                restic_locks_unseen: false,
             })
             .collect(),
         repository_attention_left_out: left_out,

@@ -788,21 +788,20 @@ impl DrawnRepository {
             .map(|(n, location)| location.location(at, n + 1))
             .collect();
         let id = (self.recorded || !further.is_empty()).then_some(self.id);
-        RepositoryConfig {
-            locations: Locations {
+        RepositoryConfig::test()
+            .with_locations(Locations {
                 first_when: first.when.clone(),
                 further,
-            },
-            settings: first.with_password(self.password),
-            id,
-            maintenance: self.maintenance,
-            group_by: self.group_by,
-            hooks: self.hooks,
-            schedules: MaintenanceSchedules {
+            })
+            .with_settings(first.with_password(self.password))
+            .with_id(id)
+            .with_maintenance(self.maintenance)
+            .with_group_by(self.group_by)
+            .with_hooks(self.hooks)
+            .with_schedules(MaintenanceSchedules {
                 check: self.check,
                 prune: self.prune,
-            },
-        }
+            })
     }
 }
 

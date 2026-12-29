@@ -4,13 +4,16 @@ Feature: Pairing a machine from its own page
   pasted pairing token, shows the hub it names, its address and the
   fingerprint of its key, in a review before anything is sent, and pairs
   once the person confirms there (§16, decision 193). The review starts on
-  Cancel. With sign-in off, confirming it sends the hub key fingerprint it
-  showed; with sign-in on, it asks for the admin password. The page then
-  says the machine waits for the hub's approval, with this machine's key
-  fingerprint to compare on the hub's page, and the announcer says it, and
-  says it again when it changes. "Pause live updates" holds what the tab
-  shows, as the reads go on, until it is pressed again; the resume shows
-  every change at once and says once what changed (A3; §16, decision 65).
+  Cancel, and says what pairing changes on this machine, or that it can't
+  tell, when Pair can't be pressed (#2219). With sign-in off, confirming it
+  sends the hub key fingerprint it showed; with sign-in on, it asks for the
+  admin password.
+  The page then says the machine waits for the hub's approval, with this
+  machine's key fingerprint to compare on the hub's page, and the announcer
+  says it, and says it again when it changes. "Pause live updates" holds
+  what the tab shows, as the reads go on, until it is pressed again; the
+  resume shows every change at once and says once what changed (A3; §16,
+  decision 65).
   A pairing made while paused, its answer lost or not, shows and is said
   at once, since it answers the press.
   Everything is reached by the keyboard alone.
@@ -37,6 +40,44 @@ Feature: Pairing a machine from its own page
     And the polite region comes to contain "Waiting for approval"
     And the page has no live region but the announcer's
     And the page has no accessibility violations
+
+  Scenario: The review says what pairing changes on this machine before confirming
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the machine's config.toml asks to maintain "photos" itself and leaves "spare" out
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the dialog "Pair with this hub?" has the heading "What pairing changes on this machine" one level under its title
+    And the dialog "Pair with this hub?" says "Once paired, this machine maintains photos only while the hub grants it, which the hub does only for a machine a person approved there and a repository this machine's report names."
+    And the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs. To prevent that, set allow-hub-commands = false in the [agent] table of this machine's config.toml."
+    And the dialog "Pair with this hub?" says "This machine leaves spare out of its report to the hub. The hub grants no maintenance of a repository while it is left out."
+    And the hub lists no machine
+    And the page has no accessibility violations
+
+  Scenario: The review holds Pair while the machine can't tell what pairing changes, as its configuration can't be read
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the machine's config.toml can't be read
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the dialog "Pair with this hub?" says "This machine can't tell what pairing changes on it, because it can't read its config.toml or the leases it keeps."
+    And the dialog "Pair with this hub?" says "You can pair once this machine can read its config.toml and the leases it keeps. Then read the token again."
+    And the page has no accessibility violations
+    When I press Tab until focus is on the button "Pair" in the dialog
+    Then the button "Pair" says it is unavailable, and is not disabled
+    When I press Enter
+    Then the dialog "Pair with this hub?" politely says "You can pair once this machine can read its config.toml and the leases it keeps. Then read the token again."
+    And the hub lists no machine
 
   Scenario: With sign-in on, the review asks for the admin password
     Given a daemon with sign-in on and the admin password "demo-admin-pass"

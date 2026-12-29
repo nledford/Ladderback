@@ -2,14 +2,14 @@
 //! 120 and 193; #2075).
 
 use api::ErrorCode;
-use app::pairing::{ApprovalAsk, ApprovalsAsk, RemovalAsk};
+use app::pairing::{ApprovalAsk, ApprovalsAsk, RemovalAsk, pairing_summary_dto};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{
     AgentRecord, AgentStatus, ApprovalRefused, ApprovalSelection, ApprovalsRefused, Fingerprint,
-    FirstRepositories, Leaving, ListedAgent, PairingSummary, PublicKey, RemovalRefused,
+    Leaving, ListedAgent, PublicKey, RemovalRefused,
 };
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -348,23 +348,6 @@ fn shown_for(until: Timestamp, now: Timestamp) -> u64 {
     }
 }
 
-/// What the machine said pairing changes on it, as the page lists it.
-fn summary_dto(summary: &PairingSummary) -> api::PairingSummaryDto {
-    let names = |list: &FirstRepositories| {
-        list.names()
-            .iter()
-            .map(|alias| alias.as_str().to_owned())
-            .collect()
-    };
-    api::PairingSummaryDto {
-        pausing: names(&summary.pausing),
-        pausing_more: summary.pausing.more(),
-        hub_commands: summary.hub_commands,
-        left_out: names(&summary.left_out),
-        left_out_more: summary.left_out.more(),
-    }
-}
-
 /// The agent as the page lists it, `now` the time the list was read.
 fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
     let record = &listed.record;
@@ -411,7 +394,7 @@ fn agent_dto(listed: &ListedAgent, now: Timestamp) -> api::HubAgentDto {
             .refused_connection
             .as_ref()
             .map(super::machines::refused_connection_dto),
-        summary: listed.summary.as_ref().map(summary_dto),
+        summary: listed.summary.as_ref().map(pairing_summary_dto),
         recovered: listed.intake.is_some(),
         shares_name: listed
             .intake

@@ -1692,15 +1692,9 @@ mod tests {
             },
         });
         let config = Arc::new(InMemoryConfigStore::new());
-        let entry = domain::planning::RepositoryConfig {
-            locations: Default::default(),
-            settings: settings.clone(),
-            id: recorded,
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        };
+        let entry = domain::planning::RepositoryConfig::test()
+            .with_settings(settings.clone())
+            .with_id(recorded);
         let source = domain::planning::Source::parse("/home/demo")
             .unwrap_or_else(|e| panic!("a source: {e:?}"));
         let saved = domain::planning::AgentConfig::new(

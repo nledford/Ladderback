@@ -997,7 +997,7 @@ fn pairing_changes(
     let count_localizer = Arc::clone(&localizer);
     view! {
         <div class="mt-4">
-            <h3 class="my-0 text-base font-semibold">{heading}</h3>
+            <h4 class="my-0 text-base font-semibold">{heading}</h4>
             {move || {
                 summary
                     .with(ReviewedSummary::changed)

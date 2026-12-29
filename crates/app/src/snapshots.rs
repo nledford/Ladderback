@@ -131,7 +131,7 @@ mod tests {
 
     use async_trait::async_trait;
     use domain::execution::FailureReason;
-    use domain::planning::{Maintenance, RepositoryConfig};
+    use domain::planning::RepositoryConfig;
     use domain::secrets::{SecretRef, SecretValue};
     use domain::{OperationId, RepositoryAlias, RepositoryId, SnapshotId, Timestamp, Uuid};
     use std::collections::BTreeMap;
@@ -230,15 +230,9 @@ mod tests {
 
     /// The configuration's entry for the repository, recording `id`.
     fn entry(id: Option<RepositoryId>) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: settings(),
-            id,
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        }
+        RepositoryConfig::test()
+            .with_settings(settings())
+            .with_id(id)
     }
 
     fn repository() -> RepositoryId {

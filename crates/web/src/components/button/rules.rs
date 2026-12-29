@@ -263,6 +263,12 @@ pub fn pressed(pressed: Option<bool>) -> Option<&'static str> {
     pressed.map(|pressed| if pressed { "true" } else { "false" })
 }
 
+/// The button's `aria-current`: `true` while it is the current one of a group,
+/// as a repository picker's is.
+pub fn current(is_current: bool) -> Option<&'static str> {
+    is_current.then_some("true")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,5 +466,11 @@ mod tests {
         assert_eq!(pressed(None), None);
         assert_eq!(pressed(Some(false)), Some("false"));
         assert_eq!(pressed(Some(true)), Some("true"));
+    }
+
+    #[test]
+    fn only_a_current_button_names_the_group_it_is_current_in() {
+        assert_eq!(current(true), Some("true"));
+        assert_eq!(current(false), None);
     }
 }

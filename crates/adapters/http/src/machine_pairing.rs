@@ -44,8 +44,9 @@ async fn read_machine(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The hub a [`api::PairingTokenTextDto`]'s token names, as a
-/// [`api::PairedHubDto`], once this machine would pair with it.
+/// The hub a [`api::PairingTokenTextDto`]'s token names and what pairing
+/// changes on this machine, as a [`api::PairingTokenReadDto`], once this
+/// machine would pair with it.
 async fn read_token(State(state): State<AppState>, request: Request) -> Response {
     let Some(page) = state.pairing.page() else {
         return crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown);
@@ -61,7 +62,7 @@ async fn read_token(State(state): State<AppState>, request: Request) -> Response
         Err(refused) => return token_refusal(refused),
     };
     match page.read(&token).await {
-        Ok(hub) => (StatusCode::OK, axum::Json(hub)).into_response(),
+        Ok(read) => (StatusCode::OK, axum::Json(read)).into_response(),
         Err(unpaired) => unpaired_refusal(unpaired),
     }
 }

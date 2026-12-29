@@ -1,7 +1,10 @@
 use super::read::{in_listing_turn, list_with_activity};
 use super::*;
+use crate::ports::{RepositoryKey, ScheduleStore};
 use domain::fleet::{DeletionMarker, PairingUnderway};
-use domain::repository_activity::{LockCheck, ResticActivity, restic_activity};
+use domain::repository_activity::{
+    LockCheck, ResticActivity, ResticJudgment, restic_activity, restic_writing,
+};
 
 impl RunMaintenance {
     /// Whether a manual check reads every pack's data. It doesn't: a check a
@@ -33,15 +36,18 @@ impl RunMaintenance {
     /// [`assess`](Self::assess) for a run the repository's own schedule
     /// started (decision 184): the operation is recorded with `trigger`, a
     /// check reads what the entry's `[check]` table says, and every refusal
-    /// is the one a person's run would meet.
+    /// is the one a person's run would meet. What a prune's assessment finds
+    /// of restic is kept in `judgments`, whatever becomes of the prune after
+    /// it (decision 255, point 10).
     pub async fn assess_scheduled(
         &self,
         op: OperationId,
         alias: &RepositoryAlias,
         kind: ScheduledMaintenance,
         trigger: Trigger,
+        judgments: &dyn ScheduleStore,
     ) -> Result<MaintenanceAssessment, MaintenanceError> {
-        self.scheduled_assessment(op, alias, kind, trigger)
+        self.scheduled_assessment(op, alias, kind, trigger, judgments)
             .await
             .map_err(Unassessed::error)
     }
@@ -54,12 +60,15 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: ScheduledMaintenance,
         trigger: Trigger,
+        judgments: &dyn ScheduleStore,
     ) -> Result<MaintenanceAssessment, Unassessed> {
         let kind = match kind {
             ScheduledMaintenance::Check => MaintenanceKind::Check,
             ScheduledMaintenance::Prune => MaintenanceKind::Prune,
         };
-        self.assess_with(op, alias, kind, None, Some(trigger)).await
+        let scheduled = Scheduled { trigger, judgments };
+        self.assess_with(op, alias, kind, None, Some(scheduled))
+            .await
     }
 
     /// [`assess`](Self::assess) for a run a person reviewed: refused with
@@ -85,13 +94,25 @@ impl RunMaintenance {
         alias: &RepositoryAlias,
         kind: MaintenanceKind,
         held: Option<&SelectionToken>,
-        scheduled: Option<Trigger>,
+        scheduled: Option<Scheduled<'_>>,
     ) -> Result<MaintenanceAssessment, Unassessed> {
         self.machine_maintains(&kind)?;
         // Only reads run before the slot is taken, and none before this
         // agent is found to maintain the repository.
         let config = self.maintained(alias).await?;
         let (access, mut warnings) = self.identified(op, &config, alias).await?;
+        // A scheduled prune looks for restic before the lease and the rest
+        // may refuse it, so what it finds is kept whatever becomes of it
+        // (decision 255, point 10). Restic's own refusal still comes last.
+        let looked = match &scheduled {
+            Some(scheduled) if matches!(kind, MaintenanceKind::Prune) => {
+                let look = self.look_for_restic(op, &access).await;
+                self.keep_judgment(alias, access.id.as_ref(), &look, scheduled.judgments)
+                    .await;
+                Some(look)
+            }
+            _ => None,
+        };
         let reads_only = matches!(kind, MaintenanceKind::Check);
         self.leased(alias, access.id.as_ref(), Claim::Judge, reads_only)
             .await?;
@@ -143,8 +164,12 @@ impl RunMaintenance {
             }
             MaintenanceKind::Prune => (
                 {
+                    let look = match looked {
+                        Some(look) => look,
+                        None => self.look_for_restic(op, &access).await,
+                    };
                     let (other_hosts, unchecked) = self
-                        .listed_other_hosts(op, &config, alias, &access)
+                        .listed_other_hosts(&config, alias, &access, look)
                         .await
                         .map_err(|error| match error {
                             MaintenanceError::ResticActive => Unassessed::ResticActive {
@@ -179,7 +204,7 @@ impl RunMaintenance {
             partition,
             other_hosts,
             warnings,
-            trigger: scheduled.unwrap_or(Trigger::Manual),
+            trigger: scheduled.map_or(Trigger::Manual, |scheduled| scheduled.trigger),
         })
     }
 
@@ -240,8 +265,10 @@ impl RunMaintenance {
                 // Opened as the prune opens it, so through the cache.
                 let config = self.maintained(alias).await?;
                 let (access, _) = self.identified(op, &config, alias).await?;
-                let (other_hosts, unchecked) =
-                    self.listed_other_hosts(op, &config, alias, &access).await?;
+                let look = self.look_for_restic(op, &access).await;
+                let (other_hosts, unchecked) = self
+                    .listed_other_hosts(&config, alias, &access, look)
+                    .await?;
                 let keep_delete = default_keep_delete();
                 let job = Job::PrunePlan(PruneJob {
                     repository: access,
@@ -943,29 +970,26 @@ impl RunMaintenance {
     }
 
     /// The other hosts of the repository `alias`, for a run that lists
-    /// nothing of its own (a prune): a listing of it, which also refuses
-    /// the prune while restic still writes to the repository (#2173) and
-    /// warns when its locks couldn't be looked at. Only a repository this
+    /// nothing of its own (a prune), from its `look` for restic, which also
+    /// refuses the prune while restic still writes to the repository (#2173)
+    /// and warns when its locks couldn't be looked at. Only a repository this
     /// agent maintains gets this far. A paired machine that holds no lease
     /// on it still looks at restic, so its preview tells restic writes there
     /// (#2399), but warns of no other host.
     async fn listed_other_hosts(
         &self,
-        op: OperationId,
         config: &AgentConfig,
         alias: &RepositoryAlias,
         access: &RepositoryAccess,
+        look: ResticLook,
     ) -> Result<(OtherHosts, Option<Warning>), MaintenanceError> {
-        let (listed, warning) =
-            self.restic_quiet(op, access)
-                .await
-                .map_err(|refused| match refused {
-                    ResticRefusal::Active => {
-                        log_restic_active(alias);
-                        MaintenanceError::ResticActive
-                    }
-                    ResticRefusal::Unlisted(error) => error,
-                })?;
+        let (listed, warning) = look.quiet.map_err(|refused| match refused {
+            ResticRefusal::Active => {
+                log_restic_active(alias);
+                MaintenanceError::ResticActive
+            }
+            ResticRefusal::Unlisted(error) => error,
+        })?;
         if self.unleased(access.id.as_ref()).await {
             return Ok((OtherHosts::default(), warning));
         }
@@ -983,19 +1007,27 @@ impl RunMaintenance {
         ))
     }
 
-    /// Lists the repository and refuses a prune of it while restic still
-    /// writes to it (#2173): a lock restic refreshed in the last 30
-    /// minutes, or a restic snapshot newer than Ladderback's first and
-    /// within 7 days of now. Locks that couldn't be looked at, as a remote
+    /// Lists the repository and judges whether restic still writes to it,
+    /// which refuses a prune of it (#2173): a lock restic refreshed in the
+    /// last 30 minutes, or a restic snapshot newer than Ladderback's first
+    /// and within 7 days of now. Locks that couldn't be looked at, as a remote
     /// backend's, let it go ahead with a warning. The listing comes back.
     /// A listing that fails after it saw a fresh lock refuses all the same;
     /// one that fails otherwise leaves restic unjudged, and says why. The
     /// caller logs the refusal where it applies it.
-    pub(super) async fn restic_quiet(
+    pub(super) async fn look_for_restic(
         &self,
         op: OperationId,
         access: &RepositoryAccess,
-    ) -> Result<(Vec<SnapshotSummary>, Option<Warning>), ResticRefusal> {
+    ) -> ResticLook {
+        let began = self.clock.now();
+        let judged = |activity| {
+            Some(ResticJudgment {
+                activity,
+                began,
+                ended: self.clock.now(),
+            })
+        };
         let (listed, locks) = list_with_activity(
             self.engine.as_ref(),
             self.clock.as_ref(),
@@ -1006,8 +1038,18 @@ impl RunMaintenance {
         let listed = match listed {
             Ok(listed) => listed,
             // A lock restic holds refuses whatever the snapshots say.
-            Err(_) if locks == Some(LockCheck::Fresh) => return Err(ResticRefusal::Active),
-            Err(error) => return Err(ResticRefusal::Unlisted(error)),
+            Err(_) if locks == Some(LockCheck::Fresh) => {
+                return ResticLook {
+                    judgment: judged(ResticActivity::Active),
+                    quiet: Err(ResticRefusal::Active),
+                };
+            }
+            Err(error) => {
+                return ResticLook {
+                    judgment: None,
+                    quiet: Err(ResticRefusal::Unlisted(error)),
+                };
+            }
         };
         // A listing that succeeds telling nothing of the locks couldn't look.
         let activity = restic_activity(
@@ -1017,12 +1059,73 @@ impl RunMaintenance {
             locks.unwrap_or(LockCheck::Unchecked),
             self.clock.now(),
         );
-        match activity {
-            ResticActivity::Active => Err(ResticRefusal::Active),
-            ResticActivity::LocksUnchecked => Ok((listed, Some(restic_unchecked()))),
-            ResticActivity::Quiet => Ok((listed, None)),
+        ResticLook {
+            judgment: judged(activity),
+            quiet: match activity {
+                ResticActivity::Active => Err(ResticRefusal::Active),
+                ResticActivity::LocksUnchecked => Ok((listed, Some(restic_unchecked()))),
+                ResticActivity::Quiet => Ok((listed, None)),
+            },
         }
     }
+
+    /// Keeps in `judgments` what a scheduled prune's `look` found of restic
+    /// in `repository`, the one `alias` opened (decision 255, point 10), and
+    /// tells live pages when it begins, changes or ends what the repository
+    /// needs attention for. A judgment the store refuses is logged: it never
+    /// decides what becomes of the prune.
+    pub(super) async fn keep_judgment(
+        &self,
+        alias: &RepositoryAlias,
+        repository: Option<&RepositoryId>,
+        look: &ResticLook,
+        judgments: &dyn ScheduleStore,
+    ) {
+        let (Some(repository), Some(judgment)) = (repository, &look.judgment) else {
+            return;
+        };
+        // Judgments that can't be read cost only a hint: the status summary
+        // reports them itself.
+        let writing = async || {
+            let known = judgments
+                .restic_judgments(RepositoryKey::Id(repository))
+                .await;
+            restic_writing(&known.unwrap_or_default())
+        };
+        let before = writing().await;
+        if let Err(error) = judgments
+            .record_restic_judgment(repository, alias, judgment)
+            .await
+        {
+            log::warn!(
+                "what the scheduled prune of {} found of restic couldn't be kept ({}), so the \
+                 status summary may not say whether restic writes there",
+                alias.as_str(),
+                error.code()
+            );
+            return;
+        }
+        if writing().await != before {
+            announce_topics(self.events.as_deref(), &[Topic::RepositoryAttention]).await;
+        }
+    }
+}
+
+/// What makes a run a scheduled one: its trigger, and where what its prune
+/// finds of restic is kept.
+struct Scheduled<'a> {
+    trigger: Trigger,
+    judgments: &'a dyn ScheduleStore,
+}
+
+/// A prune's look at whether restic still writes to its repository (#2173).
+pub(super) struct ResticLook {
+    /// What it found and when; `None` when the listing failed, having seen
+    /// no lock restic holds.
+    judgment: Option<ResticJudgment>,
+    /// The repository's snapshots, with the warning of locks that couldn't
+    /// be looked at, or why the prune can't go ahead.
+    pub(super) quiet: Result<(Vec<SnapshotSummary>, Option<Warning>), ResticRefusal>,
 }
 
 /// One listing of a repository: its snapshots partitioned by who owns

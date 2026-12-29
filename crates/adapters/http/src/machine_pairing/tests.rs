@@ -285,9 +285,11 @@ async fn a_pasted_token_shows_its_hub_before_anything_is_sent() {
     assert_eq!(
         json(response).await,
         serde_json::json!({
-            "address": HUB_ADDRESS,
-            "fingerprint": fingerprint_of(&token),
-            "certificate": "ca",
+            "hub": {
+                "address": HUB_ADDRESS,
+                "fingerprint": fingerprint_of(&token),
+                "certificate": "ca",
+            },
         })
     );
     assert!(daemon.sent_nothing());

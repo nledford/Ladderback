@@ -519,6 +519,7 @@ const SNAPSHOTS: Record<string, string> = {
   - button "Start a demo backup"
   - button "Delete the demo snapshot" [disabled]
   - button "Show the demo's hidden files"
+  - button "Demo current page"
 - paragraph:
   - button "Send the demo form"
 - paragraph: The demo buttons haven't been pressed yet.`,

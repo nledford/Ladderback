@@ -97,6 +97,11 @@ async fn in_memory_schedule_store_meets_the_schedule_store_contract() {
 }
 
 #[tokio::test]
+async fn in_memory_schedule_store_replans_a_changed_schedule() {
+    contract::schedule_store::run_replan(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
 async fn in_memory_schedule_store_keeps_each_plans_pending_retry() {
     contract::schedule_store::run_retries(&InMemorySchedules::default()).await;
 }
@@ -114,6 +119,16 @@ async fn in_memory_schedule_store_keeps_each_repositorys_planned_maintenance() {
 #[tokio::test]
 async fn in_memory_schedule_store_keeps_each_plan_s_told_overdue_episode() {
     contract::schedule_store::run_overdue_told(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
+async fn in_memory_schedule_store_keeps_what_scheduled_prunes_found_of_restic() {
+    contract::schedule_store::run_restic_judgments(&InMemorySchedules::default()).await;
+}
+
+#[tokio::test]
+async fn in_memory_schedule_store_lets_no_later_look_bring_back_restic_writing() {
+    contract::schedule_store::run_restic_quiet(&InMemorySchedules::default()).await;
 }
 
 #[tokio::test]
@@ -897,9 +912,7 @@ impl FakeProfilesHarness {
         location: &str,
         notices: Vec<app::ports::ProfileNotice>,
     ) -> PathBuf {
-        use domain::planning::{
-            GroupBy, Hooks, Maintenance, Plan, RepositoryConfig, RepositorySettings, Source,
-        };
+        use domain::planning::{Hooks, Plan, RepositoryConfig, RepositorySettings, Source};
         use domain::secrets::{FileRead, SecretRef};
         let plan = Plan::new(
             domain::PlanId::parse("home").expect("a plan ID"),
@@ -918,15 +931,7 @@ impl FakeProfilesHarness {
             options_cold: Default::default(),
         };
         self.reader.script(Ok(app::ports::ImportedProfile {
-            repository: RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings,
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            repository: RepositoryConfig::test().with_settings(settings),
             plans: vec![plan],
             hooks: Hooks::default(),
             notices,

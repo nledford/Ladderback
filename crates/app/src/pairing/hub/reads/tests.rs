@@ -362,7 +362,7 @@ async fn the_hub_has_one_read_in_flight_to_a_machine() {
         .await;
     let mut first = Box::pin(hub.pairing.read_asked(ask()));
     let mut second = Box::pin(hub.pairing.read_asked(ask()));
-    let mut elsewhere = Box::pin(hub.pairing.read_asked(ReadAsk {
+    let mut elsewhere = std::pin::pin!(hub.pairing.read_asked(ReadAsk {
         agent: agent(2),
         ..ask()
     }));
@@ -383,7 +383,7 @@ async fn the_hub_has_one_read_in_flight_to_a_machine() {
     let again = sent(&mut queue);
     assert_ne!(again, id, "each read has its own ID");
     // A third ask, made while the second is in flight, waits its turn too.
-    let mut third = Box::pin(hub.pairing.read_asked(ask()));
+    let mut third = std::pin::pin!(hub.pairing.read_asked(ask()));
     assert!(futures::poll!(third.as_mut()).is_pending());
     assert!(
         queue.next().now_or_never().is_none(),
@@ -411,7 +411,7 @@ async fn a_read_no_one_waits_for_leaves_the_machine_free() {
     let _ = sent(&mut queue);
     drop(asked);
     assert!(hub.pairing.reads.awaited.lock().unwrap().is_empty());
-    let mut next = Box::pin(hub.pairing.read_asked(ask()));
+    let mut next = std::pin::pin!(hub.pairing.read_asked(ask()));
     assert!(futures::poll!(next.as_mut()).is_pending());
     let _ = sent(&mut queue);
 }
@@ -529,7 +529,7 @@ async fn a_waiting_ask_hears_within_15_seconds_and_a_third_is_busy() {
     hub.clock.advance(SignedDuration::from_secs(1));
     assert_eq!(second.await, Err(ReadAskRefused::NoAnswer));
     // Both ended: the machine is read again.
-    let mut again = Box::pin(hub.pairing.read_asked(ask()));
+    let mut again = std::pin::pin!(hub.pairing.read_asked(ask()));
     assert!(futures::poll!(again.as_mut()).is_pending());
     let _ = sent(&mut queue);
 }

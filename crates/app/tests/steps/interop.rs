@@ -97,26 +97,18 @@ fn hostname(name: &str) -> Hostname {
 }
 
 fn demo_repository() -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
-            repository: "/srv/demo-repo".to_owned(),
-            repo_hot: None,
-            // A profile can't hold a password written in the config.
-            password: SecretRef::File {
-                path: "/srv/demo-password".to_owned(),
-                read: FileRead::FirstLine,
-            },
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
+    RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: "/srv/demo-repo".to_owned(),
+        repo_hot: None,
+        // A profile can't hold a password written in the config.
+        password: SecretRef::File {
+            path: "/srv/demo-password".to_owned(),
+            read: FileRead::FirstLine,
         },
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    })
 }
 
 fn plan_for(id: &str, repository: &str) -> Plan {

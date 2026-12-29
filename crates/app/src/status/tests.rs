@@ -45,22 +45,14 @@ fn plan_id(text: &str) -> PlanId {
 }
 
 fn repository(name: &str) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        settings: RepositorySettings {
-            repository: format!("/home/demo/scratch/{name}"),
-            repo_hot: None,
-            password: SecretRef::Inline(SecretValue::new("demo-password")),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        id: None,
-        maintenance: Maintenance::None,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    }
+    RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: format!("/home/demo/scratch/{name}"),
+        repo_hot: None,
+        password: SecretRef::Inline(SecretValue::new("demo-password")),
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    })
 }
 
 /// The repositories "nas" and "office", and the plan "home" on "nas".
@@ -575,6 +567,31 @@ async fn a_scheduled_plan_with_nothing_to_count_from_counts_with_no_grace() {
         status.plans.iter().all(|standing| !standing.overdue),
         "nothing to count from is not overdue"
     );
+}
+
+/// What an edit of a plan's schedule is judged by is what its status counts
+/// from, however many failures came since.
+#[tokio::test]
+async fn a_plan_s_last_success_is_found_behind_a_long_run_of_failures() {
+    let mut log = Log::default();
+    let home = plan_id("home");
+    let none = super::last_success(log.store.as_ref(), &home).await;
+    assert_eq!(none, Ok(None));
+    log.succeeded(OperationKind::Backup, Some("home"), None)
+        .await;
+    for _ in 0..MORE_THAN_A_PAGE {
+        log.failed(Some("home"), None, FailureReason::DeadlinePassed)
+            .await;
+    }
+    log.succeeded(OperationKind::Backup, Some("photos"), None)
+        .await;
+    let found = super::last_success(log.store.as_ref(), &home).await;
+    let shown = log.read(&daily_config()).await.plans[0]
+        .last_success
+        .as_ref()
+        .map(super::LastSuccess::counted_from);
+    assert!(shown.is_some());
+    assert_eq!(found, Ok(shown));
 }
 
 /// Planned runs the store can't read cost only what they tell, as planned
@@ -1754,7 +1771,40 @@ async fn the_status_answer_carries_each_repository_that_needs_attention() {
             repository_id: Some("a".repeat(64)),
             condition: api::RepositoryConditionDto::IndexIncomplete,
             clears_here: true,
+            restic_locks_unseen: false,
         }]
+    );
+}
+
+/// #2446: the wire form says restic is writing, and that its locks went
+/// unseen only where they did, so a reader that finds nothing of it says
+/// that the prunes are refused.
+#[test]
+fn the_status_answer_says_whether_restics_locks_went_unseen_only_where_they_did() {
+    let written = |locks_unseen| {
+        let attention = domain::fleet::RepositoryAttention {
+            repository: alias("nas"),
+            id: None,
+            condition: domain::fleet::RepositoryCondition::ResticWriting(
+                domain::repository_activity::ResticWriting { locks_unseen },
+            ),
+            clears_here: true,
+        };
+        serde_json::to_value(super::repository_attention_dto(&[attention]))
+            .unwrap_or_else(|e| panic!("the answer is written: {e:?}"))
+    };
+    assert_eq!(
+        written(false),
+        json!([{ "repository": "nas", "condition": "restic-writing", "clears-here": true }])
+    );
+    assert_eq!(
+        written(true),
+        json!([{
+            "repository": "nas",
+            "condition": "restic-writing",
+            "clears-here": true,
+            "restic-locks-unseen": true,
+        }])
     );
 }
 

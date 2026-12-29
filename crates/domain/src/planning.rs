@@ -25,6 +25,8 @@ mod repository;
 mod retention;
 mod rule;
 mod schedule;
+#[cfg(any(test, feature = "fakes"))]
+mod testing;
 
 pub use agent::{
     AgentConfig, AgentSettings, BackgroundWork, ChangeRefused, Concurrency, DEFAULT_LISTEN,

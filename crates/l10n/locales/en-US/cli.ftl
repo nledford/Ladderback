@@ -1083,6 +1083,37 @@ cli-pair-read-plain = { $count ->
    *[other] Read { $count } characters.
 } The { -hub } is at { $address } and its key is { $fingerprint }. The address isn't encrypted, but the { -hub } key still proves that what answers there is the { -hub }. Compare the fingerprint with the one the { -hub } shows.
 
+# What `ladderback pair` says next, before it asks, of what pairing changes on this machine, from its own configuration (#2219): one line for each thing. "This machine" is the reader's, and the hub is another one.
+# The repositories this machine is set to maintain itself, up to four by name. True of a first pairing, of pairing again with the same hub, which may grant it already, and of a new hub while the machine still maintains nothing after it left another.
+# $names (text): repository aliases joined by commas.
+cli-pair-summary-pauses = Once paired, this { -machine } maintains { $names } only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+# The same when this machine maintains more repositories than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories.
+cli-pair-summary-pauses-more = { $more ->
+    [one] Once paired, this { -machine } maintains { $names } and { $more } more { -repository } only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+   *[other] Once paired, this { -machine } maintains { $names } and { $more } more repositories only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+  }
+# Said when this machine is set to maintain no repository itself.
+cli-pair-summary-pauses-none = This { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
+# What the hub may do on this machine while it is approved there and takes its hub's commands, and how to prevent it. The hub may have approved it already, and the setting works at any time.
+# `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
+cli-pair-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, set { "allow-hub-commands = false" } in the { "[agent]" } table of this { -machine }'s { "config.toml" }.
+# Said when this machine refuses its hub's commands.
+cli-pair-summary-commands-off = This { -machine } refuses the { -hub }'s commands.
+# The repositories this machine's report to the hub leaves out, up to four by name: the hub knows of none of them, so it grants none.
+# $names (text): repository aliases joined by commas.
+cli-pair-summary-left-out = This { -machine } leaves { $names } out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+# The same when more repositories are left out than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories are left out.
+cli-pair-summary-left-out-more = { $more ->
+    [one] This { -machine } leaves { $names } and { $more } more { -repository } out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+   *[other] This { -machine } leaves { $names } and { $more } more repositories out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+  }
+# Said when the report to the hub leaves nothing out.
+cli-pair-summary-left-out-none = This { -machine } leaves no { -repository } out of its report to the { -hub }.
+
 # `pair` asks before it sends anything. Printed without the program's name, and the answer follows on the same line.
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
 cli-pair-confirm = Pair? { "[y/N]" }

@@ -265,8 +265,9 @@ fn two_locations() -> RepositoryConfig {
     first
         .options
         .insert("application_key".to_owned(), "${LAN_KEY}".to_owned());
-    RepositoryConfig {
-        locations: domain::planning::Locations {
+    RepositoryConfig::test()
+        .with_settings(first)
+        .with_locations(domain::planning::Locations {
             first_when: None,
             further: vec![Location {
                 repository: "/srv/public".to_owned(),
@@ -277,14 +278,8 @@ fn two_locations() -> RepositoryConfig {
                 .into(),
                 ..Location::default()
             }],
-        },
-        id: None,
-        settings: first,
-        maintenance: Maintenance::Local,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_maintenance(Maintenance::Local)
 }
 
 #[test]

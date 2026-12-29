@@ -416,22 +416,17 @@ fn the_hub() -> AgentId {
 /// The hub's configuration: `repository`, at `/srv/<repository>`, which it
 /// asks to maintain itself (`local`).
 fn hub_config(repository: &str, id: RepositoryId) -> AgentConfig {
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(id),
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{repository}"),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(Some(id))
+        .with_maintenance(Maintenance::Local);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

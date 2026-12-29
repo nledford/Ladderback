@@ -38,6 +38,7 @@ use domain::planning::{
     CronExpression, DataRead, Interval, Maintenance, Plan, Schedule, ScheduledMaintenance,
     ScheduledPrune,
 };
+use domain::repository_activity::{ResticActivity, ResticJudgment, ResticWriting};
 use domain::{
     OperationId, PlanId, RepositoryAlias, RepositoryId, SignedDuration, TimeZone, Timestamp, Uuid,
 };
@@ -975,6 +976,59 @@ async fn prune_refused_pack_missing(agent: &mut Agent, name: String) {
     maintained_here(side, &name).await;
     side.failed_on(OperationKind::Prune, &name, pack_missing())
         .await;
+}
+
+/// The agent's scheduled prune of its repository `name` looked at restic
+/// for the 30 seconds before now, and found `activity`.
+async fn prune_found(agent: &mut Agent, name: &str, activity: ResticActivity) {
+    let side = side(agent);
+    side.clock.advance(SignedDuration::from_mins(1));
+    let ended = side.clock.now();
+    let config = side.config.load().await.expect("the configuration");
+    let id = config
+        .repository(&alias(name))
+        .and_then(|entry| entry.id.clone())
+        .unwrap_or_else(|| repository_id(name));
+    side.schedules
+        .record_restic_judgment(
+            &id,
+            &alias(name),
+            &ResticJudgment {
+                activity,
+                began: ended - SignedDuration::from_secs(30),
+                ended,
+            },
+        )
+        .await
+        .expect("the judgment is kept");
+}
+
+#[given(expr = "the agent's scheduled prune of {string} found restic writing to it")]
+async fn prune_found_writing(agent: &mut Agent, name: String) {
+    prune_found(agent, &name, ResticActivity::Active).await;
+}
+
+#[when(expr = "the agent's scheduled prune of {string} finds restic quiet")]
+async fn prune_finds_quiet(agent: &mut Agent, name: String) {
+    prune_found(agent, &name, ResticActivity::Quiet).await;
+}
+
+#[then(
+    expr = "the hub shows the agent's repository {string} needing attention as restic is writing to it"
+)]
+async fn shows_restic_writing(agent: &mut Agent, name: String) {
+    let (shown, left_out) = conditions_shown(agent).await;
+    let shown: Vec<_> = shown
+        .into_iter()
+        .map(|shown| (shown.repository, shown.condition, shown.clears_here))
+        .collect();
+    let condition = RepositoryCondition::ResticWriting(ResticWriting {
+        locks_unseen: false,
+    });
+    assert_eq!(
+        (shown, left_out),
+        (vec![(alias(&name), condition, true)], 0)
+    );
 }
 
 #[given(

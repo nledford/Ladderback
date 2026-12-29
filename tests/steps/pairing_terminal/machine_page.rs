@@ -82,7 +82,7 @@ async fn hub_page_reads(agent: &mut Agent) {
 fn page_shows_hub(agent: &mut Agent) {
     let (status, body) = answer(agent);
     assert_eq!(*status, 200, "{body}");
-    let shown: api::PairedHubDto =
+    let api::PairingTokenReadDto { hub: shown, .. } =
         serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
     assert_eq!(shown.address, format!("http://{}", hub_address(agent)));
     assert_eq!(shown.fingerprint, hub_key_printed(agent));

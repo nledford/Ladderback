@@ -15,6 +15,13 @@ Feature: Pairing a machine from its own page
     Then the page shows the hub's address and the fingerprint of its key
     And the machine's page sent nothing to the hub
 
+  Scenario: A pasted token's review says what pairing changes on this machine
+    Given a hub with a pairing token
+    And the machine's config asks to maintain "photos" itself and leaves "spare" out
+    When the person pastes the token on the machine's page
+    Then the page says the machine maintains "photos" only while the hub grants it, "spare" is left out, and the hub's commands are taken
+    And the machine's page sent nothing to the hub
+
   Scenario: Confirming the hub pairs the machine, which waits for approval
     Given a hub with a pairing token
     When the person pastes the token on the machine's page and confirms the hub's key fingerprint

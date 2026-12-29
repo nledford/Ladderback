@@ -671,12 +671,14 @@ async fn the_page_shows_the_repository_conditions_a_machines_plans_relay() {
                 repository_id: Some(id),
                 condition: api::RepositoryConditionDto::PacksMissing,
                 clears_here: true,
+                restic_locks_unseen: false,
             },
             api::RepositoryAttentionDto {
                 repository: "usb".to_owned(),
                 repository_id: None,
                 condition: api::RepositoryConditionDto::IndexIncomplete,
                 clears_here: false,
+                restic_locks_unseen: false,
             },
         ]
     );

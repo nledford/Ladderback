@@ -153,6 +153,14 @@ pub(crate) const PLAN_RUN: &str = concat!(
     "ON CONFLICT(plan_id) DO UPDATE SET next_run = excluded.next_run"
 );
 
+/// Keeps a plan's planned run and when it was first scheduled, replacing both
+/// when its schedule's runs changed. Parameters: `plan_id`, `next_run`,
+/// `since`.
+pub(crate) const REPLAN_RUN: &str = concat!(
+    "INSERT INTO schedule_state (plan_id, next_run, since) VALUES (?, ?, ?) ",
+    "ON CONFLICT(plan_id) DO UPDATE SET next_run = excluded.next_run, since = excluded.since"
+);
+
 /// Forgets a plan's planned run. Parameter: `plan_id`.
 pub(crate) const UNPLAN: &str = "DELETE FROM schedule_state WHERE plan_id = ?";
 
@@ -226,6 +234,34 @@ pub(crate) const KEEP_OVERDUE_TOLD: &str = concat!(
 
 /// Forgets a plan's told overdue episode. Parameter: `plan_id`.
 pub(crate) const FORGET_OVERDUE_TOLD: &str = "DELETE FROM overdue_told WHERE plan_id = ?";
+
+/// Keeps what a scheduled prune found of restic (decision 255, point 10),
+/// replacing the last that found the same of the repository under the alias:
+/// the new row takes the next `id`, so it comes after every one kept.
+/// Parameters: `repo_uuid`, `repo_alias`, `activity`, `began_at`,
+/// `ended_at`.
+pub(crate) const RECORD_RESTIC_JUDGMENT: &str = concat!(
+    "INSERT OR REPLACE INTO restic_judgments ",
+    "(repo_uuid, repo_alias, activity, began_at, ended_at) VALUES (?, ?, ?, ?, ?)"
+);
+
+/// Drops the judgments that found one thing of restic in a repository,
+/// under each alias it had. Parameters: `repo_uuid`, `activity`.
+pub(crate) const FORGET_RESTIC_JUDGMENTS: &str =
+    "DELETE FROM restic_judgments WHERE repo_uuid = ? AND activity = ?";
+
+/// What scheduled prunes found of restic in a repository, in the order
+/// recorded. Parameter: `repo_uuid`.
+pub(crate) const RESTIC_JUDGMENTS_BY_ID: &str = concat!(
+    "SELECT activity, began_at, ended_at FROM restic_judgments ",
+    "WHERE repo_uuid = ? ORDER BY id"
+);
+
+/// The same of whichever repository an alias named. Parameter: `repo_alias`.
+pub(crate) const RESTIC_JUDGMENTS_BY_ALIAS: &str = concat!(
+    "SELECT activity, began_at, ended_at FROM restic_judgments ",
+    "WHERE repo_alias = ? ORDER BY id"
+);
 
 /// Every plan's pending retry, in the order of the plans' IDs.
 pub(crate) const PENDING_RETRIES: &str =

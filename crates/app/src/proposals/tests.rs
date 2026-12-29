@@ -4,8 +4,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use domain::access::api_token::{ApiTokenId, ApiTokenLabel};
 use domain::planning::Location;
 use domain::planning::{
-    AgentConfig, ChangeRefused, GroupBy, Hooks, Maintenance, Plan, RepositoryConfig,
-    RepositorySettings, Source, short_proposal_id,
+    AgentConfig, ChangeRefused, Hooks, Maintenance, Plan, RepositoryConfig, RepositorySettings,
+    Source, short_proposal_id,
 };
 use domain::secrets::SecretRef;
 use domain::{PlanId, RepositoryAlias, SignedDuration, Timestamp};
@@ -43,22 +43,16 @@ async fn world() -> World {
 
 /// A world whose one repository this agent maintains as `maintenance`.
 async fn world_under(maintenance: Maintenance) -> World {
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(maintenance);
     let config = Arc::new(InMemoryConfigStore::new());
     config
         .save(
@@ -1087,18 +1081,12 @@ fn the_diff_shown_masks_every_secret_of_each_repository_and_location() {
         options: BTreeMap::from([("access-key".to_owned(), "canary-key".to_owned())]),
         ..Location::of(&settings)
     };
-    let entry = RepositoryConfig {
-        locations: domain::planning::Locations {
+    let entry = RepositoryConfig::test()
+        .with_settings(settings)
+        .with_locations(domain::planning::Locations {
             first_when: None,
             further: vec![further],
-        },
-        id: None,
-        settings,
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        });
     let config = AgentConfig::new(
         Default::default(),
         Hooks::default(),

@@ -171,59 +171,40 @@ fn rich_repositories(
         (cloud.clone(), cloud_repository()?),
         (
             alias("usb")?,
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     password: SecretRef::File {
                         path: "/home/demo/.usb password".to_owned(),
                         read: FileRead::FirstLine,
                     },
                     ..settings("/media/demo/usb backups")
-                },
-                maintenance: Maintenance::None,
-                group_by: GroupBy {
+                })
+                .with_group_by(GroupBy {
                     host: false,
                     label: false,
                     paths: false,
                     tags: false,
-                },
-                hooks: Hooks {
+                })
+                .with_hooks(Hooks {
                     run_finally: vec![hook("echo 'usb finally'")?],
                     ..Hooks::default()
-                },
-                schedules: Default::default(),
-            },
+                }),
         ),
         (
             alias("vault")?,
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     password: SecretRef::Env("DEMO_VAULT_PASSWORD".to_owned()),
                     ..settings("/srv/demo-vault")
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                })
+                .with_maintenance(Maintenance::Local),
         ),
         (
             alias("scratch")?,
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
-                    password: SecretRef::Inline(SecretValue::new("demo \"inline\" #password")),
-                    ..settings("/srv/demo-scratch")
-                },
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            RepositoryConfig::test().with_settings(RepositorySettings {
+                password: SecretRef::Inline(SecretValue::new("demo \"inline\" #password")),
+                ..settings("/srv/demo-scratch")
+            }),
         ),
     ]))
 }
@@ -231,62 +212,63 @@ fn rich_repositories(
 /// [`rich`]'s `nas`: a recorded ID, a password from a command, an option
 /// with quotes, the hub's maintenance, and a hook in each list.
 fn nas_repository() -> Option<RepositoryConfig> {
-    Some(RepositoryConfig {
-        locations: Default::default(),
-        id: Some(RepositoryId::parse(&"0123456789abcdef".repeat(4)).ok()?),
-        settings: RepositorySettings {
-            password: SecretRef::Command(
-                CommandLine::new(
-                    "security",
-                    ["find-generic-password", "-s", "demo nas", "-w"],
-                )
-                .ok()?,
-            ),
-            options: strings_by_name(&[("sftp.command", "ssh -o 'x y' backup@nas.lan -s sftp")]),
-            ..settings("sftp://backup@nas.lan/backups/demo")
-        },
-        maintenance: Maintenance::Hub,
-        group_by: GroupBy {
-            host: true,
-            label: false,
-            paths: true,
-            tags: true,
-        },
-        hooks: Hooks {
-            run_before: vec![hook("echo 'repository ready'")?],
-            run_after: vec![hook("echo 'repository done'")?],
-            run_failed: vec![hook("echo 'repository failed'")?],
-            run_finally: vec![hook("echo 'repository finally'")?],
-        },
-        schedules: Default::default(),
-    })
+    Some(
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                password: SecretRef::Command(
+                    CommandLine::new(
+                        "security",
+                        ["find-generic-password", "-s", "demo nas", "-w"],
+                    )
+                    .ok()?,
+                ),
+                options: strings_by_name(&[(
+                    "sftp.command",
+                    "ssh -o 'x y' backup@nas.lan -s sftp",
+                )]),
+                ..settings("sftp://backup@nas.lan/backups/demo")
+            })
+            .with_id(Some(
+                RepositoryId::parse(&"0123456789abcdef".repeat(4)).ok()?,
+            ))
+            .with_maintenance(Maintenance::Hub)
+            .with_group_by(GroupBy {
+                host: true,
+                label: false,
+                paths: true,
+                tags: true,
+            })
+            .with_hooks(Hooks {
+                run_before: vec![hook("echo 'repository ready'")?],
+                run_after: vec![hook("echo 'repository done'")?],
+                run_failed: vec![hook("echo 'repository failed'")?],
+                run_finally: vec![hook("echo 'repository finally'")?],
+            }),
+    )
 }
 
 /// [`rich`]'s `cloud`: a hot repository, a password from the keyring, and
 /// options of every tier, some with references.
 fn cloud_repository() -> Option<RepositoryConfig> {
-    Some(RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
-            repo_hot: Some("/srv/demo-hot".to_owned()),
-            password: SecretRef::Keyring(KeyringEntry::parse("ladderback/demo cloud").ok()?),
-            options: strings_by_name(&[
-                ("endpoint", "https://${DEMO_HOST}/path"),
-                ("key", "${file:/home/demo/.s3 key}"),
-            ]),
-            options_hot: strings_by_name(&[("region", "us-east-1")]),
-            options_cold: strings_by_name(&[("storage-class", "GLACIER")]),
-            ..settings("s3:s3.example.lan/demo-bucket")
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks {
-            run_failed: vec![hook("echo 'cloud failed'")?],
-            ..Hooks::default()
-        },
-        schedules: Default::default(),
-    })
+    Some(
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repo_hot: Some("/srv/demo-hot".to_owned()),
+                password: SecretRef::Keyring(KeyringEntry::parse("ladderback/demo cloud").ok()?),
+                options: strings_by_name(&[
+                    ("endpoint", "https://${DEMO_HOST}/path"),
+                    ("key", "${file:/home/demo/.s3 key}"),
+                ]),
+                options_hot: strings_by_name(&[("region", "us-east-1")]),
+                options_cold: strings_by_name(&[("storage-class", "GLACIER")]),
+                ..settings("s3:s3.example.lan/demo-bucket")
+            })
+            .with_maintenance(Maintenance::Local)
+            .with_hooks(Hooks {
+                run_failed: vec![hook("echo 'cloud failed'")?],
+                ..Hooks::default()
+            }),
+    )
 }
 
 /// [`rich`]'s `home` plan on `nas`: every part set.
@@ -418,15 +400,7 @@ fn cloud_plans(cloud: RepositoryAlias) -> Option<[Plan; 3]> {
 /// matches anything in [`rich`] except an alias.
 pub(super) fn minimal() -> Option<AgentConfig> {
     let nas = alias("nas")?;
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: settings("/srv/demo-repo"),
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+    let repository = RepositoryConfig::test().with_settings(settings("/srv/demo-repo"));
     let docs = Plan::new(
         plan_id("docs")?,
         nas.clone(),

@@ -1184,6 +1184,48 @@ ui-pair-with-hub-review-title = Pair with this { -hub }?
 # What the review says above the hub's details.
 ui-pair-with-hub-review-body = Check that the address and the key fingerprint below are the ones the { -hub }'s page showed beside the token. Nothing has been sent to the { -hub } yet.
 
+# The heading, in that review, of what pairing changes on this machine, from its own configuration (#2219). The sentences below follow it. They are said on the machine itself, before anything is sent: "this machine" is the reader's, and the hub is another one.
+ui-pair-with-hub-summary-heading = What pairing changes on this { -machine }
+
+# The repositories this machine is set to maintain itself, up to four by name. True of a first pairing, of pairing again with the same hub, which may grant it already, and of a new hub while the machine still maintains nothing after it left another.
+# $names (text): repository aliases joined by commas.
+ui-pair-with-hub-summary-pauses = Once paired, this { -machine } maintains { $names } only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+# The same when this machine maintains more repositories than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories.
+ui-pair-with-hub-summary-pauses-more = { $more ->
+    [one] Once paired, this { -machine } maintains { $names } and { $more } more { -repository } only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+   *[other] Once paired, this { -machine } maintains { $names } and { $more } more repositories only while the { -hub } grants it, which the { -hub } does only for a { -machine } a person approved there and a { -repository } this { -machine }'s report names.
+  }
+# Said when this machine is set to maintain no repository itself.
+ui-pair-with-hub-summary-pauses-none = This { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
+
+# What the hub may do on this machine while it is approved there and takes its hub's commands, and how to prevent it. The hub may have approved it already, and the setting works at any time.
+# `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
+ui-pair-with-hub-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, set { "allow-hub-commands = false" } in the { "[agent]" } table of this { -machine }'s { "config.toml" }.
+# Said when this machine refuses its hub's commands.
+ui-pair-with-hub-summary-commands-off = This { -machine } refuses the { -hub }'s commands.
+
+# The repositories this machine's report to the hub leaves out, up to four by name: the hub knows of none of them, so it grants none.
+# $names (text): repository aliases joined by commas.
+ui-pair-with-hub-summary-left-out = This { -machine } leaves { $names } out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+# The same when more repositories are left out than are named.
+# $names (text): repository aliases joined by commas.
+# $more (count): how many more repositories are left out.
+ui-pair-with-hub-summary-left-out-more = { $more ->
+    [one] This { -machine } leaves { $names } and { $more } more { -repository } out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+   *[other] This { -machine } leaves { $names } and { $more } more repositories out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
+  }
+# Said when the report to the hub leaves nothing out.
+ui-pair-with-hub-summary-left-out-none = This { -machine } leaves no { -repository } out of its report to the { -hub }.
+
+# Said instead of those sentences when this machine can't work them out: the daemon doesn't say which of the two it couldn't read. The leases are the hub's grants of maintenance, which the machine keeps.
+# `config.toml` is typed as it is: keep it a string literal.
+ui-pair-with-hub-summary-unknown = This { -machine } can't tell what pairing changes on it, because it can't read its { "config.toml" } or the leases it keeps.
+# Why the review's Pair can't be pressed then, beside it.
+# `config.toml` is typed as it is: keep it a string literal.
+ui-pair-with-hub-held = You can pair once this { -machine } can read its { "config.toml" } and the leases it keeps. Then read the token again.
+
 # What the review lists as the certificate of a plain http address.
 ui-pair-with-hub-certificate-none = None: the address starts with { "http://" }, so the connection isn't encrypted. The { -hub } key still proves that what answers there is the { -hub }.
 

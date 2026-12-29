@@ -127,7 +127,7 @@ impl Scheduler {
             // The run the store keeps for the schedule now, which the
             // status reads until the new one is kept.
             let (before, next) = match plans.planned.get_mut(key) {
-                Some(held) if same_runs(&held.schedule, schedule) => {
+                Some(held) if same_runs(&held.schedule, schedule, &self.zone) => {
                     held.schedule = schedule.clone();
                     continue;
                 }

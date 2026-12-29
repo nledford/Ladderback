@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use domain::planning::{
-    AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
-};
+use domain::planning::{AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{AgentId, Timestamp, Uuid};
 
@@ -56,22 +54,16 @@ fn alias() -> RepositoryAlias {
 /// A configuration under which this agent maintains the repository, so
 /// a comparison reads it.
 fn maintained() -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(Maintenance::Local);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

@@ -13,12 +13,12 @@ use app::ownership::RepositoryOwners;
 use app::pairing::{
     AgentPairing, AgentPairingError, AskedName, ConnectFailure, ConnectToHub, Connected, Followed,
     HelloName, HubModeRefused, HubPairing, HubPairingError, HubStart, NamedForApproval,
-    NotAHostname, PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected, Unpaired,
-    forked_after, hello_name, hostname_or_own,
+    NotAHostname, PairFailure, PairFromPage, PairWithHub, PairingAs, Refusal, Unconnected,
+    Unpaired, forked_after, hello_name, hostname_or_own, may_pair,
 };
 use app::ports::{
-    AgentRegistry as _, DeletionGuard, EventBus, Identity as _, IdentityError, Signing as _,
-    StoreError, ThisMachine as _,
+    AgentRegistry as _, ConfigStore, DeletionGuard, EventBus, Identity as _, IdentityError,
+    Signing as _, StoreError, ThisMachine as _,
 };
 use app::sync::{LiveProgress, ReadPlans, RecordReports, SyncWithHub};
 use domain::execution::data_folder::DATABASE_FILE;
@@ -188,6 +188,21 @@ async fn serves_as_hub(
     Ok(match store.agents().await {
         Ok(records) => domain::fleet::decide_hub_mode_off(&records, Timestamp::now()).is_err(),
         Err(_) => data_dir.join(KeyFile::HubKey.file_name()).exists(),
+    })
+}
+
+/// Whether a machine is paired with this one by the database in `data_dir`
+/// as it stands: read alone, never made or migrated, since `pair` looks
+/// before the person confirms (#2219). One that can't be read yet says no
+/// here, and [`serves_as_hub`] decides once `pair` opens it.
+async fn known_to_serve_machines(data_dir: &Path) -> bool {
+    let Ok(store) = SqliteStore::open_read_only(&data_dir.join(DATABASE_FILE)).await else {
+        return false;
+    };
+    let records = store.agents().await;
+    store.close().await;
+    records.is_ok_and(|records| {
+        domain::fleet::decide_hub_mode_off(&records, Timestamp::now()).is_err()
     })
 }
 
@@ -748,16 +763,19 @@ fn say_pairing_summary(
     Ok(())
 }
 
-/// The lines [`say_pairing_summary`] says, in order.
-fn pairing_summary_lines(
-    summary: Option<&domain::fleet::PairingSummary>,
-) -> Vec<(MessageId, Vec<(&'static str, MsgArg)>)> {
-    let Some(summary) = summary else {
-        return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
-    };
-    // A list is said with none of it, all of it, or the first of it and how
-    // many more.
-    let listed = |list: &domain::fleet::FirstRepositories, none, all, first| {
+/// A line of a terminal: its message and what its variables read.
+type Line = (MessageId, Vec<(&'static str, MsgArg)>);
+
+/// The messages that say a list with none of it, all of it, or the first of
+/// it and how many more.
+struct ListMessages {
+    none: MessageId,
+    all: MessageId,
+    first: MessageId,
+}
+
+impl ListMessages {
+    fn line(&self, list: &domain::fleet::FirstRepositories) -> Line {
         let names = list
             .names()
             .iter()
@@ -765,37 +783,86 @@ fn pairing_summary_lines(
             .collect::<Vec<_>>()
             .join(", ");
         match (names.is_empty(), list.more()) {
-            (true, _) => (none, Vec::new()),
-            (false, 0) => (all, vec![("names", text(names))]),
+            (true, _) => (self.none, Vec::new()),
+            (false, 0) => (self.all, vec![("names", text(names))]),
             (false, more) => (
-                first,
+                self.first,
                 vec![("names", text(names)), ("more", MsgArg::Count(more))],
             ),
         }
+    }
+}
+
+/// The messages that say a pairing summary to one reader: the person at the
+/// hub (#2218), or at the machine that pairs (#2219).
+struct SummaryMessages {
+    pauses: ListMessages,
+    commands_on: MessageId,
+    commands_off: MessageId,
+    left_out: ListMessages,
+}
+
+impl SummaryMessages {
+    /// The lines of `summary`, in order.
+    fn lines(&self, summary: &domain::fleet::PairingSummary) -> [Line; 3] {
+        let commands = if summary.hub_commands {
+            self.commands_on
+        } else {
+            self.commands_off
+        };
+        [
+            self.pauses.line(&summary.pausing),
+            (commands, Vec::new()),
+            self.left_out.line(&summary.left_out),
+        ]
+    }
+}
+
+/// What `pairing-token --approve` says of a waiting machine.
+const OF_A_WAITING_MACHINE: SummaryMessages = SummaryMessages {
+    pauses: ListMessages {
+        none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
+        all: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
+        first: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
+    },
+    commands_on: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON,
+    commands_off: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF,
+    left_out: ListMessages {
+        none: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
+        all: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
+        first: msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
+    },
+};
+
+/// What `pair` says of the machine it runs on.
+const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
+    pauses: ListMessages {
+        none: msg::CLI_PAIR_SUMMARY_PAUSES_NONE,
+        all: msg::CLI_PAIR_SUMMARY_PAUSES,
+        first: msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
+    },
+    commands_on: msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
+    commands_off: msg::CLI_PAIR_SUMMARY_COMMANDS_OFF,
+    left_out: ListMessages {
+        none: msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE,
+        all: msg::CLI_PAIR_SUMMARY_LEFT_OUT,
+        first: msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
+    },
+};
+
+/// The lines [`say_pairing_summary`] says, in order.
+fn pairing_summary_lines(summary: Option<&domain::fleet::PairingSummary>) -> Vec<Line> {
+    let Some(summary) = summary else {
+        return vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_UNKNOWN, Vec::new())];
     };
-    vec![
-        (msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, Vec::new()),
-        listed(
-            &summary.pausing,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_NONE,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_PAUSES_MORE,
-        ),
-        (
-            if summary.hub_commands {
-                msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_ON
-            } else {
-                msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_COMMANDS_OFF
-            },
-            Vec::new(),
-        ),
-        listed(
-            &summary.left_out,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_NONE,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT,
-            msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_LEFT_OUT_MORE,
-        ),
-    ]
+    let mut lines = vec![(msg::CLI_PAIRING_TOKEN_APPROVE_SUMMARY_SAID, Vec::new())];
+    lines.extend(OF_A_WAITING_MACHINE.lines(summary));
+    lines
+}
+
+/// What `pair` says pairing changes on this machine, in order (#2219).
+fn own_summary_lines(summary: &domain::fleet::PairingSummary) -> [Line; 3] {
+    OF_THIS_MACHINE.lines(summary)
 }
 
 /// `pairing-token --forget-computer`: forgets the computer the hub took
@@ -1057,6 +1124,13 @@ fn run_pair(localizer: &Localizer, ask: PairAsk) -> io::Result<ExitCode> {
             ("fingerprint", text(Fingerprint::of_key(token.hub_key()))),
         ],
     )?;
+    let config = match runtime.block_on(asks_to_pair(localizer, &data_dir, &token))? {
+        Ok(config) => config,
+        Err(code) => return Ok(code),
+    };
+    for (id, args) in own_summary_lines(&own_summary(&config)) {
+        say(localizer, id, &args)?;
+    }
     if !confirmed(localizer, &PAIR, at_terminal, ask.yes)? {
         return Ok(ExitCode::FAILURE);
     }
@@ -1069,6 +1143,57 @@ const PAIR: Question = Question {
     declined: msg::CLI_PAIR_NOT_CONFIRMED,
     no_terminal: msg::CLI_PAIR_NO_TERMINAL,
 };
+
+/// This machine's configuration, once nothing it keeps refuses `token`; the
+/// refusal said otherwise, before the person is told what pairing changes
+/// or asked (#2219). The pairing checks all of it again, since it may change
+/// before the answer.
+async fn asks_to_pair(
+    localizer: &Localizer,
+    data_dir: &Path,
+    token: &PairingToken,
+) -> io::Result<Result<domain::planning::AgentConfig, ExitCode>> {
+    // No folder for a config.toml is no config.toml, so no repository.
+    let config = match dirs::config_dir() {
+        Some(folder) => match crate::check_keyring::read_config(&folder.join("config.toml")) {
+            Ok(config) => config,
+            Err(error) => return config_unusable(localizer, error).map(Err),
+        },
+        None => domain::planning::AgentConfig::default(),
+    };
+    let hub = config.serve().hub || known_to_serve_machines(data_dir).await;
+    match may_pair(&FileIdentity::in_data_dir(data_dir), hub, token).await {
+        Ok(()) => Ok(Ok(config)),
+        Err(error) => unpaired(
+            localizer,
+            &PairFailure::from(error),
+            token.address().as_str(),
+        )
+        .map(Err),
+    }
+}
+
+/// Says that `pair` can't tell whether this machine serves as a hub, as its
+/// `config.toml` can't be used.
+fn config_unusable(localizer: &Localizer, error: app::ports::ConfigError) -> io::Result<ExitCode> {
+    let refused = startup::config_refused(error);
+    say(localizer, refused.message, &refused.args)?;
+    say(localizer, msg::CLI_PAIR_CONFIG_UNUSABLE, &[])?;
+    Ok(ExitCode::FAILURE)
+}
+
+/// Says why `pair` didn't pair with the hub at `address`.
+fn unpaired(localizer: &Localizer, failure: &PairFailure, address: &str) -> io::Result<ExitCode> {
+    match failure.said(address) {
+        Unpaired::KeyFileExposed { file, mode } => say(
+            localizer,
+            msg::CLI_KEY_FILE_EXPOSED,
+            &key_file_exposed(file, mode),
+        )?,
+        Unpaired::Refused(refusal) => say_refused(localizer, &refusal)?,
+    }
+    Ok(ExitCode::FAILURE)
+}
 
 async fn on_the_agent(
     localizer: &Localizer,
@@ -1126,10 +1251,7 @@ async fn on_the_agent(
         Ok(false) => pairing,
         Err(error) => {
             store.close().await;
-            let refused = startup::config_refused(error);
-            say(localizer, refused.message, &refused.args)?;
-            say(localizer, msg::CLI_PAIR_CONFIG_UNUSABLE, &[])?;
-            return Ok(ExitCode::FAILURE);
+            return config_unusable(localizer, error);
         }
     };
     let address = token.address().as_str().to_owned();
@@ -1161,17 +1283,7 @@ async fn on_the_agent(
             }
             Ok(ExitCode::SUCCESS)
         }
-        Err(failure) => {
-            match failure.said(&address) {
-                Unpaired::KeyFileExposed { file, mode } => say(
-                    localizer,
-                    msg::CLI_KEY_FILE_EXPOSED,
-                    &key_file_exposed(file, mode),
-                )?,
-                Unpaired::Refused(refusal) => say_refused(localizer, &refusal)?,
-            }
-            Ok(ExitCode::FAILURE)
-        }
+        Err(failure) => unpaired(localizer, &failure, &address),
     }
 }
 
@@ -1263,15 +1375,22 @@ fn own_name() -> Result<AskedName, NotAHostname> {
 
 /// What pairing changes on this machine, from its config; none when that
 /// can't be read. `hub-status` and `pair <address>` never open the operation
-/// log, so what the report leaves out is worked out without the epoch floors
-/// kept there: a machine near the most pages a report takes may leave out
-/// more, which its daemon says only as it next connects, days later when it
-/// holds a connection now.
+/// log, and before the person confirms `pair` only looks in it for paired
+/// machines, so what the report leaves out is worked out without the epoch
+/// floors kept there: a machine near the most pages a report takes may
+/// leave out more, which its daemon says only as it next connects, days
+/// later when it holds a connection now.
 fn pairing_summary_here() -> Option<domain::fleet::PairingSummary> {
     let folder = dirs::config_dir()?;
     let config = crate::check_keyring::read_config(&folder.join("config.toml")).ok()?;
-    let plan = app::leases::report_plan(&config, true, &domain::maintenance::HeldLeases::default());
-    Some(app::pairing::pairing_summary(&config, &plan))
+    Some(own_summary(&config))
+}
+
+/// What pairing changes on this machine by `config`, without the epoch
+/// floors ([`pairing_summary_here`]).
+fn own_summary(config: &domain::planning::AgentConfig) -> domain::fleet::PairingSummary {
+    let plan = app::leases::report_plan(config, true, &domain::maintenance::HeldLeases::default());
+    app::pairing::pairing_summary(config, &plan)
 }
 
 /// Says that `name` isn't a hostname a hub takes.
@@ -1310,11 +1429,15 @@ fn connecting(identity: Arc<FileIdentity>, data_dir: &Path) -> ConnectToHub {
 /// Pairing this machine from its own page (decision 193): through the same
 /// [`PairWithHub`] as `ladderback pair`, on the key files in `data_dir` and
 /// the lease cache in `store`, with the admin password as its step-up when
-/// `sign_in` is on. Each pairing tells `paired`, which the reports wait on,
-/// and `heard`, which the reports tell too, what the hub said of the machine.
+/// `sign_in` is on. What pairing changes on the machine is read from
+/// `config` and `leases`. Each pairing tells `paired`, which the reports
+/// wait on, and `heard`, which the reports tell too, what the hub said of
+/// the machine.
 pub(crate) fn page_pairing(
     data_dir: &Path,
     store: Arc<SqliteStore>,
+    config: Arc<dyn ConfigStore>,
+    leases: Arc<MaintenanceLeases>,
     sign_in: &http_adapter::SignIn,
     paired: Arc<tokio::sync::Notify>,
     heard: Arc<app::pairing::HeardFromHub>,
@@ -1341,7 +1464,8 @@ pub(crate) fn page_pairing(
         },
         Arc::new(move || paired.notify_one()),
     )
-    .hearing(heard);
+    .hearing(heard)
+    .with_summary(config, leases);
     match sign_in {
         http_adapter::SignIn::On(access) => page.with_access(Arc::clone(access)),
         http_adapter::SignIn::Off { .. } => page,
@@ -2312,6 +2436,53 @@ mod tests {
         );
     }
 
+    /// `pair` says each part of what pairing changes on this machine, with
+    /// counts past the first four (#2219).
+    #[test]
+    fn pairing_says_each_part_of_the_machines_own_summary() {
+        let summary = |pausing: &[&str], hub_commands, left_out: &[&str]| {
+            let aliases = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|name| domain::RepositoryAlias::parse(name).expect("an alias"))
+                    .collect()
+            };
+            domain::fleet::PairingSummary::new(aliases(pausing), hub_commands, aliases(left_out))
+        };
+        let names = |names: &str| ("names", MsgArg::Text(names.to_owned()));
+        assert_eq!(
+            own_summary_lines(&summary(&["photos", "docs"], false, &["spare"])),
+            [
+                (msg::CLI_PAIR_SUMMARY_PAUSES, vec![names("photos, docs")]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_OFF, vec![]),
+                (msg::CLI_PAIR_SUMMARY_LEFT_OUT, vec![names("spare")]),
+            ]
+        );
+        let six = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(
+            own_summary_lines(&summary(&six, true, &six[..5])),
+            [
+                (
+                    msg::CLI_PAIR_SUMMARY_PAUSES_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(2))],
+                ),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (
+                    msg::CLI_PAIR_SUMMARY_LEFT_OUT_MORE,
+                    vec![names("a, b, c, d"), ("more", MsgArg::Count(1))],
+                ),
+            ]
+        );
+        assert_eq!(
+            own_summary_lines(&summary(&[], true, &[])),
+            [
+                (msg::CLI_PAIR_SUMMARY_PAUSES_NONE, vec![]),
+                (msg::CLI_PAIR_SUMMARY_COMMANDS_ON, vec![]),
+                (msg::CLI_PAIR_SUMMARY_LEFT_OUT_NONE, vec![]),
+            ]
+        );
+    }
+
     /// A registry the hub can't read stops its start with the message that
     /// names the registry, not the keys, and the database's text escaped.
     #[test]
@@ -2406,6 +2577,22 @@ mod tests {
             serves_as_hub(&store, paired.path(), None).await.ok(),
             Some(true)
         );
+    }
+
+    /// Before it asks the person, `ladderback pair` knows a machine that
+    /// others are paired with by its database alone, which it neither makes
+    /// nor takes for one while it can't read it (I10; #2219).
+    #[tokio::test]
+    async fn i10_a_machine_others_are_paired_with_is_known_before_pair_asks() {
+        let data = tempfile::tempdir().unwrap();
+        assert!(!known_to_serve_machines(data.path()).await, "no database");
+        assert!(!data.path().join(DATABASE_FILE).exists(), "none is made");
+        let _alone = store_holding(data.path(), None).await;
+        assert!(!known_to_serve_machines(data.path()).await, "none paired");
+        let paired = tempfile::tempdir().unwrap();
+        let _store =
+            store_holding(paired.path(), Some("00000000-0000-0000-0000-000000000001")).await;
+        assert!(known_to_serve_machines(paired.path()).await);
     }
 
     /// A machine whose registry of paired machines can't be read serves as

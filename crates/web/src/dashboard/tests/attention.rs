@@ -394,6 +394,7 @@ fn index_incomplete(repository: &str, clears_here: bool) -> api::RepositoryAtten
         repository_id: None,
         condition: api::RepositoryConditionDto::IndexIncomplete,
         clears_here,
+        restic_locks_unseen: false,
     }
 }
 
@@ -490,6 +491,36 @@ fn a_repositorys_condition_reads_who_ends_it() {
     );
 }
 
+/// #2446: restic writing to a repository is said in words of its own, which
+/// also tell when restic's locks can't be read, and never of a check.
+#[test]
+fn restic_writing_says_whether_its_locks_went_unseen_and_names_no_check() {
+    let writing = |restic_locks_unseen| api::RepositoryAttentionDto {
+        condition: api::RepositoryConditionDto::ResticWriting,
+        restic_locks_unseen,
+        ..index_incomplete("nas", true)
+    };
+    let text = |value: &str| MsgArg::Text(value.to_owned());
+    assert_eq!(
+        repository_words(&writing(false), None),
+        Words {
+            id: msg::UI_MACHINE_CARD_RESTIC_WRITING,
+            args: vec![("repository", text("nas")), ("locks", text("seen"))],
+        }
+    );
+    assert_eq!(
+        repository_words(&writing(true), Some("demo-laptop")),
+        Words {
+            id: msg::UI_DASHBOARD_ATTENTION_RESTIC_WRITING,
+            args: vec![
+                ("repository", text("nas")),
+                ("locks", text("unseen")),
+                ("hostname", text("demo-laptop")),
+            ],
+        }
+    );
+}
+
 /// `condition` of the repository `repository`, recorded as `id` or not,
 /// ended by a check on its machine or not.
 fn relayed(
@@ -503,6 +534,7 @@ fn relayed(
         repository_id: id.map(str::to_owned),
         condition,
         clears_here,
+        restic_locks_unseen: false,
     }
 }
 

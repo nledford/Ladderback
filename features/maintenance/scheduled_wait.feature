@@ -239,7 +239,8 @@ Feature: A scheduled prune waits for backups, and is skipped when its next one c
 
   # #2398: a refusal while restic writes isn't a passing hold, and lasts
   # until restic stops, so it is in the operation history with its code,
-  # as a queued prune refused at its turn is (#2391), never only logged.
+  # as a queued prune refused at its turn is (#2391), never only logged. The
+  # repository needs attention for it too (restic_writing_attention.feature).
   Scenario: A scheduled prune of a repository restic is writing to is refused, and the refusal is in the operation history
     Given the repository "nas" is maintained here, pruned on its schedule
     And restic holds a lock on the repository "nas"

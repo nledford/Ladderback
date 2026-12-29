@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use domain::execution::overdue::OverdueCount;
 use domain::execution::plan_state::{BackupEnd, PlanActivity, PlanState, ScheduleStanding};
 use domain::execution::skipped::{ScheduledRun, SkippedInARow, skipped_in_a_row};
 use domain::execution::{
@@ -26,6 +27,7 @@ use domain::notifications::Untold;
 use domain::planning::{
     AgentConfig, CountedFrom, DataRead, Maintenance, Plan, ScheduledMaintenance,
 };
+use domain::repository_activity::{ResticWriting, restic_writing};
 use domain::{OperationId, PlanId, RepositoryAlias, SignedDuration, TimeZone, Timestamp};
 
 use crate::ports::{
@@ -83,10 +85,11 @@ pub struct Status {
     pub maintained: Vec<MaintainedRepository>,
     /// Each configured repository that needs attention for what it holds,
     /// in the order of their aliases, maintained here or not (§16,
-    /// decision 231): beside `coverage`, never ranked with it. Today, an
-    /// index found incomplete: an operation noticed it, and no check that
-    /// began after it ended ran to its end, walked every tree and found
-    /// nothing no index file lists (decision 223). Nothing else ends it.
+    /// decision 231): beside `coverage`, never ranked with it. An index
+    /// found incomplete or packs found missing, until a check that began
+    /// after finds it whole (decision 223); and restic found writing by a
+    /// scheduled prune, until a later one finds it quiet (decision 255).
+    /// Nothing else ends one.
     pub repository_attention: Vec<RepositoryAttention>,
     /// Whether this machine is covered (decision 198), on its own clock.
     pub coverage: Coverage,
@@ -172,18 +175,27 @@ impl LastSuccess {
     /// When it ended: its end, else its start, else when it was queued, as
     /// a hub is told it.
     pub fn ended_at(&self) -> Timestamp {
-        let run = &self.operation;
-        run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+        ended_at(&self.operation)
     }
 
-    /// The run its plan's overdue instant counts from: from when it was
-    /// queued, the instant the scheduler fired it and counts an interval
-    /// from, to when it ended.
+    /// The run its plan's overdue instant counts from.
     pub fn counted_from(&self) -> CountedFrom {
-        CountedFrom {
-            started: self.operation.queued_at,
-            ended: self.ended_at(),
-        }
+        counted_from(&self.operation)
+    }
+}
+
+/// When `run` ended: its end, else its start, else when it was queued.
+fn ended_at(run: &OperationRecord) -> Timestamp {
+    run.finished_at.or(run.started_at).unwrap_or(run.queued_at)
+}
+
+/// The successful backup `run` as its plan's overdue instant counts from it:
+/// from when it was queued, the instant the scheduler fired it and counts an
+/// interval from, to when it ended.
+fn counted_from(run: &OperationRecord) -> CountedFrom {
+    CountedFrom {
+        started: run.queued_at,
+        ended: ended_at(run),
     }
 }
 
@@ -415,7 +427,9 @@ impl ReadStatus {
     /// in alias order, each one's conditions in their own order: the
     /// operations that noticed each condition are looked up through the
     /// store's own lookup, and only a condition one noticed has the
-    /// repository's checks read.
+    /// repository's checks read. Restic writing to it comes from what its
+    /// scheduled prunes found, never from the log (decision 255, points 10
+    /// to 12).
     async fn repository_attention(
         &self,
         config: &AgentConfig,
@@ -439,6 +453,19 @@ impl ReadStatus {
                 if !self.ended_since(condition, alias, key, &noticed).await? {
                     attention.push(RepositoryAttention::of(alias, entry, condition));
                 }
+            }
+            // About this machine's scheduled prunes, so only where it runs
+            // them: with no schedule, none is refused and none can end it.
+            if entry.maintenance == Maintenance::Local && entry.schedules.prune.is_some() {
+                let judgments = self
+                    .schedules
+                    .restic_judgments(key)
+                    .await
+                    .map_err(StatusError::Store)?;
+                attention.extend(restic_writing(&judgments).map(|writing| {
+                    let condition = RepositoryCondition::ResticWriting(writing);
+                    RepositoryAttention::of(alias, entry, condition)
+                }));
             }
         }
         Ok(attention)
@@ -663,11 +690,11 @@ impl ReadStatus {
         // one long past that never moves, rather than one counted from now
         // that would stay ahead of the clock. It isn't overdue (§3.1), which
         // needs a time to count from.
-        let ran = last_success.as_ref().map(LastSuccess::counted_from);
-        let since = match (ran, planned.map(|run| run.since)) {
-            (Some(ran), Some(scheduled)) => Some(ran.no_earlier_than(scheduled)),
-            (ran, scheduled) => ran.or(scheduled.map(CountedFrom::instant)),
-        };
+        let since = OverdueCount {
+            succeeded: last_success.as_ref().map(LastSuccess::counted_from),
+            scheduled: planned.map(|run| run.since),
+        }
+        .counted_from();
         let cadence = match (plan.schedule.as_ref(), since) {
             (Some(schedule), Some(since)) => PlanCadence::Scheduled {
                 overdue_at: schedule.overdue_at(&self.zone, since),
@@ -865,8 +892,13 @@ pub fn repository_attention_dto(
                     api::RepositoryConditionDto::IndexIncomplete
                 }
                 RepositoryCondition::PacksMissing => api::RepositoryConditionDto::PacksMissing,
+                RepositoryCondition::ResticWriting(_) => api::RepositoryConditionDto::ResticWriting,
             },
             clears_here: attention.clears_here,
+            restic_locks_unseen: matches!(
+                attention.condition,
+                RepositoryCondition::ResticWriting(ResticWriting { locks_unseen: true })
+            ),
         })
         .collect()
 }
@@ -918,7 +950,35 @@ fn ends(
                 summary.index.trees_walked && summary.index.incomplete == 0
             }
             RepositoryCondition::PacksMissing => summary.index.packs_missing == Some(0),
+            // Only a scheduled prune ends it (decision 255, point 11).
+            RepositoryCondition::ResticWriting(_) => false,
         }
+}
+
+/// The run `plan`'s overdue instant counts from: its last successful backup,
+/// however far back `operations` holds it.
+pub(crate) async fn last_success(
+    operations: &dyn OperationStore,
+    plan: &PlanId,
+) -> Result<Option<CountedFrom>, StoreError> {
+    let mut after = None;
+    loop {
+        let page = operations
+            .list(&HistoryQuery {
+                plan: Some(plan.clone()),
+                runs: None,
+                after,
+                limit: PageSize::new(PAGE),
+            })
+            .await?;
+        if let Some(record) = page.operations.iter().find(|record| is_success(record)) {
+            return Ok(Some(counted_from(record)));
+        }
+        let Some(next) = page.next else {
+            return Ok(None);
+        };
+        after = Some(next);
+    }
 }
 
 /// Whether `record` is a successful backup, with warnings or without.

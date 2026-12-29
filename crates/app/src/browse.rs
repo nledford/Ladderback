@@ -195,7 +195,7 @@ mod tests {
     };
     use domain::execution::FailureReason;
     use domain::find::{NamePattern, SearchAnswer, SearchCaps, SearchStop, Searched};
-    use domain::planning::{Maintenance, RepositoryConfig};
+    use domain::planning::RepositoryConfig;
     use domain::secrets::{SecretError, SecretRef, SecretValue};
     use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, SnapshotId, Timestamp, Uuid};
     use futures::stream;
@@ -266,24 +266,18 @@ mod tests {
     }
 
     fn entry() -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: domain::planning::RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(domain::planning::RepositorySettings {
                 repository: "/home/demo/scratch/repo".to_owned(),
                 repo_hot: None,
                 password: SecretRef::Inline(SecretValue::new("demo-password")),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
+            })
             // The ID the entry records: the browse opens only that
             // repository.
-            id: Some(repository()),
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        }
+            .with_id(Some(repository()))
     }
 
     fn page() -> FolderPage {

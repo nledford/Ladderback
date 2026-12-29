@@ -51,22 +51,17 @@ async fn maintains_real(agent: &mut Agent, count: usize) {
         .into_iter()
         .enumerate()
         .map(|(n, (cold, id))| {
-            let entry = RepositoryConfig {
-                locations: Default::default(),
-                id: Some(id),
-                settings: RepositorySettings {
+            let entry = RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: cold.to_str().expect("a UTF-8 path").to_owned(),
                     repo_hot: None,
                     password: SecretRef::Inline(SecretValue::new(PASSWORD)),
                     options: BTreeMap::new(),
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            };
+                })
+                .with_id(Some(id))
+                .with_maintenance(Maintenance::Local);
             (
                 RepositoryAlias::parse(&format!("demo-{n}")).expect("an alias"),
                 entry,

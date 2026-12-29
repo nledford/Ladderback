@@ -32,6 +32,18 @@ Feature: A machine's repository conditions reach its hub
     Then the hub shows no repository condition of the agent
     And the hub doesn't count the agent as needing attention for its repositories
 
+  # #2446 (decision 255, point 13): relayed as every condition is.
+  Scenario: The hub shows that restic is writing to a machine's repository until its scheduled prune finds restic quiet
+    Given the agent maintains its repository "nas", pruned on a schedule
+    And the agent's scheduled prune of "nas" found restic writing to it
+    When the agent's sync with its hub runs
+    Then the hub shows the agent's repository "nas" needing attention as restic is writing to it
+    And the hub counts the agent as needing attention for its repositories
+    When the agent's scheduled prune of "nas" finds restic quiet
+    And the agent's sync with its hub runs
+    Then the hub shows no repository condition of the agent
+    And the hub doesn't count the agent as needing attention for its repositories
+
   Scenario: A machine with more conditions than a report names relays its first 4 and counts them all
     Given the agent's repositories "cellar", "nas" and "usb" each have an incomplete index and packs missing
     When the agent's sync with its hub runs

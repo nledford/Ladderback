@@ -11,7 +11,8 @@ Feature: A prune waits while restic still writes to the repository
   Blob Storage or WebDAV, shows its locks; for one whose locks can't be
   looked at, such as one on a REST server, FTP or B2, the prune goes ahead
   and says so. A lock restic holds refuses the prune even when the listing
-  then fails.
+  then fails. A scheduled prune refused so also makes the repository need
+  attention (features/maintenance/restic_writing_attention.feature).
 
   Background:
     Given a plan "home" keeping the last 1 snapshot

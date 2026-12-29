@@ -56,6 +56,76 @@ pub enum ResticActivity {
     LocksUnchecked,
 }
 
+impl ResticActivity {
+    /// The name the store keeps it under.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quiet => "quiet",
+            Self::Active => "active",
+            Self::LocksUnchecked => "locks-unchecked",
+        }
+    }
+
+    /// Reads [`as_str`](Self::as_str)'s name back; `None` for any other.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "quiet" => Some(Self::Quiet),
+            "active" => Some(Self::Active),
+            "locks-unchecked" => Some(Self::LocksUnchecked),
+            _ => None,
+        }
+    }
+}
+
+/// What one look a scheduled prune took at restic found, and when it began
+/// and ended (§16, decision 255, point 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResticJudgment {
+    pub activity: ResticActivity,
+    pub began: Timestamp,
+    pub ended: Timestamp,
+}
+
+/// That restic still counts as writing to a repository, so that its
+/// scheduled prunes are refused, from the first judgment that found it
+/// active until one finds it quiet (§16, decision 255).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ResticWriting {
+    /// Whether a later scheduled prune couldn't look at restic's locks and
+    /// found no recent snapshot of it: restic no longer refuses the prunes,
+    /// but nothing tells whether it still writes.
+    pub locks_unseen: bool,
+}
+
+/// Whether restic still counts as writing to the repository of `judgments`,
+/// in the order they were made: from the newest that found it active until
+/// one that began after that one ended finds it quiet. A judgment that
+/// couldn't see restic's locks ends nothing (§16, decision 255, point 11).
+#[must_use]
+pub fn restic_writing(judgments: &[ResticJudgment]) -> Option<ResticWriting> {
+    // When the newest judgment that found restic active ended, and what
+    // those since then make of it.
+    let mut standing: Option<(Timestamp, ResticWriting)> = None;
+    for judgment in judgments {
+        match (judgment.activity, &mut standing) {
+            (ResticActivity::Active, _) => {
+                let writing = ResticWriting {
+                    locks_unseen: false,
+                };
+                standing = Some((judgment.ended, writing));
+            }
+            (ResticActivity::Quiet, Some((ended, _))) if judgment.began > *ended => {
+                standing = None;
+            }
+            (ResticActivity::LocksUnchecked, Some((ended, writing))) if judgment.began > *ended => {
+                writing.locks_unseen = true;
+            }
+            _ => {}
+        }
+    }
+    standing.map(|(_, writing)| writing)
+}
+
 /// Whether restic still writes to a repository of `snapshots`, each its
 /// time and its `program_version`, given what its `locks/` showed, at `now`.
 /// Ladderback's first use is its own earliest snapshot; with none yet, any
@@ -99,6 +169,95 @@ mod tests {
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).expect("a test timestamp")
+    }
+
+    fn judged(activity: ResticActivity, began: i64, ended: i64) -> ResticJudgment {
+        ResticJudgment {
+            activity,
+            began: at(began),
+            ended: at(ended),
+        }
+    }
+
+    const WRITING: Option<ResticWriting> = Some(ResticWriting {
+        locks_unseen: false,
+    });
+    const LOCKS_UNSEEN: Option<ResticWriting> = Some(ResticWriting { locks_unseen: true });
+
+    #[test]
+    fn restic_counts_as_writing_only_once_a_judgment_found_it_active() {
+        use ResticActivity::{Active, LocksUnchecked, Quiet};
+        assert_eq!(restic_writing(&[]), None);
+        assert_eq!(
+            restic_writing(&[judged(Quiet, 1, 2), judged(LocksUnchecked, 3, 4)]),
+            None
+        );
+        assert_eq!(restic_writing(&[judged(Active, 1, 2)]), WRITING);
+    }
+
+    #[test]
+    fn a_quiet_judgment_ends_it_only_when_it_began_after_the_newest_active_one_ended() {
+        use ResticActivity::{Active, Quiet};
+        for (began, expected) in [(5, WRITING), (20, WRITING), (21, None)] {
+            assert_eq!(
+                restic_writing(&[judged(Active, 10, 20), judged(Quiet, began, 30)]),
+                expected,
+                "a quiet judgment that began at {began}"
+            );
+        }
+        assert_eq!(
+            restic_writing(&[
+                judged(Active, 1, 2),
+                judged(Quiet, 3, 4),
+                judged(Active, 5, 6)
+            ]),
+            WRITING,
+            "restic began to write again"
+        );
+    }
+
+    #[test]
+    fn a_quiet_judgment_made_before_the_newest_active_one_never_ends_it() {
+        // Its times are later only because the clock was set back between.
+        use ResticActivity::{Active, Quiet};
+        assert_eq!(
+            restic_writing(&[judged(Quiet, 100, 101), judged(Active, 1, 2)]),
+            WRITING
+        );
+    }
+
+    #[test]
+    fn a_judgment_that_couldnt_see_the_locks_ends_nothing_and_says_so() {
+        use ResticActivity::{Active, LocksUnchecked, Quiet};
+        for (began, expected) in [(20, WRITING), (21, LOCKS_UNSEEN)] {
+            assert_eq!(
+                restic_writing(&[judged(Active, 10, 20), judged(LocksUnchecked, began, 30)]),
+                expected,
+                "a judgment that began at {began}"
+            );
+        }
+        assert_eq!(
+            restic_writing(&[
+                judged(Active, 1, 2),
+                judged(LocksUnchecked, 3, 4),
+                judged(Quiet, 5, 6)
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn each_activity_reads_back_from_its_stored_name_and_no_other_name_reads() {
+        use ResticActivity::{Active, LocksUnchecked, Quiet};
+        for (activity, name) in [
+            (Active, "active"),
+            (Quiet, "quiet"),
+            (LocksUnchecked, "locks-unchecked"),
+        ] {
+            assert_eq!(activity.as_str(), name);
+            assert_eq!(ResticActivity::parse(name), Some(activity));
+        }
+        assert_eq!(ResticActivity::parse("Active"), None);
     }
 
     fn activity(snapshots: &[(i64, &str)], lock: LockCheck) -> ResticActivity {

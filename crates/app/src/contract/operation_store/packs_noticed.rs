@@ -10,6 +10,7 @@ use domain::execution::{
 };
 use domain::fleet::RepositoryCondition;
 use domain::planning::DataRead;
+use domain::repository_activity::ResticWriting;
 use domain::{RepositoryAlias, RepositoryId, Timestamp};
 
 use super::{applied, at, id, save};
@@ -155,6 +156,19 @@ async fn a_check_that_counted_none_or_didnt_count_notices_nothing(
     };
     refused(store, 0xd04, on, (20_800, 20_900), unreachable).await;
     assert_eq!(answer(store, RepositoryKey::Id(lost)).await, None);
+    // Restic writing is judged by scheduled prunes, not read from the log
+    // (decision 255, point 10).
+    assert_eq!(
+        store
+            .noticed(
+                RepositoryCondition::ResticWriting(ResticWriting {
+                    locks_unseen: false
+                }),
+                RepositoryKey::Id(lost)
+            )
+            .await,
+        Ok(None)
+    );
     // The incomplete index those noticed is its own condition.
     assert!(
         store

@@ -369,7 +369,7 @@ What may come into the repository, under which license, and what test data may h
 
 What only some tasks need goes in the design, behind a one-line pointer that says when to read it (§13.7 to §13.9 are such sections), and a fact stays in one place. Keep the file under 32 KiB, the size past which some agents silently cut project instructions.
 
-`just lint` runs `scripts/check-doc-paths.sh`, which fails when a path the file names doesn't exist. The rules for what a line must earn, and for adding and removing lines, are at the end of `AGENTS.md`.
+`just lint` runs `scripts/check-doc-paths.sh`, which fails when a path the file names doesn't exist or the file is over that size. The rules for what a line must earn, and for adding and removing lines, are at the end of `AGENTS.md`.
 
 ### 13.11 Build profiles
 

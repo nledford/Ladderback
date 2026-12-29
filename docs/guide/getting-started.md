@@ -52,7 +52,7 @@ The start page, behind the **Ladderback** link at the top, and the **Plans** pag
 
 A backup you have never restored from is only a promise, so restore one file now:
 
-1. Open the **Snapshots** page and press **Snapshots of external-drive**, your repository's name. It lists the snapshots under **Plan documents**, newest first.
+1. Open the **Snapshots** page and press **external-drive**, your repository's name. It lists the snapshots under **Plan documents**, newest first.
 2. Choose the snapshot's ID. Its page shows **Folders and files**, the tree of what it holds, from the top of the disk: `Users` on a Mac, `home` on Linux. Open the folders down to a file, and select it.
 3. Press **Restore** followed by the file's name. In the dialog, keep **Where to restore** at **Into a new folder**, type the snapshot's short ID the dialog shows into **Snapshot ID**, or press **Copy the ID** and paste it, and press **Restore**.
 4. The page says **Restore of** the file **finished. Its files are in** a new folder inside `ladderback-restore` in your home folder, named after the computer, the snapshot and the time. Open the file there and compare it with the original.

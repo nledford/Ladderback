@@ -119,6 +119,14 @@ ladderback pair
 
 Paste the token at `Paste the pairing token:`; it isn't shown as you paste. `pair` then says what it read: the hub's address and the hub key's fingerprint. Compare the fingerprint with the one on the hub's screen, and answer `y` to `Pair? [y/N]` only when they match: another fingerprint means something else answers at that address. Nothing is sent before you answer.
 
+Before it asks, `pair` also says what pairing changes on this machine, from its `config.toml`:
+
+- **Maintenance.** The repositories set to be maintained from this machine. Once paired, it maintains them only while the hub grants it, which the hub does only for a machine someone approved there and a repository the machine's report names ([Maintenance with a hub](hub-maintenance.md)).
+- **The hub's commands.** Whether the hub can run and cancel this machine's backups and read their run logs while the machine is approved there. To prevent that, set `allow-hub-commands = false` ([The hub's commands](hub-commands.md)).
+- **What the hub isn't told of.** The repositories this machine's report to the hub leaves out. The hub grants no maintenance of a repository while it is left out.
+
+Each list names four repositories and counts the rest. A machine that is paired with another hub, serves as a hub itself or has a `config.toml` that can't be used is refused before any of this, and `pair` asks nothing.
+
 Once the hub has taken the pairing, `pair` says `Paired. The hub holds this machine pending until someone approves it there.` and prints this machine's key fingerprint. Keep it on screen: it is what you compare on the hub. Ladderback can run on the machine meanwhile; it finds the pairing within 30 seconds.
 
 - **The hostname.** The machine pairs under the one `--hostname` gives, or else the `[agent] hostname` its `config.toml` sets, or else its computer's name. It keeps that name, `paired-as` in its `hub-pin` file, and connects under it from then on, even after a hub recovery; pairing the same hub again without `--hostname` or `[agent] hostname` keeps it. The hub refuses a name another machine holds, naming that machine, and keeps the name a machine first paired under.
@@ -131,6 +139,8 @@ Once the hub has taken the pairing, `pair` says `Paired. The hub holds this mach
 ### Pairing from the machine's web UI
 
 A machine that isn't the hub can pair from its own web UI instead: open **Settings**, then **Pair with a hub**. Paste the token in **Pairing token** and press **Read the token**. The review **Pair with this hub?** shows the hub's address, the hub key's fingerprint and the certificate the machine will trust, before anything is sent to the hub; it starts on **Cancel**. Compare the fingerprint with the one on the hub's screen, and press **Pair** only when they match. With sign-in on, the review asks for the admin password first. With sign-in off, pressing **Pair** confirms the fingerprint the review showed, and only works when you opened the web UI on the machine itself, at a loopback address such as `http://127.0.0.1:9898`.
+
+Under **What pairing changes on this machine**, the review says what `ladderback pair` says before it asks. While Ladderback can't read `config.toml` or the leases the machine keeps, the review says it can't tell, and **Pair** can't be pressed. Mend that first, then read the token again.
 
 Once the hub has taken the pairing, the tab says **Waiting for approval** and shows this machine's key fingerprint, which you compare on the hub. A failure is said in the same words as `ladderback pair` says it. A machine paired with another hub refuses the token and names both hubs' key fingerprints and `ladderback unpair` ([Leaving a hub](#leaving-a-hub)). While the machine waits for approval, the tab follows the hub by itself; **Pause live updates** holds it still until you press it again. The hub's own web UI has no **Pair with a hub** tab.
 

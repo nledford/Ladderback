@@ -58,35 +58,9 @@ async fn a_sync_says_what_pairing_changes_in_its_hello() {
 #[tokio::test]
 async fn a_syncs_hello_leaves_out_what_its_report_does() {
     use crate::ports::{ConfigStore as _, LeaseCache as _};
-    use domain::fleet::{SIGNATURE_BYTES, Signature};
-    use domain::maintenance::{EpochFloor, FloorProof, HeldLeases, LeaseEpoch};
 
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
-    let photos_only = leasing.configs.load().await.unwrap();
-    let (_, photos) = photos_only.repositories().iter().next().unwrap();
-    let ids: Vec<_> = (0..73_u8)
-        .map(|n| domain::RepositoryId::parse(&format!("{:02x}", n + 1).repeat(32)).unwrap())
-        .collect();
-    let repositories = ids
-        .iter()
-        .enumerate()
-        .map(|(n, id)| {
-            let name = domain::RepositoryAlias::parse(&format!("repo-{n:02}")).unwrap();
-            let entry = domain::planning::RepositoryConfig {
-                id: Some(id.clone()),
-                maintenance: domain::planning::Maintenance::Hub,
-                ..photos.clone()
-            };
-            (name, entry)
-        })
-        .collect();
-    let config = domain::planning::AgentConfig::new(
-        photos_only.agent().clone(),
-        domain::planning::Hooks::default(),
-        repositories,
-        vec![],
-    )
-    .unwrap();
+    let (config, floors) = crate::pairing::summary::tests::filled_by_floors();
     leasing.configs.save(&config).await.unwrap();
     let said = async || {
         leasing.sync.sync_once().await.unwrap();
@@ -95,22 +69,6 @@ async fn a_syncs_hello_leaves_out_what_its_report_does() {
         hello.summary.map(|summary| summary.left_out)
     };
     assert_eq!(said().await, Some(vec![]), "all fit with no floor");
-    let floor = EpochFloor {
-        recovery_number: 0,
-        generation: 1,
-        epoch: LeaseEpoch::new(1).unwrap(),
-    };
-    let mut signature = [0; SIGNATURE_BYTES];
-    signature[..KEY_BYTES].fill(7);
-    let proof = FloorProof {
-        expires_at: Timestamp::from_second(1_800_604_800).unwrap(),
-        signature: Signature::from_bytes(signature).unwrap(),
-    };
-    let floors = HeldLeases::from_parts(
-        [],
-        ids.iter().map(|id| (id.clone(), floor)),
-        ids.iter().map(|id| (id.clone(), proof)),
-    );
     leasing.cache.save(&floors).await.unwrap();
     assert_eq!(said().await, Some(vec!["repo-72".to_owned()]));
 }
@@ -496,7 +454,7 @@ async fn i1_the_sync_loop_asks_for_grants_at_its_start_and_every_15_minutes() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -553,7 +511,7 @@ async fn a_sync_loop_waits_longer_after_each_failed_listing_than_its_exchanges_d
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -661,7 +619,7 @@ async fn an_unreadable_configuration_keeps_the_connection_to_the_hub() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -755,28 +713,24 @@ async fn ten_of_its_own(leasing: &Leasing) -> domain::planning::AgentConfig {
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
-        RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::{SecretRef, SecretValue};
 
     use crate::ports::ConfigStore as _;
 
-    let entry = |n: u8, maintenance| RepositoryConfig {
-        locations: Default::default(),
-        id: Some(numbered(n)),
-        settings: RepositorySettings {
-            repository: format!("/srv/{n}"),
-            repo_hot: None,
-            password: SecretRef::Inline(SecretValue::new("demo-password")),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+    let entry = |n: u8, maintenance| {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repository: format!("/srv/{n}"),
+                repo_hot: None,
+                password: SecretRef::Inline(SecretValue::new("demo-password")),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            })
+            .with_id(Some(numbered(n)))
+            .with_maintenance(maintenance)
     };
     let repositories = (0..3)
         .map(|n| (format!("hub-{n}"), entry(n, Maintenance::Hub)))

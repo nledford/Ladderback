@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use domain::execution::Trigger;
 use domain::execution::skipped::WAIT_LOOK_EVERY;
 use domain::planning::{
-    AgentSettings, Concurrency, CronExpression, GroupBy, Hooks, RepositorySettings, Schedule,
+    AgentSettings, Concurrency, CronExpression, Hooks, RepositorySettings, Schedule,
     ScheduledPrune, parse_keep_delete,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -88,8 +88,10 @@ struct Stuck(crate::event_bus::BroadcastEventBus);
 
 #[async_trait]
 impl EventBus for Stuck {
-    async fn publish(&self, _event: api::UiEvent) {
-        futures::future::pending::<()>().await;
+    async fn publish(&self, event: api::UiEvent) {
+        if !matches!(event, UiEvent::Changed { .. }) {
+            futures::future::pending::<()>().await;
+        }
     }
 
     async fn subscribe_from(&self, after: Option<api::EventCursor>) -> EventSubscription {
@@ -125,22 +127,18 @@ fn config(pruned: bool) -> AgentConfig {
         schedule: Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron expression")),
         keep_delete: parse_keep_delete("7d").expect("a keep-delete"),
     });
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(nas_id()),
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/nas/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules { check: None, prune },
-    };
+        })
+        .with_id(Some(nas_id()))
+        .with_maintenance(Maintenance::Local)
+        .with_schedules(MaintenanceSchedules { check: None, prune });
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),
@@ -324,6 +322,45 @@ async fn a_stop_records_nothing_of_a_run_whose_turn_came_at_once() {
 
     let cut_off = machine.cut_off().await;
     assert!(cut_off.is_empty(), "{cut_off:?}");
+}
+
+/// Decision 255, point 10: a prune whose turn comes at once looks for
+/// restic again as it takes its slot, and that look is kept too.
+#[tokio::test]
+async fn the_look_at_a_turn_that_came_at_once_is_kept() {
+    let machine = Machine::new(FakeClock::new(due_at())).await;
+    let use_case = machine.use_case();
+    let due = due(SignedDuration::from_hours(24));
+    use_case.keep_scheduled(scheduled_operation(), &due);
+    let started = at_once(use_case.queue_scheduled(
+        scheduled_operation(),
+        &due,
+        machine.skips.as_ref(),
+        || Some(()),
+    ))
+    .await;
+    let Ok(ScheduledStart::Queued { queued, .. }) = started else {
+        panic!("the run has its place");
+    };
+    assert!(matches!(*queued, Queued::Turn(_)), "its turn came at once");
+    machine.clock.advance(SignedDuration::from_mins(1));
+    let _ = at_once(use_case.run_scheduled(
+        scheduled_operation(),
+        *queued,
+        &due,
+        machine.skips.as_ref(),
+        std::future::pending(),
+    ))
+    .await;
+    let began: Vec<_> = machine
+        .skips
+        .restic_judgments(crate::ports::RepositoryKey::Alias(&nas()))
+        .await
+        .expect("the judgments are read")
+        .into_iter()
+        .map(|judgment| judgment.began)
+        .collect();
+    assert_eq!(began, [machine.clock.now()]);
 }
 
 /// A prune refused for restic at its assessment is no longer the stop's

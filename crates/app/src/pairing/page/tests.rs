@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use api::{ErrorCode, PairedHubDto, TokenCertificateDto};
+use api::{ErrorCode, PairedHubDto, PairingSummaryDto, PairingTokenReadDto, TokenCertificateDto};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
 use domain::{AgentId, Timestamp, Uuid};
@@ -10,10 +10,13 @@ use domain::{AgentId, Timestamp, Uuid};
 use super::*;
 use crate::fakes::{
     FakeClock, FakeSigning, InMemoryAdminPassword, InMemoryAgentRegistry, InMemoryApiTokenStore,
-    InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore, LoopbackHubConnector, SeededRandom,
+    InMemoryConfigStore, InMemoryIdentity, InMemoryLeaseCache, InMemorySessionStore,
+    LoopbackHubConnector, SeededRandom,
 };
+use crate::leases::tests::{ConfigUnreadable, LeasesUnreadable};
+use crate::pairing::summary::tests::{filled_by_floors, photos_and_spare};
 use crate::pairing::{AgentPairing, HubPairing, Refusal};
-use crate::ports::{AgentRegistry, HubConnector, HubLink, Identity, LinkError};
+use crate::ports::{AgentRegistry, HubConnector, HubLink, Identity, LeaseCache, LinkError};
 
 const PASSWORD: &str = "demo-admin-pass";
 
@@ -103,6 +106,16 @@ impl World {
         self.page_as(laptop())
     }
 
+    /// The same, saying what pairing changes by `config` and `cache`.
+    fn page_saying(
+        &self,
+        config: Arc<dyn ConfigStore>,
+        cache: Arc<dyn LeaseCache>,
+    ) -> PairFromPage {
+        let leases = MaintenanceLeases::new(self.identity.clone(), cache, clock());
+        self.page().with_summary(config, Arc::new(leases))
+    }
+
     /// The same, with sign-in on.
     fn signed_in_page(&self) -> PairFromPage {
         self.page().with_access(Arc::new(Access::new(
@@ -163,14 +176,78 @@ async fn a_token_read_shows_its_hub_and_sends_nothing() {
     let shown = world.page().read(&token).await;
     assert_eq!(
         shown,
-        Ok(PairedHubDto {
-            address: "https://hub.example:9443".to_owned(),
-            fingerprint: fingerprint_of(&token),
-            certificate: Some(TokenCertificateDto::Ca),
+        Ok(PairingTokenReadDto {
+            hub: PairedHubDto {
+                address: "https://hub.example:9443".to_owned(),
+                fingerprint: fingerprint_of(&token),
+                certificate: Some(TokenCertificateDto::Ca),
+            },
+            summary: None,
         })
     );
     assert!(world.sent_nothing());
     assert_eq!(world.identity.pin().await.unwrap(), None);
+}
+
+/// The read says what pairing changes on this machine, from its
+/// configuration, before anything is sent (#2219).
+#[tokio::test]
+async fn a_token_read_says_what_pairing_changes_on_the_machine() {
+    let world = world();
+    let config = Arc::new(InMemoryConfigStore::new());
+    config.save(&photos_and_spare()).await.unwrap();
+    let token = world.token().await;
+    let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
+    assert_eq!(
+        page.read(&token).await.unwrap().summary,
+        Some(PairingSummaryDto {
+            pausing: vec!["photos".to_owned()],
+            pausing_more: 0,
+            hub_commands: true,
+            left_out: vec!["spare".to_owned()],
+            left_out_more: 0,
+        })
+    );
+    assert!(world.sent_nothing());
+}
+
+/// What the read says the report leaves out is what the report then does,
+/// the floors the machine keeps included (#2219).
+#[tokio::test]
+async fn a_token_read_leaves_out_what_the_report_does() {
+    let world = world();
+    let (filled, floors) = filled_by_floors();
+    let config = Arc::new(InMemoryConfigStore::new());
+    config.save(&filled).await.unwrap();
+    let cache = Arc::new(InMemoryLeaseCache::default());
+    let token = world.token().await;
+    let page = world.page_saying(config, cache.clone());
+    let left_out = async || page.read(&token).await.unwrap().summary.unwrap().left_out;
+    assert_eq!(left_out().await, Vec::<String>::new());
+    cache.save(&floors).await.unwrap();
+    assert_eq!(left_out().await, ["repo-72"]);
+}
+
+/// A machine whose configuration or leases can't be read still shows the
+/// hub, and says nothing of what pairing changes rather than a guess: the
+/// page then says it can't tell (#2219).
+#[tokio::test]
+async fn a_token_read_guesses_nothing_the_machine_cant_read() {
+    let world = world();
+    let token = world.token().await;
+    let config = Arc::new(InMemoryConfigStore::new());
+    config.save(&photos_and_spare()).await.unwrap();
+    for page in [
+        world.page_saying(
+            Arc::new(ConfigUnreadable),
+            Arc::new(InMemoryLeaseCache::default()),
+        ),
+        world.page_saying(config, Arc::new(LeasesUnreadable)),
+    ] {
+        let shown = page.read(&token).await.unwrap();
+        assert_eq!(shown.hub.fingerprint, fingerprint_of(&token));
+        assert_eq!(shown.summary, None);
+    }
 }
 
 /// A plain address off this computer would show the token to the network:

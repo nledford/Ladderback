@@ -75,6 +75,10 @@ impl ScheduleStore for LockedSchedules {
         Err(locked())
     }
 
+    async fn replan_run(&self, _: &PlannedRun) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
     async fn skip_queued(
         &self,
         _: OperationId,
@@ -148,6 +152,22 @@ impl ScheduleStore for LockedSchedules {
     async fn forget_overdue_told(&self, _: &PlanId) -> Result<(), StoreError> {
         Err(locked())
     }
+
+    async fn record_restic_judgment(
+        &self,
+        _: &domain::RepositoryId,
+        _: &RepositoryAlias,
+        _: &domain::repository_activity::ResticJudgment,
+    ) -> Result<(), StoreError> {
+        Err(locked())
+    }
+
+    async fn restic_judgments(
+        &self,
+        _: crate::ports::RepositoryKey<'_>,
+    ) -> Result<Vec<domain::repository_activity::ResticJudgment>, StoreError> {
+        Err(locked())
+    }
 }
 
 fn at(text: &str) -> Timestamp {
@@ -177,16 +197,15 @@ fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
         changes: super::super::config_changes().1,
         pulse: Arc::new(crate::pulse::Pulse::new(clock)),
         overdue: None,
+        operations: Arc::new(crate::fakes::InMemoryOperationStore::new()),
     }
 }
 
 /// A configuration whose repository `nas` is maintained here and checked
 /// on `cron`, or not checked on a schedule for `None`.
 fn checked_on(cron: Option<&str>) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::File {
@@ -196,18 +215,15 @@ fn checked_on(cron: Option<&str>) -> AgentConfig {
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: Default::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules {
+        })
+        .with_maintenance(Maintenance::Local)
+        .with_schedules(MaintenanceSchedules {
             check: cron.map(|cron| ScheduledCheck {
                 schedule: Schedule::new(CronExpression::parse(cron).unwrap()),
                 read: DataRead::Structure,
             }),
             prune: None,
-        },
-    };
+        });
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

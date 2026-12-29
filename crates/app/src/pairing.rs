@@ -20,7 +20,7 @@ pub(crate) mod wire;
 
 pub use agent::{
     AgentHandshake, AgentPairing, AgentPairingError, AwaitingPaired, ChallengeRefused,
-    HubModeRefused, PairedHub, hub_mode_allowed,
+    HubModeRefused, PairedHub, hub_mode_allowed, may_pair,
 };
 pub use channel::{AgentChannel, ChannelError, HubGrants};
 pub use client::{PairFailure, PairWithHub};
@@ -52,7 +52,8 @@ pub use session::{
     SEQUENCE_ERROR, VERSION_MISMATCH,
 };
 pub use state::PairingState;
-pub use summary::pairing_summary;
+pub(crate) use summary::summary_now;
+pub use summary::{pairing_summary, pairing_summary_dto};
 pub use wire::{MAX_REPORTED_REPOSITORIES, ReadPage, page_fits, weighs_most};
 pub(crate) use wire::{fitted, plans_in_one_frame};
 

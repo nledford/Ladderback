@@ -96,7 +96,12 @@ async fn only_a_session_sends_a_machine_a_command() {
     assert!(queue.try_recv().is_err(), "nothing was sent");
     let on = Daemon::hub(true);
     let (machine, mut queue) = live(&on, Some(Accepts::all())).await;
-    let unsigned = on.send(run(LOOPBACK, &[], &machine, "photos")).await;
+    let unsigned = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        on.send(run(LOOPBACK, &[], &machine, "photos")),
+    )
+    .await
+    .expect("an unsigned command is refused within 5 s");
     assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
     let created = on
         .access
@@ -112,14 +117,26 @@ async fn only_a_session_sends_a_machine_a_command() {
         .await
         .unwrap();
     let bearer = [("authorization", format!("Bearer {}", created.text.expose()))];
+    let token_refused = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        on.send(run(LOOPBACK, &bearer, &machine, "photos")),
+    )
+    .await
+    .expect("a token's command is refused within 5 s");
     assert_eq!(
-        refusal(on.send(run(LOOPBACK, &bearer, &machine, "photos")).await).await,
+        refusal(token_refused).await,
         (StatusCode::FORBIDDEN, "api-token-permission".to_owned())
     );
     let session = on.signed_in().await;
     let cookie_only = [session[0].clone()];
+    let csrf_refused = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        on.send(cancel(REMOTE, &cookie_only, &machine)),
+    )
+    .await
+    .expect("a changed request without CSRF is refused within 5 s");
     assert_eq!(
-        refusal(on.send(cancel(REMOTE, &cookie_only, &machine)).await).await,
+        refusal(csrf_refused).await,
         (StatusCode::FORBIDDEN, "csrf-token-invalid".to_owned())
     );
     assert!(queue.try_recv().is_err(), "nothing was sent");

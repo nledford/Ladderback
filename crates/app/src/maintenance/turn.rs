@@ -1,4 +1,5 @@
 use super::*;
+use crate::ports::ScheduleStore;
 
 impl RunMaintenance {
     /// Takes the repository's slot of a run whose turn came at once, as
@@ -7,7 +8,9 @@ impl RunMaintenance {
     pub async fn start_turn(&self, turn: TurnNow) -> Result<PreparedMaintenance, MaintenanceError> {
         let TurnNow { assessment, place } = turn;
         let operation = self.queued(&assessment);
-        Ok(self.take_slot(assessment, operation, Some(place)).await?)
+        Ok(self
+            .take_slot(assessment, operation, Some(place), None)
+            .await?)
     }
 
     /// Waits for the turn of a run that waits for it, or for `cancel`, and
@@ -38,7 +41,8 @@ impl RunMaintenance {
         if !turn {
             return self.canceled_waiting(operation, place).await;
         }
-        self.run_turn(assessment, operation, place, cancel).await
+        self.run_turn(assessment, operation, place, None, cancel)
+            .await
     }
 
     /// Ends `operation`, which waited in `place` and was canceled before
@@ -54,17 +58,19 @@ impl RunMaintenance {
     }
 
     /// Runs `operation`, whose turn came in `place`, as
-    /// [`Self::run_waiting`] does once it comes.
+    /// [`Self::run_waiting`] does once it comes. `judgments` keeps what a
+    /// scheduled prune finds of restic at its turn; none for a person's run.
     pub(super) async fn run_turn(
         &self,
         assessment: MaintenanceAssessment,
         mut operation: Operation,
         place: Place,
+        judgments: Option<&dyn ScheduleStore>,
         cancel: impl Future<Output = ()> + Send,
     ) -> Finished {
         let alias = assessment.alias.clone();
         match self
-            .take_slot(assessment, operation.clone(), Some(place))
+            .take_slot(assessment, operation.clone(), Some(place), judgments)
             .await
         {
             Ok(prepared) => self.execute(prepared, cancel).await,

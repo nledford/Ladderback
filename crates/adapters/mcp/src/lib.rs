@@ -287,8 +287,8 @@ pub const STATUS_RESOURCE_DESCRIPTION: &str = "What the status tool answers: eac
     attempt; the repositories this machine maintains, each with its last check and the kinds \
     of its scheduled runs that didn't run at least three times in a row, each skipped or, for \
     a prune, refused before it ran, at least one skipped; the repositories that need \
-    attention for what they hold, such as an incomplete index, and whether this machine's own \
-    check ends it; whether this machine is covered; and the Full Disk Access state.";
+    attention, as for an incomplete index or for restic found writing to them, and whether this \
+    machine ends it; whether this machine is covered; and the Full Disk Access state.";
 
 /// Whether `operation` is queued or running: not finished yet.
 fn is_unfinished(operation: &OperationSummaryDto) -> bool {
@@ -1051,8 +1051,8 @@ fn tools() -> Vec<Tool> {
              scheduled runs that didn't run at least three times in a row, each skipped or, for a \
              prune, refused before it ran, at least one skipped; \
              the repositories that need \
-             attention for what they hold, such as an incomplete index, and whether this \
-             machine's own check ends it; whether this machine is covered; the Full Disk \
+             attention, as for an incomplete index or for restic found writing to them, and whether \
+             this machine ends it; whether this machine is covered; the Full Disk \
              Access state; this program's build and, in connect mode, the daemon's \
              build, sign-in state and exposure.",
             no_arguments(),

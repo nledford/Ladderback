@@ -167,8 +167,9 @@ async fn a_live_machine_that_doesnt_answer_in_15_seconds_is_no_answer() {
 async fn a_third_read_of_a_busy_machine_is_refused_at_once() {
     let daemon = Daemon::hub(false);
     let (machine, mut queue) = live(&daemon, Some(Accepts::all())).await;
-    let mut first = Box::pin(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
-    let mut second = Box::pin(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
+    let mut first = std::pin::pin!(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
+    let mut second =
+        std::pin::pin!(daemon.send(read_log(LOOPBACK, &[], &machine, &failed(), None)));
     assert!(futures::poll!(first.as_mut()).is_pending());
     assert!(futures::poll!(second.as_mut()).is_pending());
     let third = tokio::time::timeout(
@@ -286,9 +287,12 @@ async fn only_a_session_reads_a_machines_log() {
 
     let on = Daemon::hub(true);
     let (machine, mut queue) = live(&on, Some(Accepts::all())).await;
-    let unsigned = on
-        .send(read_log(LOOPBACK, &[], &machine, &failed(), None))
-        .await;
+    let unsigned = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        on.send(read_log(LOOPBACK, &[], &machine, &failed(), None)),
+    )
+    .await
+    .expect("an unsigned read is refused within 5 s");
     assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
     assert!(queue.try_recv().is_err(), "nothing was sent");
     let session = on.signed_in().await;

@@ -644,7 +644,6 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
         repositories.update(|rows| maintenance::remember(rows, &alias, maintained));
         read_list.run(false);
     });
-    let picker = Arc::clone(&localizer);
     // Whether the reading reached no daemon counts only until the list has
     // come: a later reading that fails says so in the heading, and leaves
     // the buttons, and the focus on one, as they were.
@@ -675,21 +674,27 @@ pub(crate) fn Snapshots(localizer: Arc<Localizer>) -> impl IntoView {
                 aliases
                     .into_iter()
                     .map(|(alias, maintained, ..)| {
-                        let label = text_with(
-                            &picker,
-                            msg::UI_SNAPSHOTS_OF,
-                            &[("alias", MsgArg::Text(alias.clone()))],
-                        );
-                        // A reading that reached no daemon brings no repositories: the
-                        // page says it can't reach Ladderback, and waits for nothing.
+                        let shown = alias.clone();
+                        // The alias is data, in its own <bdi>, so it runs its own way
+                        // and a pseudolocale leaves it as it is. A reading that reached
+                        // no daemon brings no repositories: the page says it can't reach
+                        // Ladderback, and waits for nothing.
                         view! {
-                            <Button
-                                content=Content::Text(label.into())
-                                on_press=Callback::new(move |()| {
-                                    chosen.set(Some((alias.clone(), maintained)));
-                                    picks.update(|picks| *picks = picks.wrapping_add(1));
-                                })
-                            />
+                            <bdi>
+                                <Button
+                                    content=Content::Text(Signal::stored(alias.clone()))
+                                    current=Signal::derive(move || {
+                                        chosen
+                                            .with(|chosen| {
+                                                chosen.as_ref().is_some_and(|(picked, _)| *picked == shown)
+                                            })
+                                    })
+                                    on_press=Callback::new(move |()| {
+                                        chosen.set(Some((alias.clone(), maintained)));
+                                        picks.update(|picks| *picks = picks.wrapping_add(1));
+                                    })
+                                />
+                            </bdi>
                         }
                     })
                     .collect_view()
@@ -847,10 +852,16 @@ fn Repository(
     // when it comes, as a condition is everywhere it is told, and not again
     // when another comes or goes beside it.
     let conditions = Memo::new(move |_| page.standing.with(|standing| standing.conditions.clone()));
+    let locks_unseen =
+        Memo::new(move |_| page.standing.with(|standing| standing.restic_locks_unseen));
     Effect::new(move |said: Option<Vec<RepositoryConditionDto>>| {
         let now = conditions.get();
         for condition in maintenance::newly_needed(&said.unwrap_or_default(), &now) {
-            let alert = maintenance::condition_alert(condition, page.maintained.get_untracked());
+            let alert = maintenance::condition_alert(
+                condition,
+                page.maintained.get_untracked(),
+                locks_unseen.get_untracked(),
+            );
             say(Politeness::Assertive, &page.plain(alert.said));
         }
         now
@@ -858,10 +869,14 @@ fn Repository(
     let condition_alerts = move || {
         let maintained = page.maintained.get();
         let now = conditions.get();
+        let unseen = locks_unseen.get();
         let check = maintenance::offers_check(&now, maintained).then(|| condition_check_view(page));
         let alerts = now
             .into_iter()
-            .map(|condition| condition_alert_view(page, condition, maintained))
+            .map(|condition| {
+                let alert = maintenance::condition_alert(condition, maintained, unseen);
+                condition_alert_view(page, alert)
+            })
             .collect::<Vec<_>>();
         view! {
             {alerts}
@@ -1063,17 +1078,12 @@ fn Repository(
     }
 }
 
-/// The alert of the repository's `condition`, as `maintenance::condition_alert`
-/// decides it for a repository this agent `maintained` or not: what is
-/// wrong, then, when there is one, the next step with the guide's section on
-/// damage. The check that ends a condition is offered once, after every
-/// alert, by [`condition_check_view`].
-fn condition_alert_view(
-    page: Page,
-    condition: RepositoryConditionDto,
-    maintained: bool,
-) -> impl IntoView {
-    let alert = maintenance::condition_alert(condition, maintained);
+/// The `alert` of one of the repository's conditions, as
+/// `maintenance::condition_alert` decides it: what is wrong, then, when
+/// there is one, the next step with the guide's section on damage. The check
+/// that ends a condition is offered once, after every alert, by
+/// [`condition_check_view`].
+fn condition_alert_view(page: Page, alert: maintenance::ConditionAlert) -> impl IntoView {
     let guide = alert
         .guide
         .then(|| Destination::outside(DAMAGE_GUIDE_URL))

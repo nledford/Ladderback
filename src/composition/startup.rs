@@ -402,6 +402,7 @@ impl Background {
                 Arc::new(SystemClock),
             ))
         });
+        let operations = Arc::clone(&self.store);
         let scheduling = async {
             resume_queued(
                 self.queued,
@@ -433,6 +434,7 @@ impl Background {
                 changes: self.changes,
                 pulse: self.pulse,
                 overdue,
+                operations,
             }
             .run()
             .await;

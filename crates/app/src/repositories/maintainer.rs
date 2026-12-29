@@ -162,22 +162,17 @@ mod tests {
     }
 
     fn maintained_here() -> AgentConfig {
-        let entry = RepositoryConfig {
-            locations: Default::default(),
-            id: Some(repository()),
-            settings: RepositorySettings {
+        let entry = RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/srv/demo/repo".to_owned(),
                 repo_hot: None,
                 password: SecretRef::Inline(SecretValue::new("demo-password")),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::Local,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        };
+            })
+            .with_id(Some(repository()))
+            .with_maintenance(Maintenance::Local);
         AgentConfig::new(
             Default::default(),
             Default::default(),

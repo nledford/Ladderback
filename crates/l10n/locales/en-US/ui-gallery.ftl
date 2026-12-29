@@ -1038,6 +1038,9 @@ ui-gallery-button-delete = Delete the demo snapshot
 # state.
 ui-gallery-button-hidden-files = Show the demo's hidden files
 
+# A demo button that is the current one of a group of buttons.
+ui-gallery-button-current = Demo current page
+
 # A demo form's submit button, and what the page says politely when the
 # form is sent.
 ui-gallery-button-send = Send the demo form

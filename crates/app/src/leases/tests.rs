@@ -556,7 +556,7 @@ impl LeaseCache for Unreadable {
 
 /// A cache whose leases can't be read, but which reads that the machine
 /// never left a hub.
-struct LeasesUnreadable;
+pub(crate) struct LeasesUnreadable;
 
 #[async_trait::async_trait]
 impl LeaseCache for LeasesUnreadable {
@@ -603,7 +603,7 @@ impl LeaseCache for LeasesUnreadable {
 }
 
 /// A configuration that can't be read.
-struct ConfigUnreadable;
+pub(crate) struct ConfigUnreadable;
 
 fn config_error() -> crate::ports::ConfigError {
     crate::ports::ConfigError::Unavailable {
@@ -652,25 +652,20 @@ async fn photos_with(
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, RepositoryConfig, RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/photos".to_owned(),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(id)
+        .with_maintenance(maintenance);
     let config = AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),
@@ -929,25 +924,21 @@ fn many(count: u8) -> domain::planning::AgentConfig {
         Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
     };
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
-        RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
-    let entry = |location: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
-            repository: format!("/srv/{location}"),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+    let entry = |location: &str, id: Option<RepositoryId>, maintenance| {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repository: format!("/srv/{location}"),
+                repo_hot: None,
+                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            })
+            .with_id(id)
+            .with_maintenance(maintenance)
     };
     let mut repositories: BTreeMap<RepositoryAlias, RepositoryConfig> = (0..count)
         .map(|n| {
@@ -2011,25 +2002,21 @@ fn hub_first(local: u8) -> domain::planning::AgentConfig {
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
-        RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
-    let entry = |n: u8, maintenance| RepositoryConfig {
-        locations: Default::default(),
-        id: Some(numbered(n)),
-        settings: RepositorySettings {
-            repository: format!("/srv/{n}"),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+    let entry = |n: u8, maintenance| {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repository: format!("/srv/{n}"),
+                repo_hot: None,
+                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            })
+            .with_id(Some(numbered(n)))
+            .with_maintenance(maintenance)
     };
     let repositories = (0..3)
         .map(|n| (format!("hub-{n}"), entry(n, Maintenance::Hub)))

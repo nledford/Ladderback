@@ -751,6 +751,7 @@ impl SchedulerWorld {
                 events: self.events.clone(),
                 // The scenarios' changes are read at the next wake check.
                 changes: app::schedule::config_changes().1,
+                operations: self.store.clone(),
                 pulse: Arc::new(app::pulse::Pulse::new(self.clock.clone())),
                 // Told by the scenario's notification rules, once the agent
                 // starts.
@@ -922,10 +923,8 @@ fn demo_repository_id() -> RepositoryId {
 }
 
 pub(super) fn demo_repository() -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(demo_repository_id()),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::File {
@@ -935,12 +934,8 @@ pub(super) fn demo_repository() -> RepositoryConfig {
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(Some(demo_repository_id()))
 }
 
 /// A valid configuration holding `plans`, each on the demo repository, for
@@ -970,14 +965,7 @@ pub fn config_with_plans(plans: &[(&str, &str)], id: fn(&str) -> RepositoryId) -
     let mut listed: Vec<Plan> = Vec::new();
     for (name, on) in plans {
         let repository = RepositoryAlias::parse(on).expect("the scenario's alias is valid");
-        repositories.insert(
-            repository.clone(),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: Some(id(on)),
-                ..demo_repository()
-            },
-        );
+        repositories.insert(repository.clone(), demo_repository().with_id(Some(id(on))));
         if listed.iter().all(|plan| plan.id != plan_id(name)) {
             listed.push(plan_on(name, repository));
         }
@@ -1144,6 +1132,29 @@ fn network_back(agent: &mut Agent, seconds: i64) {
 async fn schedule_removed(agent: &mut Agent, name: String) {
     agent.scheduler.plan(&name).schedule = None;
     agent.scheduler.save().await;
+}
+
+#[then(regex = r#"^the agent's status says the plan "([^"]+)" is (not )?overdue$"#)]
+async fn status_overdue(agent: &mut Agent, name: String, not: String) {
+    let world = &agent.scheduler;
+    let read = app::status::ReadStatus::new(
+        world.config.clone(),
+        world.store.clone(),
+        world.schedules.clone(),
+        world.clock.clone(),
+        world.zone.clone(),
+        Arc::new(app::fakes::FakeKeyringPlatform::new(
+            domain::secrets::KeyringReach::WhileLoggedIn,
+        )),
+    );
+    let status = read.read().await.expect("the status summary is read");
+    let plan = plan_id(&name);
+    let standing = status
+        .plans
+        .iter()
+        .find(|standing| standing.plan == plan)
+        .unwrap_or_else(|| panic!("the summary has no plan {name}"));
+    assert_eq!(standing.overdue, not.is_empty(), "{name}");
 }
 
 #[then(expr = "the plan {string} ran once, on schedule, at {string}")]

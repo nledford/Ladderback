@@ -596,7 +596,7 @@ async fn the_hub_sends_a_machine_at_most_its_commands_an_hour() {
         .went_live_taking(agent_id(1), 1, Box::new(|| {}), Some(Accepts::all()))
         .await;
     let mut sent = async || {
-        let mut asked = Box::pin(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
+        let mut asked = std::pin::pin!(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
         let pending = futures::poll!(asked.as_mut()).is_pending();
         pending && queue.next().now_or_never().flatten().is_some()
     };
@@ -653,7 +653,7 @@ async fn a_command_the_hub_couldnt_send_isnt_counted() {
         .pairing
         .went_live_taking(agent_id(1), 2, Box::new(|| {}), Some(Accepts::all()))
         .await;
-    let mut asked = Box::pin(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
+    let mut asked = std::pin::pin!(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
     assert!(
         futures::poll!(asked.as_mut()).is_pending(),
         "the hub refused the first command it could send"
