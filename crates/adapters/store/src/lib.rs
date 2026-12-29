@@ -844,6 +844,8 @@ impl OperationStore for SqliteStore {
         let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let after = query.after.map(|after| after.as_uuid().to_string());
         let plan = query.plan.as_ref().map(PlanId::as_str);
+        let since = query.since.map(|at| at.as_millisecond());
+        let until = query.until.map(|at| at.as_millisecond());
         let _call = self.call().await;
         // One read transaction: the rows and their warning codes are one
         // snapshot, so a save that lands in between can't be seen half done.
@@ -855,6 +857,10 @@ impl OperationStore for SqliteStore {
                     .bind(codec::kind_text(runs.kind))
                     .bind(plan)
                     .bind(plan)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -866,12 +872,20 @@ impl OperationStore for SqliteStore {
                     .bind(plan)
                     .bind(plan)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
             }
             (None, None, None) => {
                 sqlx::query(sql::LIST_FIRST_PAGE)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -879,6 +893,10 @@ impl OperationStore for SqliteStore {
             (None, None, Some(after)) => {
                 sqlx::query(sql::LIST_AFTER)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -886,6 +904,10 @@ impl OperationStore for SqliteStore {
             (None, Some(plan), None) => {
                 sqlx::query(sql::LIST_PLAN_FIRST_PAGE)
                     .bind(plan)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -894,6 +916,10 @@ impl OperationStore for SqliteStore {
                 sqlx::query(sql::LIST_PLAN_AFTER)
                     .bind(plan)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await

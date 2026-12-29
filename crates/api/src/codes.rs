@@ -835,8 +835,9 @@ pub enum ErrorCode {
         kind: ArgKind::Text,
         optional: false,
     }],
-    /// A history request's cursor is not an operation's ID. The argument
-    /// `cursor` is what was sent.
+    /// A list request's cursor token cannot be decoded, belongs to another
+    /// list, or was issued under different filters. The argument `cursor` is
+    /// what was sent.
     InvalidCursor => &[ArgSpec {
         name: "cursor",
         kind: ArgKind::Text,

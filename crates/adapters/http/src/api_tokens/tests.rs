@@ -160,9 +160,10 @@ impl crate::Operations for Recorder {
         _plan: Option<String>,
         _after: Option<String>,
         _limit: Option<u64>,
+        _window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, crate::HistoryError> {
         Ok(api::OperationsPageDto {
-            operations: vec![failed_on_a_file()],
+            items: vec![failed_on_a_file()],
             next: None,
         })
     }
@@ -2027,7 +2028,7 @@ async fn operation_shown_to(daemon: &Daemon, request: Request) -> serde_json::Va
     if body["operation"].is_object() {
         body["operation"].clone()
     } else {
-        body["operations"][0].clone()
+        body["items"][0].clone()
     }
 }
 

@@ -207,7 +207,7 @@ async fn what_hooks_printing_secrets_left(
         .await
         .expect("the run ends");
 
-    let page = Operations::history(&runner, None, None, None)
+    let page = Operations::history(&runner, None, None, None, api::TimeWindow::default())
         .await
         .expect("the history reads");
     let row = serde_json::to_string(&page).expect("the history serializes");

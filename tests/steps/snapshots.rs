@@ -99,6 +99,8 @@ pub struct SnapshotsSetup {
     backed_up_from: Option<PathBuf>,
     /// The status and body of the daemon's answer to a listing over HTTP.
     answered: Option<(u16, String)>,
+    /// The (id, time) pairs visited by a paged HTTP walk.
+    walked: Option<Vec<(String, String)>>,
 }
 
 impl Agent {
@@ -373,6 +375,85 @@ async fn listed_over_http(agent: &mut Agent, alias: String) {
     let answer =
         blocking(move || super::operations_steps::exchange_at(addr, "GET", &path, "")).await;
     agent.snapshots.answered = Some(answer);
+}
+
+/// One successful page of the snapshots route, for the paged scenarios.
+async fn snapshots_page(agent: &Agent, query: &str) -> serde_json::Value {
+    let addr = agent.events.addr();
+    let path = format!("/api/v1/repositories/demo/snapshots?{query}");
+    let (status, body) =
+        blocking(move || super::operations_steps::exchange_at(addr, "GET", &path, "")).await;
+    assert_eq!(status, 200, "the snapshots page answers: {body}");
+    serde_json::from_str(&body).unwrap_or_else(|error| panic!("the page is JSON: {error}: {body}"))
+}
+
+fn page_rows(page: &serde_json::Value) -> Vec<(String, String)> {
+    page.get("items")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("a page lists items: {page}"))
+        .iter()
+        .map(|item| {
+            (
+                item.get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("a snapshot ID")
+                    .to_owned(),
+                item.get("time")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("a snapshot time")
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[when(
+    "the snapshots are walked over HTTP two at a time with another snapshot taken between pages"
+)]
+async fn walk_snapshots_with_insert(agent: &mut Agent) {
+    let first = snapshots_page(agent, "limit=2").await;
+    let mut walked = page_rows(&first);
+    assert_eq!(walked.len(), 2, "the first page: {first}");
+    let cursor = first
+        .get("next")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("the first page has a cursor: {first}"))
+        .to_owned();
+    super::operations_steps::finished_backups(agent, 1, "home".to_owned()).await;
+    let second = snapshots_page(agent, &format!("after={cursor}&limit=2")).await;
+    assert_eq!(second.get("next"), None, "the last page: {second}");
+    walked.extend(page_rows(&second));
+    agent.snapshots.walked = Some(walked);
+}
+
+#[then("the three original snapshots are each listed once newest first")]
+fn original_snapshots_once(agent: &mut Agent) {
+    let walked = agent.snapshots.walked.take().expect("the paged walk ran");
+    let ids: Vec<&str> = walked.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids.len(), 3, "{walked:?}");
+    for (position, id) in ids.iter().enumerate() {
+        assert!(
+            !ids.iter().take(position).any(|seen| seen == id),
+            "a snapshot appears twice: {walked:?}"
+        );
+    }
+    let times: Vec<domain::Timestamp> = walked
+        .iter()
+        .map(|(_, time)| time.parse().expect("an RFC 3339 snapshot time"))
+        .collect();
+    assert!(
+        times.windows(2).all(|pair| pair[0] > pair[1]),
+        "newest first: {walked:?}"
+    );
+}
+
+#[when(expr = "the snapshots are requested over HTTP with query {string}")]
+async fn request_snapshots_with_query(agent: &mut Agent, query: String) {
+    let addr = agent.events.addr();
+    let path = format!("/api/v1/repositories/demo/snapshots?{query}");
+    let answer =
+        blocking(move || super::operations_steps::exchange_at(addr, "GET", &path, "")).await;
+    agent.repositories.api_last = Some(answer);
 }
 
 /// The engine's words name where it looked: an address that held a

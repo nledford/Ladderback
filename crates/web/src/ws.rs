@@ -907,7 +907,7 @@ pub(crate) fn watch(
                     // on the order answers arrive in.
                     if let Some(Got::Read(page)) = got {
                         if connection.builds() {
-                            state.set(OperationsState::from_history(page.operations, page.next));
+                            state.set(OperationsState::from_history(page.items, page.next));
                         } else {
                             state.update(|state| state.merge(page));
                         }
@@ -1161,7 +1161,7 @@ pub(crate) async fn settle(
             read_as::<OperationsPageDto>(&url, Asked::OnItsOwn, Some(patience)).await
         {
             let settled = page
-                .operations
+                .items
                 .iter()
                 .any(|summary| summary.id == operation && ended(&summary.status));
             state.update(|state| state.merge(page));

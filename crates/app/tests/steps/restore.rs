@@ -374,6 +374,8 @@ impl RestoreWorld {
                 runs: None,
                 after: None,
                 limit: PageSize::DEFAULT,
+                since: None,
+                until: None,
             })
             .await
             .expect("the log answers")

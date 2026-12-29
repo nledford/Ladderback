@@ -2533,10 +2533,10 @@ async fn a_refused_runs_history_row_says_what_the_command_said_masked_as_its_ref
         .push(&plan, domain::planning::Concurrency::default());
     PlanRuns::start(&runner, &plan, Trigger::Schedule, place, None).await;
 
-    let page = Operations::history(&runner, None, None, None)
+    let page = Operations::history(&runner, None, None, None, api::TimeWindow::default())
         .await
         .expect("the history reads");
-    let [row] = page.operations.as_slice() else {
+    let [row] = page.items.as_slice() else {
         panic!("one operation is recorded: {page:?}");
     };
     let failure = row.failure.as_ref().expect("the row says why it failed");
@@ -2865,10 +2865,10 @@ async fn a_resumed_backups_refusal_is_kept_masked_of_the_repositorys_secrets() {
     PlanRuns::resume(&runner, queued, None).await;
     until_ended(&store, id).await;
 
-    let page = Operations::history(&runner, None, None, None)
+    let page = Operations::history(&runner, None, None, None, api::TimeWindow::default())
         .await
         .expect("the history reads");
-    let [row] = page.operations.as_slice() else {
+    let [row] = page.items.as_slice() else {
         panic!("one operation is recorded: {page:?}");
     };
     let failure = row.failure.as_ref().expect("the row says why it failed");

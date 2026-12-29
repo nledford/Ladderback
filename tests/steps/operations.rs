@@ -81,6 +81,8 @@ pub struct Ops {
     page: Option<Page>,
     /// The file in the plan's source the backup waits on, until it is let go.
     waited_on: Option<WaitedOn>,
+    /// The operation IDs a paged history walk visited, in order.
+    walked: Vec<String>,
 }
 
 impl std::fmt::Debug for Ops {
@@ -170,7 +172,7 @@ pub(crate) async fn history_page(agent: &Agent, query: &str) -> serde_json::Valu
 
 /// The ids of a history page's operations, in order.
 fn page_ids(page: &serde_json::Value) -> Vec<String> {
-    page.get("operations")
+    page.get("items")
         .and_then(|ops| ops.as_array())
         .expect("the page lists operations")
         .iter()
@@ -191,13 +193,10 @@ pub(crate) async fn shows_status(agent: &Agent, id: &str, status: &str) {
     let started = Instant::now();
     loop {
         let page = history_page(agent, "limit=50").await;
-        let found = page
-            .get("operations")
-            .and_then(|ops| ops.as_array())
-            .map(|ops| {
-                ops.iter()
-                    .find(|op| op.get("id").and_then(serde_json::Value::as_str) == Some(id))
-            });
+        let found = page.get("items").and_then(|ops| ops.as_array()).map(|ops| {
+            ops.iter()
+                .find(|op| op.get("id").and_then(serde_json::Value::as_str) == Some(id))
+        });
         if let Some(Some(op)) = found {
             let now = op.get("status").and_then(serde_json::Value::as_str);
             if now == Some(status) {
@@ -258,7 +257,7 @@ pub(crate) async fn has_ended(agent: &Agent, id: &str) -> bool {
         "cancelled",
     ];
     let found = page
-        .get("operations")
+        .get("items")
         .and_then(|ops| ops.as_array())
         .and_then(|ops| {
             ops.iter().find_map(|op| {
@@ -415,7 +414,7 @@ fn the_refusal_says_what_the_command_said(agent: &mut Agent, said: String) {
 async fn lists_no_operation(agent: &mut Agent) {
     let page = history_page(agent, "limit=50").await;
     assert_eq!(
-        page.get("operations"),
+        page.get("items"),
         Some(&serde_json::json!([])),
         "the history page: {page}"
     );
@@ -728,7 +727,7 @@ async fn cancel_the_operation(agent: &mut Agent) {
             Some("operation-unknown") => true,
             Some("operation-not-running") => {
                 let page = history_page(agent, "limit=50").await;
-                page.get("operations")
+                page.get("items")
                     .and_then(|ops| ops.as_array())
                     .and_then(|ops| {
                         ops.iter().find(|op| {
@@ -819,7 +818,7 @@ async fn shows_failed(agent: &mut Agent) {
 /// The operation `id` as the history page lists it.
 async fn listed(agent: &Agent, id: &str) -> serde_json::Value {
     let page = history_page(agent, "limit=50").await;
-    page.get("operations")
+    page.get("items")
         .and_then(|ops| ops.as_array())
         .and_then(|ops| {
             ops.iter()
@@ -932,7 +931,17 @@ async fn newest_first(agent: &mut Agent) {
 #[then("the history page after the newest operation's cursor omits it")]
 async fn after_the_cursor(agent: &mut Agent) {
     let newest = agent.ops.the_operation();
-    let page = history_page(agent, &format!("after={newest}&limit=10")).await;
+    let first = history_page(agent, "limit=1").await;
+    assert_eq!(
+        page_ids(&first),
+        vec![newest.clone()],
+        "the newest page: {first}"
+    );
+    let cursor = first
+        .get("next")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("a cursor follows the newest page: {first}"));
+    let page = history_page(agent, &format!("after={cursor}&limit=10")).await;
     let ids = page_ids(&page);
     assert!(
         !ids.contains(&newest),
@@ -956,13 +965,106 @@ async fn filtered_to_the_plan(agent: &mut Agent, plan: String) {
     }
 }
 
-#[then("a history page asked for 1000 operations answers, not refuses")]
-async fn a_big_page_answers(agent: &mut Agent) {
-    let page = history_page(agent, "limit=1000").await;
-    assert!(
-        page.get("operations").is_some(),
-        "a limit over the cap is clamped, not refused"
+#[then("a history page asked for 0 or 201 operations is refused as invalid arguments")]
+async fn invalid_limits(agent: &mut Agent) {
+    for limit in ["0", "201"] {
+        let (status, body) = exchange(
+            agent,
+            "GET",
+            &format!("/api/v1/operations?limit={limit}"),
+            "",
+        );
+        assert_eq!(status, 400, "limit {limit}: {body}");
+        let refusal: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"));
+        assert_eq!(refusal["code"], "invalid-arguments", "{body}");
+        assert_eq!(
+            refusal["args"]["field"],
+            serde_json::json!({"type": "text", "value": "limit"}),
+            "{body}"
+        );
+        assert_eq!(
+            refusal["args"]["problem"],
+            serde_json::json!({"type": "text", "value": "invalid"}),
+            "{body}"
+        );
+    }
+}
+
+#[when("the history is walked two at a time with a new backup starting between pages")]
+async fn walk_with_insert(agent: &mut Agent) {
+    let first = history_page(agent, "limit=2").await;
+    let mut seen = page_ids(&first);
+    let mut next = first
+        .get("next")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    assert!(next.is_some(), "the first page has a following page");
+    let inserted = start_backup(agent, "home");
+    agent.ops.started.push(inserted.clone());
+    while let Some(cursor) = next.take() {
+        let page = history_page(agent, &format!("after={cursor}&limit=2")).await;
+        let ids = page_ids(&page);
+        assert!(
+            !ids.contains(&inserted),
+            "a run inserted between pages is not in an older page: {ids:?}"
+        );
+        seen.extend(ids);
+        next = page
+            .get("next")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+    }
+    agent.ops.walked = seen;
+}
+
+#[then("the history page's export window admits the runs and excludes a future window")]
+async fn export_window(agent: &mut Agent) {
+    let page = history_page(
+        agent,
+        "limit=10&since=2000-01-01T00:00:00Z&until=2999-01-01T00:00:00Z",
+    )
+    .await;
+    assert_eq!(page_ids(&page).len(), agent.ops.started.len());
+    for query in [
+        "limit=10&since=2999-01-01T00:00:00Z",
+        "limit=10&until=2000-01-01T00:00:00Z",
+    ] {
+        let page = history_page(agent, query).await;
+        assert!(page_ids(&page).is_empty(), "{query}: {page}");
+    }
+}
+
+#[then("a cursor issued under one plan is refused under another")]
+async fn cursor_bound_to_filter(agent: &mut Agent) {
+    let first = history_page(agent, "limit=1&plan=home").await;
+    let cursor = first
+        .get("next")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("a cursor follows the plan's first page: {first}"));
+    let (status, body) = exchange(
+        agent,
+        "GET",
+        &format!("/api/v1/operations?limit=1&plan=other&after={cursor}"),
+        "",
     );
+    assert_eq!(status, 400, "the cursor is refused: {body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"],
+        "invalid-cursor"
+    );
+}
+
+#[then("every operation that existed before the walk is visited exactly once")]
+fn visited_once(agent: &mut Agent) {
+    let expected: Vec<String> = agent.ops.started.iter().rev().skip(1).cloned().collect();
+    assert_eq!(agent.ops.walked, expected, "every older operation once");
+    let unique = agent
+        .ops
+        .walked
+        .iter()
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(unique.len(), agent.ops.walked.len(), "no duplicate rows");
 }
 
 #[then("the plan's finally hook has run")]

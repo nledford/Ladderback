@@ -286,30 +286,47 @@ pub(crate) const DROP_RETRY: &str = "DELETE FROM retry_state WHERE plan_id = ?";
 // so finding its last check doesn't read the rest of the log; the plan, when
 // one is named with them, only filters those.
 
-/// Parameter: how many rows.
-pub(crate) const LIST_FIRST_PAGE: &str = select_operations!(" ORDER BY id DESC LIMIT ?");
+// Each page query carries the export window as two nullable pairs: `since`
+// is inclusive and `until` is exclusive, in Unix milliseconds. A NULL bound
+// matches every row, so the six statements keep one shape for every caller.
 
-/// Parameters: the cursor, how many rows.
-pub(crate) const LIST_AFTER: &str = select_operations!(" WHERE id < ? ORDER BY id DESC LIMIT ?");
+/// Parameters: since twice, until twice, how many rows.
+pub(crate) const LIST_FIRST_PAGE: &str = select_operations!(
+    " WHERE (? IS NULL OR queued_at >= ?) AND (? IS NULL OR queued_at < ?)",
+    " ORDER BY id DESC LIMIT ?"
+);
 
-/// Parameters: the plan, how many rows.
-pub(crate) const LIST_PLAN_FIRST_PAGE: &str =
-    select_operations!(" WHERE plan_id = ? ORDER BY id DESC LIMIT ?");
+/// Parameters: the cursor, since twice, until twice, how many rows.
+pub(crate) const LIST_AFTER: &str = select_operations!(
+    " WHERE id < ? AND (? IS NULL OR queued_at >= ?) AND (? IS NULL OR queued_at < ?)",
+    " ORDER BY id DESC LIMIT ?"
+);
 
-/// Parameters: the plan, the cursor, how many rows.
-pub(crate) const LIST_PLAN_AFTER: &str =
-    select_operations!(" WHERE plan_id = ? AND id < ? ORDER BY id DESC LIMIT ?");
+/// Parameters: the plan, since twice, until twice, how many rows.
+pub(crate) const LIST_PLAN_FIRST_PAGE: &str = select_operations!(
+    " WHERE plan_id = ? AND (? IS NULL OR queued_at >= ?) AND (? IS NULL OR queued_at < ?)",
+    " ORDER BY id DESC LIMIT ?"
+);
 
-/// Parameters: the alias, the kind, the plan or NULL twice, how many rows.
+/// Parameters: the plan, the cursor, since twice, until twice, how many rows.
+pub(crate) const LIST_PLAN_AFTER: &str = select_operations!(
+    " WHERE plan_id = ? AND id < ? AND (? IS NULL OR queued_at >= ?) ",
+    "AND (? IS NULL OR queued_at < ?) ORDER BY id DESC LIMIT ?"
+);
+
+/// Parameters: the alias, the kind, the plan or NULL twice, since twice,
+/// until twice, how many rows.
 pub(crate) const LIST_RUNS_FIRST_PAGE: &str = select_operations!(
     " WHERE repo_alias = ? AND kind = ? AND (? IS NULL OR plan_id = ?) ",
+    "AND (? IS NULL OR queued_at >= ?) AND (? IS NULL OR queued_at < ?) ",
     "ORDER BY id DESC LIMIT ?"
 );
 
-/// Parameters: the alias, the kind, the plan or NULL twice, the cursor, how
-/// many rows.
+/// Parameters: the alias, the kind, the plan or NULL twice, the cursor,
+/// since twice, until twice, how many rows.
 pub(crate) const LIST_RUNS_AFTER: &str = select_operations!(
     " WHERE repo_alias = ? AND kind = ? AND (? IS NULL OR plan_id = ?) AND id < ? ",
+    "AND (? IS NULL OR queued_at >= ?) AND (? IS NULL OR queued_at < ?) ",
     "ORDER BY id DESC LIMIT ?"
 );
 

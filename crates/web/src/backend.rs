@@ -352,11 +352,11 @@ impl OperationsState {
             .drain(..)
             .map(|row| (row.summary.id.clone(), row))
             .collect();
-        let mut rows = Vec::with_capacity(page.operations.len());
+        let mut rows = Vec::with_capacity(page.items.len());
         // An operation the page names again is dropped, as `from_history`
         // drops it, and one a live event removed stays out.
-        let mut seen = HashSet::with_capacity(page.operations.len());
-        for mut summary in page.operations {
+        let mut seen = HashSet::with_capacity(page.items.len());
+        for mut summary in page.items {
             if !seen.insert(summary.id.clone()) || self.removed.contains(&summary.id) {
                 continue;
             }
@@ -1741,7 +1741,10 @@ mod tests {
 
     /// A page of the history, as the daemon answers it.
     fn page(operations: Vec<OperationSummaryDto>, next: Option<String>) -> OperationsPageDto {
-        OperationsPageDto { operations, next }
+        OperationsPageDto {
+            items: operations,
+            next,
+        }
     }
 
     #[test]

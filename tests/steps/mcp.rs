@@ -958,7 +958,7 @@ async fn lists_operations(agent: &mut Agent, limit: u64) {
 #[then(expr = "the result lists {int} operations and no page follows")]
 fn lists_operations_and_no_more(agent: &mut Agent, count: usize) {
     let content = content(agent);
-    let operations = content["operations"]
+    let operations = content["items"]
         .as_array()
         .unwrap_or_else(|| panic!("no operations: {content}"));
     assert_eq!(operations.len(), count, "{content}");

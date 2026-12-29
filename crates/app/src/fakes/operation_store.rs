@@ -176,6 +176,10 @@ impl OperationStore for InMemoryOperationStore {
             .filter(|(id, _)| query.after.is_none_or(|after| **id < after))
             .map(|(_, detail)| &detail.record)
             .filter(|record| {
+                query.since.is_none_or(|since| record.queued_at >= since)
+                    && query.until.is_none_or(|until| record.queued_at < until)
+            })
+            .filter(|record| {
                 query
                     .plan
                     .as_ref()

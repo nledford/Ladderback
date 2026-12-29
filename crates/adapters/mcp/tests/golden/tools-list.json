@@ -2933,22 +2933,21 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/OperationSummaryDto"
+          },
+          "type": "array"
+        },
         "next": {
           "type": [
             "string",
             "null"
           ]
-        },
-        "operations": {
-          "items": {
-            "$ref": "#/$defs/OperationSummaryDto"
-          },
-          "type": "array"
         }
       },
       "required": [
-        "operations",
-        "next"
+        "items"
       ],
       "type": "object"
     },

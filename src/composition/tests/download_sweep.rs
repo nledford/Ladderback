@@ -104,6 +104,8 @@ async fn the_sweep_gives_up_a_download_nobody_fetched_within_its_minute() {
             runs: None,
             after: None,
             limit: PageSize::DEFAULT,
+            since: None,
+            until: None,
         })
         .await
         .expect("the log reads")

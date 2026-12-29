@@ -205,7 +205,7 @@ fn keeps_its_id_and_key(agent: &mut Agent) {
 async fn history_shows_the_earlier_operations(agent: &mut Agent) {
     let page = history_page(agent, "limit=50").await;
     let listed: Vec<&str> = page
-        .get("operations")
+        .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the page lists operations")
         .iter()
@@ -468,7 +468,7 @@ async fn history_up_to_the_update(agent: &mut Agent) {
         .expect("the daemon ran a backup");
     let page = history_page(agent, "limit=50").await;
     let listed: Vec<&str> = page
-        .get("operations")
+        .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the page lists operations")
         .iter()

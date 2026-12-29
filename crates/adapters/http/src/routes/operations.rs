@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     AppState, CancelError, Canceller, HistoryError, LookupError, StartError, StartedOperation,
-    api_tokens, refused, refused_with, repositories, run_log_before, unavailable,
+    api_tokens, invalid_argument, refused, refused_with, repositories, run_log_before, unavailable,
 };
 
 /// The body `POST /api/v1/operations` takes.
@@ -69,8 +69,10 @@ pub(crate) async fn run_plan(
 #[derive(Deserialize, Default)]
 pub(crate) struct HistoryParams {
     after: Option<String>,
-    limit: Option<u64>,
+    limit: Option<String>,
     plan: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
 }
 
 /// One page of the operation history, newest first, including running
@@ -81,16 +83,25 @@ pub(crate) async fn list_operations(
     granted: Option<axum::Extension<api_tokens::Granted>>,
     axum::extract::Query(params): axum::extract::Query<HistoryParams>,
 ) -> Response {
+    let limit = match api::OPERATIONS_LIMITS.parse(params.limit.as_deref()) {
+        Ok(limit) => limit,
+        Err(_) => return invalid_argument("limit", api::ArgumentProblem::Invalid),
+    };
+    let window = match api::TimeWindow::parse(params.since.as_deref(), params.until.as_deref()) {
+        Ok(window) => window,
+        Err(error) => return invalid_argument(error.field(), api::ArgumentProblem::Invalid),
+    };
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
     match state
         .operations
-        .history(params.plan, params.after.clone(), params.limit)
+        .history(params.plan, params.after.clone(), Some(limit), window)
         .await
     {
         Ok(page) => {
             let page = match granted {
                 Some(axum::Extension(api_tokens::Granted(held))) => api::OperationsPageDto {
-                    operations: page
-                        .operations
+                    items: page
+                        .items
                         .into_iter()
                         .map(|summary| api_tokens::summary_shown(held, summary))
                         .collect(),

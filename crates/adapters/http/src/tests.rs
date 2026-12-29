@@ -297,14 +297,15 @@ impl Operations for Plans {
         _plan: Option<String>,
         after: Option<String>,
         _limit: Option<u64>,
+        _window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, HistoryError> {
         // A cursor that names no place to continue from is refused, as
         // the real log refuses it.
-        if after.is_some_and(|cursor| cursor.parse::<uuid::Uuid>().is_err()) {
+        if after.is_some() {
             return Err(HistoryError::BadCursor);
         }
         Ok(api::OperationsPageDto {
-            operations: vec![canned_summary()],
+            items: vec![canned_summary()],
             next: None,
         })
     }
@@ -332,6 +333,18 @@ impl Operations for Plans {
 
 /// Answers every repository but `missing`, with one snapshot.
 struct DemoCatalog;
+
+fn snapshot_for(n: u8, time: &str, label: &str) -> api::SnapshotDto {
+    api::SnapshotDto::new(
+        format!("{n:02x}").repeat(32),
+        time.to_owned(),
+        "demo-host".to_owned(),
+        label.to_owned(),
+        vec!["ladderback-plan:demo-home".to_owned()],
+        vec!["/home/demo".to_owned()],
+    )
+    .unwrap()
+}
 
 fn demo_snapshot() -> api::SnapshotDto {
     api::SnapshotDto::new(
@@ -423,8 +436,24 @@ impl Catalog for DemoCatalog {
             "empty" | "no-config" => Err(no_repository(&alias)),
             "rustic-said" => Err(rustic_said()),
             "slow" => Err(SnapshotsError::TimedOut),
+            "many" => Ok(api::SnapshotsDto {
+                items: vec![
+                    snapshot_for(1, "2026-11-09T10:00:00Z", "first"),
+                    snapshot_for(3, "2026-11-09T10:20:00Z", "third"),
+                    snapshot_for(2, "2026-11-09T10:10:00Z", "second"),
+                ],
+                next: None,
+            }),
+            "tie" => Ok(api::SnapshotsDto {
+                items: vec![
+                    snapshot_for(2, "2026-11-09T10:00:00Z", "two"),
+                    snapshot_for(1, "2026-11-09T10:00:00Z", "one"),
+                ],
+                next: None,
+            }),
             _ => Ok(api::SnapshotsDto {
-                snapshots: vec![demo_snapshot()],
+                items: vec![demo_snapshot()],
+                next: None,
             }),
         }
     }
@@ -1619,8 +1648,114 @@ async fn the_history_route_answers_one_page() {
     let response = get("/api/v1/operations").await;
     assert_eq!(response.status(), StatusCode::OK);
     let page: api::OperationsPageDto = serde_json::from_str(&body(response).await).unwrap();
-    assert_eq!(page.operations.len(), 1);
+    assert_eq!(page.items.len(), 1);
     assert_eq!(page.next, None);
+}
+
+#[tokio::test]
+async fn history_pages_refuse_bad_limits_windows_and_foreign_cursors() {
+    for query in [
+        "limit=0",
+        "limit=201",
+        "limit=many",
+        "since=yesterday",
+        "until=tomorrow",
+    ] {
+        let response = get(&format!("/api/v1/operations?{query}")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+        let refusal: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        assert_eq!(refusal["code"], "invalid-arguments", "{query}");
+        let field = if query.starts_with("limit") {
+            "limit"
+        } else if query.starts_with("since") {
+            "since"
+        } else {
+            "until"
+        };
+        assert_eq!(
+            refusal["args"]["field"],
+            serde_json::json!({"type": "text", "value": field}),
+            "{query}"
+        );
+        assert_eq!(
+            refusal["args"]["problem"],
+            serde_json::json!({"type": "text", "value": "invalid"}),
+            "{query}"
+        );
+    }
+    let foreign = api::PageCursor::new(
+        "snapshots",
+        &[("repository", "demo")],
+        "2026-11-09T10:15:00Z|abababababababababababababababababababababababababababababababab",
+    )
+    .token();
+    let response = get(&format!("/api/v1/operations?after={foreign}")).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body(response).await).unwrap()["code"],
+        "invalid-cursor"
+    );
+}
+
+#[tokio::test]
+async fn snapshot_pages_use_the_shared_cursor_and_refuse_bad_parameters() {
+    let first = get("/api/v1/repositories/many/snapshots?limit=2").await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first: serde_json::Value = serde_json::from_str(&body(first).await).unwrap();
+    let labels: Vec<&str> = first["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["third", "second"]);
+    let cursor = first["next"].as_str().expect("another snapshot follows");
+    let second = get(&format!(
+        "/api/v1/repositories/many/snapshots?after={cursor}&limit=2"
+    ))
+    .await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second: serde_json::Value = serde_json::from_str(&body(second).await).unwrap();
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    assert_eq!(second["items"][0]["label"], "first");
+    assert_eq!(second.get("next"), None);
+
+    for (query, code) in [
+        ("limit=0", "invalid-arguments"),
+        ("limit=201", "invalid-arguments"),
+        ("limit=many", "invalid-arguments"),
+        ("since=yesterday", "invalid-arguments"),
+        ("until=tomorrow", "invalid-arguments"),
+        ("after=not-a-cursor", "invalid-cursor"),
+        (
+            &format!("after={cursor}&since=2026-11-09T10:00:00Z"),
+            "invalid-cursor",
+        ),
+    ] {
+        let response = get(&format!("/api/v1/repositories/many/snapshots?{query}")).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+        let refusal: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        assert_eq!(refusal["code"], code, "{query}");
+    }
+    let filtered = get(
+        "/api/v1/repositories/many/snapshots?since=2026-11-09T10:10:00Z&until=2026-11-09T10:20:00Z",
+    )
+    .await;
+    assert_eq!(filtered.status(), StatusCode::OK);
+    let filtered: serde_json::Value = serde_json::from_str(&body(filtered).await).unwrap();
+    assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["label"], "second");
+
+    let tied = get("/api/v1/repositories/tie/snapshots").await;
+    assert_eq!(tied.status(), StatusCode::OK);
+    let tied: serde_json::Value = serde_json::from_str(&body(tied).await).unwrap();
+    let labels: Vec<&str> = tied["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["one", "two"], "equal times sort by ID ascending");
 }
 
 #[tokio::test]
@@ -2230,7 +2365,7 @@ async fn a_repository_snapshots_are_listed_newest_first() {
     assert_eq!(response.status(), StatusCode::OK);
     let wire: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
     assert_eq!(
-        wire["snapshots"][0]["id"],
+        wire["items"][0]["id"],
         "ab".repeat(32),
         "the snapshot the fake catalog holds"
     );

@@ -699,11 +699,7 @@ impl Server {
             plan: arguments.plan,
             host: arguments.host,
         };
-        let mut listed = self
-            .backend
-            .snapshots(arguments.repository)
-            .await?
-            .snapshots;
+        let mut listed = self.backend.snapshots(arguments.repository).await?.items;
         listed.retain(|snapshot| filter.keeps(snapshot));
         let (snapshots, next) = page(
             listed,

@@ -202,9 +202,9 @@ error-repository-read-timed-out = The repository did not answer in time, so what
 # $kind (text): the kind as it was sent.
 error-maintenance-kind-unknown = { -brand-name } does not run maintenance of kind { $kind }. Ask for forget, adopt, prune or check.
 
-# A list's cursor (the history's, or an MCP tool's) names no item of the list: it was never one, or the item it named has gone.
+# A list's cursor (the history's, a snapshot list's, or an MCP tool's) cannot be decoded, belongs to another list, or was issued under other filters.
 # $cursor (text): the cursor as it was sent.
-error-invalid-cursor = { -brand-name } could not continue the list from { $cursor }: no item of it has that cursor now. Ask for the list again from its start.
+error-invalid-cursor = { -brand-name } could not continue the list from { $cursor }: that cursor is not one this list can continue, or the list's filters changed. Ask for the list again from its start.
 
 # A call of an MCP tool gave an argument the tool does not take, left out one it needs, or gave one a value it does not take, so the tool did not run.
 # $field (text): the argument's name, as the tool's input schema or the call names it, such as plan or timeout.

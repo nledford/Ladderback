@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ErrorCode, ErrorDto, LocationTriedDto, WarningCode};
+use crate::{ErrorCode, ErrorDto, LocationTriedDto, PageDto, WarningCode};
 
 /// The step a running operation is in (technical design §3.1, §4.4; §16,
 /// decision 82), on the wire as its kebab-case name: `reading-index`. Closed
@@ -240,15 +240,10 @@ fn is_uuid(id: &str) -> bool {
         })
 }
 
-/// One page of the operation history: newest first, and `next` set when
-/// older operations remain.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub struct OperationsPageDto {
-    pub operations: Vec<OperationSummaryDto>,
-    pub next: Option<String>,
-}
+/// One page of the operation history: newest first, wrapped in the shared
+/// `{ items, next }` envelope (decision 259), with `next` set when older
+/// operations remain.
+pub type OperationsPageDto = PageDto<OperationSummaryDto>;
 
 /// One recorded warning of an operation's detail: its typed code and the
 /// free-form fields the engine reported.

@@ -435,6 +435,7 @@ impl crate::Operations for NoOperations {
         _plan: Option<String>,
         _after: Option<String>,
         _limit: Option<u64>,
+        _window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, crate::HistoryError> {
         Err(crate::HistoryError::BadCursor)
     }
