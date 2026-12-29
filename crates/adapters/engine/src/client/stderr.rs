@@ -191,14 +191,14 @@ mod tests {
     async fn a_stderr_line_over_the_cap_is_cut_and_the_lines_after_it_still_arrive() {
         capture_the_worker_log();
         let script = format!(
-            "cat >/dev/null; head -c {} /dev/zero | tr '\\0' x >&2; echo >&2; \
+            "cat >/dev/null; head -c {} /dev/zero | tr '\\0' z >&2; echo >&2; \
              echo 'stderr marker 2' >&2; echo '{}'",
             3 * MAX_MESSAGE_BYTES,
             result_line()
         );
         let engine = WorkerEngine::new("sh", ["-c", script.as_str()]);
         let _ = run(&engine).await.events.collect::<Vec<_>>().await;
-        let long = logged_soon(log::Level::Warn, |text| text.starts_with("xxxx"))
+        let long = logged_soon(log::Level::Warn, |text| text.starts_with("zzzz"))
             .await
             .expect("the long stderr line never reached the log");
         assert!(

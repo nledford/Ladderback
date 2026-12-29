@@ -461,6 +461,15 @@ exclude_re = [
     # `lower`'s `>` -> `>=` asks `current_nice` for nice 0, but `asks` only
     # reads the current nice when nice > 0, so the answer is never used.
     'crates/adapters/platform/src/priority\.rs:\d+:\d+: replace > with >= in <impl ProcessPriority for SystemPriority>::lower$',
+    # Engine code for other operating systems compiles out on Linux, where the
+    # mutation gate runs, so its mutants build unchanged and cannot be caught.
+    # Its non-Unix and non-Linux functions carry `_other` or `_not_linux`
+    # names, so these entries exclude only that code, never the Linux
+    # implementations.
+    'crates/adapters/engine/src/cache_lock\.rs.*: replace is_same_folder_other ',
+    'crates/adapters/engine/src/cache_owner\.rs.*: replace (identity_of_other|path_of_other) ',
+    'crates/adapters/engine/src/cache_owner\.rs.*: .* in (identity_of_other|path_of_other)$',
+    'crates/adapters/engine/src/client/stop\.rs.*: replace (exit_unreaped_not_linux|signal_group_other|signal_worker_other) ',
     # `store`'s `drive_flush::full_flush` runs only on macOS, where it asks
     # the drive's write-ahead log for a full flush; the mutation gate runs
     # on Linux, where the function is compiled out and its replacement builds
