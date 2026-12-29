@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::planning::{Maintenance, RepositoryConfig, RepositorySettings};
+use domain::planning::{RepositoryConfig, RepositorySettings};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
 use futures::StreamExt;
@@ -121,22 +121,14 @@ async fn a_read_the_engine_refuses_after_its_identify_is_refused_as_the_engine_r
     let mut unrecorded = access();
     unrecorded.entry = Some(SavedEntry {
         alias: RepositoryAlias::parse("demo").expect("an alias"),
-        entry: RepositoryConfig {
-            locations: Default::default(),
-            settings: RepositorySettings {
-                repository: "/srv/demo/repo".to_owned(),
-                repo_hot: None,
-                password: SecretRef::Inline(SecretValue::new("demo-password")),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            id: None,
-            maintenance: Maintenance::None,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        },
+        entry: RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: "/srv/demo/repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::Inline(SecretValue::new("demo-password")),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        }),
     });
     let clock = FakeClock::new(Timestamp::UNIX_EPOCH);
     let refused = list(

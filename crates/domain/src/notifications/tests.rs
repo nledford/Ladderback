@@ -752,10 +752,8 @@ fn a_rule_must_be_for_plans_the_configuration_has() {
         Hooks::default(),
         BTreeMap::from([(
             RepositoryAlias::parse("nas").unwrap(),
-            crate::planning::RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: crate::planning::RepositorySettings {
+            crate::planning::RepositoryConfig::test().with_settings(
+                crate::planning::RepositorySettings {
                     repository: "/srv/demo".to_owned(),
                     repo_hot: None,
                     password: env("DEMO_PASSWORD"),
@@ -763,11 +761,7 @@ fn a_rule_must_be_for_plans_the_configuration_has() {
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
                 },
-                maintenance: crate::planning::Maintenance::None,
-                group_by: Default::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            ),
         )]),
         vec![Plan::new(
             plan("home"),

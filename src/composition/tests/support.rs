@@ -144,17 +144,11 @@ pub(super) async fn runner_at_a_gate() -> (
         hooks,
         std::collections::BTreeMap::from([(
             alias.clone(),
-            domain::planning::RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings,
+            domain::planning::RepositoryConfig::test()
+                .with_settings(settings)
                 // This agent maintains it, so a preview and a run reach
                 // the engine.
-                maintenance: domain::planning::Maintenance::Local,
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            },
+                .with_maintenance(domain::planning::Maintenance::Local),
         )]),
         vec![domain::planning::Plan::new(
             domain::PlanId::parse("home").expect("a plan ID"),

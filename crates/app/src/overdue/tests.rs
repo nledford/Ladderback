@@ -14,8 +14,8 @@ use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, Hooks, Maintenance, Plan, RepositoryConfig,
-    RepositorySettings, Schedule, Source,
+    AgentConfig, AgentSettings, CronExpression, Hooks, Plan, RepositoryConfig, RepositorySettings,
+    Schedule, Source,
 };
 use domain::secrets::{KeyringEntry, SecretRef, SecretValue};
 use domain::{
@@ -60,22 +60,14 @@ fn op(n: u128) -> OperationId {
 /// channel at that URL and a rule of the same name that sends
 /// `backup.overdue` to it.
 fn config(unscheduled: &[&str], channels: &[(&str, SecretRef)]) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        settings: RepositorySettings {
-            repository: "/home/demo/scratch/nas".to_owned(),
-            repo_hot: None,
-            password: SecretRef::Inline(SecretValue::new("demo-password")),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        id: None,
-        maintenance: Maintenance::None,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+    let repository = RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: "/home/demo/scratch/nas".to_owned(),
+        repo_hot: None,
+        password: SecretRef::Inline(SecretValue::new("demo-password")),
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    });
     let plan = |name: &str| {
         Plan::new(
             plan_id(name),

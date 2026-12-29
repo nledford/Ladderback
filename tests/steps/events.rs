@@ -740,12 +740,8 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
         agent.backup.agent_hooks.clone(),
         std::collections::BTreeMap::from([(
             alias,
-            domain::planning::RepositoryConfig {
-                locations: Default::default(),
-                // What the configuration recorded when the repository was
-                // connected, once the scenario has made it known.
-                id: agent.backup.id.clone(),
-                settings: domain::planning::RepositorySettings {
+            domain::planning::RepositoryConfig::test()
+                .with_settings(domain::planning::RepositorySettings {
                     repository: match &agent.backup.location {
                         Some(location) => location.clone(),
                         None => repository.to_str().expect("a UTF-8 path").to_owned(),
@@ -759,13 +755,12 @@ pub(crate) async fn save_daemon_config_in(agent: &Agent, dir: &Path, keep_last: 
                     options: agent.backup.options.clone(),
                     options_hot: Default::default(),
                     options_cold: Default::default(),
-                },
+                })
+                // What the configuration recorded when the repository was
+                // connected, once the scenario has made it known.
+                .with_id(agent.backup.id.clone())
                 // This agent maintains it, so the maintenance scenarios run.
-                maintenance: domain::planning::Maintenance::Local,
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            },
+                .with_maintenance(domain::planning::Maintenance::Local),
         )]),
         vec![plan],
     )

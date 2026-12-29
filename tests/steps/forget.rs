@@ -10,7 +10,7 @@ use std::sync::Arc;
 use config_adapter::FileConfigStore;
 use cucumber::{given, then, when};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, KeepCount, Maintenance, Plan, RepositoryConfig,
+    AgentConfig, AgentSettings, Hooks, KeepCount, Maintenance, Plan, RepositoryConfig,
     RepositorySettings, RetentionPolicy,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -116,22 +116,16 @@ async fn save_config(agent: &mut Agent, retention: RetentionPolicy) {
     let mut repositories = BTreeMap::new();
     repositories.insert(
         alias(),
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: cold.to_str().expect("a UTF-8 path").to_owned(),
                 repo_hot: None,
                 password: SecretRef::Inline(SecretValue::new(PASSWORD)),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::Local,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+            })
+            .with_maintenance(Maintenance::Local),
     );
     let config = AgentConfig::new(
         AgentSettings::default(),

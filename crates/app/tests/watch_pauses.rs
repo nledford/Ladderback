@@ -21,7 +21,7 @@ use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::SecretRef;
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -46,22 +46,17 @@ fn alias(name: &str) -> RepositoryAlias {
 
 /// A repository at `path`, of ID `id` when known, maintained as `maintenance`.
 fn repository(path: &str, id: Option<RepositoryId>, maintenance: Maintenance) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: path.to_owned(),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(id)
+        .with_maintenance(maintenance)
 }
 
 /// `photos` (ID `a`) and `music` (ID `b`) maintained here, `films` (ID `c`)

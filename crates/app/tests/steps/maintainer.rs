@@ -73,15 +73,10 @@ fn elsewhere() -> RepositoryId {
 }
 
 async fn save_entry(agent: &mut Agent, name: &str, maintenance: &str, id: Option<RepositoryId>) {
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: agent.repositories.settings().clone(),
-        maintenance: Maintenance::parse(maintenance).expect("hub, local or none"),
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+    let entry = RepositoryConfig::test()
+        .with_settings(agent.repositories.settings().clone())
+        .with_id(id)
+        .with_maintenance(Maintenance::parse(maintenance).expect("hub, local or none"));
     let config = AgentConfig::new(
         Default::default(),
         Default::default(),

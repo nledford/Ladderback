@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use domain::execution::{FailureReason, PackFault};
-use domain::planning::{
-    AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
-};
+use domain::planning::{AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings};
 use domain::repository_activity::{LockCheck, ResticJudgment};
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{AgentId, OperationId, RepositoryId, SnapshotId, Timestamp, Uuid};
@@ -280,22 +278,16 @@ async fn maintaining_on(engine: Arc<Repository>, clock: Arc<FakeClock>) -> RunMa
 
 /// The configuration of the one repository, maintained by `maintenance`.
 fn maintained_by(maintenance: Maintenance) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("correct-horse".to_owned())),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(maintenance);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

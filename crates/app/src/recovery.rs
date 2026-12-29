@@ -780,10 +780,8 @@ mod tests {
         };
         use domain::secrets::{FileRead, SecretRef};
         let nas = domain::RepositoryAlias::parse("nas").unwrap();
-        let repository = RepositoryConfig {
-            locations: Default::default(),
-            id: Some(nas_id()),
-            settings: RepositorySettings {
+        let repository = RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/srv/demo-repo".to_owned(),
                 repo_hot: None,
                 password: SecretRef::File {
@@ -793,12 +791,8 @@ mod tests {
                 options: std::collections::BTreeMap::new(),
                 options_hot: std::collections::BTreeMap::new(),
                 options_cold: std::collections::BTreeMap::new(),
-            },
-            maintenance: Default::default(),
-            group_by: Default::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+            })
+            .with_id(Some(nas_id()));
         let mut home = Plan::new(
             PlanId::parse("home").unwrap(),
             nas.clone(),

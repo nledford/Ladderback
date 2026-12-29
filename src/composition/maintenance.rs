@@ -916,15 +916,9 @@ mod tests {
             domain::planning::Hooks::default(),
             std::collections::BTreeMap::from([(
                 alias(),
-                domain::planning::RepositoryConfig {
-                    locations: Default::default(),
-                    id: None,
-                    settings,
-                    maintenance: domain::planning::Maintenance::Local,
-                    group_by: Default::default(),
-                    hooks: Default::default(),
-                    schedules: Default::default(),
-                },
+                domain::planning::RepositoryConfig::test()
+                    .with_settings(settings)
+                    .with_maintenance(domain::planning::Maintenance::Local),
             )]),
             Vec::new(),
         )
@@ -1783,15 +1777,7 @@ mod tests {
             domain::planning::Hooks::default(),
             std::collections::BTreeMap::from([(
                 alias(),
-                domain::planning::RepositoryConfig {
-                    locations: Default::default(),
-                    id: None,
-                    settings,
-                    maintenance: domain::planning::Maintenance::None,
-                    group_by: Default::default(),
-                    hooks: Default::default(),
-                    schedules: Default::default(),
-                },
+                domain::planning::RepositoryConfig::test().with_settings(settings),
             )]),
             Vec::new(),
         )

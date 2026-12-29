@@ -912,9 +912,7 @@ impl FakeProfilesHarness {
         location: &str,
         notices: Vec<app::ports::ProfileNotice>,
     ) -> PathBuf {
-        use domain::planning::{
-            GroupBy, Hooks, Maintenance, Plan, RepositoryConfig, RepositorySettings, Source,
-        };
+        use domain::planning::{Hooks, Plan, RepositoryConfig, RepositorySettings, Source};
         use domain::secrets::{FileRead, SecretRef};
         let plan = Plan::new(
             domain::PlanId::parse("home").expect("a plan ID"),
@@ -933,15 +931,7 @@ impl FakeProfilesHarness {
             options_cold: Default::default(),
         };
         self.reader.script(Ok(app::ports::ImportedProfile {
-            repository: RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings,
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            repository: RepositoryConfig::test().with_settings(settings),
             plans: vec![plan],
             hooks: Hooks::default(),
             notices,

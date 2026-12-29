@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use domain::execution::plan_tags::{PlanTags, UserTag};
 use domain::planning::{
-    GroupBy, HookEntry, Hooks, KeepCount, Location, Maintenance, OnFailure, Plan, RepositoryConfig,
-    RepositorySettings, RetentionPolicy, Source,
+    HookEntry, Hooks, KeepCount, Location, OnFailure, Plan, RepositoryConfig, RepositorySettings,
+    RetentionPolicy, Source,
 };
 use domain::secrets::{CommandLine, FileRead, Part, SecretRef, SecretValue, Template};
 use domain::{AgentId, PlanId, RepositoryAlias, Uuid};
@@ -224,25 +224,17 @@ fn export(location: &str) -> Option<PlanExport> {
     plan.retention.keep_last = KeepCount::new(3).ok();
     Some(PlanExport {
         plan,
-        repository: RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: location.to_owned(),
-                repo_hot: None,
-                password: SecretRef::File {
-                    path: "/srv/demo-password".to_owned(),
-                    read: FileRead::FirstLine,
-                },
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
+        repository: RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: location.to_owned(),
+            repo_hot: None,
+            password: SecretRef::File {
+                path: "/srv/demo-password".to_owned(),
+                read: FileRead::FirstLine,
             },
-            maintenance: Maintenance::None,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        }),
         agent_hooks: Hooks::default(),
         agent: domain::planning::AgentSettings::default(),
         tags: PlanTags::new(plan_id, AgentId::from_uuid(Uuid::from_u128(1))),
