@@ -277,9 +277,12 @@ async fn exit_unreaped(leader: Option<u32>) -> WorkerExit {
 
 /// See [`WorkerExit::Unobservable`].
 #[cfg(not(all(target_os = "linux", not(target_env = "uclibc"))))]
-async fn exit_unreaped(_leader: Option<u32>) -> WorkerExit {
+async fn exit_unreaped_not_linux(_leader: Option<u32>) -> WorkerExit {
     WorkerExit::Unobservable
 }
+
+#[cfg(not(all(target_os = "linux", not(target_env = "uclibc"))))]
+use exit_unreaped_not_linux as exit_unreaped;
 
 #[derive(Clone, Copy)]
 enum Signal {
@@ -313,9 +316,12 @@ fn signal_group(leader: Option<u32>, signal: Signal) -> bool {
 }
 
 #[cfg(not(unix))]
-fn signal_group(_leader: Option<u32>, _signal: Signal) -> bool {
+fn signal_group_other(_leader: Option<u32>, _signal: Signal) -> bool {
     false
 }
+
+#[cfg(not(unix))]
+use signal_group_other as signal_group;
 
 /// Signals the worker alone, not what it started, on the terms of
 /// [`signal_group`].
@@ -330,9 +336,12 @@ fn signal_worker(leader: Option<u32>, signal: Signal) -> bool {
 }
 
 #[cfg(not(unix))]
-fn signal_worker(_leader: Option<u32>, _signal: Signal) -> bool {
+fn signal_worker_other(_leader: Option<u32>, _signal: Signal) -> bool {
     false
 }
+
+#[cfg(not(unix))]
+use signal_worker_other as signal_worker;
 
 /// The worker's stdout, shared by the job's events and its stop. A pipe
 /// keeps the waker of one reader only, so the two never read it at once:
