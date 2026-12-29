@@ -2,7 +2,7 @@
 
 **A machine keeps each operation's own log lines in its store, masked as they are written, and its Operations page reads them a page at a time. The hub reads the same pages while the machine is online, with a signed `Read` that changes nothing and a `ReadResult` that fits one frame. Each kind of read has its own name in `accepts`, so a machine that doesn't know one is never asked. `allow-hub-commands = false` still keeps the hub from reading. This replaces decision 187's `FetchLog`, which sent the last 256 KiB in chunks** (recorded 2026-12-03, #1725).
 
-**Amended by [decision 259](259-consent-to-hub-commands-is-given-to-one-hub.md)** (2026-12-22, #2220): what keeps the hub from reading is the machine's pin holding no `consent` to that hub, not `allow-hub-commands = false`.
+**Amended by [decision 260](260-consent-to-hub-commands-is-given-to-one-hub.md)** (2026-12-22, #2220): what keeps the hub from reading is the machine's pin holding no `consent` to that hub, not `allow-hub-commands = false`.
 
 **Amended 2026-12-04 (#1725, slice 2; chosen while building it, the maintainer may change any of it):** what the read on the link settled beyond points 4 to 8.
 

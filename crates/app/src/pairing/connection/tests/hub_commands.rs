@@ -182,7 +182,7 @@ async fn live_reader(hub: &Hub) -> crate::pairing::AgentChannel {
 /// the machine's pin names by then: after the pin moves to hub B with
 /// consent, as a token from the other hub of a forked recovery moves it
 /// (decision 212), hub A's command and read on the connection it still
-/// holds are refused, and nothing runs (I9, decision 259).
+/// holds are refused, and nothing runs (I9, decision 260).
 #[tokio::test]
 async fn a_hub_the_machine_left_commands_nothing_under_the_consent_to_the_next() {
     use crate::hub_commands::CommandAnswer;
@@ -255,7 +255,7 @@ async fn a_hub_the_machine_left_commands_nothing_under_the_consent_to_the_next()
 
 /// The answer given with an address the machine follows is kept for the hub
 /// it connected to, either way, and never for another its pin moved to
-/// meanwhile, nor in a pin with no room for it (decision 259).
+/// meanwhile, nor in a pin with no room for it (decision 260).
 #[tokio::test]
 async fn an_answer_on_the_hubs_commands_is_kept_for_the_hub_connected_to() {
     use crate::pairing::ConnectFailure;
@@ -714,7 +714,7 @@ async fn the_hub_sends_a_machine_at_most_its_commands_an_hour() {
         .went_live_taking(agent_id(1), 1, Box::new(|| {}), Some(Accepts::all()))
         .await;
     let mut sent = async || {
-        let mut asked = Box::pin(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
+        let mut asked = std::pin::pin!(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
         let pending = futures::poll!(asked.as_mut()).is_pending();
         pending && queue.next().now_or_never().flatten().is_some()
     };
@@ -771,7 +771,7 @@ async fn a_command_the_hub_couldnt_send_isnt_counted() {
         .pairing
         .went_live_taking(agent_id(1), 2, Box::new(|| {}), Some(Accepts::all()))
         .await;
-    let mut asked = Box::pin(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
+    let mut asked = std::pin::pin!(hub.pairing.command_asked(photos_asked_of(agent_id(1))));
     assert!(
         futures::poll!(asked.as_mut()).is_pending(),
         "the hub refused the first command it could send"

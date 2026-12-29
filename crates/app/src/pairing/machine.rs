@@ -189,7 +189,7 @@ impl ConnectToHub {
 
     /// Keeps in the pin whether the hub of `hub_key`, which this machine
     /// just connected to, may run and cancel its backups and read their run
-    /// logs (decision 259). Refused, and the pin left as it is, when it
+    /// logs (decision 260). Refused, and the pin left as it is, when it
     /// names another hub by then or has no room for the consent.
     pub async fn answer_commands(
         &self,

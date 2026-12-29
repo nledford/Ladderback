@@ -923,10 +923,8 @@ fn demo_repository_id() -> RepositoryId {
 }
 
 pub(super) fn demo_repository() -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(demo_repository_id()),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::File {
@@ -936,12 +934,8 @@ pub(super) fn demo_repository() -> RepositoryConfig {
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Default::default(),
-        group_by: Default::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(Some(demo_repository_id()))
 }
 
 /// A valid configuration holding `plans`, each on the demo repository, for
@@ -971,14 +965,7 @@ pub fn config_with_plans(plans: &[(&str, &str)], id: fn(&str) -> RepositoryId) -
     let mut listed: Vec<Plan> = Vec::new();
     for (name, on) in plans {
         let repository = RepositoryAlias::parse(on).expect("the scenario's alias is valid");
-        repositories.insert(
-            repository.clone(),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: Some(id(on)),
-                ..demo_repository()
-            },
-        );
+        repositories.insert(repository.clone(), demo_repository().with_id(Some(id(on))));
         if listed.iter().all(|plan| plan.id != plan_id(name)) {
             listed.push(plan_on(name, repository));
         }

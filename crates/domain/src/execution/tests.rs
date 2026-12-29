@@ -277,22 +277,16 @@ fn a_target_that_names_no_repository_is_on_none() {
 /// whose entry records `id` when it is known.
 fn nas_config(plans: &[&str], id: Option<RepositoryId>) -> AgentConfig {
     let nas = RepositoryAlias::parse("nas").unwrap();
-    let entry = crate::planning::RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: crate::planning::RepositorySettings {
+    let entry = crate::planning::RepositoryConfig::test()
+        .with_settings(crate::planning::RepositorySettings {
             repository: "/srv/nas".to_owned(),
             repo_hot: None,
             password: crate::secrets::SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance: crate::planning::Maintenance::None,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(id);
     let plans = plans
         .iter()
         .map(|plan| {

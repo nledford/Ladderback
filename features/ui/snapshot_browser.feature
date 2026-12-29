@@ -14,7 +14,7 @@ Feature: Browsing a snapshot's tree by keyboard
     And the plan "home" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the link to the newest snapshot of the plan "home"
     And I press Enter
@@ -33,7 +33,7 @@ Feature: Browsing a snapshot's tree by keyboard
     And the plan "home" has been backed up 1 times
     When I open the address "/snapshots"
     And I skip to the content
-    And I press Tab until focus is on the button "Snapshots of demo"
+    And I press Tab until focus is on the button "demo"
     And I press Enter
     And I press Tab until focus is on the link to the newest snapshot of the plan "home"
     Then no link in the main content is underlined, 1 in all

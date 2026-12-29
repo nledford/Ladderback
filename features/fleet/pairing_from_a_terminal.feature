@@ -56,7 +56,7 @@ Feature: Pairing a machine from a terminal
     And the machine's terminal neither said what pairing changes nor asked
 
   # A machine consents to one hub's commands as it pairs, and keeps the
-  # answer in its hub-pin, bound to that hub's key (#2220; decision 259).
+  # answer in its hub-pin, bound to that hub's key (#2220; decision 260).
   # `pair` says the answer it will keep before it pairs, whatever
   # config.toml offers.
   @e2e

@@ -60,7 +60,7 @@ Feature: Pairing a machine from its own page
     And the page has no accessibility violations
 
   # The review says the answer pairing keeps on the hub's commands, so a
-  # config.toml changed while it is open changes nothing (decision 259).
+  # config.toml changed while it is open changes nothing (decision 260).
   Scenario: Pairing keeps the answer the review showed on the hub's commands
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address

@@ -155,7 +155,7 @@ pub struct PairedHub {
     pub approved: bool,
     /// Whether the person let the hub run commands on this machine but the
     /// pin has no room to keep it, so the machine refuses them all the same
-    /// (decision 259).
+    /// (decision 260).
     pub consent_not_kept: bool,
 }
 

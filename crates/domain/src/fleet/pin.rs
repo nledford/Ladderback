@@ -677,7 +677,7 @@ impl HubPin {
     /// Whether this pin lets the hub of `hub_key` run and cancel backups
     /// and read their run logs: it pins that hub, and consents to it. A hub
     /// the machine no longer pins is never let by the consent to the one
-    /// that took its place (decision 259).
+    /// that took its place (decision 260).
     pub fn consents_to_commands_of(&self, hub_key: &PublicKey) -> bool {
         self.hub_key == *hub_key && self.consents_to_commands()
     }

@@ -139,6 +139,18 @@ Feature: The button
     And I press Space
     Then the button "Check the demo repository" is not busy, its icon back in its place
 
+  Scenario: A button that is the current one of its group says so and is drawn bolder
+    When I open the component gallery
+    And I skip to the content
+    And I press Tab until focus is on the button "Open the modal stand-in"
+    And I press Tab until focus is on the button "Filled Primary"
+    And I press Tab until focus is on the button "Demo work in progress"
+    And I press Tab until focus is on the button "Show the demo's hidden files"
+    Then the button "Show the demo's hidden files" is not marked as current, drawn at its resting weight
+    When I press Tab until focus is on the button "Demo current page"
+    Then the button "Demo current page" is marked as current, drawn bolder
+    And the "Button" demo has no accessibility violations
+
   Scenario: A toggle button keeps its one name and says it is pressed, drawn bolder with an inset edge
     When I open the component gallery
     And I skip to the content

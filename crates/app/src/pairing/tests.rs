@@ -1005,7 +1005,7 @@ async fn a_kept_pin_with_no_room_for_when_it_paired_pairs_all_the_same() {
 
 /// A pin with no room for the consent the person gave pairs all the same,
 /// takes none of the hub's commands, and the outcome says that it wasn't
-/// kept (decision 259); a pairing that asked for none says nothing of it.
+/// kept (decision 260); a pairing that asked for none says nothing of it.
 #[tokio::test]
 async fn a_consent_the_pin_has_no_room_for_is_said_not_kept() {
     let hub = Hub::new(1);

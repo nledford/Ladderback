@@ -373,7 +373,7 @@ pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
 
 /// Whether confirming the review lets the hub run commands on this
 /// machine: only as it said so ([`summary_said`]), so a configuration that
-/// changed since changes nothing the person confirmed (decision 259).
+/// changed since changes nothing the person confirmed (decision 260).
 pub(crate) fn consent_shown(summary: Option<&PairingSummaryDto>) -> bool {
     summary.is_some_and(|summary| summary.hub_commands)
 }

@@ -35,7 +35,7 @@ async fn logged_by_the_sync_loop(
         let lines = runtime.block_on(async {
             crate::test_log::capture_the_log();
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
             crate::test_log::logged_by("app::sync")
@@ -107,7 +107,7 @@ async fn a_stall_is_logged_once_and_not_as_a_connection_that_ended() {
 
 /// A machine whose pin holds no consent to its hub's commands says so once
 /// as it starts, and once more when it follows a recovery, which drops the
-/// consent; one that consents says nothing (decision 259). The words fit a
+/// consent; one that consents says nothing (decision 260). The words fit a
 /// person who refused them on purpose too.
 #[tokio::test]
 async fn a_machine_that_refuses_its_hubs_commands_says_so_once_for_each_hub_key() {
@@ -475,7 +475,7 @@ async fn told_once_a_connection(
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });

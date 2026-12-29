@@ -295,7 +295,7 @@ async fn a_token_for_another_hub_is_refused_when_read() {
 
 /// The pairing keeps the answer the review showed the person, whatever the
 /// machine's configuration says by then: nobody consents to what they
-/// weren't shown (decision 259).
+/// weren't shown (decision 260).
 #[tokio::test]
 async fn pairing_from_the_page_keeps_the_consent_the_person_was_shown() {
     for shown in [true, false] {

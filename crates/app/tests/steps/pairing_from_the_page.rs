@@ -16,7 +16,7 @@ use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::SecretRef;
 use domain::{RepositoryAlias, RepositoryId};
@@ -103,21 +103,18 @@ fn hub_fingerprint(token: &PairingToken) -> String {
 #[given(expr = "the machine's config asks to maintain {string} itself and leaves {string} out")]
 async fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
     let alias = |name: &str| RepositoryAlias::parse(name).expect("a repository alias");
-    let entry = |name: &str, id: Option<RepositoryId>, maintenance| RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
-            repository: format!("/srv/{name}"),
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: Default::default(),
-            options_hot: Default::default(),
-            options_cold: Default::default(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+    let entry = |name: &str, id: Option<RepositoryId>, maintenance| {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repository: format!("/srv/{name}"),
+                repo_hot: None,
+                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+                options: Default::default(),
+                options_hot: Default::default(),
+                options_cold: Default::default(),
+            })
+            .with_id(id)
+            .with_maintenance(maintenance)
     };
     let id = RepositoryId::parse(&"01".repeat(32)).expect("a repository ID");
     let repositories = [

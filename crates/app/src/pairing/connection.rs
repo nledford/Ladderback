@@ -198,7 +198,7 @@ pub(crate) enum Takes {
     /// As given; none said when the caller takes none.
     Said(Option<Accepts>),
     /// What these answers take from the hub the connection proves, asked
-    /// once it has: the pin's consent is to one hub (decision 259).
+    /// once it has: the pin's consent is to one hub (decision 260).
     AnsweredBy(Arc<AnswerHubCommands>),
 }
 
@@ -682,7 +682,7 @@ impl ConnectToHub {
             reads: ShapesRead::OWN_SESSION,
             // The answer the pin keeps for this hub, never the
             // configuration's: an older hub shows it as what the machine
-            // takes (decision 259).
+            // takes (decision 260).
             summary: introduction.summary.map(|summary| PairingSummary {
                 hub_commands: pin.consents_to_commands(),
                 ..summary

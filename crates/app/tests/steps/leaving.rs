@@ -21,7 +21,7 @@ use domain::maintenance::{
     LeaseEpoch, MaintenanceStanding, NoLease, PauseReason, Verdict,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{RepositoryAlias, RepositoryId, SignedDuration, Timestamp};
@@ -77,22 +77,17 @@ impl PairingWorld {
 
 /// A configuration that asks to maintain the repository `alias` here.
 pub(super) fn asking(alias: &RepositoryAlias) -> AgentConfig {
-    let entry = RepositoryConfig {
-        locations: Default::default(),
-        id: Some(repository()),
-        settings: RepositorySettings {
+    let entry = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{}", alias.as_str()),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_id(Some(repository()))
+        .with_maintenance(Maintenance::Local);
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

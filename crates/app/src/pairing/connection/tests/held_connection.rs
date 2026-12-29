@@ -159,7 +159,7 @@ fn kept_by_a_machine_that_refuses(
 /// A machine's `Hello` says of the hub's commands the answer its pin keeps
 /// for that hub, whatever its configuration offers, as an older hub shows
 /// it; and none is kept for the hub a recovery it follows hands over to
-/// (decision 259).
+/// (decision 260).
 #[tokio::test]
 async fn a_hello_says_the_answer_the_pin_keeps_on_the_hubs_commands() {
     let hub = hub(1);

@@ -122,7 +122,7 @@ async fn a_machine_follows_its_hubs_recovery_once_welcomed() {
 
 /// A machine that follows its hub's recovery tells the recovered hub that
 /// it takes nothing, on the connection that follows it and on the next: its
-/// consent was to the key before (decision 259).
+/// consent was to the key before (decision 260).
 #[tokio::test]
 async fn a_machine_consents_to_no_command_of_the_hub_its_recovery_hands_over_to() {
     let hub = hub(1);

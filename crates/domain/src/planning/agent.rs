@@ -671,7 +671,7 @@ impl AgentConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planning::{GroupBy, Maintenance, RepositorySettings, Source};
+    use crate::planning::{Maintenance, RepositorySettings, Source};
     use crate::secrets::SecretRef;
 
     fn alias(text: &str) -> RepositoryAlias {
@@ -683,22 +683,16 @@ mod tests {
     }
 
     fn repository(maintenance: Maintenance) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/srv/demo-repo".to_owned(),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            maintenance,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_maintenance(maintenance)
     }
 
     /// One entry per alias, each at a location of its own.
@@ -1395,14 +1389,10 @@ mod tests {
         let before = unrecorded();
         for moved in [
             at("/srv/elsewhere", None),
-            RepositoryConfig {
-                locations: Default::default(),
-                settings: RepositorySettings {
-                    repo_hot: Some("/srv/demo-hot".to_owned()),
-                    ..location("/srv/demo-repo")
-                },
-                ..at("/srv/demo-repo", None)
-            },
+            at("/srv/demo-repo", None).with_settings(RepositorySettings {
+                repo_hot: Some("/srv/demo-hot".to_owned()),
+                ..location("/srv/demo-repo")
+            }),
         ] {
             assert_eq!(
                 before.record_id(&alias("nas"), &moved, &repository_id("07")),

@@ -1,4 +1,4 @@
-# Decision 259: A machine's consent to hub commands is given to one hub
+# Decision 260: A machine's consent to hub commands is given to one hub
 
 **A machine's consent to its hub's commands lives in its `hub-pin` as a `consent` line naming the SHA-256 fingerprint of the pinned hub key. Every guard takes the hub key its connection proved and reads that pin: no line, an unreadable pin, or a pin or line of another key is no consent. Pairing asks once whether the hub may run and cancel backups and read their run logs; `allow-hub-commands` is only the default answer offered. `ladderback pair --hub-commands` answers without asking, the machine's page keeps the default its review showed until #2221 adds a checkbox, and recovery to another hub key drops the old consent. A machine that lists `consent` in its signed `Hello` `reads` list is shown by the hub as asking first; older machines keep showing the configuration's on/off answer. `scripts/migrate-hub-consent.py` carries existing pairings over** (recorded 2026-12-22, §7.1, §10.3, I9; #2220, part of #2046).
 

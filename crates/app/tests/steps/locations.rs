@@ -699,21 +699,17 @@ fn repository_with_locations(agent: &mut Agent, name: String, first: String, sec
     }
     world.entries.insert(
         name,
-        RepositoryConfig {
-            settings: settings(&address_of(&first)),
-            locations: Locations {
+        RepositoryConfig::test()
+            .with_settings(settings(&address_of(&first)))
+            .with_locations(Locations {
                 first_when: None,
                 further: vec![Location {
                     repository: address_of(&second),
                     ..Location::default()
                 }],
-            },
-            id: Some(repository_id(REPOSITORY_ID)),
-            maintenance: Maintenance::Local,
-            group_by: domain::planning::GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+            })
+            .with_id(Some(repository_id(REPOSITORY_ID)))
+            .with_maintenance(Maintenance::Local),
     );
 }
 
@@ -831,15 +827,9 @@ fn repository_with_one_location(agent: &mut Agent, name: String) {
     world.addresses.insert(name.clone(), address_of(&name));
     world.entries.insert(
         name.clone(),
-        RepositoryConfig {
-            settings: settings(&address_of(&name)),
-            locations: Locations::default(),
-            id: Some(repository_id(REPOSITORY_ID)),
-            maintenance: Maintenance::None,
-            group_by: domain::planning::GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+        RepositoryConfig::test()
+            .with_settings(settings(&address_of(&name)))
+            .with_id(Some(repository_id(REPOSITORY_ID))),
     );
 }
 

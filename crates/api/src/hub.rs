@@ -154,7 +154,7 @@ pub struct PairingTokenReadDto {
 /// the token's hub key's fingerprint otherwise (§16, decisions 120 and
 /// 193), and whether this hub may run and cancel this machine's backups and
 /// read their run logs, as the review the person confirmed said it
-/// (decision 259). Its `Debug` hides the token and the confirmation (I4).
+/// (decision 260). Its `Debug` hides the token and the confirmation (I4).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PairWithHubDto {
@@ -176,7 +176,7 @@ impl std::fmt::Debug for PairWithHubDto {
 /// the hub holds it under, when that isn't this machine's own; the hub it
 /// now pins; and whether the person let that hub run commands here but the
 /// machine's key file had no room to keep it, so it refuses them
-/// (decision 259).
+/// (decision 260).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MachinePairedDto {

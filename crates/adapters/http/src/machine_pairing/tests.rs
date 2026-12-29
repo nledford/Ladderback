@@ -609,7 +609,7 @@ async fn a_token_of_a_later_version_is_refused_as_unsupported() {
 }
 
 /// A pairing that doesn't say whether the hub may run commands here is
-/// refused, never taken as a yes (decision 259).
+/// refused, never taken as a yes (decision 260).
 #[tokio::test]
 async fn a_pairing_without_a_consent_answer_is_refused() {
     let daemon = Daemon::machine(false);

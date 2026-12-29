@@ -43,7 +43,7 @@ Feature: A paired machine following its hub to a new address
     Then the machine says the hub holds it waiting for approval
 
   # `--hub-commands` with an address answers for the hub the machine follows
-  # there; without it, the answer stays (#2220; decision 259).
+  # there; without it, the answer stays (#2220; decision 260).
   @e2e
   Scenario: The person withdraws the machine's consent to its hub's commands as they give it an address
     Given a hub with a pairing token made at its terminal

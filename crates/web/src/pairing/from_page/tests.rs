@@ -103,7 +103,7 @@ fn a_review_that_cant_tell_what_pairing_changes_holds_pair() {
 }
 
 /// Confirming the review sends the answer it showed, and none when it
-/// couldn't tell (decision 259).
+/// couldn't tell (decision 260).
 #[test]
 fn a_review_consents_to_the_hubs_commands_only_as_it_said() {
     let shown = |hub_commands| PairingSummaryDto {
@@ -135,7 +135,7 @@ fn a_machine_left_its_hub_only_once_it_is_read_as_paired_with_none() {
 }
 
 /// A consent the machine had no room to keep is said once it paired
-/// (decision 259).
+/// (decision 260).
 #[test]
 fn a_consent_that_wasnt_kept_is_said() {
     let done = |consent_not_kept| MachinePairedDto {

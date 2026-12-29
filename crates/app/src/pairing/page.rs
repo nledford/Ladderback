@@ -45,7 +45,7 @@ pub struct PairingAs {
 /// whose sign-in waits a wrong password counts against, whether the request
 /// came from beyond loopback, the step-up confirmation, `None` when
 /// nothing was typed, and whether this hub may run commands on this
-/// machine, as the review the person confirmed said it (decision 259). Its
+/// machine, as the review the person confirmed said it (decision 260). Its
 /// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,

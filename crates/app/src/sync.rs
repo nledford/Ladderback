@@ -557,7 +557,7 @@ impl SyncWithHub {
     /// Logs, once for each hub the machine comes to pin (`told_of` is the
     /// last), that it refuses that hub's commands, and how to allow them:
     /// nothing else on the machine says so after an upgrade or a recovery
-    /// left its pin with no consent (decision 259). The person may have
+    /// left its pin with no consent (decision 260). The person may have
     /// refused them on purpose, so it is no warning.
     async fn tell_refusing(&self, told_of: &mut Option<PublicKey>) {
         let Some(answers) = &self.commands else {

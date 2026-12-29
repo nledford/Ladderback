@@ -6,7 +6,7 @@
 
 **Amended by [decision 204](204-a-runs-log-is-kept-on-its-machine-and-read-from-the-hub-a-page-at-a-time.md)** (2026-12-03, #1725): `allow-hub-commands = false` leaves every read (`read-op-log`) out of `accepts`.
 
-**Amended by [decision 259](259-consent-to-hub-commands-is-given-to-one-hub.md)** (2026-12-22, #2220): every command and read is governed by the pin's `consent` line naming the pinned hub key's fingerprint, not by `allow-hub-commands`; `allow-hub-commands` is only the default answer offered at pairing.
+**Amended by [decision 260](260-consent-to-hub-commands-is-given-to-one-hub.md)** (2026-12-22, #2220): every command and read is governed by the pin's `consent` line naming the pinned hub key's fingerprint, not by `allow-hub-commands`; `allow-hub-commands` is only the default answer offered at pairing.
 
 ## Why
 

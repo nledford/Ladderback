@@ -858,7 +858,7 @@ fn pairing_summary_lines(summary: Option<&domain::fleet::PairingSummary>) -> Vec
 
 /// What `pair` says pairing changes on this machine, in order (#2219). Of
 /// the hub's commands it says the answer it will keep once that is
-/// `settled`, and otherwise that the person is asked (decision 259).
+/// `settled`, and otherwise that the person is asked (decision 260).
 fn own_summary_lines(summary: &domain::fleet::PairingSummary, settled: Option<bool>) -> [Line; 3] {
     let commands = match settled {
         Some(true) => msg::CLI_PAIR_SUMMARY_COMMANDS_ON,
@@ -871,7 +871,7 @@ fn own_summary_lines(summary: &domain::fleet::PairingSummary, settled: Option<bo
 /// Whether the hub may run commands on this machine, once `pair` needn't
 /// ask: the person's `--hub-commands`, or else `offered`, the
 /// configuration's answer, when `yes` or nobody at a terminal leaves nobody
-/// to ask (decision 259).
+/// to ask (decision 260).
 fn settled_consent(
     hub_commands: Option<bool>,
     offered: bool,
@@ -1322,7 +1322,7 @@ async fn on_the_agent(
 /// paired follows its hub to the new address, which needs no token
 /// (decision 120, "Addresses and the transport statement"), and keeps what
 /// `hub_commands` says of that hub's commands, when the person said it
-/// (decision 259). `None` when the pairing with a token follows, which then
+/// (decision 260). `None` when the pairing with a token follows, which then
 /// gives the exit code.
 fn follow(
     localizer: &Localizer,
@@ -2524,7 +2524,7 @@ mod tests {
 
     /// `pair` settles the hub's commands without asking by the person's own
     /// answer first, whatever the configuration offers, and by the
-    /// configuration's only when nobody is asked (decision 259).
+    /// configuration's only when nobody is asked (decision 260).
     #[test]
     fn the_persons_answer_on_the_hubs_commands_comes_before_the_configurations() {
         for offered in [true, false] {

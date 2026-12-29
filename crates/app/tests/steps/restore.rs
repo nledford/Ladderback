@@ -27,7 +27,7 @@ use domain::execution::logged_entry::LoggedEntry;
 use domain::execution::{FailureReason, OperationKind, OperationStatus, Trigger};
 use domain::notifications::{EventKind, Outcome};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     RestoreFolder,
 };
 use domain::restore::{Destination, RestoreOrigin, RestoreRefused};
@@ -208,10 +208,8 @@ impl RestoreWorld {
         let store = Arc::new(InMemoryConfigStore::new());
         let repositories = [(
             alias(),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: "/srv/demo/repo".to_owned(),
                     repo_hot: None,
                     password: SecretRef::Inline(SecretValue::new(
@@ -222,12 +220,8 @@ impl RestoreWorld {
                     options: Default::default(),
                     options_hot: Default::default(),
                     options_cold: Default::default(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                })
+                .with_maintenance(Maintenance::Local),
         )]
         .into_iter()
         .collect();

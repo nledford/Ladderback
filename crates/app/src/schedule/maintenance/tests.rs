@@ -204,10 +204,8 @@ fn scheduler(schedules: Arc<dyn ScheduleStore>, said: Arc<Said>) -> Scheduler {
 /// A configuration whose repository `nas` is maintained here and checked
 /// on `cron`, or not checked on a schedule for `None`.
 fn checked_on(cron: Option<&str>) -> AgentConfig {
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo-repo".to_owned(),
             repo_hot: None,
             password: SecretRef::File {
@@ -217,18 +215,15 @@ fn checked_on(cron: Option<&str>) -> AgentConfig {
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: Default::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules {
+        })
+        .with_maintenance(Maintenance::Local)
+        .with_schedules(MaintenanceSchedules {
             check: cron.map(|cron| ScheduledCheck {
                 schedule: Schedule::new(CronExpression::parse(cron).unwrap()),
                 read: DataRead::Structure,
             }),
             prune: None,
-        },
-    };
+        });
     AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

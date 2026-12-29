@@ -77,7 +77,7 @@ pub struct PairingSummary {
     /// from it is paused until its hub grants it, in alias order.
     pub pausing: FirstRepositories,
     /// Whether this machine takes its hub's commands. In a `Hello` it is
-    /// the answer the machine's pin keeps for that hub (decision 259), or,
+    /// the answer the machine's pin keeps for that hub (decision 260), or,
     /// from a release before consent, its configuration's
     /// (`allow-hub-commands`); in the review before it pairs, the answer
     /// the configuration offers. The same `Hello`'s

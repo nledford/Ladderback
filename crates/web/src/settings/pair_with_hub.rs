@@ -176,7 +176,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
     let token_error = RwSignal::new(None::<String>);
     let problem = RwSignal::new(None::<Sentence>);
     // Said beside the last pairing when it couldn't keep the person's
-    // consent to the hub's commands (decision 259), until the next begins
+    // consent to the hub's commands (decision 260), until the next begins
     // or the machine leaves its hub.
     let not_kept = RwSignal::new(None::<MessageId>);
     say_refusals(problem);

@@ -475,6 +475,14 @@ Feature: API tokens
       And no text is clipped
       And the page has no accessibility violations
 
+    Scenario: The API tokens tab leaves no empty band for a toast before any toast shows
+      Given a daemon with sign-in on and the admin password "demo-admin-pass"
+      And the admin is signed in with "demo-admin-pass"
+      And a viewport of 1100 by 800 pixels
+      When I open the address "/settings#api-tokens"
+      Then the line "No API tokens yet." stands 1em below the visible paragraph before it
+      And the page shows no toast
+
     Scenario Outline: The API tokens are in the language of the page
       Given a daemon with sign-in on and the admin password "demo-admin-pass"
       And the admin is signed in with "demo-admin-pass"

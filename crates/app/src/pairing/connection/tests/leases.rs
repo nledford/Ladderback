@@ -33,7 +33,7 @@ fn losing_released(leasing: &Leasing) -> crate::sync::SyncWithHub {
 
 /// A sync says in its `Hello` what pairing changes on the machine, from
 /// its configuration (#2218), and of the hub's commands the answer its pin
-/// keeps, here none, though the configuration offers them (decision 259).
+/// keeps, here none, though the configuration offers them (decision 260).
 #[tokio::test]
 async fn a_sync_says_what_pairing_changes_in_its_hello() {
     let leasing = leasing(Timestamp::from_second(1_800_000_000).unwrap()).await;
@@ -455,7 +455,7 @@ async fn i1_the_sync_loop_asks_for_grants_at_its_start_and_every_15_minutes() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -512,7 +512,7 @@ async fn a_sync_loop_waits_longer_after_each_failed_listing_than_its_exchanges_d
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -620,7 +620,7 @@ async fn an_unreadable_configuration_keeps_the_connection_to_the_hub() {
             .unwrap();
         runtime.block_on(async {
             tokio::select! {
-                () = sync.run() => unreachable!("the sync loop runs until it is stopped"),
+                () = sync.run() => panic!("the sync loop runs until it is stopped"),
                 _ = stopped => {}
             }
         });
@@ -714,28 +714,24 @@ async fn ten_of_its_own(leasing: &Leasing) -> domain::planning::AgentConfig {
     use std::collections::BTreeMap;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
-        RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::{SecretRef, SecretValue};
 
     use crate::ports::ConfigStore as _;
 
-    let entry = |n: u8, maintenance| RepositoryConfig {
-        locations: Default::default(),
-        id: Some(numbered(n)),
-        settings: RepositorySettings {
-            repository: format!("/srv/{n}"),
-            repo_hot: None,
-            password: SecretRef::Inline(SecretValue::new("demo-password")),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
+    let entry = |n: u8, maintenance| {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
+                repository: format!("/srv/{n}"),
+                repo_hot: None,
+                password: SecretRef::Inline(SecretValue::new("demo-password")),
+                options: BTreeMap::new(),
+                options_hot: BTreeMap::new(),
+                options_cold: BTreeMap::new(),
+            })
+            .with_id(Some(numbered(n)))
+            .with_maintenance(maintenance)
     };
     let repositories = (0..3)
         .map(|n| (format!("hub-{n}"), entry(n, Maintenance::Hub)))

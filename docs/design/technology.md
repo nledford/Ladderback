@@ -59,7 +59,7 @@ The smaller wasm loads 28 % sooner (11 % with the CPU slowed), over loopback, wh
 | Localization | `fluent-bundle`, `fluent-langneg`, `unic-langid`; `icu` (ICU4X) for dates and numbers in daemon-rendered text (§8.4) |
 | CLI | `clap` |
 
-The minimum supported Rust version (MSRV) is **1.100.0**, the workspace's `rust-version`. Every crate inherits it. It is the exact version `rust-toolchain.toml` pins, which development, CI and the release builds use, and the two move together (§13.12, §16 decision 78).
+The minimum supported Rust version (MSRV) is **1.101.0**, the workspace's `rust-version`. Every crate inherits it. It is the exact version `rust-toolchain.toml` pins, which development, CI and the release builds use, and the two move together (§13.12, §16 decision 78).
 
 Ladderback isn't published to crates.io: #207 decided it isn't worth publishing about 20 crates and a trunk-built UI every release. Distribution is §12.
 

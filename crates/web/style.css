@@ -739,12 +739,13 @@ main:focus {
 
 /* A button (§4.5), drawn with Tailwind utilities (`button/rules.rs`, its
    size's control height and padding `Size::control` in `variants.rs`) but
-   for this rule. Pressed (a toggle): bolder, as well as its inset edge,
-   never color alone (The Weight Not Color Rule). It stays here because the
-   base rule above gives every `<button>` the font of the text around it
-   (`font: inherit`, its weight with it), and a rule outside Tailwind's
-   layers outranks any utility. */
-.button[aria-pressed="true"] {
+   for this rule. Pressed (a toggle): bolder, as well as its inset edge;
+   current (the one of a group a page shows): bolder; never color alone (The
+   Weight Not Color Rule). It stays here because the base rule above gives
+   every `<button>` the font of the text around it (`font: inherit`, its
+   weight with it), and a rule outside Tailwind's layers outranks any utility. */
+.button[aria-pressed="true"],
+.button[aria-current="true"] {
   font-weight: 600;
 }
 

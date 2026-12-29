@@ -2,7 +2,7 @@
 //! §16, decisions 120 and 176): run a plan's backup now, through the same
 //! use case as Back up now, or cancel a backup it runs. The machine acts
 //! on a command only while its pin consents to the commands of the hub that
-//! sent it, the one its connection proved (decision 259), only when the hub
+//! sent it, the one its connection proved (decision 260), only when the hub
 //! asked it within [`COMMAND_LIFE`](domain::fleet::COMMAND_LIFE)
 //! of the hub's time, and only once: it remembers each command's ID in its
 //! [`CommandLedger`], so a command replayed, after a restart too, is
