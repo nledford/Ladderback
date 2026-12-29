@@ -781,7 +781,10 @@ pub fn router(assets: Arc<dyn AssetSource>, mut checks: RequestChecks, state: Ap
     let app = routes
         .with_state(state)
         .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
-            serve_ui(Arc::clone(&assets), method, uri, headers)
+            #[cfg(debug_assertions)]
+            return serve_ui(Arc::clone(&assets), method, uri, headers);
+            #[cfg(not(debug_assertions))]
+            return serve_ui_release(Arc::clone(&assets), method, uri, headers);
         })
         .layer(from_fn(body_limit::enforce))
         .layer(from_fn_with_state(gate, sign_in::enforce))
@@ -971,7 +974,7 @@ async fn serve_ui(
 
 /// [`serve`] in a release build, whose UI files are in memory: in place.
 #[cfg(not(debug_assertions))]
-async fn serve_ui(
+async fn serve_ui_release(
     assets: Arc<dyn AssetSource>,
     method: Method,
     uri: Uri,
