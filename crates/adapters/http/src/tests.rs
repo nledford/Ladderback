@@ -652,7 +652,10 @@ async fn the_events_handshake_upgrades_and_carries_events() {
             started_at: "2026-11-09T10:00:00Z".into(),
         })
         .await;
-    let text = match socket.next().await {
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("the first event arrives within 5 s");
+    let text = match frame {
         Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => text,
         other => panic!("the first event arrives as text: {other:?}"),
     };
@@ -695,7 +698,10 @@ async fn next_frame(
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
 ) -> serde_json::Value {
-    match socket.next().await {
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("a frame arrives within 5 s");
+    match frame {
         Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => {
             serde_json::from_str(text.as_str()).unwrap()
         }

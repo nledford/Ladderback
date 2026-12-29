@@ -19,7 +19,7 @@ use cucumber::{given, then, when};
 use domain::execution::refusal::SettingRefusal;
 use domain::execution::{FailureReason, OperationStatus, Target, Trigger};
 use domain::notifications::{Auth, Channel, ChannelKind, ChannelName, Notifications};
-use domain::planning::{GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings};
+use domain::planning::{Hooks, Maintenance, RepositoryConfig, RepositorySettings};
 use domain::secrets::{
     CommandLine, FileRead, KeyringCause, KeyringEntry, MAX_MASKED_BYTES, MAX_SECRET_BYTES, Problem,
     Redactor, SecretError, SecretRef, SecretValue, SecretWarning, SourceName, TemplateError,
@@ -939,15 +939,9 @@ impl SecretsWorld {
 
     /// The repository the settings make, as the configuration holds it.
     fn entry(&self) -> RepositoryConfig {
-        RepositoryConfig {
-            settings: self.settings.clone(),
-            locations: Default::default(),
-            id: None,
-            maintenance: Maintenance::Local,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+        RepositoryConfig::test()
+            .with_settings(self.settings.clone())
+            .with_maintenance(Maintenance::Local)
     }
 
     /// The daemon's start in the world's monotonic time.
@@ -1247,19 +1241,13 @@ impl SecretsWorld {
     /// password in `password`.
     fn checked_repository(&mut self, name: &str, password: SecretRef) {
         let alias = RepositoryAlias::parse(name).expect("the scenario's alias is valid");
-        let repository = RepositoryConfig {
-            settings: RepositorySettings {
+        let repository = RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: format!("/srv/{name}"),
                 password,
                 ..self.settings.clone()
-            },
-            locations: Default::default(),
-            id: None,
-            maintenance: Maintenance::Local,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+            })
+            .with_maintenance(Maintenance::Local);
         self.checked_repositories.insert(alias, repository);
     }
 

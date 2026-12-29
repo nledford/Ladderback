@@ -57,7 +57,7 @@ use domain::notifications::{
     Channel, ChannelKind, ChannelName, EventKind, Notifications, Rule, RuleName,
 };
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{
@@ -1008,10 +1008,8 @@ fn maintaining(
         .iter()
         .map(|id| {
             let name = names.get(id).expect("a named repository");
-            let entry = RepositoryConfig {
-                locations: Default::default(),
-                id: Some(id.clone()),
-                settings: RepositorySettings {
+            let entry = RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: format!("/srv/{name}"),
                     repo_hot: None,
                     password: passwords
@@ -1021,12 +1019,9 @@ fn maintaining(
                     options: BTreeMap::new(),
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            };
+                })
+                .with_id(Some(id.clone()))
+                .with_maintenance(Maintenance::Local);
             (RepositoryAlias::parse(name).expect("an alias"), entry)
         })
         .collect();

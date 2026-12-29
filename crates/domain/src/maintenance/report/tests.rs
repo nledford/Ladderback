@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::RepositoryAlias;
-use crate::planning::{AgentSettings, GroupBy, Hooks, RepositoryConfig, RepositorySettings};
+use crate::planning::{AgentSettings, Hooks, RepositoryConfig, RepositorySettings};
 use crate::secrets::SecretRef;
 
 fn numbered(n: u8) -> RepositoryId {
@@ -12,22 +12,17 @@ fn numbered(n: u8) -> RepositoryId {
 /// The entry of the repository numbered `n`, or of none recorded yet, that
 /// asks for `maintenance`.
 fn entry(n: u8, id: Option<RepositoryId>, maintenance: Maintenance) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{n}"),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(id)
+        .with_maintenance(maintenance)
 }
 
 /// A configuration of the repositories numbered as given, each asking for

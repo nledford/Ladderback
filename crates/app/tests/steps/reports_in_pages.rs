@@ -23,7 +23,7 @@ use cucumber::{given, then, when};
 use domain::fleet::OutboxEpoch;
 use domain::maintenance::{MaintenanceStanding, PauseReason};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{RepositoryAlias, RepositoryId, Timestamp, Uuid};
@@ -69,22 +69,17 @@ fn given_to_the_hub() -> RepositoryId {
 }
 
 fn entry(id: &RepositoryId, n: usize, maintenance: Maintenance) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(id.clone()),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{n}"),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(Some(id.clone()))
+        .with_maintenance(maintenance)
 }
 
 #[given("a machine paired with a hub that approved it")]

@@ -12,8 +12,8 @@ use config_adapter::{FileConfigStore, MigrationError, Schemas};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use domain::planning::{
-    AgentConfig, AgentSettings, Cadence, Concurrency, GroupBy, Hooks, Interval, Location,
-    Maintenance, Overlap, Plan, RepositoryConfig, RepositorySettings, ValueKind,
+    AgentConfig, AgentSettings, Cadence, Concurrency, Interval, Location, Overlap, Plan,
+    RepositoryConfig, RepositorySettings, ValueKind,
 };
 use domain::secrets::SecretRef;
 use domain::{PlanId, RepositoryAlias, RepositoryId, SignedDuration};
@@ -193,22 +193,14 @@ async fn saves_changed(
 
 /// A repository at `location`, its password read from `DEMO_PASSWORD`.
 fn repository_at(location: String) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        settings: RepositorySettings {
-            repository: location,
-            repo_hot: None,
-            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        id: None,
-        maintenance: Maintenance::default(),
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+    RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: location,
+        repo_hot: None,
+        password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    })
 }
 
 #[when(

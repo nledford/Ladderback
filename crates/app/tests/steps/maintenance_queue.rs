@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use cucumber::{given, then, when};
 use domain::execution::{OperationStatus, Trigger};
 use domain::planning::{
-    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, Hooks, Maintenance,
     RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck, ScheduledMaintenance, Source,
 };
 use domain::secrets::{SecretRef, SecretValue};
@@ -296,22 +296,16 @@ async fn settle() {
 
 /// The entry of the repository `name`, maintained by this agent.
 fn maintained_here(name: &str) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: location(name),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_maintenance(Maintenance::Local)
 }
 
 #[given(expr = "the repository {string} is maintained here and its check reads {string}")]

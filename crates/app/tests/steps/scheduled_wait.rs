@@ -58,7 +58,7 @@ use domain::fleet::{
 use domain::maintenance::{Grant, LeaseEpoch, RepoGrants, RepositoryReport, RepositoryReports};
 use domain::planning::SourceFilter;
 use domain::planning::{
-    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, Hooks, Maintenance,
+    AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, Hooks, Maintenance,
     MaintenanceSchedules, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune, parse_keep_delete,
 };
@@ -215,22 +215,18 @@ impl ScheduledWaitWorld {
         } else {
             (nas_id(), "/srv/nas/repo")
         };
-        let entry = RepositoryConfig {
-            locations: Default::default(),
-            id: Some(id),
-            settings: RepositorySettings {
+        let entry = RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: address.to_owned(),
                 repo_hot: None,
                 password: SecretRef::Inline(SecretValue::new("demo-password")),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            maintenance: self.maintenance,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: self.schedules.clone(),
-        };
+            })
+            .with_id(Some(id))
+            .with_maintenance(self.maintenance)
+            .with_schedules(self.schedules.clone());
         let config = AgentConfig::new(
             AgentSettings::default(),
             Hooks::default(),

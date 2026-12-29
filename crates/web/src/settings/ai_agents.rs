@@ -52,6 +52,7 @@ pub(super) fn AiAgentsSection(
     localizer: Arc<Localizer>,
     on: bool,
     read: RwSignal<bool>,
+    keeps_room: bool,
 ) -> impl IntoView {
     let url = StoredValue::new(format!("{}{WITHOUT_TOKEN_PATH}", ws::origin()));
     let phase = RwSignal::new(Phase::Loading);
@@ -168,7 +169,12 @@ pub(super) fn AiAgentsSection(
             <p>{body}</p>
             {sign_in_off.map(|words| view! { <p>{words}</p> })}
             // Dismissed, a toast hands focus to the heading just before it.
-            <Toast localizer=Arc::clone(&localizer) toasts=toasts then_focus=HEADING_ID />
+            <Toast
+                localizer=Arc::clone(&localizer)
+                toasts=toasts
+                then_focus=HEADING_ID
+                keeps_room=keeps_room
+            />
             {move || refused.get().map(|sentence| refusal_alert(&alert_localizer, sentence))}
             {move || match phase.get() {
                 Phase::Loading => first_load(loading.clone(), Awaited::form(7), pace).into_any(),

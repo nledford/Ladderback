@@ -84,15 +84,7 @@ async fn what_hooks_printing_secrets_left(
     };
     let hook = domain::planning::HookEntry::parse(&hook).expect("a hook");
     let alias = domain::RepositoryAlias::parse("demo").expect("a repository alias");
-    let repository = |settings| domain::planning::RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings,
-        maintenance: domain::planning::Maintenance::None,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    };
+    let repository = |settings| domain::planning::RepositoryConfig::test().with_settings(settings);
     let mut home = domain::planning::Plan::new(
         domain::PlanId::parse("home").expect("a plan ID"),
         alias.clone(),

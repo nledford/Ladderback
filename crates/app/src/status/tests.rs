@@ -45,22 +45,14 @@ fn plan_id(text: &str) -> PlanId {
 }
 
 fn repository(name: &str) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        settings: RepositorySettings {
-            repository: format!("/home/demo/scratch/{name}"),
-            repo_hot: None,
-            password: SecretRef::Inline(SecretValue::new("demo-password")),
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        id: None,
-        maintenance: Maintenance::None,
-        group_by: Default::default(),
-        hooks: Default::default(),
-        schedules: Default::default(),
-    }
+    RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: format!("/home/demo/scratch/{name}"),
+        repo_hot: None,
+        password: SecretRef::Inline(SecretValue::new("demo-password")),
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    })
 }
 
 /// The repositories "nas" and "office", and the plan "home" on "nas".

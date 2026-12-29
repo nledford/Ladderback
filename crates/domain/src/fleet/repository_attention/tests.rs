@@ -1,24 +1,19 @@
 use super::*;
-use crate::planning::{GroupBy, Hooks, RepositorySettings};
+use crate::planning::RepositorySettings;
 use crate::secrets::{SecretRef, SecretValue};
 
 fn entry(maintenance: Maintenance, id: Option<RepositoryId>) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(id)
+        .with_maintenance(maintenance)
 }
 
 /// Decision 231: only a machine that maintains the repository runs the

@@ -445,6 +445,11 @@ exclude_re = [
     'crates/adapters/engine/src/cache_owner\.rs.*: replace (identity_of_other|path_of_other) ',
     'crates/adapters/engine/src/cache_owner\.rs.*: .* in (identity_of_other|path_of_other)$',
     'crates/adapters/engine/src/client/stop\.rs.*: replace (exit_unreaped_not_linux|signal_group_other|signal_worker_other) ',
+    # `store`'s `drive_flush::full_flush` runs only on macOS, where it asks
+    # the drive's write-ahead log for a full flush; the mutation gate runs
+    # on Linux, where the function is compiled out and its replacement builds
+    # unchanged. The macOS tests cover it.
+    'crates/adapters/store/src/drive_flush\.rs:\d+:\d+: replace full_flush -> Result<\(\), StoreError> with Ok\(\(\)\)$',
     # `web`'s `main` mounts the app into the page's `#app` through `web-sys`,
     # which only works in a browser: on the host the mutant builds and nothing
     # calls `main`. The `@ui` scenarios run it in Chromium, where a `main` that

@@ -51,24 +51,16 @@ async fn the_list_shows_where_each_password_comes_from_and_never_the_password() 
     for (name, password, _) in &sources {
         repositories.insert(
             alias(name),
-            domain::planning::RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
-                    // One location each: two entries at one location
-                    // are one repository under two names (§7.3).
-                    repository: format!("rest:https://u:hunter2@nas.example/repo/{name}"),
-                    repo_hot: Some("rest:https://u:hunter3@hot.example/repo".to_owned()),
-                    password: password.clone(),
-                    options: Default::default(),
-                    options_hot: Default::default(),
-                    options_cold: Default::default(),
-                },
-                maintenance: Default::default(),
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            },
+            domain::planning::RepositoryConfig::test().with_settings(RepositorySettings {
+                // One location each: two entries at one location
+                // are one repository under two names (§7.3).
+                repository: format!("rest:https://u:hunter2@nas.example/repo/{name}"),
+                repo_hot: Some("rest:https://u:hunter3@hot.example/repo".to_owned()),
+                password: password.clone(),
+                options: Default::default(),
+                options_hot: Default::default(),
+                options_cold: Default::default(),
+            }),
         );
     }
     config

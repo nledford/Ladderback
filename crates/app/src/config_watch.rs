@@ -237,22 +237,14 @@ mod tests {
     }
 
     fn repository() -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: "/srv/demo-repo".to_owned(),
-                repo_hot: None,
-                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            maintenance: Default::default(),
-            group_by: Default::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+        RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: "/srv/demo-repo".to_owned(),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        })
     }
 
     fn notifications_for(plan: &str) -> Notifications {

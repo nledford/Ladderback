@@ -244,22 +244,14 @@ fn read(kind: &str, text: &str) -> Result<Option<HookEntry>, Refusal> {
 fn a_repository(agent: &mut Agent, name: String) {
     agent.config.repositories.insert(
         alias(&name),
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
-                repository: format!("/srv/{name}"),
-                repo_hot: None,
-                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            maintenance: Maintenance::default(),
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        },
+        RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: format!("/srv/{name}"),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        }),
     );
 }
 

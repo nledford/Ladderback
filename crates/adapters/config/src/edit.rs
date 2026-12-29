@@ -526,8 +526,8 @@ mod tests {
     use std::path::Path;
 
     use domain::planning::{
-        AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, GroupBy, HookEntry,
-        Hooks, Hostname, KeepCount, Location, Maintenance, Overlap, Plan, RepositoryConfig,
+        AgentConfig, AgentSettings, Concurrency, CronExpression, DataRead, HookEntry, Hooks,
+        Hostname, KeepCount, Location, Maintenance, Overlap, Plan, RepositoryConfig,
         RepositorySettings, RetentionPolicy, Schedule, ScheduledCheck, Source,
     };
     use domain::secrets::SecretRef;
@@ -624,22 +624,14 @@ keep-daily = 7
     }
 
     fn entry_at(location: &str) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: RepositorySettings {
-                repository: location.to_owned(),
-                repo_hot: None,
-                password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
-                options: BTreeMap::new(),
-                options_hot: BTreeMap::new(),
-                options_cold: BTreeMap::new(),
-            },
-            id: None,
-            maintenance: Maintenance::default(),
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+        RepositoryConfig::test().with_settings(RepositorySettings {
+            repository: location.to_owned(),
+            repo_hot: None,
+            password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
+            options: BTreeMap::new(),
+            options_hot: BTreeMap::new(),
+            options_cold: BTreeMap::new(),
+        })
     }
 
     fn plan_mut<'p>(parts: &'p mut Parts, id: &str) -> &'p mut Plan {

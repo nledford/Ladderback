@@ -305,22 +305,17 @@ fn repository_entry(
     repository: &str,
     maintenance: Maintenance,
 ) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(world.ownership.repository(repository)),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{repository}"),
             repo_hot: None,
             password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(Some(world.ownership.repository(repository)))
+        .with_maintenance(maintenance)
 }
 
 /// `machine` keeps `config`, its secrets from `secrets`, and tells its

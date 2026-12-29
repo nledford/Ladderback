@@ -110,7 +110,19 @@ macro_rules! look {
 /// The toast's slot, where its page puts it: one grid cell that the toast
 /// and the room kept for it share, so it is as tall as the tallest of them,
 /// spaced from what comes before and after it as a toast is.
-pub const SLOT: &str = "toast-slot grid my-2";
+const SLOT: &str = "toast-slot grid my-2";
+
+/// The classes of the toast's slot: the slot, with its room, while its page
+/// keeps room for a toast or a toast is showing; hidden when the page gives
+/// up the room and no toast shows. A hidden slot has no `toast-slot` class,
+/// so [`crate::components::AWAITED`]'s margin adjustment doesn't match it.
+pub fn slot_class(keeps_room: bool, showing: bool) -> &'static str {
+    if keeps_room || showing {
+        SLOT
+    } else {
+        "hidden"
+    }
+}
 
 /// Room kept for a toast: a copy of one, laid out as it is but unseen, in
 /// the slot's one cell.
@@ -329,6 +341,13 @@ mod tests {
     #[test]
     fn a_page_keeps_room_for_one_empty_line_before_any_toast() {
         assert_eq!(Room::default().words(), [String::new()]);
+    }
+    #[test]
+    fn a_page_that_gives_up_room_hides_its_slot_only_while_no_toast_shows() {
+        assert_eq!(slot_class(true, false), SLOT);
+        assert_eq!(slot_class(true, true), SLOT);
+        assert_eq!(slot_class(false, true), SLOT);
+        assert_eq!(slot_class(false, false), "hidden");
     }
 
     #[test]

@@ -434,6 +434,20 @@ async fn sign_out_uses_the_secure_session_when_a_legacy_session_is_also_live() {
 }
 
 #[tokio::test]
+async fn a_read_head_or_options_does_not_need_a_csrf_token() {
+    let on = on();
+    let (cookie, _) = signed_in(&on).await;
+    for method in [Method::GET, Method::HEAD, Method::OPTIONS] {
+        assert_let_through(
+            &on,
+            build(method.clone(), "/api/v1/plans", &[("cookie", &cookie)], ""),
+            method.as_str(),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn a_changed_request_without_its_sessions_csrf_token_is_refused() {
     let on = on();
     let (cookie, csrf) = signed_in(&on).await;
@@ -1079,7 +1093,10 @@ async fn an_events_stream_ends_once_the_session_that_opened_it_does() {
     futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
         .await
         .unwrap();
-    match socket.next().await {
+    let pong = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("a live session's stream answers a ping within 5 s");
+    match pong {
         Some(Ok(Message::Pong(payload))) => assert_eq!(payload.as_ref(), [7]),
         other => panic!("a live session's stream answers a ping: {other:?}"),
     }
@@ -1157,7 +1174,10 @@ async fn a_proxy_events_stream_needs_a_fresh_assertion_after_one_minute() {
     futures::SinkExt::send(&mut socket, Message::Ping(vec![7].into()))
         .await
         .unwrap();
-    assert!(matches!(socket.next().await, Some(Ok(Message::Pong(_)))));
+    let pong = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+        .await
+        .expect("a proxy session's stream answers a ping within 5 s");
+    assert!(matches!(pong, Some(Ok(Message::Pong(_)))));
     tokio::time::pause();
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     tokio::time::resume();
@@ -1607,6 +1627,35 @@ async fn a_session_length_the_store_cant_keep_is_unavailable_and_changes_nothing
         )
     );
     assert_eq!(length_of(&on), domain::access::SessionLength::ThirtyDays);
+}
+
+/// A new password is set even when the store can't forget the sessions kept
+/// from before it; the route says so in the log.
+#[tokio::test]
+async fn a_new_password_whose_sessions_the_store_cant_forget_says_so_in_the_log() {
+    use crate::tests::captured_log::{capture_the_log, logged_here};
+
+    capture_the_log();
+    let sessions = Arc::new(Breakable::default());
+    sessions
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let off = SignIn::Off {
+        password: Arc::new(InMemoryAdminPassword::default()),
+        sessions,
+    };
+    let body = serde_json::json!({ "new-password": NEW_PASSWORD }).to_string();
+    let response = send(&off, post(ADMIN_PASSWORD, &[], &body)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let logged = logged_here();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    let (level, line) = &logged[0];
+    assert_eq!(*level, log::Level::Warn);
+    assert!(line.contains("could not be forgotten"), "{line}");
+    assert!(
+        line.contains("/demo/ladderback.db: disk I/O error"),
+        "{line}"
+    );
 }
 
 /// Sessions kept from when sign-in was on, before the admin password file

@@ -75,10 +75,8 @@ pub fn expected() -> AgentConfig {
     let repositories = BTreeMap::from([
         (
             alias("nas"),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     options: by_name(&[(
                         "sftp.command",
                         "ssh -o 'StrictHostKeyChecking yes' backup@nas.lan -s sftp",
@@ -90,22 +88,17 @@ pub fn expected() -> AgentConfig {
                                 .expect("a command"),
                         ),
                     )
-                },
-                maintenance: Maintenance::Hub,
-                group_by: GroupBy::default(),
-                hooks: Hooks {
+                })
+                .with_maintenance(Maintenance::Hub)
+                .with_hooks(Hooks {
                     run_before: vec![hook("echo 'repository ready'")],
                     ..Hooks::default()
-                },
-                schedules: Default::default(),
-            },
+                }),
         ),
         (
             alias("cloud"),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repo_hot: Some("/srv/demo-hot".to_owned()),
                     options: by_name(&[
                         ("endpoint", "https://${DEMO_HOST}/path"),
@@ -119,70 +112,45 @@ pub fn expected() -> AgentConfig {
                             KeyringEntry::parse("ladderback/demo-cloud").expect("an entry"),
                         ),
                     )
-                },
-                maintenance: Maintenance::Local,
-                group_by: GroupBy {
+                })
+                .with_maintenance(Maintenance::Local)
+                .with_group_by(GroupBy {
                     host: true,
                     label: false,
                     paths: false,
                     tags: true,
-                },
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                }),
         ),
         (
             alias("usb"),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: settings(
-                    "/media/demo/usb backups",
-                    SecretRef::File {
-                        path: "/home/demo/.usb-password".to_owned(),
-                        read: FileRead::FirstLine,
-                    },
-                ),
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            RepositoryConfig::test().with_settings(settings(
+                "/media/demo/usb backups",
+                SecretRef::File {
+                    path: "/home/demo/.usb-password".to_owned(),
+                    read: FileRead::FirstLine,
+                },
+            )),
         ),
         (
             alias("vault"),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: settings(
+            RepositoryConfig::test()
+                .with_settings(settings(
                     "/srv/demo-vault",
                     SecretRef::Env("DEMO_VAULT_PASSWORD".to_owned()),
-                ),
-                maintenance: Maintenance::None,
-                group_by: GroupBy {
+                ))
+                .with_group_by(GroupBy {
                     host: false,
                     label: false,
                     paths: false,
                     tags: false,
-                },
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                }),
         ),
         (
             alias("scratch"),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: settings(
-                    "/srv/demo-scratch",
-                    SecretRef::Inline(SecretValue::new("demo \"inline\" #password")),
-                ),
-                maintenance: Maintenance::None,
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+            RepositoryConfig::test().with_settings(settings(
+                "/srv/demo-scratch",
+                SecretRef::Inline(SecretValue::new("demo \"inline\" #password")),
+            )),
         ),
     ]);
 
