@@ -120,7 +120,9 @@ impl Default for Toasts {
 /// shrinking back while the page is open, so a toast coming or going moves
 /// nothing after it; only a toast taller than any before it, such as one
 /// whose words wrap on a small screen with larger text, moves what follows,
-/// once, by the lines it adds.
+/// once, by the lines it adds. A page whose empty room would read as a gap
+/// may pass `keeps_room = false`: the slot stays mounted but hidden until a
+/// toast shows, and moves what follows once when it arrives.
 ///
 /// What the caller owes WCAG 2.2 AA, since the toast does none of it:
 ///
@@ -138,6 +140,9 @@ pub fn Toast(
     localizer: Arc<Localizer>,
     toasts: Toasts,
     #[prop(into)] then_focus: Signal<String>,
+    /// Whether the slot keeps a toast's room from the page's first paint.
+    #[prop(default = true)]
+    keeps_room: bool,
 ) -> impl IntoView {
     // The alert's word, so one Dismiss reads alike across the set.
     let name = text(&localizer, super::alert::rules::dismiss_name());
@@ -200,7 +205,7 @@ pub fn Toast(
     view! {
         // The room comes first, so the toast, drawn after it in the one
         // cell, lies above it.
-        <div class=rules::SLOT>
+        <div class=move || rules::slot_class(keeps_room, showing.get())>
             <For
                 each=move || toasts.room.with(|room| room.words().to_vec())
                 key=|words: &String| words.clone()

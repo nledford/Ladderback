@@ -140,6 +140,13 @@ impl Section {
             | Self::Restart => Holds::Text,
         }
     }
+
+    /// Whether the section's `Toast` keeps room for one from the page's
+    /// first paint. The API tokens and AI agents tabs give up the room while
+    /// no toast shows, so no empty band follows their introductions (#1243).
+    pub(crate) const fn toast_keeps_room(self) -> bool {
+        !matches!(self, Self::ApiTokens | Self::AiAgents)
+    }
 }
 
 /// The tab, its index among the tabs `shown` in their order, that the
@@ -325,6 +332,27 @@ mod tests {
                 Holds::Controls,
                 Holds::Text,
                 Holds::Text
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_api_tokens_and_ai_agents_tabs_give_up_their_toasts_room() {
+        let keeping: Vec<_> = Section::ALL
+            .into_iter()
+            .filter(|section| section.toast_keeps_room())
+            .collect();
+        assert_eq!(
+            keeping,
+            [
+                Section::Language,
+                Section::PageWidth,
+                Section::AdminPassword,
+                Section::SigningIn,
+                Section::Agents,
+                Section::PairWithHub,
+                Section::DryRunAllowlist,
+                Section::Restart,
             ]
         );
     }
