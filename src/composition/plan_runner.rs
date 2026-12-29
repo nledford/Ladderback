@@ -1331,11 +1331,15 @@ impl Operations for PlanRunner {
             items: Vec::new(),
             next: None,
         };
-        // A filter that names no plan that could exist matches nothing.
+        // A filter that names no plan that could exist matches nothing, but
+        // a cursor is still validated: no page of it could have been issued.
         let plan = match plan.map(PlanId::try_from) {
             Some(Ok(plan)) => Some(plan),
             Some(Err(invalid)) => {
                 log::warn!("a plan filter no plan could match: {invalid}");
+                if after.is_some() {
+                    return Err(http_adapter::HistoryError::BadCursor);
+                }
                 return Ok(empty());
             }
             None => None,

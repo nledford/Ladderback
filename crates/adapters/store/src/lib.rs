@@ -758,8 +758,7 @@ async fn start_in_transaction(
 /// truncating it would move either edge the wrong way.
 fn ceiling_millisecond(at: Timestamp) -> i64 {
     let nanos = at.as_nanosecond();
-    let millis = nanos.div_euclid(1_000_000)
-        + i128::from(nanos.rem_euclid(1_000_000) != 0);
+    let millis = nanos.div_euclid(1_000_000) + i128::from(nanos.rem_euclid(1_000_000) != 0);
     i64::try_from(millis).unwrap_or(if millis < 0 { i64::MIN } else { i64::MAX })
 }
 

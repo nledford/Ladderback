@@ -431,6 +431,7 @@ impl Backend for Connect {
         };
         let mut items = Vec::new();
         let mut after: Option<String> = None;
+        let mut read = 0usize;
         loop {
             let mut query = vec![("limit", "200")];
             if let Some(after) = &after {
@@ -439,6 +440,13 @@ impl Backend for Connect {
             let page: SnapshotsDto = self
                 .get("api/v1/repositories", &[alias, "snapshots"], &query)
                 .await?;
+            // Each page is bounded on its own; the whole walk must be too,
+            // since the items kept grow with the repository's history.
+            let bytes = serde_json::to_vec(&page).map_or(MAX_ANSWER_BYTES, |bytes| bytes.len());
+            read = read.saturating_add(bytes);
+            if read > MAX_ANSWER_BYTES {
+                return Err(too_large());
+            }
             items.extend(page.items);
             if page.next.is_none() {
                 break;

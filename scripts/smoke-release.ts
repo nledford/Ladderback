@@ -630,7 +630,7 @@ async function checkProgram(place: Place, version: string, report: Report): Prom
     );
 
     const listed = await call(place, at, "GET", `/api/v1/repositories/${PLAN}/snapshots`);
-    const snapshots = listed.status === 200 ? field(json(listed), "snapshots") : undefined;
+    const snapshots = listed.status === 200 ? field(json(listed), "items") : undefined;
     report.add(
       "the repository has its snapshot",
       Array.isArray(snapshots) && snapshots.length === 1,

@@ -1220,7 +1220,25 @@ async fn history_can_be_limited_to_a_queued_at_window(store: &dyn OperationStore
 
     // Times are kept to the millisecond, cut; a bound with a fraction of a
     // millisecond rounds up, so both stores keep the same edges.
-    let sub_millisecond = |seconds: i64, nanos: i32| Timestamp::constant(1_800_000_000 + seconds, nanos);
+    let sub_millisecond =
+        |seconds: i64, nanos: i32| Timestamp::constant(1_800_000_000 + seconds, nanos);
+    // A row at the bound is stored at 20.000 ms, so the bound's rounding up
+    // leaves it out, as in the SQLite store.
+    save(
+        store,
+        &Operation::queue(
+            id(0x307),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(window_plan.clone()),
+                repository: None,
+            },
+            sub_millisecond(20, 500_000),
+        ),
+        None,
+    )
+    .await;
     let bounded = page(
         store,
         &HistoryQuery {

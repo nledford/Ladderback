@@ -482,7 +482,7 @@ export class ScriptedDaemon {
       // Neither answered nor refused: the request stays open until the page
       // gives up on it.
       if (this.#reads === "silent") return;
-      const json = { operations: structuredClone(this.#operations), next: null };
+      const json = { items: structuredClone(this.#operations), next: null };
       if (this.#holdNext) {
         this.#holdNext = false;
         this.#held = () => route.fulfill({ json });

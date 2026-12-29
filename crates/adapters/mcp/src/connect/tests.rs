@@ -324,6 +324,69 @@ async fn a_list_over_the_limit_is_daemon_answer_too_large_naming_no_operation() 
 }
 
 #[tokio::test]
+async fn snapshot_pages_are_joined_in_order_and_the_cursor_is_forwarded() {
+    let routes = Router::new().route(
+        "/api/v1/repositories/{alias}/snapshots",
+        get(|Query(query): Query<HashMap<String, String>>| async move {
+            let (hostname, next) = if query.get("after").map(String::as_str) == Some("page-2") {
+                ("second", None)
+            } else {
+                ("first", Some("page-2"))
+            };
+            let mut page = json!({"items": [{
+                "id": format!("{:064x}", 1),
+                "time": "2026-11-14T10:00:00Z",
+                "hostname": hostname,
+                "label": "",
+                "tags": [],
+                "paths": [],
+            }]});
+            if let Some(next) = next {
+                page["next"] = json!(next);
+            }
+            axum::Json(page)
+        }),
+    );
+    let connect = Connect::new(daemon(routes).await).unwrap();
+    let listed = connect.snapshots("demo".to_owned()).await.unwrap();
+    let hosts: Vec<&str> = listed
+        .items
+        .iter()
+        .map(|snapshot| snapshot.hostname.as_str())
+        .collect();
+    assert_eq!(hosts, ["first", "second"]);
+    assert_eq!(listed.next, None);
+}
+
+/// Each page is under the answer limit, but the walk's whole answer is not:
+/// the accumulated items stay bounded and the caller gets the refusal.
+#[tokio::test]
+async fn snapshot_pages_over_the_total_answer_limit_are_refused() {
+    let huge = "x".repeat(5 * 1024 * 1024);
+    let routes = Router::new().route(
+        "/api/v1/repositories/{alias}/snapshots",
+        get(move || {
+            let huge = huge.clone();
+            async move {
+                axum::Json(json!({
+                    "items": [{
+                        "id": format!("{:064x}", 1),
+                        "time": "2026-11-14T10:00:00Z",
+                        "hostname": huge,
+                        "label": "",
+                        "tags": [],
+                        "paths": [],
+                    }],
+                    "next": "more",
+                }))
+            }
+        }),
+    );
+    let connect = Connect::new(daemon(routes).await).unwrap();
+    assert_eq!(connect.snapshots("demo".to_owned()).await, Err(too_large()));
+}
+
+#[tokio::test]
 async fn an_answer_at_the_limit_is_read() {
     let routes = two_plans().route(
         "/api/v1/session",

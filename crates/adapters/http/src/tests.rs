@@ -1756,6 +1756,21 @@ async fn snapshot_pages_use_the_shared_cursor_and_refuse_bad_parameters() {
         .map(|item| item["label"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["one", "two"], "equal times sort by ID ascending");
+    let first = get("/api/v1/repositories/tie/snapshots?limit=1").await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first: serde_json::Value = serde_json::from_str(&body(first).await).unwrap();
+    assert_eq!(first["items"][0]["label"], "one");
+    let cursor = first["next"]
+        .as_str()
+        .expect("another tied snapshot follows");
+    let second = get(&format!(
+        "/api/v1/repositories/tie/snapshots?limit=1&after={cursor}"
+    ))
+    .await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let second: serde_json::Value = serde_json::from_str(&body(second).await).unwrap();
+    assert_eq!(second["items"][0]["label"], "two");
+    assert_eq!(second.get("next"), None);
 }
 
 #[tokio::test]
