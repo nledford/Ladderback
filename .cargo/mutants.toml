@@ -461,6 +461,9 @@ exclude_re = [
     # `lower`'s `>` -> `>=` asks `current_nice` for nice 0, but `asks` only
     # reads the current nice when nice > 0, so the answer is never used.
     'crates/adapters/platform/src/priority\.rs:\d+:\d+: replace > with >= in <impl ProcessPriority for SystemPriority>::lower$',
+    # On Linux `cfg!(target_os = "macos")` is false, so `system_probe` always
+    # answers `None`; replacing its body with `None` is equivalent there.
+    'crates/adapters/platform/src/full_disk_access\.rs:\d+:\d+: replace system_probe -> Option<FolderProbe> with None$',
     # Engine code for other operating systems compiles out on Linux, where the
     # mutation gate runs, so its mutants build unchanged and cannot be caught.
     # Its non-Unix and non-Linux functions carry `_other` or `_not_linux`
