@@ -180,7 +180,7 @@ Then("the machine's hub-pin holds no consent to the hub's commands", function (t
 });
 
 // A config that refuses hub commands by default, as the pairing dialog's
-// offered answer (decision 259; #2221).
+// offered answer (decision 260; #2221).
 Given("the machine's config.toml sets {string} to false", function (this: BrowserWorld, setting: string) {
   const own = this.ownServer;
   assert.ok(own, "this scenario's daemon was never started");

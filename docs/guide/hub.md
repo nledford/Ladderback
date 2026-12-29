@@ -142,7 +142,7 @@ A machine that isn't the hub can pair from its own web UI instead: open **Settin
 
 With sign-in on, the review asks for the admin password first. With sign-in off, pressing **Pair** confirms the fingerprint the review showed, and only works when you opened the web UI on the machine itself, at a loopback address such as `http://127.0.0.1:9898`.
 
-Under **What pairing changes on this machine**, the review says what `ladderback pair` says before it asks. While Ladderback can't read `config.toml` or the leases the machine keeps, the review says it can't tell, and **Pair** can't be pressed. Mend that first, then read the token again.
+Under **What pairing changes on this machine**, the review lists the maintenance and left-out changes; the checkbox above it carries the answer about the hub's commands. While Ladderback can't read `config.toml` or the leases the machine keeps, the review says it can't tell, and **Pair** can't be pressed. Mend that first, then read the token again.
 
 Once the hub has taken the pairing, the tab says **Waiting for approval** and shows this machine's key fingerprint, which you compare on the hub. A failure is said in the same words as `ladderback pair` says it. A machine paired with another hub refuses the token and names both hubs' key fingerprints and `ladderback unpair` ([Leaving a hub](#leaving-a-hub)). While the machine waits for approval, the tab follows the hub by itself; **Pause live updates** holds it still until you press it again. The hub's own web UI has no **Pair with a hub** tab.
 
