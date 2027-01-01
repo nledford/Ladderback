@@ -276,8 +276,8 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     Some(Posted::Done(body)) => {
                         match serde_json::from_str::<PairingTokenReadDto>(&body) {
                             Ok(read) => {
-                                shown.set(Some((ask.token, read)));
                                 consent.set(read.consent_default);
+                                shown.set(Some((ask.token, read)));
                                 password.set(String::new());
                                 step_up_error.set(None);
                                 dialog_problem.set(None);
@@ -588,7 +588,7 @@ pub(super) fn PairWithHub(localizer: Arc<Localizer>, on: bool) -> impl IntoView 
                     let consent_label = consent_label.clone();
                     shown
                         .get()
-                        .map(|(_, PairingTokenReadDto { hub, summary })| {
+                        .map(|(_, PairingTokenReadDto { hub, summary, .. })| {
                             let changes = review_summary_words(summary.as_ref())
                                 .iter()
                                 .map(|words| view! { <p>{worded(&localizer, words)}</p> })

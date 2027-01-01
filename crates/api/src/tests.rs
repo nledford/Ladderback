@@ -1240,8 +1240,8 @@ fn the_pairing_consent_fields_use_their_wire_names() {
             address: "https://hub.example:9443".to_owned(),
             fingerprint: "7K3Q-M9XD-2RTV-8HFA-QW5N".to_owned(),
             certificate: Some(TokenCertificateDto::Ca),
-            summary: None,
         },
+        summary: None,
         consent_default: false,
     };
     assert_eq!(

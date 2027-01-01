@@ -16,7 +16,7 @@ use cucumber::{given, then, when};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, MachineVersion, PairingToken};
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, HubCommands, Maintenance, RepositoryConfig,
+    AgentConfig, AgentSettings, Hooks, HubCommands, Maintenance, RepositoryConfig,
     RepositorySettings,
 };
 use domain::secrets::SecretRef;
@@ -97,7 +97,7 @@ impl PairingWorld {
         let config: Arc<dyn ConfigStore> = if self.page.broken_config {
             Arc::new(UnreadableConfig)
         } else {
-            Arc::clone(&self.page.config)
+            Arc::clone(&self.page.config) as Arc<dyn ConfigStore>
         };
         page.with_summary(
             config,

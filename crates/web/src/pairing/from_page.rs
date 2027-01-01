@@ -390,13 +390,6 @@ pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
     OF_THIS_MACHINE.say(summary)
 }
 
-/// Whether confirming the review lets the hub run commands on this
-/// machine: only as it said so ([`summary_said`]), so a configuration that
-/// changed since changes nothing the person confirmed (decision 260).
-pub(crate) fn consent_shown(summary: Option<&PairingSummaryDto>) -> bool {
-    summary.is_some_and(|summary| summary.hub_commands)
-}
-
 /// What the tab says of a pairing that came to `done` when the machine had
 /// no room to keep that the hub may run commands on it.
 pub(crate) fn consent_not_kept_said(done: &MachinePairedDto) -> Option<MessageId> {

@@ -212,6 +212,7 @@ Then("the machine's hub-pin holds consent to its hub's commands, bound to the hu
   assert.ok(pin.split("\n").includes(expectedConsentLine(this)), `the pin holds no consent to the pinned hub key: ${pin}`);
 });
 
+// The same, after a pairing answered no; this wording is the #2221 scenarios'.
 Then("the machine's hub-pin holds no consent to its hub's commands", function (this: BrowserWorld) {
   const pin = machinePin(this);
   assert.ok(!pin.split("\n").some((line) => line.trimStart().startsWith("consent =")), `the pin holds consent: ${pin}`);

@@ -93,14 +93,6 @@ impl Daemon {
         )
     }
 
-    /// A machine whose config offers consent to hub commands by default, so
-    /// the person's answer has to differ from it (#2221).
-    fn machine_with_config() -> Self {
-        let mut machine = laptop();
-        machine.config = Some(Arc::new(app::fakes::InMemoryConfigStore::new()));
-        Self::of(None, Arc::new(InMemoryIdentity::default()), machine)
-    }
-
     /// A machine's daemon with sign-in on when `password` is given, its key
     /// files in `identity`, pairing as `machine`.
     fn of(
@@ -360,7 +352,7 @@ async fn on_loopback_the_hubs_fingerprint_pairs_the_machine() {
 /// (decision 260; #2221).
 #[tokio::test]
 async fn the_persons_answer_to_the_consent_question_writes_and_updates_the_pin() {
-    let daemon = Daemon::machine_with_config();
+    let daemon = Daemon::machine(false);
     for consent in [false, true, false] {
         let token = daemon.token().await;
         let response = daemon

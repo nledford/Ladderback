@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use api::{ErrorCode, PairedHubDto, PairingSummaryDto, PairingTokenReadDto, TokenCertificateDto};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
+use domain::planning::{AgentConfig, AgentSettings, Hooks, HubCommands};
 use domain::{AgentId, Timestamp, Uuid};
 
 use super::*;
@@ -317,9 +318,7 @@ async fn a_token_read_offers_the_configured_consent_default() {
         .unwrap();
         store.save(&config).await.unwrap();
         let config = Arc::clone(&store) as Arc<dyn ConfigStore>;
-        let page = world
-            .page()
-            .with_summary(config, Arc::new(InMemoryLeaseCache::default()));
+        let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
         assert_eq!(
             page.read(&token).await.unwrap().consent_default,
             expected,
@@ -328,9 +327,7 @@ async fn a_token_read_offers_the_configured_consent_default() {
     }
 
     let broken = Arc::new(ConfigUnreadable) as Arc<dyn ConfigStore>;
-    let page = world
-        .page()
-        .with_summary(broken, Arc::new(InMemoryLeaseCache::default()));
+    let page = world.page_saying(broken, Arc::new(InMemoryLeaseCache::default()));
     assert!(!page.read(&token).await.unwrap().consent_default);
 }
 
@@ -352,13 +349,15 @@ async fn the_persons_answer_to_the_consent_question_writes_the_pin() {
         )
         .unwrap();
         store.save(&config).await.unwrap();
+        let config = Arc::clone(&store) as Arc<dyn ConfigStore>;
+        let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
         let token = world.token().await;
         let fingerprint = fingerprint_of(&token);
         let ask = PageAsk {
             consent,
             ..on_loopback(token, &fingerprint)
         };
-        world.page().pair(ask).await.unwrap();
+        page.pair(ask).await.unwrap();
         assert_eq!(
             world
                 .identity

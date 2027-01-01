@@ -102,23 +102,6 @@ fn a_review_that_cant_tell_what_pairing_changes_holds_pair() {
     assert_eq!(held_said(Some(&nothing)), None);
 }
 
-/// Confirming the review sends the answer it showed, and none when it
-/// couldn't tell (decision 260).
-#[test]
-fn a_review_consents_to_the_hubs_commands_only_as_it_said() {
-    let shown = |hub_commands| PairingSummaryDto {
-        pausing: vec![],
-        pausing_more: 0,
-        hub_commands,
-        left_out: vec![],
-        left_out_more: 0,
-        consent: false,
-    };
-    assert!(consent_shown(Some(&shown(true))));
-    assert!(!consent_shown(Some(&shown(false))));
-    assert!(!consent_shown(None));
-}
-
 /// What the tab said of its last pairing holds until the machine is read as
 /// paired with no hub: a read that hasn't come says nothing of it.
 #[test]
@@ -790,5 +773,9 @@ fn the_machines_review_leaves_commands_to_its_checkbox() {
             "hub_commands {hub_commands}, consent {consent}"
         );
     }
-    assert_eq!(review_summary_words(None), []);
+    assert_eq!(
+        review_summary_words(None),
+        summary_said(None),
+        "an unknown summary says it can't tell rather than inventing an answer"
+    );
 }
