@@ -100,6 +100,7 @@ mod tests {
                         address: None,
                         hostname: None,
                         yes: false,
+                        hub_commands: None,
                     },
                     false,
                 )

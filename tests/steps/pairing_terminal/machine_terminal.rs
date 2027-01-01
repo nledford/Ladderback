@@ -28,6 +28,10 @@ async fn pair_pasting(agent: &mut Agent, hostname: &str, address: &str, pasted: 
 /// What `pair` asks at a terminal.
 const ASKED: &str = "Pair? [y/N]";
 
+/// What `pair` asks next, when the machine's configuration lets the hub run
+/// commands by default.
+const COMMANDS_ASKED: &str = "read their run logs? [Y/n]";
+
 /// `ladderback pair` with the token on its standard input, a pipe, and no
 /// `--yes`: nobody can answer its question.
 #[when("the person gives the machine's terminal the token, with nobody there to answer")]
@@ -42,6 +46,25 @@ async fn pairs_unanswered(agent: &mut Agent) {
 /// turning echo on again drops what was typed before.
 #[when(expr = "the person pastes the token at the machine's terminal and answers {string}")]
 async fn pastes_and_answers(agent: &mut Agent, answer: String) {
+    pastes_answering(agent, None, vec![(ASKED, answer)]).await;
+}
+
+#[when(
+    expr = "the person pastes the token at the machine's terminal, answers {string}, and answers {string} to whether the hub may run its commands"
+)]
+async fn pastes_and_answers_both(agent: &mut Agent, answer: String, commands: String) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let answers = vec![(ASKED, answer), (COMMANDS_ASKED, commands)];
+    pastes_answering(agent, Some(address), answers).await;
+}
+
+/// `ladderback pair` at a terminal, with the hub's `address` when one is
+/// given, each of `answers` typed once its question is asked, in order.
+async fn pastes_answering(
+    agent: &mut Agent,
+    address: Option<SocketAddr>,
+    answers: Vec<(&'static str, String)>,
+) {
     use std::io::{Read as _, Write as _};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -58,6 +81,7 @@ async fn pastes_and_answers(agent: &mut Agent, answer: String) {
         testkit::daemon::isolate(&mut command, &root);
         command
             .args(["pair", "--hostname", "e2e-laptop"])
+            .args(address.map(|address| format!("http://{address}")))
             .stdin(Stdio::from(
                 pty.slave.try_clone().expect("the terminal's other end"),
             ))
@@ -94,7 +118,8 @@ async fn pastes_and_answers(agent: &mut Agent, answer: String) {
             .write_all(format!("{pasted}\n").as_bytes())
             .expect("the token is pasted");
         // Read until it ends, which closes its standard error.
-        let (mut shown, mut answered) = (Vec::new(), false);
+        let mut shown = Vec::new();
+        let mut answers = answers.into_iter().peekable();
         loop {
             match heard.recv_timeout(bound.saturating_sub(began.elapsed())) {
                 Ok(bytes) => shown.extend(bytes),
@@ -104,11 +129,12 @@ async fn pastes_and_answers(agent: &mut Agent, answer: String) {
                     String::from_utf8_lossy(&shown)
                 ),
             }
-            if !answered && String::from_utf8_lossy(&shown).contains(ASKED) {
+            if let Some((_, answer)) =
+                answers.next_if(|(question, _)| String::from_utf8_lossy(&shown).contains(question))
+            {
                 screen
                     .write_all(format!("{answer}\n").as_bytes())
                     .expect("the answer is typed");
-                answered = true;
             }
         }
         let status = loop {
@@ -146,6 +172,18 @@ async fn gives_address_again(agent: &mut Agent) {
     let address = agent.pairing_terminal.address.expect("a serving hub");
     let said = on_machine(agent, &["pair", &format!("http://{address}")], None).await;
     assert!(said.success, "{said:?}");
+    agent.pairing_terminal.said = Some(said);
+}
+
+#[when(expr = "the person gives the machine the hub's address again with {string}")]
+async fn gives_address_again_with(agent: &mut Agent, option: String) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let said = on_machine(
+        agent,
+        &["pair", &format!("http://{address}"), &option],
+        None,
+    )
+    .await;
     agent.pairing_terminal.said = Some(said);
 }
 
@@ -202,6 +240,183 @@ async fn machine_pairs_with_other(agent: &mut Agent, hostname: String) {
         .other_address
         .expect("another serving hub");
     pair(agent, &hostname, &format!("https://{address}")).await;
+}
+
+#[when(
+    expr = "a machine named {string} pairs with the token from its terminal without letting the hub run its commands"
+)]
+async fn machine_pairs_without_commands(agent: &mut Agent, hostname: String) {
+    pairs_saying(agent, &hostname, "--hub-commands=false").await;
+}
+
+#[given(
+    expr = "a machine named {string} paired with the token from its terminal without letting the hub run its commands"
+)]
+async fn machine_paired_without_commands_before(agent: &mut Agent, hostname: String) {
+    machine_pairs_without_commands(agent, hostname).await;
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+}
+
+/// Pairs the machine named `hostname`, `hub_commands` saying whether the
+/// hub may run its commands.
+async fn pairs_saying(agent: &mut Agent, hostname: &str, hub_commands: &str) {
+    let address = agent.pairing_terminal.address.expect("a serving hub");
+    let token = agent.pairing_terminal.token.clone().expect("a token");
+    let said = on_machine(
+        agent,
+        &[
+            "pair",
+            &format!("http://{address}"),
+            "--hostname",
+            hostname,
+            "--yes",
+            hub_commands,
+        ],
+        Some(format!("{token}\n")),
+    )
+    .await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+#[when(
+    expr = "a machine named {string} pairs with the token from its terminal and lets the hub run its commands"
+)]
+async fn machine_pairs_with_commands(agent: &mut Agent, hostname: String) {
+    pairs_saying(agent, &hostname, "--hub-commands").await;
+}
+
+#[when(
+    "the machine pairs again with the token from its terminal and lets the hub run its commands"
+)]
+async fn machine_pairs_again_with_commands(agent: &mut Agent) {
+    let pasted = format!("{}\n", token(agent));
+    let said = on_machine(agent, &["pair", "--yes", "--hub-commands"], Some(pasted)).await;
+    agent.pairing_terminal.said = Some(said);
+}
+
+#[then("the machine's terminal says it refuses the hub's commands")]
+fn says_it_refuses_commands(agent: &mut Agent) {
+    says(agent, "This machine refuses the hub's commands.");
+}
+
+#[then("the machine's terminal says the hub can run its commands, and how to prevent it")]
+fn says_the_hub_can_command(agent: &mut Agent) {
+    says(
+        agent,
+        "While this machine is approved on the hub, the hub can run and cancel its backups and \
+         read their run logs. To prevent that, pair with --hub-commands=false.",
+    );
+}
+
+#[then("the machine's terminal says it paired but kept no consent to the hub's commands")]
+fn says_consent_not_kept(agent: &mut Agent) {
+    says(
+        agent,
+        "This machine paired, but its hub-pin file has no room to keep that the hub can run and \
+         cancel its backups and read their run logs, so this machine refuses the hub's commands.",
+    );
+}
+
+#[then("the machine's terminal says it refuses the hub's commands now")]
+fn says_it_refuses_commands_now(agent: &mut Agent) {
+    says(agent, "This machine now refuses the hub's commands.");
+}
+
+#[then("the machine's terminal says the hub can run its commands now")]
+fn says_the_hub_can_command_now(agent: &mut Agent) {
+    says(
+        agent,
+        "While this machine is approved on the hub, the hub can now run and cancel its backups \
+         and read their run logs.",
+    );
+}
+
+#[then("the machine's terminal fails, saying what the hub can do is as it was")]
+fn says_commands_not_kept(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(!said.success, "{said:?}");
+    let expected = "What the hub can do on this machine is as it was.";
+    assert!(said.stderr.contains(expected), "{said:?}");
+}
+
+#[then(
+    "the machine's terminal says its hub-pin has no room to keep that the hub can run its commands"
+)]
+fn says_no_room(agent: &mut Agent) {
+    let said = said(agent);
+    let expected = "This machine's hub-pin file has no room to keep that the hub can run and \
+                    cancel its backups and read their run logs.";
+    assert!(said.stderr.contains(expected), "{said:?}");
+}
+
+/// Checks that the machine's command succeeded and said `expected`.
+fn says(agent: &Agent, expected: &str) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    assert!(said.stderr.contains(expected), "{expected}: {said:?}");
+}
+
+fn machine_pin_path(agent: &Agent) -> std::path::PathBuf {
+    testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin")
+}
+
+fn machine_pin(agent: &Agent) -> String {
+    let path = machine_pin_path(agent);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[given("the machine's key file is lost")]
+fn machine_key_lost(agent: &mut Agent) {
+    let key = testkit::daemon::data_dir(&machine_root(agent)).join("machine-key");
+    std::fs::remove_file(key).expect("the machine's key file was there");
+}
+
+/// Fills the machine's pin with names this build doesn't know, which it
+/// keeps, to the most bytes of a pin it reads.
+#[given("the machine's hub-pin has no room left")]
+fn pin_filled(agent: &mut Agent) {
+    let mut pin = machine_pin(agent);
+    let mut number = 0;
+    loop {
+        let line = format!("x{number:07} = 1\n");
+        if pin.len() + line.len() > domain::fleet::MAX_PIN_BYTES {
+            break;
+        }
+        pin.push_str(&line);
+        number += 1;
+    }
+    std::fs::write(machine_pin_path(agent), pin).expect("the machine's hub-pin is written");
+}
+
+#[then("the machine's hub-pin holds no consent to its hub's commands")]
+fn pin_holds_no_consent(agent: &mut Agent) {
+    let said = said(agent);
+    assert!(said.success, "{said:?}");
+    let pin = machine_pin(agent);
+    assert!(
+        !pin.lines()
+            .any(|line| line.trim_start().starts_with("consent =")),
+        "{pin}"
+    );
+}
+
+#[then("the machine's hub-pin holds consent to its hub's commands, bound to its hub's key")]
+fn pin_holds_consent(agent: &mut Agent) {
+    let pin = machine_pin(agent);
+    let hub_key = pin
+        .lines()
+        .find_map(|line| line.strip_prefix("hub-key = "))
+        .unwrap_or_else(|| panic!("a hub key: {pin}"));
+    let key = domain::fleet::PublicKey::from_hex(hub_key).expect("the hub key reads");
+    let expected = format!(
+        "consent = {}",
+        domain::fleet::Fingerprint::of_key(&key).full_hex()
+    );
+    assert!(
+        pin.lines().any(|line| line == expected),
+        "{expected}: {pin}"
+    );
 }
 
 #[given(expr = "a machine named {string} paired with the token from its terminal")]
@@ -427,7 +642,7 @@ fn machine_config_summary(agent: &mut Agent, photos: String, spare: String) {
 }
 
 #[then(
-    expr = "the terminal says maintenance of {string} waits for the hub's grant, {string} is left out, and the machine takes the hub's commands"
+    expr = "the terminal says maintenance of {string} waits for the hub's grant, {string} is left out, and the machine asks first whether the hub may run its commands"
 )]
 fn says_summary(agent: &mut Agent, photos: String, spare: String) {
     let said = said(agent);
@@ -443,9 +658,8 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
             "The machine leaves {spare} out of its report to this hub. The hub grants no \
              maintenance of a repository while it is left out."
         ),
-        "Once approved, the machine lets this hub run and cancel its backups and read their run \
-         logs. To stop that, set allow-hub-commands = false in the [agent] table of the machine's \
-         config.toml."
+        "The machine asks first whether this hub may run and cancel backups on it and read their \
+         run logs."
             .to_owned(),
     ] {
         assert!(said.stderr.contains(&expected), "{expected}: {said:?}");
@@ -453,7 +667,7 @@ fn says_summary(agent: &mut Agent, photos: String, spare: String) {
 }
 
 #[then(
-    expr = "before it asks, the machine's terminal says it maintains {string} only while the hub grants it, {string} is left out, and the hub's commands are taken"
+    expr = "before it asks, the machine's terminal says it maintains {string} only while the hub grants it, {string} is left out, and the person chooses next whether the hub may run its commands"
 )]
 fn says_own_summary(agent: &mut Agent, photos: String, spare: String) {
     let said = said(agent);
@@ -471,9 +685,8 @@ fn says_own_summary(agent: &mut Agent, photos: String, spare: String) {
             "This machine leaves {spare} out of its report to the hub. The hub grants no \
              maintenance of a repository while it is left out."
         ),
-        "While this machine is approved on the hub, the hub can run and cancel its backups and \
-         read their run logs. To prevent that, set allow-hub-commands = false in the [agent] \
-         table of this machine's config.toml."
+        "Once you confirm the pairing, you choose whether the hub can run and cancel this \
+         machine's backups and read their run logs while this machine is approved there."
             .to_owned(),
     ] {
         assert!(before.contains(&expected), "{expected}: {said:?}");
@@ -518,6 +731,17 @@ fn machine_config_names_it(agent: &mut Agent, hostname: String) {
     std::fs::write(
         folder.join("config.toml"),
         format!("schema = 1\n\n[agent]\nhostname = \"{hostname}\"\n"),
+    )
+    .expect("the machine's config.toml");
+}
+
+#[given("the machine's config.toml turns the hub's commands off")]
+fn config_commands_off(agent: &mut Agent) {
+    let folder = testkit::daemon::config_dir(&machine_root(agent));
+    std::fs::create_dir_all(&folder).expect("the machine's config folder");
+    std::fs::write(
+        folder.join("config.toml"),
+        "schema = 1\n\n[agent]\nallow-hub-commands = false\n",
     )
     .expect("the machine's config.toml");
 }

@@ -1,7 +1,7 @@
 //! The `@e2e` scenarios of `features/fleet/hub_reads_run_log_e2e.feature`:
 //! a person signed in on a real hub's page reads a run's log from a real
-//! machine's daemon connected to it, and a machine that turned its hub's
-//! commands off sends none (§16, decision 204).
+//! machine's daemon connected to it, and a machine that withdrew its
+//! consent to its hub's commands sends none (§16, decision 204).
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,6 @@ use super::hub_page::page_commands;
 use super::machine_root;
 use crate::Agent;
 use crate::blocking;
-use crate::events_steps::save_daemon_config_in;
 use crate::operations_steps::exchange_at;
 
 /// How long the machine's writer may take to keep a run's lines.
@@ -37,11 +36,17 @@ fn lines(page: &serde_json::Value) -> Vec<(u64, String)> {
         .collect()
 }
 
-#[given("the machine turned its hub's commands off")]
-async fn commands_off(agent: &mut Agent) {
-    agent.backup.hub_commands = domain::planning::HubCommands::Off;
-    let dir = testkit::daemon::config_dir(&machine_root(agent));
-    save_daemon_config_in(agent, &dir, None).await;
+#[given("the machine withdrew its consent to its hub's commands")]
+async fn consent_withdrawn(agent: &mut Agent) {
+    let pin = testkit::daemon::data_dir(&machine_root(agent)).join("hub-pin");
+    let text =
+        std::fs::read_to_string(&pin).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
+    let kept: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("consent ="))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&pin, kept).unwrap_or_else(|error| panic!("{}: {error}", pin.display()));
 }
 
 /// The hub's answer to a read of the machine `hostname`'s operation

@@ -14,7 +14,7 @@ Feature: Approving a machine on the running hub's page
     And an agent paired under the hostname "laptop"
     And the agent will tell its hub that pairing pauses "photos" and "docs", hub commands are on, and "spare" is left out
     When the agent connects to its hub
-    Then the hub lists "laptop" as pausing "photos" and "docs", with hub commands on, and leaving "spare" out
+    Then the hub lists "laptop" as pausing "photos" and "docs", asking first whether the hub may run its commands, and leaving "spare" out
 
   Scenario: A waiting machine is approved with the admin password entered again
     Given a hub with sign-in on

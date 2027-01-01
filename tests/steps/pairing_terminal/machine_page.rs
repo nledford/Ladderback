@@ -65,6 +65,7 @@ async fn page_pairs(agent: &mut Agent) {
     let body = serde_json::json!({
         "token": token(agent),
         "confirmation": hub_key_printed(agent),
+        "consent": true,
     })
     .to_string();
     let answer = machine_page_asks(agent, api::PAIRING_PATH, body).await;

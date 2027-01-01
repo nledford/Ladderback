@@ -810,6 +810,8 @@ cli-pairing-token-approve-summary-pauses-none = The { -machine } maintains no { 
 # `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
 cli-pairing-token-approve-summary-commands-on = Once approved, the { -machine } lets this { -hub } run and cancel its backups and read their run logs. To stop that, set { "allow-hub-commands = false" } in the { "[agent]" } table of the { -machine }'s { "config.toml" }.
 cli-pairing-token-approve-summary-commands-off = The { -machine } refuses this { -hub }'s commands.
+# Said instead of either when the machine's release asks its own person first, as it pairs (#2220), whatever the answer was.
+cli-pairing-token-approve-summary-commands-ask = The { -machine } asks first whether this { -hub } may run and cancel backups on it and read their run logs.
 # The repositories the machine's report to its hub leaves out: the hub knows of none of them, so it grants none.
 # $names (text): repository aliases joined by commas.
 cli-pairing-token-approve-summary-left-out = The { -machine } leaves { $names } out of its report to this { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
@@ -1096,11 +1098,13 @@ cli-pair-summary-pauses-more = { $more ->
   }
 # Said when this machine is set to maintain no repository itself.
 cli-pair-summary-pauses-none = This { -machine } maintains no { -repository } itself, so pairing pauses no maintenance on it.
-# What the hub may do on this machine while it is approved there and takes its hub's commands, and how to prevent it. The hub may have approved it already, and the setting works at any time.
-# `allow-hub-commands = false`, `[agent]` and `config.toml` are typed as they are: keep them string literals.
-cli-pair-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, set { "allow-hub-commands = false" } in the { "[agent]" } table of this { -machine }'s { "config.toml" }.
-# Said when this machine refuses its hub's commands.
+# What the hub may do on this machine while it is approved there, when nobody is asked: `--hub-commands` or `--yes` settled it. The hub may have approved it already (#2220).
+# `--hub-commands=false` is typed as it is: keep it a string literal.
+cli-pair-summary-commands-on = While this { -machine } is approved on the { -hub }, the { -hub } can run and cancel its backups and read their run logs. To prevent that, pair with { "--hub-commands=false" }.
+# Said when this machine will refuse its hub's commands, and nobody is asked.
 cli-pair-summary-commands-off = This { -machine } refuses the { -hub }'s commands.
+# Said instead of either when the person is asked after they confirm the pairing: cli-pair-commands-ask-on or cli-pair-commands-ask-off.
+cli-pair-summary-commands-asked = Once you confirm the pairing, you choose whether the { -hub } can run and cancel this { -machine }'s backups and read their run logs while this { -machine } is approved there.
 # The repositories this machine's report to the hub leaves out, up to four by name: the hub knows of none of them, so it grants none.
 # $names (text): repository aliases joined by commas.
 cli-pair-summary-left-out = This { -machine } leaves { $names } out of its report to the { -hub }. The { -hub } grants no maintenance of a { -repository } while it is left out.
@@ -1118,8 +1122,27 @@ cli-pair-summary-left-out-none = This { -machine } leaves no { -repository } out
 # `[y/N]` is what the person types to answer, and only `y` or `Y` says yes: keep it a string literal.
 cli-pair-confirm = Pair? { "[y/N]" }
 
+# Whether the hub may run commands on this machine (#2220), asked after the person confirmed the pairing. Printed without the program's name, and the answer follows on the same line.
+# `[Y/n]` is what the person types to answer, and an empty answer is yes: keep it a string literal.
+cli-pair-commands-ask-on = Let this { -hub } run and cancel backups on this { -machine } and read their run logs? { "[Y/n]" }
+# The same when `allow-hub-commands` is off: an empty answer is no.
+cli-pair-commands-ask-off = Let this { -hub } run and cancel backups on this { -machine } and read their run logs? { "[y/N]" }
+
 # The person didn't answer y.
 cli-pair-not-confirmed = Not paired: nothing was sent.
+
+# Said after the pairing, when the hub was to run commands here but the key file that keeps that has no room left (#2220). The machine then refuses the hub's commands.
+# `hub-pin` is the file's name: keep it a string literal.
+cli-pair-consent-not-kept = This { -machine } paired, but its { "hub-pin" } file has no room to keep that the { -hub } can run and cancel its backups and read their run logs, so this { -machine } refuses the { -hub }'s commands.
+# What `pair <address> --hub-commands` says once this machine keeps the answer.
+cli-pair-commands-allowed = While this { -machine } is approved on the { -hub }, the { -hub } can now run and cancel its backups and read their run logs.
+# What `pair <address> --hub-commands=false` says once this machine keeps the answer.
+cli-pair-commands-refused = This { -machine } now refuses the { -hub }'s commands.
+# Why `pair <address> --hub-commands` kept no answer, when the key file that keeps it has no room left.
+# `hub-pin` is the file's name: keep it a string literal.
+cli-pair-commands-no-room = This { -machine }'s { "hub-pin" } file has no room to keep that the { -hub } can run and cancel its backups and read their run logs.
+# Said after why, when `pair <address> --hub-commands` or `--hub-commands=false` didn't keep the answer, the address kept or not.
+cli-pair-commands-not-kept = What the { -hub } can do on this { -machine } is as it was.
 
 # Standard input is the token, so nobody can answer the question.
 # `--yes` is typed as it is: keep it a string literal.
@@ -1414,6 +1437,8 @@ cli-help-pair-hostname = Pair under this hostname instead of the configured { "[
 
 # What `pair --yes` does.
 cli-help-pair-yes = Pair without asking, when standard input is the token
+# What `pair --hub-commands` does. `false`, `--yes` and `allow-hub-commands` are typed as they are: keep them string literals.
+cli-help-pair-hub-commands = Let the { -hub } run and cancel backups on this { -machine } and read their run logs, or with { "false" } refuse its commands; without it, pairing with a token asks, or with { "--yes" } takes the answer of { "allow-hub-commands" }
 
 # What `hub-status` does.
 cli-help-hub-status = Check this { -machine }'s link to the { -hub } it paired with: connect, prove who it is, and say whether the { -hub } holds it waiting for approval or has approved it

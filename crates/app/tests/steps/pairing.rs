@@ -534,11 +534,12 @@ impl PairingWorld {
         let token = self.token.clone().expect("a token");
         let agent = machine.pairing();
         let (connect, handshake) = match agent
-            .connect(
+            .connect_consenting(
                 token,
                 machine.agent_id,
                 machine.hostname.clone(),
                 machine.zone.clone(),
+                true,
             )
             .await
         {
@@ -621,11 +622,12 @@ impl PairingWorld {
     ) {
         let connector = Arc::new(connector);
         let outcome = PairWithHub::new(machine.pairing(), connector.clone())
-            .pair(
+            .pair_with_commands_consent(
                 token,
                 machine.agent_id,
                 machine.hostname.clone(),
                 machine.zone.clone(),
+                true,
             )
             .await;
         (self.outcome, self.failure) = match outcome {
