@@ -330,7 +330,7 @@ fn disk_wrappers(probing: &mut Probing) -> (Wrapping, Wrapping) {
 /// The background policy for an idle disk; macOS has no best-effort level,
 /// so the lowest one asks for nothing.
 #[cfg(target_os = "macos")]
-fn disk_wrappers(probing: &mut Probing) -> (Wrapping, Wrapping) {
+fn macos_disk_wrappers(probing: &mut Probing) -> (Wrapping, Wrapping) {
     const BACKGROUND: &[&str] = &["-b"];
     let background = tried(TASKPOLICY, BACKGROUND, probing).map(|path| Wrapper {
         path,
@@ -340,7 +340,7 @@ fn disk_wrappers(probing: &mut Probing) -> (Wrapping, Wrapping) {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn disk_wrappers(_: &mut Probing) -> (Wrapping, Wrapping) {
+fn fallback_disk_wrappers(_: &mut Probing) -> (Wrapping, Wrapping) {
     (None, None)
 }
 
@@ -428,7 +428,7 @@ fn disk(pid: &str, disk: DiskPriority) -> Option<Ask> {
 /// (`setpriority(PRIO_DARWIN_PROCESS, PRIO_DARWIN_BG)`). macOS has no
 /// best-effort level, so the lowest one asks for nothing.
 #[cfg(target_os = "macos")]
-fn disk(pid: &str, disk: DiskPriority) -> Option<Ask> {
+fn macos_disk(pid: &str, disk: DiskPriority) -> Option<Ask> {
     matches!(disk, DiskPriority::Idle).then(|| Ask {
         part: PriorityPart::BackgroundPolicy,
         tries: vec![Tool {
@@ -439,7 +439,7 @@ fn disk(pid: &str, disk: DiskPriority) -> Option<Ask> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn disk(_: &str, _: DiskPriority) -> Option<Ask> {
+fn fallback_disk(_: &str, _: DiskPriority) -> Option<Ask> {
     None
 }
 
@@ -454,7 +454,7 @@ fn current_nice(pid: u32) -> Option<i32> {
 
 /// The nice `pid` runs at now, as `ps -o ni=` says it.
 #[cfg(target_os = "macos")]
-fn current_nice(pid: u32) -> Option<i32> {
+fn macos_current_nice(pid: u32) -> Option<i32> {
     let args = [
         "-o".to_owned(),
         "ni=".to_owned(),
@@ -465,7 +465,7 @@ fn current_nice(pid: u32) -> Option<i32> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn current_nice(_: u32) -> Option<i32> {
+fn fallback_current_nice(_: u32) -> Option<i32> {
     None
 }
 
@@ -481,9 +481,24 @@ fn idle_io(pid: u32, probing: &mut Probing) -> bool {
 /// macOS has no I/O class a start could raise: its background policy is
 /// only ever asked for, and nothing asked takes a process out of it.
 #[cfg(not(target_os = "linux"))]
-fn idle_io(_: u32, _: &mut Probing) -> bool {
+fn not_linux_idle_io(_: u32, _: &mut Probing) -> bool {
     false
 }
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use fallback_current_nice as current_nice;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use fallback_disk as disk;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use fallback_disk_wrappers as disk_wrappers;
+#[cfg(target_os = "macos")]
+use macos_current_nice as current_nice;
+#[cfg(target_os = "macos")]
+use macos_disk as disk;
+#[cfg(target_os = "macos")]
+use macos_disk_wrappers as disk_wrappers;
+#[cfg(not(target_os = "linux"))]
+use not_linux_idle_io as idle_io;
 
 /// The first of `paths` there is, or a refusal that names them all.
 fn find<'a>(paths: &[&'a str]) -> Result<&'a str, Unlowered> {
