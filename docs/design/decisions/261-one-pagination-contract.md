@@ -1,4 +1,4 @@
-# Decision 259: One pagination contract for REST lists
+# Decision 261: One pagination contract for REST lists
 
 **Every REST list that can grow with history uses one page envelope, one opaque keyset cursor, a strict per-list `limit`, and one export window: `since` inclusive and `until` exclusive (recorded 2026-12-29, #2048).** The shared types live in `api::pagination`; adapters parse only what enters and call the shared limit, cursor, and time-window types, so a list cannot drift from the contract.
 

@@ -24,7 +24,7 @@ impl ListOperations {
     /// ([`DEFAULT_PAGE_SIZE`](crate::ports::DEFAULT_PAGE_SIZE)), and no page
     /// holds more than [`MAX_PAGE_SIZE`](crate::ports::MAX_PAGE_SIZE) or
     /// fewer than one. The HTTP route validates `limit` strictly before
-    /// reaching here (decision 259).
+    /// reaching here (decision 261).
     pub async fn list(
         &self,
         plan: Option<PlanId>,

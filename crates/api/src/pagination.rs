@@ -1,4 +1,4 @@
-//! The REST API's one pagination contract (decision 259, #2048): a strict
+//! The REST API's one pagination contract (decision 261, #2048): a strict
 //! page-size parser, an opaque cursor bound to its list and filters, the
 //! `{ items, next }` envelope, and the `since`/`until` window every export
 //! list takes.
@@ -114,7 +114,7 @@ impl TimeWindow {
 }
 
 /// One page of any list: its items, and the opaque cursor for the page after
-/// it, absent on the last page (decision 259).
+/// it, absent on the last page (decision 261).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -157,7 +157,7 @@ struct CursorPayload {
 }
 
 /// An opaque keyset cursor: its list, the filters it was issued under, and
-/// the unique key of the last item on its page (decision 259).
+/// the unique key of the last item on its page (decision 261).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageCursor {
     list: String,

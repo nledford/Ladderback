@@ -227,7 +227,7 @@ impl SnapshotDto {
 }
 
 /// One page of one repository's snapshots, newest first, in the shared
-/// `{ items, next }` envelope (decision 259).
+/// `{ items, next }` envelope (decision 261).
 pub type SnapshotsDto = PageDto<SnapshotDto>;
 
 /// The most entries one [`FolderDto`] lists: a folder is read in pages

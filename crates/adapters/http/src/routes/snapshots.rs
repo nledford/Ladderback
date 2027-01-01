@@ -13,7 +13,7 @@ use crate::{
 /// One page of one repository's snapshots, newest first, fetched live (§9):
 /// a read is safe to run alongside anything, so it takes no slot and stores
 /// nothing. The page uses the shared opaque keyset cursor and strict
-/// `limit` (decision 259).
+/// `limit` (decision 261).
 pub(crate) async fn list_snapshots(
     State(state): State<AppState>,
     axum::extract::Path(alias): axum::extract::Path<String>,

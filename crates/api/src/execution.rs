@@ -241,7 +241,7 @@ fn is_uuid(id: &str) -> bool {
 }
 
 /// One page of the operation history: newest first, wrapped in the shared
-/// `{ items, next }` envelope (decision 259), with `next` set when older
+/// `{ items, next }` envelope (decision 261), with `next` set when older
 /// operations remain.
 pub type OperationsPageDto = PageDto<OperationSummaryDto>;
 
