@@ -78,7 +78,10 @@ impl WithoutToken {
     /// change to the log. With sign-in on (`access`), only with the
     /// `current` admin password, checked in the waits of the client at
     /// `address` as a sign-in is, so that a stolen session alone can't
-    /// widen them; with sign-in off there is no password to ask for.
+    /// widen them; a body that asks for what is already held changes
+    /// nothing and needs no password, so a `PUT` takes its `GET`'s answer
+    /// unchanged (§4.2, #1868). With sign-in off there is no password to
+    /// ask for.
     #[expect(
         clippy::result_large_err,
         reason = "the configuration store's own error, which the route maps to its code"
@@ -91,13 +94,26 @@ impl WithoutToken {
         to: Permissions,
     ) -> Result<Permissions, WithoutTokenChangeRefused> {
         if let Some(access) = access {
-            let current = current.ok_or(WithoutTokenChangeRefused::Password(
-                PasswordRefused::WrongPassword,
-            ))?;
-            access
-                .step_up(address, current)
-                .await
-                .map_err(WithoutTokenChangeRefused::Password)?;
+            match current {
+                Some(current) => {
+                    access
+                        .step_up(address, current)
+                        .await
+                        .map_err(WithoutTokenChangeRefused::Password)?;
+                }
+                None => {
+                    let stored = self
+                        .permissions()
+                        .await
+                        .map_err(WithoutTokenChangeRefused::Unavailable)?;
+                    if stored == to {
+                        return Ok(to);
+                    }
+                    return Err(WithoutTokenChangeRefused::Password(
+                        PasswordRefused::WrongPassword,
+                    ));
+                }
+            }
         }
         let _writing = self.writes.lock().await;
         let loaded = self

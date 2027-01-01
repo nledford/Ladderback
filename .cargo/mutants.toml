@@ -661,6 +661,11 @@ exclude_re = [
     # Named by its function, so `just lint` brings it back to judge when the
     # function is renamed or gains a second mutant like it.
     'crates/web/src/backend\.rs:\d+:\d+: replace < with <= in HistoryReads::decide$',
+    # The serde visitor's `expecting` only words the error for a body that
+    # isn't an object; the route maps every deserialization error to
+    # invalid-body without its words, so no behavior can tell the wording
+    # apart.
+    'crates/api/src/access\.rs:\d+:\d+: replace .*expecting -> std::fmt::Result with Ok\(Default::default\(\)\)$',
 ]
 # Build mutants with the `mutants` profile of Cargo.toml, without debug info
 # (#2259): a mutant's time is mostly its build.

@@ -1442,6 +1442,32 @@ async fn the_sign_in_settings_say_the_session_length_and_a_session_changes_it() 
     }
 }
 
+/// The sign-in settings sent back as they were read are accepted with
+/// nothing changed (§4.2, #1868).
+#[tokio::test]
+async fn the_sign_in_settings_put_accepts_its_get_unchanged() {
+    let on = on();
+    let (cookie, csrf) = signed_in(&on).await;
+    let read = send(&on, get(settings::SETTINGS_PATH, &[("cookie", &cookie)])).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = json(read).await;
+    let response = send(
+        &on,
+        put_settings(
+            &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+            &read.to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await, read);
+    assert_eq!(
+        json(send(&on, get(settings::SETTINGS_PATH, &[("cookie", &cookie)])).await).await,
+        read
+    );
+    assert_eq!(length_of(&on), domain::access::SessionLength::ThirtyDays);
+}
+
 #[tokio::test]
 async fn the_sign_in_settings_need_a_live_session_and_a_change_its_csrf_token() {
     let on = on();

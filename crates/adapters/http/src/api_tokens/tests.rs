@@ -1821,7 +1821,8 @@ async fn a_session_reads_and_changes_what_ai_agents_may_do_without_a_token() {
     let before = json(response).await;
     assert_eq!(before["daemon-log"], "none", "{before}");
     let changed = serde_json::json!({
-        "permissions": { "backups": "read", "daemon-log": "read" },
+        "backups": "read",
+        "daemon-log": "read",
         "current-password": PASSWORD,
     })
     .to_string();
@@ -1843,6 +1844,56 @@ async fn a_session_reads_and_changes_what_ai_agents_may_do_without_a_token() {
     assert!(
         loaded.without_token().grants(Permission::DaemonLog),
         "the configuration keeps daemon-log"
+    );
+}
+
+/// What AI agents may do without a token, sent back as the read answered
+/// it, is accepted unchanged: with sign-in on, asking for no change needs
+/// no admin password (§4.2, #1868).
+#[tokio::test]
+async fn a_without_token_put_accepts_its_get_unchanged() {
+    let daemon = Daemon::new();
+    let (cookie, csrf) = daemon.signed_in().await;
+    let stored = Permissions::NONE
+        .with(
+            Permission::DaemonLog,
+            Some(domain::access::permissions::Level::Read),
+        )
+        .unwrap();
+    let config = Arc::new(app::fakes::InMemoryConfigStore::new());
+    app::ports::ConfigStore::save(
+        config.as_ref(),
+        &domain::planning::AgentConfig::default().with_without_token(stored),
+    )
+    .await
+    .unwrap();
+    let mut state = daemon.state();
+    state.without_token = crate::request_checks::tests::without_token_over(config.clone());
+    let app = router(Arc::new(NoUi), RequestChecks::default(), state);
+    let send = |request: Request| {
+        let app = app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let response = send(get(WITHOUT_TOKEN_PATH, &[("cookie", &cookie)])).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let read = json(response).await;
+    assert_eq!(read["daemon-log"], "read", "{read}");
+    let response = send(put(
+        WITHOUT_TOKEN_PATH,
+        &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+        &read.to_string(),
+    ))
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await, read);
+    let after = json(send(get(WITHOUT_TOKEN_PATH, &[("cookie", &cookie)])).await).await;
+    assert_eq!(after, read);
+    assert_eq!(
+        app::ports::ConfigStore::load(config.as_ref())
+            .await
+            .unwrap()
+            .without_token(),
+        stored
     );
 }
 

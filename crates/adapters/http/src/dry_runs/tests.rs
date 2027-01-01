@@ -103,7 +103,7 @@ impl DryRuns for Scripted {
             .push(folders.clone());
         self.answer(api::DryRunAllowlistDto {
             folders,
-            home: None,
+            home: Some("/home/demo".to_owned()),
         })
     }
 }
@@ -303,6 +303,50 @@ async fn a_token_never_reads_or_sets_the_allowlist_nor_dry_runs_without_the_perm
     }
     assert!(daemon.dry_runs.saved().is_empty());
     assert!(daemon.dry_runs.askers().is_empty());
+}
+
+/// The allowlist sent back as it was read, the daemon's `home` beside its
+/// folders, is accepted unchanged: `home` is ignored, neither stored nor
+/// refused (§4.2, #1868).
+#[tokio::test]
+async fn the_allowlist_put_accepts_its_get_unchanged() {
+    let daemon = Daemon::new();
+    let (cookie, csrf) = daemon.signed_in().await;
+    let headers = [("cookie", cookie.as_str()), ("x-csrf-token", csrf.as_str())];
+    let read = daemon
+        .send(build(
+            Method::GET,
+            "/api/v1/settings/dry-run-allowlist",
+            &headers,
+            "",
+        ))
+        .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = json(read).await;
+    assert_eq!(
+        read,
+        serde_json::json!({ "folders": ["/srv/demo"], "home": "/home/demo" })
+    );
+    let set = daemon
+        .send(build(
+            Method::PUT,
+            "/api/v1/settings/dry-run-allowlist",
+            &headers,
+            &read.to_string(),
+        ))
+        .await;
+    assert_eq!(set.status(), StatusCode::OK);
+    assert_eq!(json(set).await, read);
+    assert_eq!(daemon.dry_runs.saved(), [vec!["/srv/demo".to_owned()]]);
+    let after = daemon
+        .send(build(
+            Method::GET,
+            "/api/v1/settings/dry-run-allowlist",
+            &headers,
+            "",
+        ))
+        .await;
+    assert_eq!(json(after).await, read);
 }
 
 #[tokio::test]

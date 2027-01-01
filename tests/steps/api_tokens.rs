@@ -250,7 +250,7 @@ fn allows_without_token(agent: &mut Agent, permissions: String) {
     request
         .headers
         .push("Content-Type: application/json".to_owned());
-    request.body = serde_json::json!({ "permissions": permissions_body(&permissions) }).to_string();
+    request.body = permissions_body(&permissions).to_string();
     web::send(agent);
 }
 
