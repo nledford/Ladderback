@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use api::{ErrorCode, PairedHubDto, PairingSummaryDto, PairingTokenReadDto, TokenCertificateDto};
 use domain::access::step_up::StepUpConfirmation;
 use domain::fleet::{AgentStatus, Fingerprint, HubAddress, PairingToken, TokenTls};
+use domain::planning::{AgentConfig, AgentSettings, Hooks, HubCommands};
 use domain::{AgentId, Timestamp, Uuid};
 
 use super::*;
@@ -165,7 +166,7 @@ fn on_loopback(token: PairingToken, confirmation: &str) -> PageAsk {
         peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
         beyond_loopback: false,
         confirmation: StepUpConfirmation::parse(confirmation.to_owned()).ok(),
-        consent: false,
+        consent: true,
     }
 }
 
@@ -185,6 +186,7 @@ async fn a_token_read_shows_its_hub_and_sends_nothing() {
                 certificate: Some(TokenCertificateDto::Ca),
             },
             summary: None,
+            consent_default: true,
         })
     );
     assert!(world.sent_nothing());
@@ -293,27 +295,108 @@ async fn a_token_for_another_hub_is_refused_when_read() {
     assert_eq!(world.connector.routes().len(), routes);
 }
 
-/// The pairing keeps the answer the review showed the person, whatever the
-/// machine's configuration says by then: nobody consents to what they
-/// weren't shown (decision 260).
+/// The token read offers `allow-hub-commands` as the default answer, on
+/// unless the config says false; an unreadable config offers no consent
+/// (decision 260; #2221).
 #[tokio::test]
-async fn pairing_from_the_page_keeps_the_consent_the_person_was_shown() {
-    for shown in [true, false] {
+async fn a_token_read_offers_the_configured_consent_default() {
+    let world = world();
+    let token = world.token().await;
+    assert!(world.page().read(&token).await.unwrap().consent_default);
+
+    for (commands, expected) in [(HubCommands::On, true), (HubCommands::Off, false)] {
+        let store = Arc::new(InMemoryConfigStore::new());
+        let config = AgentConfig::new(
+            AgentSettings {
+                hub_commands: commands,
+                ..Default::default()
+            },
+            Hooks::default(),
+            Default::default(),
+            vec![],
+        )
+        .unwrap();
+        store.save(&config).await.unwrap();
+        let config = Arc::clone(&store) as Arc<dyn ConfigStore>;
+        let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
+        assert_eq!(
+            page.read(&token).await.unwrap().consent_default,
+            expected,
+            "{commands:?}"
+        );
+    }
+
+    let broken = Arc::new(ConfigUnreadable) as Arc<dyn ConfigStore>;
+    let page = world.page_saying(broken, Arc::new(InMemoryLeaseCache::default()));
+    assert!(!page.read(&token).await.unwrap().consent_default);
+}
+
+/// The person's answer on the page, not the configured default, is written
+/// to the pin as consent to this hub's commands (decision 260; #2221).
+#[tokio::test]
+async fn the_persons_answer_to_the_consent_question_writes_the_pin() {
+    for (commands, consent) in [(HubCommands::On, false), (HubCommands::Off, true)] {
         let world = world();
-        let config = Arc::new(InMemoryConfigStore::new());
-        // The configuration offers the hub's commands both times.
-        config.save(&photos_and_spare()).await.unwrap();
+        let store = Arc::new(InMemoryConfigStore::new());
+        let config = AgentConfig::new(
+            AgentSettings {
+                hub_commands: commands,
+                ..Default::default()
+            },
+            Hooks::default(),
+            Default::default(),
+            vec![],
+        )
+        .unwrap();
+        store.save(&config).await.unwrap();
+        let config = Arc::clone(&store) as Arc<dyn ConfigStore>;
         let page = world.page_saying(config, Arc::new(InMemoryLeaseCache::default()));
         let token = world.token().await;
-        let hub_key = *token.hub_key();
         let fingerprint = fingerprint_of(&token);
         let ask = PageAsk {
-            consent: shown,
+            consent,
             ..on_loopback(token, &fingerprint)
         };
         page.pair(ask).await.unwrap();
-        let pin = world.identity.pin().await.unwrap().unwrap();
-        assert_eq!(pin.consents_to_commands_of(&hub_key), shown);
+        assert_eq!(
+            world
+                .identity
+                .pin()
+                .await
+                .unwrap()
+                .unwrap()
+                .consents_to_commands(),
+            consent,
+            "config {commands:?}, answer {consent}"
+        );
+    }
+}
+
+/// Pairing again with a token from the same hub updates the consent to the
+/// new answer (decision 260; #2221).
+#[tokio::test]
+async fn pairing_again_with_the_same_hub_updates_the_consent() {
+    let world = world();
+    let page = world.page();
+    for consent in [true, false, true] {
+        let token = world.token().await;
+        let fingerprint = fingerprint_of(&token);
+        let ask = PageAsk {
+            consent,
+            ..on_loopback(token, &fingerprint)
+        };
+        page.pair(ask).await.unwrap();
+        assert_eq!(
+            world
+                .identity
+                .pin()
+                .await
+                .unwrap()
+                .unwrap()
+                .consents_to_commands(),
+            consent,
+            "answer {consent}"
+        );
     }
 }
 

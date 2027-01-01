@@ -54,13 +54,14 @@ Feature: Pairing a machine from its own page
     Then the dialog "Pair with this hub?" opens with focus inside it
     And the dialog "Pair with this hub?" has the heading "What pairing changes on this machine" one level under its title
     And the dialog "Pair with this hub?" says "Once paired, this machine maintains photos only while the hub grants it, which the hub does only for a machine a person approved there and a repository this machine's report names."
-    And the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs. To prevent that, cancel, set allow-hub-commands = false in the [agent] table of this machine's config.toml, then read the token again."
     And the dialog "Pair with this hub?" says "This machine leaves spare out of its report to the hub. The hub grants no maintenance of a repository while it is left out."
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
     And the hub lists no machine
     And the page has no accessibility violations
 
-  # The review says the answer pairing keeps on the hub's commands, so a
-  # config.toml changed while it is open changes nothing (decision 260).
+  # The checkbox carries the answer pairing keeps on the hub's commands, so a
+  # config.toml changed while it is open changes nothing (decision 260; #2221).
   Scenario: Pairing keeps the answer the review showed on the hub's commands
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address
@@ -70,9 +71,12 @@ Feature: Pairing a machine from its own page
     And I paste the hub's pairing token
     And I press Tab until focus is on the button "Read the token"
     And I press Enter
-    Then the dialog "Pair with this hub?" says "While this machine is approved on the hub, the hub can run and cancel its backups and read their run logs."
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
     When the machine's config.toml turns the hub's commands off
-    And I press Tab until focus is on the button "Pair" in the dialog
+    Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
+    When I press Tab until focus is on the button "Pair" in the dialog
     And I press Enter
     Then the dialog "Pair with this hub?" is closed
     And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
@@ -133,6 +137,7 @@ Feature: Pairing a machine from its own page
     And I press Tab until focus is on the button "Read the token"
     And I press Enter
     Then the dialog "Pair with this hub?" opens with focus inside it
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
     And the dialog "Pair with this hub?" says "This machine can't tell what pairing changes on it, because it can't read its config.toml or the leases it keeps."
     And the dialog "Pair with this hub?" says "You can pair once this machine can read its config.toml and the leases it keeps. Then read the token again."
     And the page has no accessibility violations
@@ -141,6 +146,78 @@ Feature: Pairing a machine from its own page
     When I press Enter
     Then the dialog "Pair with this hub?" politely says "You can pair once this machine can read its config.toml and the leases it keeps. Then read the token again."
     And the hub lists no machine
+
+  Scenario: The pairing dialog asks whether the hub may run commands, and the person can refuse by keyboard
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
+    And the page has no accessibility violations
+    When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
+    And I press Space
+    Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This hub may run and cancel backups on this machine and read their run logs."
+    When I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the machine's hub-pin holds no consent to its hub's commands
+    And the page says "Waiting for approval" with the key fingerprint the hub lists for the machine
+    And the page has no accessibility violations
+
+  Scenario: A config that refuses hub commands offers no consent, and the person can allow it by keyboard
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    And the machine's config.toml sets "allow-hub-commands" to false
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is not checked
+    And the dialog "Pair with this hub?" doesn't say "This machine refuses this hub's commands."
+    When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
+    And I press Space
+    Then the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
+    When I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the machine's hub-pin holds consent to its hub's commands, bound to the hub's key
+    And the page has no accessibility violations
+
+  Scenario: Pairing again with a token from the same hub updates the consent
+    Given a daemon with sign-in off
+    And a hub on another port that made a pairing token for its own address
+    When I open the address "/settings#pair-with-a-hub"
+    And I skip to the content
+    And I press Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the machine's hub-pin holds consent to its hub's commands, bound to the hub's key
+    When the hub makes another pairing token for its own address
+    And I press Shift+Tab until focus is on the textbox "Pairing token"
+    And I paste the hub's pairing token
+    And I press Tab until focus is on the button "Read the token"
+    And I press Enter
+    Then the dialog "Pair with this hub?" opens with focus inside it
+    And the checkbox "Let this hub run and cancel backups on this machine and read their run logs" is checked
+    When I press Tab until focus is on the checkbox "Let this hub run and cancel backups on this machine and read their run logs" in the dialog
+    And I press Space
+    And I press Tab until focus is on the button "Pair" in the dialog
+    And I press Enter
+    Then the dialog "Pair with this hub?" is closed
+    And the machine's hub-pin holds no consent to its hub's commands
 
   Scenario: With sign-in on, the review asks for the admin password
     Given a daemon with sign-in on and the admin password "demo-admin-pass"

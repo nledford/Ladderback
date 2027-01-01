@@ -9,7 +9,10 @@
 //! fingerprint of the hub key the token names, which the page's review
 //! sends once the person confirms it there (decision 193, answer 2). A
 //! pairing tells the machine's reports to its hub, so they ask after its
-//! approval at once rather than at their next look for a pairing.
+//! approval at once rather than at their next look for a pairing. The review
+//! offers the configured `allow-hub-commands` default and writes the person's
+//! answer to the pin as consent to this one hub's commands (decision 260;
+//! #2221).
 
 use std::fmt;
 use std::net::IpAddr;
@@ -44,8 +47,9 @@ pub struct PairingAs {
 /// A pairing the page asks for: the token pasted, the connection's address,
 /// whose sign-in waits a wrong password counts against, whether the request
 /// came from beyond loopback, the step-up confirmation, `None` when
-/// nothing was typed, and whether this hub may run commands on this
-/// machine, as the review the person confirmed said it (decision 260). Its
+/// nothing was typed, and the person's answer to whether this hub may run
+/// and cancel backups on this machine and read their run logs (decision 260;
+/// #2221). Its
 /// `Debug` shows neither the token nor the confirmation (I4).
 pub struct PageAsk {
     pub token: PairingToken,
@@ -156,7 +160,9 @@ impl PairFromPage {
     /// names, its address and how its certificate is checked, once this
     /// machine would pair with it, or why it wouldn't, as `pair` says it;
     /// and what pairing changes on this machine, none when it can't tell
-    /// (#2219).
+    /// (#2219); and the default answer offered to the consent question
+    /// (decision 260; #2221): `allow-hub-commands` when the config reads, on
+    /// when there's none to read, and no consent when the config can't be read.
     pub async fn read(&self, token: &PairingToken) -> Result<api::PairingTokenReadDto, Unpaired> {
         self.pair
             .check(token)
@@ -166,9 +172,16 @@ impl PairFromPage {
             Some((config, leases)) => summary_now(config.as_ref(), leases).await,
             None => None,
         };
+        let consent_default = match &self.summary_from {
+            Some((config, _)) => config.load().await.ok().is_some_and(|config| {
+                config.agent().hub_commands == domain::planning::HubCommands::On
+            }),
+            None => true,
+        };
         Ok(api::PairingTokenReadDto {
             hub: hub_shown(token.address(), token.tls(), token.hub_key()),
             summary: summary.as_ref().map(pairing_summary_dto),
+            consent_default,
         })
     }
 

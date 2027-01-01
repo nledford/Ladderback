@@ -109,6 +109,25 @@ pub(crate) fn refused_said(
 /// One thing the tab says, with every argument its words take.
 type Said = (MessageId, Vec<(&'static str, MsgArg)>);
 
+/// The sentences of `summary` the machine's own pairing review says under
+/// "What pairing changes on this machine": everything the config summary
+/// says except its commands sentence, since the review asks the person's
+/// answer with the shared Checkbox and a sentence from the config would
+/// contradict it (decision 260; #2221). The hub's approval review still
+/// says that sentence for what the machine reported.
+pub(crate) fn review_summary_words(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
+    summary_said(summary)
+        .into_iter()
+        .filter(|words| {
+            !matches!(
+                words.id,
+                msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_ON
+                    | msg::UI_PAIR_WITH_HUB_SUMMARY_COMMANDS_OFF
+            )
+        })
+        .collect()
+}
+
 /// What the tab says of how the machine's `pairing` stands, with the
 /// hostname the hub holds it under, none while it isn't paired.
 pub(crate) fn standing_said(pairing: &MachinePairingDto) -> Option<Said> {
@@ -369,13 +388,6 @@ const OF_THIS_MACHINE: SummaryMessages = SummaryMessages {
 /// (#2219), or that it can't tell, as when its configuration can't be read.
 pub(crate) fn summary_said(summary: Option<&PairingSummaryDto>) -> Vec<Words> {
     OF_THIS_MACHINE.say(summary)
-}
-
-/// Whether confirming the review lets the hub run commands on this
-/// machine: only as it said so ([`summary_said`]), so a configuration that
-/// changed since changes nothing the person confirmed (decision 260).
-pub(crate) fn consent_shown(summary: Option<&PairingSummaryDto>) -> bool {
-    summary.is_some_and(|summary| summary.hub_commands)
 }
 
 /// What the tab says of a pairing that came to `done` when the machine had

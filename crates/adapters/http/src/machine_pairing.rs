@@ -44,9 +44,9 @@ async fn read_machine(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The hub a [`api::PairingTokenTextDto`]'s token names and what pairing
-/// changes on this machine, as a [`api::PairingTokenReadDto`], once this
-/// machine would pair with it.
+/// The hub a [`api::PairingTokenTextDto`]'s token names, what pairing
+/// changes on this machine, and the default consent offered, as a
+/// [`api::PairingTokenReadDto`], once this machine would pair with it.
 async fn read_token(State(state): State<AppState>, request: Request) -> Response {
     let Some(page) = state.pairing.page() else {
         return crate::refused(StatusCode::NOT_FOUND, ErrorCode::RouteUnknown);

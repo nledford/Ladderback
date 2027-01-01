@@ -1232,6 +1232,9 @@ ui-pair-with-hub-summary-unknown = This { -machine } can't tell what pairing cha
 # `config.toml` is typed as it is: keep it a string literal.
 ui-pair-with-hub-held = You can pair once this { -machine } can read its { "config.toml" } and the leases it keeps. Then read the token again.
 
+# The pairing review's question whether this hub may run and cancel backups on this machine and read their run logs; offered the configured default (decision 260; #2221).
+ui-pair-with-hub-commands-label = Let this { -hub } run and cancel backups on this { -machine } and read their run logs
+
 # What the review lists as the certificate of a plain http address.
 ui-pair-with-hub-certificate-none = None: the address starts with { "http://" }, so the connection isn't encrypted. The { -hub } key still proves that what answers there is the { -hub }.
 
