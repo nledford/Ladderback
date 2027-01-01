@@ -646,7 +646,8 @@ fn config_refused(error: app::ports::ConfigError) -> Response {
 /// `PUT /api/v1/settings/without-token`: keeps what AI agents may do
 /// without a token and answers it. With sign-in on it takes the current
 /// admin password, checked in the waits of the connection's address as a
-/// token's change is; with sign-in off there is none to ask for.
+/// token's change is, unless the rows are already the ones it sends, which
+/// changes nothing; with sign-in off there is none to ask for.
 pub(crate) async fn change_without_token(
     State(sign_in): State<SignIn>,
     State(without_token): State<Arc<WithoutToken>>,
@@ -686,9 +687,9 @@ pub(crate) async fn change_without_token(
     };
     let current = match (access, current_password) {
         (None, _) => None,
-        // Missing, empty, or longer than any admin password: not the admin
-        // password.
-        (Some(_), None) => return refused(StatusCode::FORBIDDEN, ErrorCode::CurrentPasswordWrong),
+        // The use case asks for the password only when the rows change.
+        (Some(_), None) => None,
+        // Empty, or longer than any admin password: not the admin password.
         (Some(_), Some(text)) => match Password::parse(text) {
             Ok(current) => Some(current),
             Err(_) => return refused(StatusCode::FORBIDDEN, ErrorCode::CurrentPasswordWrong),

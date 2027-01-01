@@ -265,15 +265,86 @@ impl std::fmt::Debug for ChangeApiTokenPermissionsDto {
 }
 
 /// `PUT /api/v1/settings/without-token`: what AI agents may do without a
-/// token from now on (decision 127), and, with sign-in on, the current admin
-/// password, which a change then needs; with sign-in off there is none to
-/// give. Its `Debug` hides the password (I4).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+/// token from now on (decision 127), the rows as `GET
+/// /api/v1/settings/without-token` answers them, and, with sign-in on, the
+/// current admin password, which a change then needs; with sign-in off
+/// there is none to give. Its `Debug` hides the password (I4).
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub struct ChangeWithoutTokenDto {
+    /// The rows flat, as the read answers them, so a body read from the
+    /// route is sent back unchanged (§4.2, #1868).
+    #[serde(flatten)]
     pub permissions: PermissionsDto,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub current_password: Option<String>,
+}
+
+/// Read by hand rather than with `#[serde(flatten)]`, whose unknown fields
+/// reach no guard and would be taken; a key the table doesn't have stays
+/// `invalid-body`, as does a repeated key.
+impl<'de> Deserialize<'de> for ChangeWithoutTokenDto {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        fn read_password<E>(
+            value: serde_json::Value,
+            seen: &mut bool,
+            current: &mut Option<String>,
+        ) -> Result<(), E>
+        where
+            E: serde::de::Error,
+        {
+            if *seen {
+                return Err(E::custom("duplicate field `current-password`"));
+            }
+            *seen = true;
+            *current = match value {
+                serde_json::Value::String(text) => Some(text),
+                serde_json::Value::Null => None,
+                _ => return Err(E::custom("`current-password` must be a string")),
+            };
+            Ok(())
+        }
+
+        struct Fields;
+
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = ChangeWithoutTokenDto;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object of the table's rows")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut rows = serde_json::Map::new();
+                let mut current_password = None;
+                let mut saw_password = false;
+                while let Some(key) = map.next_key::<String>()? {
+                    let value = map.next_value::<serde_json::Value>()?;
+                    if key == "current-password" {
+                        read_password::<A::Error>(value, &mut saw_password, &mut current_password)?;
+                    } else if rows.insert(key.clone(), value).is_some() {
+                        return Err(A::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                }
+                let permissions = serde_json::from_value(serde_json::Value::Object(rows))
+                    .map_err(A::Error::custom)?;
+                Ok(ChangeWithoutTokenDto {
+                    permissions,
+                    current_password,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(Fields)
+    }
 }
 
 impl std::fmt::Debug for ChangeWithoutTokenDto {

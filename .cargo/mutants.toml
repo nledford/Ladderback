@@ -436,6 +436,48 @@ exclude_re = [
     # store maps it to its own corrupt-row text and the wire to its refusal,
     # so its Display is there for `Error` alone.
     "<impl fmt::Display for InvalidZoneName>",
+    # Platform code for other operating systems compiles out on Linux, where
+    # the mutation gate runs, so its mutants build unchanged and cannot be
+    # caught. Its non-Linux functions carry `_other`, `_macos`, `_fallback`,
+    # `_not_linux` or `cannot_hide` names, and its non-Linux module carries
+    # `_not_linux`, so these entries exclude only that code, never the Linux
+    # implementations. macOS's Check runs the macOS tests, not mutants;
+    # `exclude_re` applies on every host, so a macOS mutation run must edit
+    # these entries or pass `--no-config` with its own filters.
+    'crates/adapters/platform/src/agent_id\.rs.*: replace same_file_other -> io::Result<bool> with Ok\(true\)$',
+    'crates/adapters/platform/src/dirs\.rs.*: replace (platform_dir_macos|platform_dir_other|rustic_dir_macos|rustic_dir_other) ',
+    'crates/adapters/platform/src/dumps\.rs.*: replace (core_dumps_other|debugger_attach_not_linux) ',
+    'crates/adapters/platform/src/network_link\.rs.*: .*network_manager_not_linux::current_network.*',
+    'crates/adapters/platform/src/os_user\.rs.*: replace (current_uid_other|name_other|owns_other) ',
+    'crates/adapters/platform/src/priority\.rs.*: replace (fallback_current_nice|fallback_disk|fallback_disk_wrappers|macos_current_nice|macos_disk|macos_disk_wrappers|not_linux_idle_io) ',
+    'crates/adapters/platform/src/service/notices\.rs.*: replace send_other ',
+    'crates/adapters/platform/src/terminal\.rs.*: .*(cannot_hide|start_other|stdin_tty_other).*',
+    'crates/adapters/platform/src/this_machine\.rs.*: replace (fallback_system_identifier|macos_system_identifier) ',
+    'crates/adapters/platform/src/this_machine\.rs.*: .* in (fallback_system_identifier|macos_system_identifier)$',
+    # `move_earlier_names`' `!moved` guard only decides whether a move with
+    # nothing staged also syncs the data folder: `move_file` already synced
+    # it, and the extra fsync's durability is no behavior a test can observe.
+    'crates/adapters/platform/src/agent_id\.rs:\d+:29: delete ! in move_earlier_names$',
+    # `lower`'s `>` -> `>=` asks `current_nice` for nice 0, but `asks` only
+    # reads the current nice when nice > 0, so the answer is never used.
+    'crates/adapters/platform/src/priority\.rs:\d+:\d+: replace > with >= in <impl ProcessPriority for SystemPriority>::lower$',
+    # On Linux `cfg!(target_os = "macos")` is false, so `system_probe` always
+    # answers `None`; replacing its body with `None` is equivalent there.
+    'crates/adapters/platform/src/full_disk_access\.rs:\d+:\d+: replace system_probe -> Option<FolderProbe> with None$',
+    # Engine code for other operating systems compiles out on Linux, where the
+    # mutation gate runs, so its mutants build unchanged and cannot be caught.
+    # Its non-Unix and non-Linux functions carry `_other` or `_not_linux`
+    # names, so these entries exclude only that code, never the Linux
+    # implementations.
+    'crates/adapters/engine/src/cache_lock\.rs.*: replace is_same_folder_other ',
+    'crates/adapters/engine/src/cache_owner\.rs.*: replace (identity_of_other|path_of_other) ',
+    'crates/adapters/engine/src/cache_owner\.rs.*: .* in (identity_of_other|path_of_other)$',
+    'crates/adapters/engine/src/client/stop\.rs.*: replace (exit_unreaped_not_linux|signal_group_other|signal_worker_other) ',
+    # `store`'s `drive_flush::full_flush` runs only on macOS, where it asks
+    # the drive's write-ahead log for a full flush; the mutation gate runs
+    # on Linux, where the function is compiled out and its replacement builds
+    # unchanged. The macOS tests cover it.
+    'crates/adapters/store/src/drive_flush\.rs:\d+:\d+: replace full_flush -> Result<\(\), StoreError> with Ok\(\(\)\)$',
     # `web`'s `main` mounts the app into the page's `#app` through `web-sys`,
     # which only works in a browser: on the host the mutant builds and nothing
     # calls `main`. The `@ui` scenarios run it in Chromium, where a `main` that
@@ -647,6 +689,11 @@ exclude_re = [
     # Named by its function, so `just lint` brings it back to judge when the
     # function is renamed or gains a second mutant like it.
     'crates/web/src/backend\.rs:\d+:\d+: replace < with <= in HistoryReads::decide$',
+    # The serde visitor's `expecting` only words the error for a body that
+    # isn't an object; the route maps every deserialization error to
+    # invalid-body without its words, so no behavior can tell the wording
+    # apart.
+    'crates/api/src/access\.rs:\d+:\d+: replace .*expecting -> std::fmt::Result with Ok\(Default::default\(\)\)$',
 ]
 # Build mutants with the `mutants` profile of Cargo.toml, without debug info
 # (#2259): a mutant's time is mostly its build.

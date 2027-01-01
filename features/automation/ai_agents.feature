@@ -137,7 +137,7 @@ Feature: What AI agents may do without a token
       And a "PUT" request for "/api/v1/settings/without-token"
       And the request has the header "x-ladderback-ai-agent: 1"
       And the request has the header "Content-Type: application/json"
-      And the request has the body "{\"permissions\":{\"daemon-log\":\"read\"}}"
+      And the request has the body "{\"daemon-log\":\"read\"}"
       When the request is sent
       Then the route answers with status 403 and the error code "without-token-permission"
       And the refusal names the permission "session"
@@ -154,7 +154,7 @@ Feature: What AI agents may do without a token
       And the admin has signed in over HTTP with "demo-admin-pass"
       And a "PUT" request for "/api/v1/settings/without-token" with the session cookie and its CSRF token
       And the request has the header "Content-Type: application/json"
-      And the request has the body "{\"permissions\":{\"backups\":\"read\"},\"current-password\":\"demo-admin-pass\"}"
+      And the request has the body "{\"backups\":\"read\",\"current-password\":\"demo-admin-pass\"}"
       When the request is sent
       Then the request is answered with status 200
       And the answer lists the permissions "backups: read"
@@ -170,7 +170,7 @@ Feature: What AI agents may do without a token
       And the admin has signed in over HTTP with "demo-admin-pass"
       And a "PUT" request for "/api/v1/settings/without-token" with the session cookie and its CSRF token
       And the request has the header "Content-Type: application/json"
-      And the request has the body "{\"permissions\":{\"backups\":\"read\"},\"current-password\":\"not-the-password\"}"
+      And the request has the body "{\"backups\":\"read\",\"current-password\":\"not-the-password\"}"
       When the request is sent
       Then the route answers with status 403 and the error code "current-password-wrong"
       And the daemon's log doesn't hold "not-the-password"
@@ -178,13 +178,30 @@ Feature: What AI agents may do without a token
       When the request is sent
       Then the answer lists the permissions "backups: read, backup-runs: start-and-cancel, previews: preview, configuration: propose"
 
+    Scenario: With sign-in on, sending back what was read changes nothing and needs no password
+      Given the daemon's config file holds:
+        """
+        schema = 1
+        """
+      And Ladderback is serving on loopback with that config file, sign-in on and the admin password "demo-admin-pass"
+      And the admin has signed in over HTTP with "demo-admin-pass"
+      And a "GET" request for "/api/v1/settings/without-token" with the session cookie
+      When the request is sent
+      Then the answer lists the permissions "backups: read, backup-runs: start-and-cancel, previews: preview, configuration: propose"
+      Given a "PUT" request for "/api/v1/settings/without-token" with the session cookie and its CSRF token
+      And the request has the header "Content-Type: application/json"
+      And the request has the body "{\"backups\":\"read\",\"backup-runs\":\"start-and-cancel\",\"previews\":\"preview\",\"configuration\":\"propose\",\"snapshot-contents\":\"none\",\"daemon-log\":\"none\",\"repository-check\":\"none\"}"
+      When the request is sent
+      Then the request is answered with status 200
+      And the answer lists the permissions "backups: read, backup-runs: start-and-cancel, previews: preview, configuration: propose"
+
     Scenario: An API token can't change what AI agents may do without one, even with the admin password
       Given Ladderback is serving on loopback with sign-in on and the admin password "demo-admin-pass"
       And the admin has signed in over HTTP with "demo-admin-pass"
       And the admin has created an API token over HTTP with the permissions "configuration: propose" and the label "assistant"
       And a "PUT" request for "/api/v1/settings/without-token" with the API token
       And the request has the header "Content-Type: application/json"
-      And the request has the body "{\"permissions\":{\"backups\":\"read\"},\"current-password\":\"demo-admin-pass\"}"
+      And the request has the body "{\"backups\":\"read\",\"current-password\":\"demo-admin-pass\"}"
       When the request is sent
       Then the route answers with status 403 and the error code "api-token-permission"
       And the refusal names the permission "session"

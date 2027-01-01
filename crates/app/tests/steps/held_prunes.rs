@@ -35,7 +35,7 @@ use cucumber::{given, then, when};
 use domain::execution::deadline::Pruner;
 use domain::fleet::OutboxEpoch;
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{OperationId, RepositoryAlias, RepositoryId, SignedDuration, Timestamp, Uuid};
@@ -139,26 +139,21 @@ fn config_asking(demo: Maintenance) -> AgentConfig {
     let repositories = REPOSITORIES.map(|(name, path, _)| {
         (
             alias(name),
-            RepositoryConfig {
-                locations: Default::default(),
-                id: Some(repository(name)),
-                settings: RepositorySettings {
+            RepositoryConfig::test()
+                .with_settings(RepositorySettings {
                     repository: path.to_owned(),
                     repo_hot: None,
                     password: SecretRef::Inline(SecretValue::new("demo-password")),
                     options: BTreeMap::new(),
                     options_hot: BTreeMap::new(),
                     options_cold: BTreeMap::new(),
-                },
-                maintenance: if name == "demo" {
+                })
+                .with_id(Some(repository(name)))
+                .with_maintenance(if name == "demo" {
                     demo
                 } else {
                     Maintenance::Local
-                },
-                group_by: GroupBy::default(),
-                hooks: Hooks::default(),
-                schedules: Default::default(),
-            },
+                }),
         )
     });
     AgentConfig::new(

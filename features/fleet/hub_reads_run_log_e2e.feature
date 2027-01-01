@@ -4,9 +4,9 @@ Feature: A person on the hub's page reads a run's log from a connected machine
   hub's page reads it a page at a time over the machine's connection: the
   hub sends the read, the machine answers with the newest lines that fit
   one frame, masked as its own page shows them, and the hub passes the
-  page on and keeps none of it. A machine that turned its hub's commands
-  off sends no log, and the hub says so without asking it (§16, decision
-  204).
+  page on and keeps none of it. A machine that withdrew its consent to its
+  hub's commands sends no log, and the hub says so without asking it (§16,
+  decision 204).
 
   Background:
     Given a hub with a pairing token made at its terminal
@@ -26,8 +26,8 @@ Feature: A person on the hub's page reads a run's log from a connected machine
     Then the machine's backup soon succeeds
     And the hub's page reads that backup's log from "e2e-laptop", newest first, as the machine's own page reads it
 
-  Scenario: A machine that turned its hub's commands off sends no log
-    Given the machine turned its hub's commands off
+  Scenario: A machine that withdrew its consent sends no log
+    Given the machine withdrew its consent to its hub's commands
     And the machine's daemon starts
     And the hub soon shows "e2e-laptop" online
     When the person reads the log of a run of "e2e-laptop" from the hub's page

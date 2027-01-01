@@ -349,6 +349,10 @@ A new migration, `migrations/NNNN_<slug>.sql` (data-model.md, "The operation log
 3. What it adds, in data-model.md.
 4. If it rebuilds a table (a new `kind`, `trigger` or `status` widens a `CHECK`), a store test that migrates a log holding rows of that table through it and reads them back unchanged.
 
+#### 13.7.8 A GET+PUT pair
+
+A route that reads a resource and puts it back accepts the read's answer under its `PUT`, with any write-only field such as the current admin password optional when nothing changes, so fields the daemon computes are accepted and ignored, never refused and never stored (§4.2). The pair adds a round-trip contract test in `crates/adapters/http`: `GET`, then `PUT` the answer unchanged, accepted with nothing changed, on a fixture holding every read-only field (#1868). Adding a read-only field to the `GET` answer without handling it on the `PUT` fails that test.
+
 ### 13.8 Pull requests and merging
 
 [Pull requests and merging (§13.8)](development/pull-requests.md#138-pull-requests-and-merging) has the full rules.

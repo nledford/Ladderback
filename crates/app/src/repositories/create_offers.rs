@@ -131,8 +131,7 @@ mod tests {
         WarningKind,
     };
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, Plan, RepositoryConfig,
-        RepositorySettings, Source,
+        AgentConfig, AgentSettings, Hooks, Plan, RepositoryConfig, RepositorySettings, Source,
     };
     use domain::secrets::SecretRef;
     use domain::{OperationId, PlanId, RepositoryAlias, RepositoryId, Timestamp, Uuid};
@@ -151,22 +150,16 @@ mod tests {
 
     /// The entry of `name`, at a location of its own, recording `id`.
     fn entry(name: &str, id: Option<RepositoryId>) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: format!("/home/demo/scratch/{name}"),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            id,
-            maintenance: Maintenance::None,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id)
     }
 
     /// Repositories `demo` and `other`, neither recording its ID, with the

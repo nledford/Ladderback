@@ -49,7 +49,11 @@ impl SecretInput<io::StdinLock<'static>> {
     /// Standard input, at a terminal or a pipe.
     pub fn stdin() -> io::Result<Self> {
         let quiet = if stdin_is_terminal() {
-            Some(EchoOff::start(&stdin_tty()?)?)
+            #[cfg(unix)]
+            let started = EchoOff::start(&stdin_tty()?)?;
+            #[cfg(not(unix))]
+            let started = EchoOff::start_other(&stdin_tty()?)?;
+            Some(started)
         } else {
             None
         };
@@ -84,9 +88,12 @@ fn stdin_tty() -> io::Result<Tty> {
 }
 
 #[cfg(not(unix))]
-fn stdin_tty() -> io::Result<Tty> {
+fn stdin_tty_other() -> io::Result<Tty> {
     Err(cannot_hide())
 }
+
+#[cfg(not(unix))]
+use stdin_tty_other as stdin_tty;
 
 /// The line is a secret: its bytes are read into room made for the most it
 /// may hold, so they are never moved and left behind, and wiped when it is
@@ -148,7 +155,7 @@ impl EchoOff {
     }
 
     #[cfg(not(unix))]
-    fn start(_tty: &Tty) -> io::Result<Self> {
+    fn start_other(_tty: &Tty) -> io::Result<Self> {
         Err(cannot_hide())
     }
 }

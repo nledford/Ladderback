@@ -25,22 +25,14 @@ async fn a_backup_started_by_hand_and_refused_for_its_secret_says_why_in_the_log
         Default::default(),
         std::collections::BTreeMap::from([(
             alias.clone(),
-            domain::planning::RepositoryConfig {
-                locations: Default::default(),
-                id: None,
-                settings: RepositorySettings {
-                    repository: "s3:s3.example.net/demo".to_owned(),
-                    repo_hot: None,
-                    password: SecretRef::Env(variable.to_owned()),
-                    options: Default::default(),
-                    options_hot: Default::default(),
-                    options_cold: Default::default(),
-                },
-                maintenance: domain::planning::Maintenance::None,
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            },
+            domain::planning::RepositoryConfig::test().with_settings(RepositorySettings {
+                repository: "s3:s3.example.net/demo".to_owned(),
+                repo_hot: None,
+                password: SecretRef::Env(variable.to_owned()),
+                options: Default::default(),
+                options_hot: Default::default(),
+                options_cold: Default::default(),
+            }),
         )]),
         vec![domain::planning::Plan::new(
             domain::PlanId::parse("home").expect("a plan ID"),
@@ -332,29 +324,22 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
         std::collections::BTreeMap::from([
             (
                 demo.clone(),
-                domain::planning::RepositoryConfig {
-                    locations: Default::default(),
-                    id: Some(repository_id()),
-                    settings: RepositorySettings {
+                domain::planning::RepositoryConfig::test()
+                    .with_settings(RepositorySettings {
                         repository: "/srv/demo-repo".to_owned(),
                         repo_hot: None,
                         password: SecretRef::Keyring(entry),
                         options: Default::default(),
                         options_hot: Default::default(),
                         options_cold: Default::default(),
-                    },
-                    maintenance: domain::planning::Maintenance::Local,
-                    group_by: Default::default(),
-                    hooks: Default::default(),
-                    schedules: Default::default(),
-                },
+                    })
+                    .with_id(Some(repository_id()))
+                    .with_maintenance(domain::planning::Maintenance::Local),
             ),
             (
                 plain.clone(),
-                domain::planning::RepositoryConfig {
-                    locations: Default::default(),
-                    id: None,
-                    settings: RepositorySettings {
+                domain::planning::RepositoryConfig::test()
+                    .with_settings(RepositorySettings {
                         repository: "/srv/plain-repo".to_owned(),
                         repo_hot: None,
                         password: SecretRef::Inline(domain::secrets::SecretValue::new(
@@ -363,12 +348,8 @@ async fn another_plan_runs_while_a_run_waits_for_the_keyring_to_be_unlocked() {
                         options: Default::default(),
                         options_hot: Default::default(),
                         options_cold: Default::default(),
-                    },
-                    maintenance: domain::planning::Maintenance::Local,
-                    group_by: Default::default(),
-                    hooks: Default::default(),
-                    schedules: Default::default(),
-                },
+                    })
+                    .with_maintenance(domain::planning::Maintenance::Local),
             ),
         ]),
         vec![
@@ -1433,22 +1414,16 @@ fn home_on_other(config: &domain::planning::AgentConfig) -> domain::planning::Ag
     let mut repositories = config.repositories().clone();
     repositories.insert(
         other.clone(),
-        domain::planning::RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: domain::planning::RepositorySettings {
+        domain::planning::RepositoryConfig::test()
+            .with_settings(domain::planning::RepositorySettings {
                 repository: "/srv/other".to_owned(),
                 repo_hot: None,
                 password: SecretRef::Keyring(other_entry()),
                 options: Default::default(),
                 options_hot: Default::default(),
                 options_cold: Default::default(),
-            },
-            maintenance: domain::planning::Maintenance::Local,
-            group_by: Default::default(),
-            hooks: Default::default(),
-            schedules: Default::default(),
-        },
+            })
+            .with_maintenance(domain::planning::Maintenance::Local),
     );
     let home = PlanId::parse("home").expect("a plan id");
     let mut plan = config.plan(&home).expect("the plan").clone();
@@ -2572,15 +2547,10 @@ async fn refused_runner(
         Default::default(),
         std::collections::BTreeMap::from([(
             alias.clone(),
-            domain::planning::RepositoryConfig {
-                locations: Default::default(),
-                id: Some(repository_id()),
-                settings,
-                maintenance: domain::planning::Maintenance::Local,
-                group_by: Default::default(),
-                hooks: Default::default(),
-                schedules: Default::default(),
-            },
+            domain::planning::RepositoryConfig::test()
+                .with_settings(settings)
+                .with_id(Some(repository_id()))
+                .with_maintenance(domain::planning::Maintenance::Local),
         )]),
         vec![domain::planning::Plan::new(
             plan.clone(),

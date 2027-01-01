@@ -2,9 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use domain::planning::{
-    AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
-};
+use domain::planning::{AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings};
 use domain::secrets::{FileRead, SecretRef};
 use domain::{AgentId, OperationId, RepositoryId, Timestamp, Uuid};
 use futures::stream;
@@ -48,10 +46,8 @@ async fn a_run_whose_password_file_others_can_read_carries_the_warning() {
     let secrets = FakeSecrets::default();
     secrets.write_file(path, b"correct-horse\n", 0o644);
     let alias = RepositoryAlias::parse("demo").expect("an alias");
-    let repository = RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
+    let repository = RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: "/srv/demo/repo".to_owned(),
             repo_hot: None,
             password: SecretRef::File {
@@ -61,12 +57,8 @@ async fn a_run_whose_password_file_others_can_read_carries_the_warning() {
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    };
+        })
+        .with_maintenance(Maintenance::Local);
     let config = AgentConfig::new(
         AgentSettings::default(),
         Hooks::default(),

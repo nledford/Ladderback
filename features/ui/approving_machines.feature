@@ -62,7 +62,7 @@ Feature: Approving a waiting machine on the hub's page
     And I press Enter
     Then the dialog "Approve demo-laptop?" has the heading "What pairing changes on demo-laptop" one level under its title
     And the dialog "Approve demo-laptop?" says "Maintenance of photos from this machine is paused until this hub grants it. Once the machine is approved, the hub can grant it for each repository its report names."
-    And the dialog "Approve demo-laptop?" says "Once approved, this machine lets this hub run and cancel its backups and read their run logs. To stop that, set allow-hub-commands = false in the [agent] table of the machine's config.toml."
+    And the dialog "Approve demo-laptop?" says "This machine asks first whether this hub may run and cancel backups on it and read their run logs."
     And the dialog "Approve demo-laptop?" says "This machine leaves spare out of its report to this hub. The hub grants no maintenance of a repository while it is left out."
     And the page has no accessibility violations
 

@@ -9,7 +9,7 @@ use std::path::Path;
 use app::ports::Problem;
 use config_adapter::{Schemas, parse, render};
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, GroupBy, HookEntry, Hooks, Interval, Maintenance,
+    AgentConfig, AgentSettings, CronExpression, HookEntry, Hooks, Interval, Maintenance,
     MaintenanceSchedules, OnFailure, Overlap, Plan, RepositoryConfig, RepositorySettings, Schedule,
     Source,
 };
@@ -26,22 +26,14 @@ fn alias(text: &str) -> RepositoryAlias {
 }
 
 fn repository(password: SecretRef) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id: None,
-        settings: RepositorySettings {
-            repository: "/srv/demo-repo".to_owned(),
-            repo_hot: None,
-            password,
-            options: BTreeMap::new(),
-            options_hot: BTreeMap::new(),
-            options_cold: BTreeMap::new(),
-        },
-        maintenance: Maintenance::None,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+    RepositoryConfig::test().with_settings(RepositorySettings {
+        repository: "/srv/demo-repo".to_owned(),
+        repo_hot: None,
+        password,
+        options: BTreeMap::new(),
+        options_hot: BTreeMap::new(),
+        options_cold: BTreeMap::new(),
+    })
 }
 
 fn config(password: SecretRef, plans: Vec<Plan>, hooks: Hooks) -> AgentConfig {

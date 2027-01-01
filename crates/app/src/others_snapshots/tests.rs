@@ -6,7 +6,7 @@ use domain::execution::FailureReason;
 use domain::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX};
 use domain::maintenance::RepositoryReport;
 use domain::planning::{
-    AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+    AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
 };
 use domain::secrets::{SecretRef, SecretValue};
 use domain::{
@@ -321,22 +321,17 @@ async fn a_failed_listing_one_that_opened_no_repository_and_any_other_job_note_n
 /// An entry of the repository `id`, under the alias `alias`, asking for
 /// `maintenance`.
 fn entry(alias: &str, id: Option<RepositoryId>, maintenance: Maintenance) -> RepositoryConfig {
-    RepositoryConfig {
-        locations: Default::default(),
-        id,
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/srv/{alias}"),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: BTreeMap::new(),
             options_hot: BTreeMap::new(),
             options_cold: BTreeMap::new(),
-        },
-        maintenance,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: Default::default(),
-    }
+        })
+        .with_id(id)
+        .with_maintenance(maintenance)
 }
 
 /// A machine's listings before its syncs, of a configuration that asks to

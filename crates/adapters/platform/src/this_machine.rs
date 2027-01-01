@@ -110,7 +110,7 @@ const MAX_FILE_BYTES: u64 = MAX_MACHINE_IDENTIFIER_BYTES as u64 + 2;
 
 /// The most of `ioreg`'s report read: a few kilobytes on every Mac seen.
 #[cfg(target_os = "macos")]
-const MAX_IOREG_BYTES: u64 = 256 * 1024;
+const MAX_IOREG_BYTES: u64 = 262_144;
 
 fn failed(path: &Path, error: impl std::fmt::Display) -> MachineError {
     MachineError {
@@ -186,7 +186,7 @@ fn machine_id(text: &str) -> Option<&str> {
 /// The identifier the operating system gives this computer: the platform
 /// UUID `ioreg -rd1 -c IOPlatformExpertDevice` prints.
 #[cfg(target_os = "macos")]
-fn system_identifier() -> Result<String, MachineError> {
+fn macos_system_identifier() -> Result<String, MachineError> {
     use std::process::{Command, Stdio};
     let ioreg = Path::new("/usr/sbin/ioreg");
     let mut command = Command::new(ioreg);
@@ -217,11 +217,16 @@ fn system_identifier() -> Result<String, MachineError> {
 
 /// No identifier on a system that gives none this adapter reads.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn system_identifier() -> Result<String, MachineError> {
+fn fallback_system_identifier() -> Result<String, MachineError> {
     Err(MachineError {
         detail: "this system gives no machine identifier Ladderback reads".to_owned(),
     })
 }
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use fallback_system_identifier as system_identifier;
+#[cfg(target_os = "macos")]
+use macos_system_identifier as system_identifier;
 
 /// The value of `"IOPlatformUUID" = "…"` in an `ioreg` report. Built on
 /// macOS, which reads it, and in tests everywhere, which check the parsing.

@@ -95,12 +95,62 @@ fn a_permissions_change_never_shows_the_password_in_debug() {
 #[test]
 fn a_without_token_change_never_shows_the_password_in_debug() {
     let change: ChangeWithoutTokenDto =
-        from_str(r#"{"permissions":{"daemon-log":"read"},"current-password":"canary-password"}"#)
-            .unwrap();
+        from_str(r#"{"daemon-log":"read","current-password":"canary-password"}"#).unwrap();
     assert_eq!(change.permissions.daemon_log, PermissionLevelDto::Read);
+    assert_eq!(change.current_password.as_deref(), Some("canary-password"));
     let shown = format!("{change:?}");
     assert!(!shown.contains("canary-password"), "{shown}");
     assert!(shown.contains("daemon_log: Read"), "{shown}");
+    assert!(
+        shown.ends_with("current_password: Some(\"[hidden]\") }"),
+        "{shown}"
+    );
+    assert!(
+        from_str::<ChangeWithoutTokenDto>(r#"{"daemon-log":"read","unknown":"read"}"#).is_err(),
+        "a key the table doesn't have is refused"
+    );
+}
+
+/// A change reads a JSON object only, with a string or null password, and
+/// refuses a repeated key rather than keeping the last.
+#[test]
+fn a_without_token_change_reads_an_object_and_no_repeated_key() {
+    let null: ChangeWithoutTokenDto = from_str(r#"{"current-password":null}"#).unwrap();
+    assert_eq!(null.current_password, None);
+    for body in [
+        "[]",
+        "null",
+        r#""read""#,
+        r#"{"current-password":1}"#,
+        r#"{"daemon-log":"read","daemon-log":"none"}"#,
+        r#"{"current-password":"one","current-password":"two"}"#,
+    ] {
+        assert!(from_str::<ChangeWithoutTokenDto>(body).is_err(), "{body}");
+    }
+}
+
+/// A change of the table goes on the wire as the read answers the table,
+/// with the password beside its rows only when there is one, so a body read
+/// from the route is sent back unchanged (§4.2, #1868).
+#[test]
+fn a_without_token_change_serializes_its_rows_as_the_read_answers_them() {
+    let permissions = PermissionsDto {
+        daemon_log: PermissionLevelDto::Read,
+        ..PermissionsDto::default()
+    };
+    let change = ChangeWithoutTokenDto {
+        permissions,
+        current_password: None,
+    };
+    assert_eq!(to_value(&change).unwrap(), to_value(permissions).unwrap());
+    let wire = to_value(ChangeWithoutTokenDto {
+        current_password: Some("canary-password".to_owned()),
+        ..change
+    })
+    .unwrap();
+    assert_eq!(wire["daemon-log"], "read");
+    assert_eq!(wire["current-password"], "canary-password");
+    assert!(wire.get("permissions").is_none(), "{wire}");
 }
 
 #[test]

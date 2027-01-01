@@ -20,7 +20,7 @@ use domain::execution::{
 };
 use domain::fleet::{Attention, LastGoodBackup, RepositoryAttention, RepositoryCondition};
 use domain::planning::{
-    AgentConfig, AgentSettings, CronExpression, DataRead, GroupBy, Hooks, Interval, Maintenance,
+    AgentConfig, AgentSettings, CronExpression, DataRead, Hooks, Interval, Maintenance,
     MaintenanceSchedules, Plan, RepositoryConfig, RepositorySettings, Schedule, ScheduledCheck,
     ScheduledMaintenance, ScheduledPrune,
 };
@@ -625,21 +625,18 @@ fn queued(agent: &mut Agent, plan: String, state: String) {
 /// on its schedules.
 fn scheduled_here(name: &str) -> RepositoryConfig {
     let weekly = || Schedule::new(CronExpression::parse("0 3 * * 0").expect("a cron expression"));
-    RepositoryConfig {
-        locations: Default::default(),
-        id: Some(repository_id(name)),
-        settings: RepositorySettings {
+    RepositoryConfig::test()
+        .with_settings(RepositorySettings {
             repository: format!("/home/demo/scratch/{name}"),
             repo_hot: None,
             password: SecretRef::Inline(SecretValue::new("demo-password")),
             options: Default::default(),
             options_hot: Default::default(),
             options_cold: Default::default(),
-        },
-        maintenance: Maintenance::Local,
-        group_by: GroupBy::default(),
-        hooks: Hooks::default(),
-        schedules: MaintenanceSchedules {
+        })
+        .with_id(Some(repository_id(name)))
+        .with_maintenance(Maintenance::Local)
+        .with_schedules(MaintenanceSchedules {
             check: Some(ScheduledCheck {
                 schedule: weekly(),
                 read: DataRead::Structure,
@@ -648,8 +645,7 @@ fn scheduled_here(name: &str) -> RepositoryConfig {
                 schedule: weekly(),
                 keep_delete: app::maintenance::default_keep_delete(),
             }),
-        },
-    }
+        })
 }
 
 fn repository_alias(name: &str) -> RepositoryAlias {
@@ -737,10 +733,7 @@ fn maintained_by_hub(agent: &mut Agent, name: String) {
     agent.status.change_repositories(|repositories| {
         repositories.insert(
             repository_alias(&name),
-            RepositoryConfig {
-                maintenance: Maintenance::Hub,
-                ..scheduled_here(&name)
-            },
+            scheduled_here(&name).with_maintenance(Maintenance::Hub),
         );
     });
 }

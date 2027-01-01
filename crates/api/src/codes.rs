@@ -1830,7 +1830,8 @@ pub enum ErrorCode {
     ],
     /// The machine runs a release that takes no commands from its hub.
     MachineCommandsUnsupported => &[],
-    /// The machine turned its hub's commands off (`allow-hub-commands`).
+    /// The machine didn't consent to its hub's commands (`hub-pin`'s
+    /// `consent` line, decision 260).
     MachineCommandsOff => &[],
     /// The Recovery Kit's page was refused: sign-in is off, the connection
     /// didn't negotiate the hybrid key exchange, or 7 days have passed since
@@ -1906,7 +1907,8 @@ pub enum ErrorCode {
     /// hub: its `accepts` doesn't name `read-op-log` (decision 204,
     /// point 5).
     RunLogUnsupported => &[],
-    /// The machine turned its hub's commands off (`allow-hub-commands`),
+    /// The machine didn't consent to its hub's commands (`hub-pin`'s
+    /// `consent` line, decision 260),
     /// which keeps the hub from reading its runs' logs too (decision 204,
     /// point 6).
     RunLogNotSent => &[],

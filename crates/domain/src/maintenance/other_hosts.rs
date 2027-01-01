@@ -136,8 +136,8 @@ mod tests {
     use super::*;
     use crate::execution::plan_tags::{MACHINE_TAG_PREFIX, PLAN_TAG_PREFIX};
     use crate::planning::{
-        AgentSettings, GroupBy, Hooks, Hostname, Maintenance, Plan, RepositoryConfig,
-        RepositorySettings, Source,
+        AgentSettings, Hooks, Hostname, Maintenance, Plan, RepositoryConfig, RepositorySettings,
+        Source,
     };
     use crate::secrets::SecretRef;
     use crate::{PlanId, SnapshotId, Timestamp, Uuid};
@@ -163,22 +163,16 @@ mod tests {
 
     /// A repository at `location` that asks for `maintenance`.
     fn repository(location: &str, maintenance: Maintenance) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: location.to_owned(),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: BTreeMap::new(),
                 options_hot: BTreeMap::new(),
                 options_cold: BTreeMap::new(),
-            },
-            maintenance,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_maintenance(maintenance)
     }
 
     /// A configuration whose repository `demo` asks for `maintenance`, beside

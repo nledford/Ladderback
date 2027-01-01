@@ -11,8 +11,9 @@ use crate::ports::ConfigStore;
 
 /// The summary `config` gives of what pairing changes on this machine:
 /// repositories whose maintenance from it is paused until its hub grants
-/// it, whether it takes its hub's commands, and repositories its report to
-/// a hub leaves out.
+/// it, whether pairing offers the hub its commands, and repositories its
+/// report to a hub leaves out. A connection says the answer the pin keeps
+/// in place of the one offered (decision 260).
 ///
 /// A repository is left out when its entry records no ID, or when `plan`,
 /// the [`report_plan`](crate::leases::report_plan) of `config` to a hub
@@ -64,6 +65,7 @@ pub fn pairing_summary_dto(summary: &PairingSummary) -> PairingSummaryDto {
         hub_commands: summary.hub_commands,
         left_out: names(&summary.left_out),
         left_out_more: summary.left_out.more(),
+        consent: summary.consent,
     }
 }
 
@@ -75,7 +77,7 @@ pub(super) mod tests {
     use domain::fleet::{SIGNATURE_BYTES, Signature};
     use domain::maintenance::{EpochFloor, FloorProof, HeldLeases, LeaseEpoch};
     use domain::planning::{
-        AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
+        AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::SecretRef;
 
@@ -93,22 +95,17 @@ pub(super) mod tests {
         id: Option<RepositoryId>,
         maintenance: domain::planning::Maintenance,
     ) -> RepositoryConfig {
-        RepositoryConfig {
-            locations: Default::default(),
-            id,
-            settings: RepositorySettings {
+        RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: format!("/srv/{name}"),
                 repo_hot: None,
                 password: SecretRef::Env("DEMO_PASSWORD".to_owned()),
                 options: Default::default(),
                 options_hot: Default::default(),
                 options_cold: Default::default(),
-            },
-            maintenance,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        }
+            })
+            .with_id(id)
+            .with_maintenance(maintenance)
     }
 
     /// A configuration that asks to maintain `photos` itself, and whose

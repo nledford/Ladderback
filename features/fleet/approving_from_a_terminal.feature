@@ -29,7 +29,7 @@ Feature: Approving a machine from the hub's terminal
     When the machine checks its link to the hub from its terminal
     And the hub has stopped
     When the person approves "e2e-laptop" at the hub's terminal with --yes
-    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine takes the hub's commands
+    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine asks first whether the hub may run its commands
 
   @e2e
   Scenario: A machine given its hub's address again still says what approving it changes
@@ -40,7 +40,7 @@ Feature: Approving a machine from the hub's terminal
     When the person gives the machine the hub's address again from its terminal
     And the hub has stopped
     And the person approves "e2e-laptop" at the hub's terminal with --yes
-    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine takes the hub's commands
+    Then the terminal says maintenance of "photos" waits for the hub's grant, "spare" is left out, and the machine asks first whether the hub may run its commands
 
   @e2e
   Scenario: The hub's terminal says an older machine hasn't said what approving changes

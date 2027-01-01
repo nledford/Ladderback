@@ -171,13 +171,24 @@ fn SettingsTabs(localizer: Arc<Localizer>, hub: bool) -> impl IntoView {
         sections.push((Section::AdminPassword, password.into_any()));
         sections.push((Section::SigningIn, signing_in.into_any()));
     }
-    let tokens = view! { <ApiTokens localizer=Arc::clone(&localizer) /> };
+    let tokens = view! {
+        <ApiTokens
+            localizer=Arc::clone(&localizer)
+            keeps_room=Section::ApiTokens.toast_keeps_room()
+        />
+    };
     sections.push((Section::ApiTokens, tokens.into_any()));
     // Whether the daemon has read what AI agents may do, so the AI agents'
     // panel holds its choices and its first choice is the stop after its tab.
     let ai_agents_read = RwSignal::new(false);
-    let ai_agents =
-        view! { <AiAgentsSection localizer=Arc::clone(&localizer) on=!off read=ai_agents_read /> };
+    let ai_agents = view! {
+        <AiAgentsSection
+            localizer=Arc::clone(&localizer)
+            on=!off
+            read=ai_agents_read
+            keeps_room=Section::AiAgents.toast_keeps_room()
+        />
+    };
     sections.push((Section::AiAgents, ai_agents.into_any()));
     let machines = machine_section(hub);
     let machines_panel = if machines == Section::Agents {
@@ -421,7 +432,7 @@ impl Change {
 /// before one is revoked. With sign-in off the daemon refuses the list
 /// (`sign-in-off`), and the section says why in its place, with no form.
 #[component]
-fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
+fn ApiTokens(localizer: Arc<Localizer>, keeps_room: bool) -> impl IntoView {
     let base = StoredValue::new(ws::origin());
     let phase = RwSignal::new(Phase::Loading);
     // The tokens kept; `None` until the read answers, and while it is refused.
@@ -673,7 +684,12 @@ fn ApiTokens(localizer: Arc<Localizer>) -> impl IntoView {
             </h2>
             <p>{body}</p>
             // Dismissed, a toast hands focus to the heading just before it.
-            <Toast localizer=Arc::clone(&localizer) toasts=toasts then_focus=HEADING_ID />
+            <Toast
+                localizer=Arc::clone(&localizer)
+                toasts=toasts
+                then_focus=HEADING_ID
+                keeps_room=keeps_room
+            />
             <div class=AWAITED>
                 {move || match phase.get() {
                     Phase::Loading => {

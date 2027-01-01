@@ -247,8 +247,7 @@ mod tests {
     use domain::execution::refusal::SettingRefusal;
     use domain::notifications::ChannelName;
     use domain::planning::{
-        AgentConfig, AgentSettings, GroupBy, Hooks, Maintenance, RepositoryConfig,
-        RepositorySettings,
+        AgentConfig, AgentSettings, Hooks, Maintenance, RepositoryConfig, RepositorySettings,
     };
     use domain::secrets::{KeyringEntry, SecretRef};
 
@@ -413,22 +412,16 @@ mod tests {
     async fn nothing_an_entry_holds_is_printed() {
         let secrets = Arc::new(FakeSecrets::new());
         secrets.set_keyring_entry(&entry("ladderback/nas"), "CANARY-keyring-password");
-        let repository = RepositoryConfig {
-            settings: RepositorySettings {
+        let repository = RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/srv/nas".to_owned(),
                 repo_hot: None,
                 password: SecretRef::Keyring(entry("ladderback/nas")),
                 options: Default::default(),
                 options_hot: Default::default(),
                 options_cold: Default::default(),
-            },
-            locations: Default::default(),
-            id: None,
-            maintenance: Maintenance::Local,
-            group_by: GroupBy::default(),
-            hooks: Hooks::default(),
-            schedules: Default::default(),
-        };
+            })
+            .with_maintenance(Maintenance::Local);
         let config = AgentConfig::new(
             AgentSettings::default(),
             Hooks::default(),

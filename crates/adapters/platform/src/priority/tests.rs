@@ -1,11 +1,32 @@
 use std::process::Child;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc};
 use std::time::Instant;
 
 use app::contract::process_priority::{self, ProcessPriorityHarness};
 use domain::planning::Nice;
 
 use super::*;
+
+/// The spawn gate is the process's own, and `cargo test` (as `cargo mutants`
+/// runs it) runs this file's tests on threads of one process: a test that
+/// holds the gate a long while would hold up the starts of the others and
+/// land in their measures. Such a test runs [`alone`]; every other one that
+/// starts a tool or process, or measures time, runs [`beside_others`].
+/// (nextest runs each test in a process of its own.)
+static GATE_HOLDERS: RwLock<()> = RwLock::new(());
+
+/// Waits until no other test that starts a tool or process, or measures
+/// time, runs, and keeps them waiting until the guard is dropped.
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    GATE_HOLDERS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Waits while a test runs [`alone`], and keeps the next one from starting
+/// until the guard is dropped.
+fn beside_others() -> RwLockReadGuard<'static, ()> {
+    GATE_HOLDERS.read().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What a machine without the tools can't run.
 fn missing_tool() -> Option<&'static str> {
@@ -95,6 +116,7 @@ impl ProcessPriorityHarness for Harness {
 
 #[test]
 fn the_system_priority_meets_the_process_priority_contract() {
+    let _beside = beside_others();
     if let Some(tool) = missing_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -129,6 +151,7 @@ fn io_class(pid: u32) -> String {
 
 #[test]
 fn a_backup_sent_to_the_background_runs_at_the_politest_nice_and_background_io() {
+    let _beside = beside_others();
     use domain::planning::{BackgroundWork, Priority};
 
     if let Some(tool) = missing_tool() {
@@ -156,6 +179,7 @@ fn a_backup_sent_to_the_background_runs_at_the_politest_nice_and_background_io()
 /// network too (decision 209).
 #[test]
 fn maintenance_sent_to_the_background_keeps_its_turn_at_the_disk() {
+    let _beside = beside_others();
     use domain::planning::{BackgroundWork, Priority};
 
     if let Some(tool) = missing_tool() {
@@ -174,6 +198,7 @@ fn maintenance_sent_to_the_background_keeps_its_turn_at_the_disk() {
 
 #[test]
 fn a_process_given_a_nice_runs_at_it_and_nothing_else() {
+    let _beside = beside_others();
     if let Some(tool) = missing_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -200,6 +225,7 @@ fn a_process_given_a_nice_runs_at_it_and_nothing_else() {
 /// service started at `Nice=10` with `nice = 5` (#2041).
 #[test]
 fn a_process_politer_than_asked_stays_as_it_is_without_a_refusal() {
+    let _beside = beside_others();
     if let Some(tool) = missing_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -216,12 +242,14 @@ fn a_process_politer_than_asked_stays_as_it_is_without_a_refusal() {
 
 #[test]
 fn a_tool_that_isnt_there_is_a_refusal_that_names_it() {
+    let _beside = beside_others();
     let refused = run_tool(&["/nonexistent/renice"], &["19".to_owned()]).unwrap_err();
     assert_eq!(refused.detail, "/nonexistent/renice isn't installed");
 }
 
 #[test]
 fn a_tool_that_fails_is_refused_in_its_own_words() {
+    let _beside = beside_others();
     let refused = run_tool(
         &["/bin/sh"],
         &["-c".to_owned(), "echo '  no way' >&2; exit 1".to_owned()],
@@ -232,12 +260,14 @@ fn a_tool_that_fails_is_refused_in_its_own_words() {
 
 #[test]
 fn a_tool_that_succeeds_gives_what_it_wrote() {
+    let _beside = beside_others();
     let said = run_tool(&["/bin/sh"], &["-c".to_owned(), "echo ' 12'".to_owned()]).unwrap();
     assert_eq!(said, " 12\n");
 }
 
 #[test]
 fn a_tool_that_hangs_is_stopped_at_the_limit() {
+    let _beside = beside_others();
     let started = Instant::now();
     let refused = run_tool(&["/bin/sleep"], &["30".to_owned()]).unwrap_err();
     assert_eq!(refused.detail, "/bin/sleep didn't end within 2 s");
@@ -248,6 +278,7 @@ fn a_tool_that_hangs_is_stopped_at_the_limit() {
 /// on the operation, while the tool's words go to the log alone (#2064).
 #[test]
 fn each_way_a_tool_fails_is_its_own_reason() {
+    let _beside = beside_others();
     let missing = run_tool(&["/nonexistent/renice"], &["19".to_owned()]).unwrap_err();
     assert_eq!(missing.reason, RefusalReason::ToolMissing);
     let said_no = run_tool(&["/bin/sh"], &["-c".to_owned(), "exit 1".to_owned()]).unwrap_err();
@@ -372,6 +403,7 @@ fn run_started(start: &LoweredStart, script: &str) -> String {
 /// reads its own nice before it does anything else, with no wait (#2041).
 #[test]
 fn a_command_started_at_a_nice_runs_at_it_from_its_first_instruction() {
+    let _beside = beside_others();
     if let Some(tool) = missing_start_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -395,6 +427,7 @@ fn a_command_started_at_a_nice_runs_at_it_from_its_first_instruction() {
 /// nice, its disk in the background, from its first instruction.
 #[test]
 fn a_command_started_in_the_background_has_its_disk_there_from_its_first_instruction() {
+    let _beside = beside_others();
     use domain::planning::{BackgroundWork, Priority};
 
     if let Some(tool) = missing_start_tool() {
@@ -422,6 +455,7 @@ fn a_command_started_in_the_background_has_its_disk_there_from_its_first_instruc
 /// Maintenance keeps its turn at the disk when it is started lowered too.
 #[test]
 fn a_command_started_for_maintenance_keeps_its_turn_at_the_disk() {
+    let _beside = beside_others();
     use domain::planning::{BackgroundWork, Priority};
 
     if let Some(tool) = missing_start_tool() {
@@ -562,6 +596,7 @@ fn a_disk_priority_the_platform_has_nothing_for_asks_for_nothing() {
 /// the gate comes free (#2041).
 #[test]
 fn a_tool_the_spawn_gate_keeps_waiting_is_refused_at_the_limit_and_never_runs() {
+    let _alone = alone();
     let dir = tempfile::tempdir().unwrap();
     let ran = dir.path().join("ran");
     let (held, holding) = std::sync::mpsc::channel();
@@ -663,6 +698,7 @@ fn a_probe_a_tool_didnt_answer_is_tried_again_and_a_settled_one_kept() {
 /// another test's tool waits for it.)
 #[test]
 fn a_probe_behind_a_held_gate_is_tried_again_once_the_gate_is_free() {
+    let _alone = alone();
     if let Some(tool) = missing_start_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -696,6 +732,7 @@ fn a_probe_behind_a_held_gate_is_tried_again_once_the_gate_is_free() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_hooks_ionice_runs_it_even_where_its_class_is_refused() {
+    let _beside = beside_others();
     if let Some(tool) = missing_start_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -717,6 +754,7 @@ fn a_hooks_ionice_runs_it_even_where_its_class_is_refused() {
 #[cfg(target_os = "linux")]
 #[test]
 fn maintenance_leaves_a_process_already_idle_on_the_disk_there() {
+    let _beside = beside_others();
     if let Some(tool) = missing_tool() {
         testkit::skip!("{tool} isn't installed here");
     }
@@ -738,4 +776,114 @@ fn maintenance_leaves_a_process_already_idle_on_the_disk_there() {
     let _ = idle.wait();
     assert_eq!(refused, Vec::new());
     assert_eq!(class, "idle");
+}
+
+#[test]
+fn probe_keeps_what_it_found_for_the_next_start() {
+    let _alone = alone();
+    if let Some(tool) = missing_start_tool() {
+        testkit::skip!("{tool} isn't installed here");
+    }
+    let before = STARTS.lock().unwrap_or_else(PoisonError::into_inner).take();
+    SystemPriority.probe();
+    let probed = STARTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    *STARTS.lock().unwrap_or_else(PoisonError::into_inner) = before;
+    let probed = probed.expect("probe kept what it found");
+    assert!(probed.settled, "{probed:?}");
+}
+
+#[test]
+fn a_tool_given_up_on_before_it_starts_never_starts() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let given_up = AtomicBool::new(true);
+    let started = AtomicBool::new(false);
+    let args = vec!["-c".to_owned(), format!("touch '{}'", ran.display())];
+    let error = run_until_given_up("/bin/sh", &args, &given_up, &started).unwrap_err();
+    assert!(
+        error.contains("was given up on before it started"),
+        "{error}"
+    );
+    assert!(!started.load(Ordering::SeqCst));
+    assert!(!ran.exists(), "the tool ran after it was given up on");
+}
+
+#[test]
+fn a_tool_given_up_on_while_the_gate_is_held_returns_without_waiting() {
+    let _alone = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let (held, holding) = mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        spawn_gate::hold(|| {
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        });
+    });
+    holding.recv().unwrap();
+    let given_up = AtomicBool::new(true);
+    let started = AtomicBool::new(false);
+    let args = vec!["-c".to_owned(), format!("touch '{}'", ran.display())];
+    let at = Instant::now();
+    let result = run_until_given_up("/bin/sh", &args, &given_up, &started);
+    let elapsed = at.elapsed();
+    holder.join().unwrap();
+    assert!(elapsed < Duration::from_millis(250), "{elapsed:?}");
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("was given up on before it started"),
+        "{error}"
+    );
+    assert!(!started.load(Ordering::SeqCst));
+    assert!(!ran.exists(), "the tool ran after it was given up on");
+}
+
+#[test]
+fn a_tool_given_up_on_while_running_is_killed_and_refused() {
+    let _alone = alone();
+    let given_up = std::sync::Arc::new(AtomicBool::new(false));
+    let started = std::sync::Arc::new(AtomicBool::new(false));
+    let (done, outcome) = mpsc::channel();
+    let caller = {
+        let given_up = std::sync::Arc::clone(&given_up);
+        let started = std::sync::Arc::clone(&started);
+        std::thread::spawn(move || {
+            let _ = done.send(run_until_given_up(
+                "/bin/sleep",
+                &["1".to_owned()],
+                &given_up,
+                &started,
+            ));
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !started.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the tool never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        outcome.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the tool ended before it was given up on"
+    );
+    let at = Instant::now();
+    given_up.store(true, Ordering::SeqCst);
+    let result = outcome
+        .recv_timeout(Duration::from_millis(600))
+        .expect("the tool didn't end after it was given up on");
+    let elapsed = at.elapsed();
+    let _ = caller.join();
+    assert!(elapsed < Duration::from_millis(300), "{elapsed:?}");
+    let error = result.unwrap_err();
+    assert!(error.contains("was given up on before it ended"), "{error}");
+}
+
+#[test]
+fn a_tool_that_fails_without_stderr_names_its_exit_status() {
+    let _beside = beside_others();
+    let refused = run_tool(&["/bin/sh"], &["-c".to_owned(), "exit 3".to_owned()]).unwrap_err();
+    assert_eq!(refused.detail, "/bin/sh ended with exit status: 3");
 }

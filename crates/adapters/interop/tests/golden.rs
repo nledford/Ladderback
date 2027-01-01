@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use app::ports::{ExportCommands, PlanExport, ProfileWriter};
 use domain::execution::plan_tags::{PlanTags, UserTag};
 use domain::planning::{
-    GroupBy, HookEntry, Hooks, Hostname, KeepCount, KeepWithin, Maintenance, OnFailure, Plan,
+    HookEntry, Hooks, Hostname, KeepCount, KeepWithin, Maintenance, OnFailure, Plan,
     RepositoryConfig, RepositorySettings, Source,
 };
 use domain::secrets::{FileRead, SecretRef};
@@ -72,10 +72,8 @@ fn export() -> PlanExport {
     };
     PlanExport {
         plan,
-        repository: RepositoryConfig {
-            locations: Default::default(),
-            id: None,
-            settings: RepositorySettings {
+        repository: RepositoryConfig::test()
+            .with_settings(RepositorySettings {
                 repository: "/srv/demo-repo".to_owned(),
                 repo_hot: Some("/srv/demo-hot".to_owned()),
                 password: SecretRef::File {
@@ -85,12 +83,9 @@ fn export() -> PlanExport {
                 options: options(&[("retry", "3"), ("region", "eu-demo-1")]),
                 options_hot: options(&[("region", "hot-1")]),
                 options_cold: options(&[("region", "cold-1")]),
-            },
-            maintenance: Maintenance::Local,
-            group_by: GroupBy::default(),
-            hooks: quiet(),
-            schedules: Default::default(),
-        },
+            })
+            .with_maintenance(Maintenance::Local)
+            .with_hooks(quiet()),
         agent_hooks: quiet(),
         agent: domain::planning::AgentSettings::default(),
         tags: PlanTags::new(id, AgentId::from_uuid(Uuid::from_u128(1))),

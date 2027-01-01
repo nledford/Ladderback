@@ -11,8 +11,8 @@ use std::sync::PoisonError;
 use domain::fleet::{
     AgentEnvelope, AgentRecord, Approval, EpochSeconds, FIRST_SEQUENCE, Hello, HubEnvelope, Intake,
     IntakeFrom, IntakeRefusal, IntakeRequest, ListedAgent, MachineCheck, MachineVersion,
-    PairRefusal, PairingSummary, PayloadDigest, PublicKey, SignedMessage, Welcome, hello_kind,
-    intake_flags, list_agents, starts_new_epoch, welcome_kind,
+    PairRefusal, PairingSummary, PayloadDigest, PublicKey, Shape, SignedMessage, Welcome,
+    hello_kind, intake_flags, list_agents, starts_new_epoch, welcome_kind,
 };
 use domain::maintenance::{Heard, HeardOldHubGone, OldHubGone, ReportedHold};
 use domain::{AgentId, Timestamp};
@@ -23,6 +23,15 @@ use super::{
 };
 use crate::pairing::wire::{read_hello, welcome_payload};
 use crate::ports::KeptSummary;
+
+/// What `hello` says pairing changes on its machine, marked as asking
+/// first when it lists `consent` among its `reads` (#2220).
+fn summary_of(hello: &Hello) -> Option<PairingSummary> {
+    hello
+        .summary
+        .clone()
+        .map(|summary| summary.with_consent(hello.reads.reads(Shape::Consent)))
+}
 
 impl HubPairing {
     /// Every agent the hub has registered, oldest first, each pending one
@@ -263,7 +272,7 @@ impl HubPairing {
         // said (#2218).
         let summarized = self
             .registry
-            .record_summary(agent.agent_id, read.summary.as_ref())
+            .record_summary(agent.agent_id, summary_of(&read).as_ref())
             .await?;
         // A statement naming this hub as the one gone isn't heard: a hub
         // isn't told it is gone (#2078).
@@ -397,7 +406,7 @@ impl HubPairing {
         };
         let summarized = self
             .registry
-            .record_intake_summary(request.agent_id, &request.key, read.summary.as_ref())
+            .record_intake_summary(request.agent_id, &request.key, summary_of(&read).as_ref())
             .await?;
         if let Intake::Entered(entry) = &intake {
             log::info!("{}", logged::waiting_after_recovery(entry));

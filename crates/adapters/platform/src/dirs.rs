@@ -111,7 +111,7 @@ pub fn rustic_config_dir_from(env: impl Fn(&str) -> Option<OsString>) -> Option<
 }
 
 #[cfg(target_os = "macos")]
-fn rustic_dir(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+fn rustic_dir_macos(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     home(env).map(|home| home.join("Library/Application Support/rustic"))
 }
 
@@ -124,7 +124,7 @@ fn rustic_dir(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn rustic_dir(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+fn rustic_dir_other(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let _ = env;
     None
 }
@@ -153,7 +153,7 @@ enum Folder {
 }
 
 #[cfg(target_os = "macos")]
-fn platform_dir(env: &impl Fn(&str) -> Option<OsString>, folder: Folder) -> Option<PathBuf> {
+fn platform_dir_macos(env: &impl Fn(&str) -> Option<OsString>, folder: Folder) -> Option<PathBuf> {
     // Config and data live in the application-support folder, the Mac's own
     // place for an application's documents; the cache in the user's caches
     // folder, which backups and migrations leave out.
@@ -180,12 +180,21 @@ fn platform_dir(env: &impl Fn(&str) -> Option<OsString>, folder: Folder) -> Opti
 }
 
 #[cfg(not(unix))]
-fn platform_dir(env: &impl Fn(&str) -> Option<OsString>, folder: Folder) -> Option<PathBuf> {
+fn platform_dir_other(env: &impl Fn(&str) -> Option<OsString>, folder: Folder) -> Option<PathBuf> {
     // Ladderback's daemon runs on macOS and Linux (technical design §1); on
     // any other platform only the environment overrides say where to go.
     let _ = (env, folder);
     None
 }
+
+#[cfg(target_os = "macos")]
+use platform_dir_macos as platform_dir;
+#[cfg(not(unix))]
+use platform_dir_other as platform_dir;
+#[cfg(target_os = "macos")]
+use rustic_dir_macos as rustic_dir;
+#[cfg(not(unix))]
+use rustic_dir_other as rustic_dir;
 
 pub(crate) fn home(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     env_dir(env, "HOME")

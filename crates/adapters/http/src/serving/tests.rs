@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -7,6 +8,7 @@ use axum::routing::get;
 use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::{Bounds, serve_within};
@@ -34,6 +36,15 @@ async fn served(
     bounds: Bounds,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
+    served_with(bounds, shutdown, Arc::new(Notify::new())).await
+}
+
+/// As [`served`], telling `slow_started` when the `/slow` handler runs.
+async fn served_with(
+    bounds: Bounds,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    slow_started: Arc<Notify>,
+) -> (SocketAddr, JoinHandle<std::io::Result<()>>) {
     let listener = GatedListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .unwrap();
@@ -42,9 +53,13 @@ async fn served(
         .route("/", get(|| async { BODY }))
         .route(
             "/slow",
-            get(|| async {
-                tokio::time::sleep(HEAD_WITHIN * 4).await;
-                BODY
+            get(move || {
+                let slow_started = Arc::clone(&slow_started);
+                async move {
+                    slow_started.notify_one();
+                    tokio::time::sleep(HEAD_WITHIN * 4).await;
+                    BODY
+                }
             }),
         )
         .route(
@@ -236,17 +251,25 @@ async fn the_server_ends_at_its_signal_with_connections_waiting() {
 #[tokio::test]
 async fn a_request_in_flight_at_the_signal_is_answered() {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let (at, run) = served(within(8), async move {
-        let _ = stopped.await;
-    })
+    let slow_started = Arc::new(Notify::new());
+    let (at, run) = served_with(
+        within(8),
+        async move {
+            let _ = stopped.await;
+        },
+        Arc::clone(&slow_started),
+    )
     .await;
     let mut stream = TcpStream::connect(at).await.unwrap();
     stream
         .write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .await
         .unwrap();
-    // Long enough for the server to read the head, short of the answer.
-    tokio::time::sleep(HEAD_WITHIN).await;
+    // Wait until the server has read the head and entered the handler, so
+    // the signal never lands before the request is in flight.
+    tokio::time::timeout(WELL_PAST, slow_started.notified())
+        .await
+        .expect("the server didn't start the slow request");
     stop.send(()).unwrap();
     assert!(answered_within(&mut stream, WELL_PAST).await, "unanswered");
     let ended = tokio::time::timeout(WELL_PAST, run).await;

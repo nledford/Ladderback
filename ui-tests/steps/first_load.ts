@@ -155,6 +155,35 @@ Then("the line {string} stands 1em below the paragraph before it", async functio
     .toBe(1);
 });
 
+// The same, counting only paragraphs the reader can see: an unseen copy in a
+// toast's room has a box too, and must not hide a gap above what follows.
+Then("the line {string} stands 1em below the visible paragraph before it", async function (this: BrowserWorld, words: string) {
+  const main = this.page.getByRole("main");
+  const group = main.getByRole("radiogroup", { name: words, exact: true });
+  const line = (await group.count()) > 0 ? group.first() : main.getByRole("paragraph").filter({ hasText: words }).first();
+  await expect(line).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        line.evaluate((element) => {
+          const block = element.querySelector(":scope > legend") ?? element.closest("p") ?? element;
+          const { top } = block.getBoundingClientRect();
+          const above = [...document.querySelectorAll("main p")]
+            .filter((paragraph) => {
+              const style = getComputedStyle(paragraph);
+              return style.display !== "none" && style.visibility !== "hidden";
+            })
+            .map((paragraph) => paragraph.getBoundingClientRect())
+            .filter((box) => box.height > 0 && box.bottom <= top)
+            .map((box) => box.bottom);
+          const gap = top - Math.max(...above);
+          return Math.round((gap / Number.parseFloat(getComputedStyle(block).fontSize)) * 100) / 100;
+        }),
+      { message: `the gap above "${words}", in em` },
+    )
+    .toBe(1);
+});
+
 // The page's timers run on a clock that stands still from before the page
 // loads, so the steps say when the wait it shows begins and ends, however
 // long the browser takes over them.
