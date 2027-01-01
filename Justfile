@@ -9,7 +9,7 @@ root := justfile_directory()
 # when it lands, so `mutants` and `mutants-all` both cover it; one added later
 # is mutated whole by a manual full run on main given its name (`packages`,
 # `mutants-joining`), which the pull request that adds it links (decision 235).
-mutants_packages := "--package domain --package app --package api --package l10n --package config-adapter --package store --package engine --package platform --package web --package hooks --package interop --package secrets --package spawn-gate --package lifeline --package notify-adapter --package mcp --package releases-adapter --package signing-adapter --package tls-adapter"
+mutants_packages := "--package domain --package app --package api --package l10n --package config-adapter --package store --package engine --package platform --package http-adapter --package web --package hooks --package interop --package secrets --package spawn-gate --package lifeline --package notify-adapter --package mcp --package releases-adapter --package signing-adapter --package tls-adapter"
 
 # The gated crates a pull request's mutation testing covers until 1.0
 # (decision 180): those that enforce an invariant in §0 of the design README
@@ -22,13 +22,15 @@ mutants_packages := "--package domain --package app --package api --package l10n
 # environments, private secret files, core dumps and terminal echo),
 # `secrets` (I4: resolving secrets), `hooks` (I4: scrubbed
 # hook environments), `config-adapter` (I2's keys, I4: scrubbed error
-# messages), `interop` (I4: scrubbed error messages), `spawn-gate` (I4: no
-# child holds another's pipes, decision 58), `lifeline` (I4: a guard's empty
-# environment; no child the daemon guards outlives it, decision 221) and
+# messages), `http-adapter` (I4: live-event filter, request checks and
+# scrubbed warnings and failures), `interop` (I4: scrubbed error messages),
+# `spawn-gate` (I4: no child holds another's pipes, decision 58),
+# `lifeline` (I4: a guard's empty environment; no child the daemon guards
+# outlives it, decision 221) and
 # `web` (A1 to A6). A crate joins when it starts enforcing an invariant; the
 # other gated crates are left to the scheduled runs (decision 208).
 # `scripts/changed-paths.sh` reads it.
-mutants_pr_packages := "--package domain --package app --package store --package engine --package platform --package secrets --package hooks --package config-adapter --package interop --package spawn-gate --package lifeline --package web"
+mutants_pr_packages := "--package domain --package app --package store --package engine --package platform --package secrets --package hooks --package config-adapter --package http-adapter --package interop --package spawn-gate --package lifeline --package web"
 
 # The cargo flags a release build is made with (technical design §12.1): the
 # development pseudolocales and the component gallery stay out. `architecture`

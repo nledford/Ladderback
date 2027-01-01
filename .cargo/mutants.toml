@@ -694,6 +694,20 @@ exclude_re = [
     # invalid-body without its words, so no behavior can tell the wording
     # apart.
     'crates/api/src/access\.rs:\d+:\d+: replace .*expecting -> std::fmt::Result with Ok\(Default::default\(\)\)$',
+    # The UI files' two build modes: a release build embeds them and a debug
+    # build reads them from disk. Unit tests use fake `AssetSource`s and test
+    # `read_ui_file` directly; the mutation host has no built dist, so an
+    # embedded `get` that returns none cannot be told from the real one and
+    # the release-only paths never compile under the test profile. Named by
+    # the function's identity (both build modes' `serve_ui` grew a distinct
+    # release name), never the tested debug `serve_ui`.
+    'crates/adapters/http/src/lib\.rs.*: replace <impl AssetSource for EmbeddedUi>::get -> Option<Asset> with ',
+    'crates/adapters/http/src/lib\.rs:\d+:\d+: replace serve_ui_release -> Response with Default::default\(\)$',
+    # `gated_accept`'s two-step branch runs only where a socket is made and
+    # accepted in two steps (macOS, not Linux, the mutation host); on Linux
+    # who holds the gate can't change the accept path, so `delete !` is
+    # equivalent there and the branch's own tests run only there.
+    'crates/adapters/http/src/listener\.rs:\d+:\d+: delete ! in gated_accept$',
 ]
 # Build mutants with the `mutants` profile of Cargo.toml, without debug info
 # (#2259): a mutant's time is mostly its build.
