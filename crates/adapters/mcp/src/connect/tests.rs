@@ -83,7 +83,7 @@ fn operation(id: u8, plan: &str, status: &str) -> Value {
 }
 
 fn page(operations: Vec<Value>) -> Value {
-    json!({"operations": operations, "next": null})
+    json!({"items": operations, "next": null})
 }
 
 /// A daemon with sign-in off on loopback, the plans `home` (last run
@@ -308,7 +308,7 @@ async fn a_list_over_the_limit_is_daemon_answer_too_large_naming_no_operation() 
         "/api/v1/repositories/{alias}/snapshots",
         get(|| async {
             let padding = " ".repeat(8 * 1024 * 1024);
-            format!(r#"{{"snapshots": []{padding}}}"#)
+            format!(r#"{{"items": []{padding}}}"#)
         }),
     );
     let connect = Connect::new(daemon(routes).await).unwrap();
@@ -321,6 +321,69 @@ async fn a_list_over_the_limit_is_daemon_answer_too_large_naming_no_operation() 
             None
         ))
     );
+}
+
+#[tokio::test]
+async fn snapshot_pages_are_joined_in_order_and_the_cursor_is_forwarded() {
+    let routes = Router::new().route(
+        "/api/v1/repositories/{alias}/snapshots",
+        get(|Query(query): Query<HashMap<String, String>>| async move {
+            let (hostname, next) = if query.get("after").map(String::as_str) == Some("page-2") {
+                ("second", None)
+            } else {
+                ("first", Some("page-2"))
+            };
+            let mut page = json!({"items": [{
+                "id": format!("{:064x}", 1),
+                "time": "2026-11-14T10:00:00Z",
+                "hostname": hostname,
+                "label": "",
+                "tags": [],
+                "paths": [],
+            }]});
+            if let Some(next) = next {
+                page["next"] = json!(next);
+            }
+            axum::Json(page)
+        }),
+    );
+    let connect = Connect::new(daemon(routes).await).unwrap();
+    let listed = connect.snapshots("demo".to_owned()).await.unwrap();
+    let hosts: Vec<&str> = listed
+        .items
+        .iter()
+        .map(|snapshot| snapshot.hostname.as_str())
+        .collect();
+    assert_eq!(hosts, ["first", "second"]);
+    assert_eq!(listed.next, None);
+}
+
+/// Each page is under the answer limit, but the walk's whole answer is not:
+/// the accumulated items stay bounded and the caller gets the refusal.
+#[tokio::test]
+async fn snapshot_pages_over_the_total_answer_limit_are_refused() {
+    let huge = "x".repeat(5 * 1024 * 1024);
+    let routes = Router::new().route(
+        "/api/v1/repositories/{alias}/snapshots",
+        get(move || {
+            let huge = huge.clone();
+            async move {
+                axum::Json(json!({
+                    "items": [{
+                        "id": format!("{:064x}", 1),
+                        "time": "2026-11-14T10:00:00Z",
+                        "hostname": huge,
+                        "label": "",
+                        "tags": [],
+                        "paths": [],
+                    }],
+                    "next": "more",
+                }))
+            }
+        }),
+    );
+    let connect = Connect::new(daemon(routes).await).unwrap();
+    assert_eq!(connect.snapshots("demo".to_owned()).await, Err(too_large()));
 }
 
 #[tokio::test]
@@ -395,7 +458,7 @@ fn a_daemon_that_echoes_the_path() -> Router {
         .route(
             "/api/v1/repositories/{alias}/snapshots",
             get(|Path(alias): Path<String>| async move {
-                axum::Json(json!({"snapshots": [{
+                axum::Json(json!({"items": [{
                     "id": format!("{:064x}", 1),
                     "time": "2026-11-14T10:00:00Z",
                     "hostname": alias,
@@ -431,7 +494,7 @@ async fn the_repository_is_sent_as_one_segment_of_the_path_whatever_it_holds() {
     for alias in ["nas", "a b/c?d#e%2F", "../plans"] {
         let listed = connect.snapshots(alias.to_owned()).await.unwrap();
         let hosts: Vec<&str> = listed
-            .snapshots
+            .items
             .iter()
             .map(|snapshot| snapshot.hostname.as_str())
             .collect();
@@ -523,7 +586,7 @@ async fn the_history_asks_for_the_plan_the_cursor_and_the_limit() {
                 query.get("after"),
                 query.get("limit")
             );
-            axum::Json(json!({"operations": [], "next": asked}))
+            axum::Json(json!({"items": [], "next": asked}))
         }),
     );
     let connect = Connect::new(daemon(routes).await).unwrap();
@@ -716,13 +779,14 @@ fn recording(sent: Sent, answer: fn(&str) -> axum::response::Response) -> Router
 fn a_daemon_that_runs_and_cancels(sent: Sent) -> Router {
     recording(sent, |path| {
         let id = |n: u8| format!("00000000-0000-7000-8000-0000000000{n:02}");
+        let cursor = |n: u8| api::PageCursor::new("operations", &[], &id(n)).token();
         if path == "/api/v1/operations" {
             axum::Json(json!({"operation": id(1)})).into_response()
         } else if path.ends_with("/cancel") {
             axum::Json(json!({})).into_response()
-        } else if path == format!("/api/v1/operations?limit=1&after={}", id(2)) {
+        } else if path == format!("/api/v1/operations?limit=1&after={}", cursor(2)) {
             axum::Json(page(vec![operation(1, "home", "running")])).into_response()
-        } else if path == format!("/api/v1/operations?limit=1&after={}", id(3)) {
+        } else if path == format!("/api/v1/operations?limit=1&after={}", cursor(3)) {
             let mut check = operation(2, "home", "running");
             check["kind"] = json!("check");
             axum::Json(page(vec![check])).into_response()
@@ -918,12 +982,14 @@ async fn a_backups_summary_is_read_then_its_cancel_posted() {
         .iter()
         .map(|[method, path, _, _, body]| (method.clone(), path.clone(), body.clone()))
         .collect();
+    let after =
+        api::PageCursor::new("operations", &[], "00000000-0000-7000-8000-000000000002").token();
     assert_eq!(
         asked,
         [
             (
                 "GET".to_owned(),
-                "/api/v1/operations?limit=1&after=00000000-0000-7000-8000-000000000002".to_owned(),
+                format!("/api/v1/operations?limit=1&after={after}"),
                 String::new()
             ),
             (
@@ -989,14 +1055,18 @@ async fn an_operations_summary_is_the_history_page_of_one_just_past_its_id() {
     ] {
         assert_eq!(connect.summary(id.to_owned()).await, told, "{id}");
     }
+    let cursor = |id: &str| api::PageCursor::new("operations", &[], id).token();
+    let one = format!(
+        "Some({:?}) Some(\"1\")",
+        cursor("00000000-0000-7000-8000-000000000002")
+    );
+    let ten = format!(
+        "Some({:?}) Some(\"1\")",
+        cursor("00000000-0000-7000-8000-000000000010")
+    );
     assert_eq!(
         *asked.lock().unwrap(),
-        [
-            r#"Some("00000000-0000-7000-8000-000000000002") Some("1")"#,
-            r#"Some("00000000-0000-7000-8000-000000000002") Some("1")"#,
-            r#"Some("00000000-0000-7000-8000-000000000010") Some("1")"#,
-            r#"None Some("1")"#,
-        ]
+        [one.clone(), one, ten, "None Some(\"1\")".to_owned()]
     );
 }
 

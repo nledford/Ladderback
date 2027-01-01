@@ -201,7 +201,7 @@ fn a_detail_round_trips_through_json() {
 #[test]
 fn a_page_round_trips_through_json() {
     let page = OperationsPageDto {
-        operations: vec![summary()],
+        items: vec![summary()],
         next: Some("018f0000-0000-7000-8000-000000000000".to_owned()),
     };
     let json = to_string(&page).unwrap();

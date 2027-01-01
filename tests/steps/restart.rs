@@ -151,7 +151,7 @@ async fn history_shows_failed(agent: &mut Agent, code: String) {
     let id = agent.ops.the_operation();
     let page = history_page(agent, "limit=50").await;
     let operation = page
-        .get("operations")
+        .get("items")
         .and_then(serde_json::Value::as_array)
         .and_then(|operations| {
             operations
@@ -182,7 +182,7 @@ async fn history_shows_the_snapshot(agent: &mut Agent) {
     let written = written.id.to_hex().as_str().to_owned();
     let page = history_page(agent, "limit=50").await;
     let operation = page
-        .get("operations")
+        .get("items")
         .and_then(serde_json::Value::as_array)
         .and_then(|operations| {
             operations
@@ -279,7 +279,7 @@ async fn history_lists_one_failed_backup(agent: &mut Agent, plan: String, code: 
     let backup = loop {
         let page = history_page(agent, "limit=50").await;
         let backups: Vec<serde_json::Value> = page
-            .get("operations")
+            .get("items")
             .and_then(serde_json::Value::as_array)
             .into_iter()
             .flatten()
@@ -302,7 +302,7 @@ async fn history_lists_one_failed_backup(agent: &mut Agent, plan: String, code: 
             tokio::time::sleep(Duration::from_millis(500)).await;
             let again = history_page(agent, "limit=50").await;
             let count = again
-                .get("operations")
+                .get("items")
                 .and_then(serde_json::Value::as_array)
                 .into_iter()
                 .flatten()

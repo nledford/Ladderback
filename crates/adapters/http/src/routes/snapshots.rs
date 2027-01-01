@@ -10,15 +10,129 @@ use crate::{
     read_timed_out, refused_detailed, refused_with, repositories, snapshot_unknown, unavailable,
 };
 
-/// One repository's snapshots, newest first, fetched live (§9): a read is
-/// safe to run alongside anything, so it takes no slot and stores nothing.
+/// One page of one repository's snapshots, newest first, fetched live (§9):
+/// a read is safe to run alongside anything, so it takes no slot and stores
+/// nothing. The page uses the shared opaque keyset cursor and strict
+/// `limit` (decision 261).
 pub(crate) async fn list_snapshots(
     State(state): State<AppState>,
     axum::extract::Path(alias): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<SnapshotParams>,
 ) -> Response {
+    let limit = match api::SNAPSHOTS_LIMITS.parse(params.limit.as_deref()) {
+        Ok(limit) => limit,
+        Err(_) => return invalid_argument("limit", api::ArgumentProblem::Invalid),
+    };
+    let window = match api::TimeWindow::parse(params.since.as_deref(), params.until.as_deref()) {
+        Ok(window) => window,
+        Err(error) => return invalid_argument(error.field(), api::ArgumentProblem::Invalid),
+    };
+    let mut filters: Vec<(&str, String)> = window.filters();
+    filters.push(("repository", alias.clone()));
+    let filters: Vec<(&str, &str)> = filters
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    let after = match params.after.as_deref() {
+        None => None,
+        Some(token) => match api::PageCursor::decode(token, "snapshots", &filters) {
+            Ok(cursor) => match parse_snapshot_key(cursor.key()) {
+                Some(key) => Some(key),
+                None => return invalid_cursor(token),
+            },
+            Err(_) => return invalid_cursor(token),
+        },
+    };
     match state.catalog.snapshots(alias.clone()).await {
-        Ok(snapshots) => (StatusCode::OK, axum::Json(snapshots)).into_response(),
+        Ok(snapshots) => {
+            let page = page_snapshots(snapshots.items, after, limit, window, &filters);
+            (StatusCode::OK, axum::Json(page)).into_response()
+        }
         Err(error) => snapshots_refused(alias, error),
+    }
+}
+
+/// The query the snapshot list takes: the opaque cursor, page size and
+/// export window, all optional.
+#[derive(Deserialize, Default)]
+pub(crate) struct SnapshotParams {
+    after: Option<String>,
+    limit: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+/// A refused cursor as `400 invalid-cursor`, naming what was sent.
+fn invalid_cursor(token: &str) -> Response {
+    refused_with(
+        StatusCode::BAD_REQUEST,
+        api::ErrorCode::InvalidCursor,
+        vec![("cursor", api::MsgArg::Text(token.to_owned()))],
+    )
+}
+
+/// The keyset key of a snapshot: its instant and ID, so equal times order
+/// by ID.
+fn snapshot_key(time: domain::Timestamp, id: &str) -> String {
+    format!("{time}|{id}")
+}
+
+/// Reads a snapshot's keyset key, or `None` when it is not one.
+fn parse_snapshot_key(key: &str) -> Option<(domain::Timestamp, String)> {
+    let (time, id) = key.rsplit_once('|')?;
+    let time = time.parse::<domain::Timestamp>().ok()?;
+    domain::SnapshotId::parse(id).ok()?;
+    Some((time, id.to_owned()))
+}
+
+/// The page of snapshots from one live listing: newest first, then by ID,
+/// filtered by the export window and continued after the cursor's key.
+fn page_snapshots(
+    snapshots: Vec<api::SnapshotDto>,
+    after: Option<(domain::Timestamp, String)>,
+    limit: usize,
+    window: api::TimeWindow,
+    filters: &[(&str, &str)],
+) -> api::SnapshotsDto {
+    let mut timed: Vec<(domain::Timestamp, api::SnapshotDto)> = snapshots
+        .into_iter()
+        .filter_map(|dto| {
+            dto.time
+                .parse::<domain::Timestamp>()
+                .ok()
+                .map(|time| (time, dto))
+        })
+        .collect();
+    timed.sort_by(|(a_time, a), (b_time, b)| b_time.cmp(a_time).then_with(|| a.id.cmp(&b.id)));
+    timed.retain(|(time, _)| window.contains(*time));
+    let start = match after {
+        None => 0,
+        Some((after_time, after_id)) => timed
+            .iter()
+            .take_while(|(time, dto)| {
+                *time > after_time || (*time == after_time && dto.id <= after_id)
+            })
+            .count(),
+    };
+    let mut rest = timed.into_iter().skip(start);
+    let mut page = Vec::new();
+    for _ in 0..limit {
+        let Some(item) = rest.next() else {
+            break;
+        };
+        page.push(item);
+    }
+    let more = rest.next().is_some();
+    let next = if more {
+        page.last().map(|(time, dto)| {
+            api::PageCursor::new("snapshots", filters, &snapshot_key(*time, &dto.id)).token()
+        })
+    } else {
+        None
+    };
+    api::SnapshotsDto {
+        items: page.into_iter().map(|(_, dto)| dto).collect(),
+        next,
     }
 }
 

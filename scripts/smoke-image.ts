@@ -491,7 +491,10 @@ async function checkAgent(image: string, scratch: Scratch, report: Report): Prom
   );
 
   const listed = await call(base, "GET", `/api/v1/repositories/${PLAN}/snapshots`, undefined, session);
-  const snapshots = listed.status === 200 ? field(listed.text, "snapshots") : undefined;
+  // The latest release's image is tested with this branch's script: before
+  // the pagination release the old envelope calls the list `snapshots`, and
+  // after it `items`; accept either across the release boundary.
+  const snapshots = listed.status === 200 ? (field(listed.text, "items") ?? field(listed.text, "snapshots")) : undefined;
   const snapshot = Array.isArray(snapshots) && snapshots.length === 1 ? (snapshots[0] as Record<string, unknown>) : undefined;
   report.add(
     "one snapshot, of the container's hostname, path and time zone",
@@ -528,7 +531,7 @@ async function checkAgent(image: string, scratch: Scratch, report: Report): Prom
     `${history.status}`,
   );
   const kept = await call(again, "GET", `/api/v1/repositories/${PLAN}/snapshots`, undefined, renewed);
-  const count = kept.status === 200 ? field(kept.text, "snapshots") : undefined;
+  const count = kept.status === 200 ? (field(kept.text, "items") ?? field(kept.text, "snapshots")) : undefined;
   report.add(
     "new container: the snapshot is listed",
     Array.isArray(count) && count.length === 1,

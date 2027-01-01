@@ -301,12 +301,12 @@ Given("the repository {string} has been checked", async function (this: BrowserW
  *  the daemon lists the repository: newest first, each tagged with its plan. */
 export async function latestSnapshotOf(world: BrowserWorld, plan: string): Promise<string> {
   assert.ok(world.baseUrl, "this scenario's daemon was never started");
-  const response = await fetch(new URL(`/api/v1/repositories/${ALIAS}/snapshots`, world.baseUrl), {
+  const response = await fetch(new URL(`/api/v1/repositories/${ALIAS}/snapshots?limit=200`, world.baseUrl), {
     headers: { Origin: new URL(world.baseUrl).origin },
   });
   const listing: unknown = await response.json();
   assert.equal(response.status, 200, `the snapshots of ${ALIAS} could not be listed: ${JSON.stringify(listing)}`);
-  const snapshots = listing !== null && typeof listing === "object" && "snapshots" in listing ? listing.snapshots : null;
+  const snapshots = listing !== null && typeof listing === "object" && "items" in listing ? listing.items : null;
   assert.ok(Array.isArray(snapshots), `the listing of ${ALIAS} holds no snapshots: ${JSON.stringify(listing)}`);
   for (const snapshot of snapshots) {
     if (snapshot === null || typeof snapshot !== "object" || !("id" in snapshot) || !("tags" in snapshot)) continue;

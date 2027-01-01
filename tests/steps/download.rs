@@ -304,7 +304,7 @@ async fn browser_downloads(agent: &mut Agent, file: String) {
     let (status, body) = exchange(agent, "GET", "/api/v1/repositories/demo/snapshots", "");
     assert_eq!(status, 200, "the snapshots are listed: {body}");
     let listed: serde_json::Value = serde_json::from_str(&body).expect("the list is JSON");
-    let newest = &listed["snapshots"][0];
+    let newest = &listed["items"][0];
     let id = newest["id"].as_str().expect("a snapshot ID");
     let top = newest["paths"][0].as_str().expect("the snapshot's path");
     let request = serde_json::json!({
@@ -407,7 +407,7 @@ async fn daemon_history_shows_download(agent: &mut Agent) {
     let started = std::time::Instant::now();
     loop {
         let page = super::operations_steps::history_page(agent, "limit=50").await;
-        let download = page["operations"]
+        let download = page["items"]
             .as_array()
             .expect("the page lists operations")
             .iter()

@@ -554,7 +554,7 @@ impl ::mcp::Backend for InProcess {
         let held = self.allow(Permission::Backups).await?;
         let page = self
             .operations
-            .history(plan, after.clone(), Some(limit))
+            .history(plan, after.clone(), Some(limit), api::TimeWindow::default())
             .await
             .map_err(|error| match error {
                 http_adapter::HistoryError::BadCursor => api::ErrorDto::new(
@@ -567,8 +567,8 @@ impl ::mcp::Backend for InProcess {
                 }
             })?;
         Ok(api::OperationsPageDto {
-            operations: page
-                .operations
+            items: page
+                .items
                 .into_iter()
                 .map(|summary| http_adapter::summary_shown(held, summary))
                 .collect(),

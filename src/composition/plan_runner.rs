@@ -1325,30 +1325,47 @@ impl Operations for PlanRunner {
         plan: Option<String>,
         after: Option<String>,
         limit: Option<u64>,
+        window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, http_adapter::HistoryError> {
         let empty = || api::OperationsPageDto {
-            operations: Vec::new(),
+            items: Vec::new(),
             next: None,
         };
-        // A filter that names no plan that could exist matches nothing.
+        // A filter that names no plan that could exist matches nothing, but
+        // a cursor is still validated: no page of it could have been issued.
         let plan = match plan.map(PlanId::try_from) {
             Some(Ok(plan)) => Some(plan),
             Some(Err(invalid)) => {
                 log::warn!("a plan filter no plan could match: {invalid}");
+                if after.is_some() {
+                    return Err(http_adapter::HistoryError::BadCursor);
+                }
                 return Ok(empty());
             }
             None => None,
         };
+        let mut filters: Vec<(&str, String)> = window.filters();
+        if let Some(plan) = &plan {
+            filters.push(("plan", plan.as_str().to_owned()));
+        }
+        let filters: Vec<(&str, &str)> = filters
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
         let after = match after {
-            Some(cursor) => match cursor.parse::<Uuid>() {
-                Ok(uuid) => Some(OperationId::from_uuid(uuid)),
-                Err(_) => return Err(http_adapter::HistoryError::BadCursor),
-            },
+            Some(cursor) => {
+                let cursor = api::PageCursor::decode(&cursor, "operations", &filters)
+                    .map_err(|_| http_adapter::HistoryError::BadCursor)?;
+                match cursor.key().parse::<Uuid>() {
+                    Ok(uuid) => Some(OperationId::from_uuid(uuid)),
+                    Err(_) => return Err(http_adapter::HistoryError::BadCursor),
+                }
+            }
             None => None,
         };
         let limit = limit.map(|asked| usize::try_from(asked).unwrap_or(usize::MAX));
         let page = match ListOperations::new(Arc::clone(&self.store))
-            .list(plan, after, limit)
+            .list_between(plan, after, limit, window.since, window.until)
             .await
         {
             Ok(page) => page,
@@ -1357,9 +1374,17 @@ impl Operations for PlanRunner {
                 return Err(http_adapter::HistoryError::Unavailable);
             }
         };
+        let next = page.next.map(|id| {
+            api::PageCursor::new(
+                "operations",
+                &filters,
+                &id.as_uuid().hyphenated().to_string(),
+            )
+            .token()
+        });
         Ok(api::OperationsPageDto {
-            operations: page.operations.iter().filter_map(summary).collect(),
-            next: page.next.map(|id| id.as_uuid().hyphenated().to_string()),
+            items: page.operations.iter().filter_map(summary).collect(),
+            next,
         })
     }
 

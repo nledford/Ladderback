@@ -88,7 +88,7 @@ async fn history_lists_scheduled_backup(agent: &mut Agent, plan: String) {
     loop {
         let page = history_page(agent, "limit=50").await;
         let succeeded = page
-            .get("operations")
+            .get("items")
             .and_then(serde_json::Value::as_array)
             .into_iter()
             .flatten()

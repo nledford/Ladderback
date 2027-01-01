@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use domain::{OperationId, PlanId};
+use domain::{OperationId, PlanId, Timestamp};
 
 use crate::ports::{
     HistoryPage, HistoryQuery, OperationDetail, OperationStore, PageSize, StoreError,
@@ -19,16 +19,30 @@ impl ListOperations {
     }
 
     /// One page of history. `plan` limits it to one plan's operations;
-    /// `after` continues from a page's `next`. The size comes from the
-    /// caller, so it is clamped: `None` asks for the default
+    /// `after` continues from a page's `next`. This use case clamps a size
+    /// for internal callers: `None` asks for the default
     /// ([`DEFAULT_PAGE_SIZE`](crate::ports::DEFAULT_PAGE_SIZE)), and no page
     /// holds more than [`MAX_PAGE_SIZE`](crate::ports::MAX_PAGE_SIZE) or
-    /// fewer than one.
+    /// fewer than one. The HTTP route validates `limit` strictly before
+    /// reaching here (decision 261).
     pub async fn list(
         &self,
         plan: Option<PlanId>,
         after: Option<OperationId>,
         limit: Option<usize>,
+    ) -> Result<HistoryPage, StoreError> {
+        self.list_between(plan, after, limit, None, None).await
+    }
+
+    /// One page of history in an export window: `since` is inclusive and
+    /// `until` is exclusive, both on the operation's queued-at instant.
+    pub async fn list_between(
+        &self,
+        plan: Option<PlanId>,
+        after: Option<OperationId>,
+        limit: Option<usize>,
+        since: Option<Timestamp>,
+        until: Option<Timestamp>,
     ) -> Result<HistoryPage, StoreError> {
         let limit = limit.map_or(PageSize::DEFAULT, PageSize::new);
         self.store
@@ -37,6 +51,8 @@ impl ListOperations {
                 runs: None,
                 after,
                 limit,
+                since,
+                until,
             })
             .await
     }

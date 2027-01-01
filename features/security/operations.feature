@@ -30,7 +30,14 @@ Feature: The operation lifecycle
     Then the history page lists them newest first
     And the history page after the newest operation's cursor omits it
     And the history page filtered to the plan "home" lists all three
-    And a history page asked for 1000 operations answers, not refuses
+    And the history page's export window admits the runs and excludes a future window
+    And a cursor issued under one plan is refused under another
+    And a history page asked for 0 or 201 operations is refused as invalid arguments
+
+  Scenario: History pages visit every older operation once when a run starts between them
+    Given the daemon has finished 4 backup of the plan "home"
+    When the history is walked two at a time with a new backup starting between pages
+    Then every operation that existed before the walk is visited exactly once
 
   # A file in the plan's source that the backup waits on holds the backup
   # itself running: its worker reads that file before it saves anything,

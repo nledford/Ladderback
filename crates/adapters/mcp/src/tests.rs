@@ -1054,7 +1054,8 @@ impl Backend for Lists {
     async fn snapshots(&self, repository: String) -> Result<SnapshotsDto, ErrorDto> {
         self.ask(format!("snapshots of {repository}"));
         self.told(&SnapshotsDto {
-            snapshots: self.snapshots.clone(),
+            items: self.snapshots.clone(),
+            next: None,
         })
     }
 
@@ -1104,7 +1105,7 @@ impl Backend for Lists {
     ) -> Result<OperationsPageDto, ErrorDto> {
         self.ask(format!("history of {plan:?} after {after:?}, {limit}"));
         self.told(self.page.as_ref().unwrap_or(&OperationsPageDto {
-            operations: Vec::new(),
+            items: Vec::new(),
             next: None,
         }))
     }
@@ -1592,7 +1593,7 @@ fn a_snapshots_plan_is_the_one_its_first_plan_tag_names() {
 #[tokio::test(start_paused = true)]
 async fn list_operations_asks_for_the_plan_the_cursor_and_the_clamped_limit() {
     let page = OperationsPageDto {
-        operations: vec![summary(2)],
+        items: vec![summary(2)],
         next: Some(summary(2).id),
     };
     let lists = Lists {
@@ -1979,7 +1980,7 @@ async fn every_tools_answer_has_the_keys_its_output_schema_names() {
         repositories: vec![repository("nas")],
         snapshots: vec![snapshot(1)],
         page: Some(OperationsPageDto {
-            operations: vec![summary(1)],
+            items: vec![summary(1)],
             next: None,
         }),
         detail: Some(OperationDetailDto {

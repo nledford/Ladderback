@@ -170,11 +170,18 @@ impl OperationStore for InMemoryOperationStore {
             });
         }
         let stored = self.stored();
+        let since = query.since.map(ceiling_millisecond);
+        let until = query.until.map(ceiling_millisecond);
         let mut matching = stored
             .iter()
             .rev()
             .filter(|(id, _)| query.after.is_none_or(|after| **id < after))
             .map(|(_, detail)| &detail.record)
+            .filter(|record| {
+                let queued = record.queued_at.as_millisecond();
+                since.is_none_or(|since| queued >= since)
+                    && until.is_none_or(|until| queued < until)
+            })
             .filter(|record| {
                 query
                     .plan
@@ -325,6 +332,14 @@ pub fn next_owed_id() -> OperationId {
     static MADE: AtomicU64 = AtomicU64::new(0);
     let made = MADE.fetch_add(1, Ordering::Relaxed);
     OperationId::from_uuid(Uuid::from_u128((1 << 120) + u128::from(made)))
+}
+
+/// `at` rounded up to the whole millisecond, as the SQLite store compares
+/// its millisecond `queued_at` column.
+fn ceiling_millisecond(at: Timestamp) -> i64 {
+    let nanos = at.as_nanosecond();
+    let millis = nanos.div_euclid(1_000_000) + i128::from(nanos.rem_euclid(1_000_000) != 0);
+    i64::try_from(millis).unwrap_or(if millis < 0 { i64::MIN } else { i64::MAX })
 }
 
 #[cfg(test)]

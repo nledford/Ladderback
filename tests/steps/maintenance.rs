@@ -749,7 +749,7 @@ async fn log_holds_no_maintenance(agent: &mut Agent) {
     let page: api::OperationsPageDto = serde_json::from_str(&body)
         .unwrap_or_else(|error| panic!("the log is the documented JSON: {error}: {body}"));
     let kinds: Vec<String> = page
-        .operations
+        .items
         .iter()
         .map(|operation| operation.kind.clone())
         .filter(|kind| kind != "backup")

@@ -267,13 +267,17 @@ pub trait Operations: Send + Sync {
     ) -> Result<api::StatsReadingDto, MaintenanceRefusal>;
 
     /// One page of the operation history, newest first, including running
-    /// operations. `after` continues from a page's `next`; `plan` lists one
-    /// plan's operations only; `limit` is clamped, never an error.
+    /// operations. `after` is the opaque `next` of the previous page;
+    /// `plan` lists one plan's operations only; `window` bounds queued-at
+    /// (since inclusive, until exclusive); the route validates `limit`
+    /// against the shared 1..200 rule, and a bad or foreign cursor is
+    /// `HistoryError::BadCursor`.
     async fn history(
         &self,
         plan: Option<String>,
         after: Option<String>,
         limit: Option<u64>,
+        window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, HistoryError>;
 
     /// One operation's detail.

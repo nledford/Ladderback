@@ -531,10 +531,11 @@ impl http_adapter::Operations for NamingAFile {
         plan: Option<String>,
         after: Option<String>,
         limit: Option<u64>,
+        window: api::TimeWindow,
     ) -> Result<api::OperationsPageDto, http_adapter::HistoryError> {
-        let page = self.operations.history(plan, after, limit).await?;
+        let page = self.operations.history(plan, after, limit, window).await?;
         Ok(api::OperationsPageDto {
-            operations: page.operations.into_iter().map(failed_on_a_file).collect(),
+            items: page.items.into_iter().map(failed_on_a_file).collect(),
             ..page
         })
     }
@@ -659,9 +660,9 @@ async fn both_backends_page_the_history_alike_and_refuse_a_cursor_alike() {
         connect.history(None, Some(next), 1).await
     );
     let plans: Vec<&str> = first
-        .operations
+        .items
         .iter()
-        .chain(&second.operations)
+        .chain(&second.items)
         .map(|operation| operation.plan.as_str())
         .collect();
     assert_eq!(plans, ["work", "home"]);
@@ -673,7 +674,7 @@ async fn both_backends_page_the_history_alike_and_refuse_a_cursor_alike() {
         Ok(of_home.clone()),
         connect.history(Some("home".to_owned()), None, 5).await
     );
-    assert_eq!(of_home.operations.len(), 1);
+    assert_eq!(of_home.items.len(), 1);
 
     let cursor = Some("not-an-operation".to_owned());
     let refused = in_process
@@ -837,7 +838,8 @@ impl http_adapter::Catalog for WithSnapshots {
         }
         if alias == "demo" {
             return Ok(api::SnapshotsDto {
-                snapshots: self.snapshots.clone(),
+                items: self.snapshots.clone(),
+                next: None,
             });
         }
         self.catalog.snapshots(alias).await
@@ -947,7 +949,7 @@ async fn both_backends_list_the_snapshots_alike_and_a_filter_keeps_the_same_of_e
         Ok(listed.clone()),
         connect.snapshots("demo".to_owned()).await
     );
-    assert_eq!(listed.snapshots.len(), 3);
+    assert_eq!(listed.items.len(), 3);
     let id = |n: u8| format!("{n:064x}");
     for (plan, host, kept) in [
         (Some("home"), None, vec![id(1), id(3)]),
@@ -961,7 +963,7 @@ async fn both_backends_list_the_snapshots_alike_and_a_filter_keeps_the_same_of_e
         };
         let kept_of = |listed: api::SnapshotsDto| -> Vec<String> {
             listed
-                .snapshots
+                .items
                 .into_iter()
                 .filter(|snapshot| filter.keeps(snapshot))
                 .map(|snapshot| snapshot.id)

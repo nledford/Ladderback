@@ -94,7 +94,7 @@ impl ListSnapshots {
             listed = pin!(listing.fuse()) => listed?,
             () = pin!(give_up.fuse()) => return Err(SnapshotError::TimedOut),
         };
-        snapshots.sort_by_key(|s| std::cmp::Reverse(s.time));
+        snapshots.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.id.cmp(&b.id)));
         Ok(snapshots)
     }
 }
@@ -270,6 +270,23 @@ mod tests {
                 "the recorded ID goes with it"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn listing_orders_snapshots_of_the_same_time_by_id() {
+        let first = snapshot(1, 1_700_000_000, "first");
+        let later = snapshot(3, 1_700_000_000, "later");
+        let engine = Arc::new(Scripted {
+            // The engine may return equal times in any order.
+            outcome: Mutex::new(Ok(vec![later.clone(), first.clone()])),
+            seen: Mutex::new(Vec::new()),
+        });
+        let use_case = listing(engine);
+        let listed = use_case
+            .list(op(), &alias(), &entry(Some(repository())))
+            .await
+            .unwrap_or_else(|e| panic!("the listing: {e:?}"));
+        assert_eq!(listed, vec![first, later]);
     }
 
     /// The listing's job carries the entry it was made from, as it was read,

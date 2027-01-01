@@ -36,6 +36,10 @@ A new token starts with Backups, Backup runs, Previews and Configuration. Snapsh
 
 `ladderback mcp` offers an AI agent only the tools its permissions open, so an AI agent doesn't try what it can't do, and Ladderback refuses anything else it asks for all the same.
 
+## Paging a list
+
+List routes that can grow with history answer one page at a time as `{"items": [...], "next": "..."}`; `next` is absent on the last page. Pass `next` back as `after` to read the next page. A cursor is opaque: don't decode or build one, and keep the same filters when continuing. `limit` defaults to 50 and accepts 1 to 200 for operations and snapshots; a value outside that range is refused, not silently capped. `since` and `until` take RFC 3339 instants and bound the list's time field, with `since` included and `until` excluded. A cursor from another list or filter set, or one that can't be decoded, is `400 invalid-cursor`; any other bad query parameter is `400 invalid-arguments`. The [technical decision](https://github.com/nledford/Ladderback/blob/main/docs/design/decisions/261-one-pagination-contract.md) gives the full contract.
+
 ## Changing what a token may do
 
 Select **Change permissions of token** and the token's label on its row, choose again, and save with the admin password. A program using the token gets the new permissions from its next request. A token can never change its own permissions, and setting a new admin password revokes every token.

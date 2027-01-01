@@ -80,6 +80,8 @@ async fn a_plans_history_pages_through_the_other_plans_operations() {
                 runs: None,
                 after,
                 limit: PageSize::new(7),
+                since: None,
+                until: None,
             };
             let page = store.list(&query).await.expect("listing works");
             assert!(page.operations.len() <= 7, "{slug}: a page holds at most 7");

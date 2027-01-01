@@ -40,6 +40,35 @@ fn a_listed_snapshot_tells_the_page_the_offset_of_the_clock_that_took_it() {
     assert_eq!(dto.time, "2027-01-15T08:00:00Z", "the instant, in UTC");
 }
 
+/// A cursor is validated even when the plan filter can't name a plan; a bad
+/// plan without a cursor still matches nothing.
+#[tokio::test]
+async fn an_operation_cursor_is_validated_for_a_plan_that_cannot_exist() {
+    let (runner, _entered, _gate, _scratch) = runner_at_a_gate().await;
+    let refused = Operations::history(
+        &runner,
+        Some("Bad".to_owned()),
+        Some("not-a-cursor".to_owned()),
+        None,
+        api::TimeWindow::default(),
+    )
+    .await;
+    assert!(matches!(
+        refused,
+        Err(http_adapter::HistoryError::BadCursor)
+    ));
+    let empty = Operations::history(
+        &runner,
+        Some("Bad".to_owned()),
+        None,
+        None,
+        api::TimeWindow::default(),
+    )
+    .await
+    .expect("a plan that cannot exist matches nothing");
+    assert!(empty.items.is_empty() && empty.next.is_none());
+}
+
 /// A succeeded operation of `kind` as the log keeps it, with `result`
 /// and the alias of its repository.
 fn logged(

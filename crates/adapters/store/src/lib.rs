@@ -752,6 +752,16 @@ async fn start_in_transaction(
     Ok(Start::Started)
 }
 
+/// `at` rounded up to the whole millisecond the operations table keeps.
+/// `since` is inclusive and `until` exclusive, so a bound below the next
+/// millisecond belongs with the next row in the store's millisecond column;
+/// truncating it would move either edge the wrong way.
+fn ceiling_millisecond(at: Timestamp) -> i64 {
+    let nanos = at.as_nanosecond();
+    let millis = nanos.div_euclid(1_000_000) + i128::from(nanos.rem_euclid(1_000_000) != 0);
+    i64::try_from(millis).unwrap_or(if millis < 0 { i64::MIN } else { i64::MAX })
+}
+
 #[async_trait]
 impl OperationStore for SqliteStore {
     async fn save(
@@ -844,6 +854,8 @@ impl OperationStore for SqliteStore {
         let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let after = query.after.map(|after| after.as_uuid().to_string());
         let plan = query.plan.as_ref().map(PlanId::as_str);
+        let since = query.since.map(ceiling_millisecond);
+        let until = query.until.map(ceiling_millisecond);
         let _call = self.call().await;
         // One read transaction: the rows and their warning codes are one
         // snapshot, so a save that lands in between can't be seen half done.
@@ -855,6 +867,10 @@ impl OperationStore for SqliteStore {
                     .bind(codec::kind_text(runs.kind))
                     .bind(plan)
                     .bind(plan)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -866,12 +882,20 @@ impl OperationStore for SqliteStore {
                     .bind(plan)
                     .bind(plan)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
             }
             (None, None, None) => {
                 sqlx::query(sql::LIST_FIRST_PAGE)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -879,6 +903,10 @@ impl OperationStore for SqliteStore {
             (None, None, Some(after)) => {
                 sqlx::query(sql::LIST_AFTER)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -886,6 +914,10 @@ impl OperationStore for SqliteStore {
             (None, Some(plan), None) => {
                 sqlx::query(sql::LIST_PLAN_FIRST_PAGE)
                     .bind(plan)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await
@@ -894,6 +926,10 @@ impl OperationStore for SqliteStore {
                 sqlx::query(sql::LIST_PLAN_AFTER)
                     .bind(plan)
                     .bind(after)
+                    .bind(since)
+                    .bind(since)
+                    .bind(until)
+                    .bind(until)
                     .bind(fetch)
                     .fetch_all(&mut *tx)
                     .await

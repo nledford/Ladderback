@@ -332,6 +332,8 @@ impl ReadStatus {
             runs: None,
             after,
             limit: PageSize::new(PAGE),
+            since: None,
+            until: None,
         })
         .await
     }
@@ -500,6 +502,8 @@ impl ReadStatus {
                     }),
                     after,
                     limit: PageSize::new(PAGE),
+                    since: None,
+                    until: None,
                 })
                 .await?;
             for record in &page.operations {
@@ -539,6 +543,8 @@ impl ReadStatus {
                     }),
                     after,
                     limit: PageSize::new(rows),
+                    since: None,
+                    until: None,
                 })
                 .await?;
             if after.is_none() {
@@ -591,6 +597,8 @@ impl ReadStatus {
                     }),
                     after,
                     limit: PageSize::new(rows),
+                    since: None,
+                    until: None,
                 })
                 .await?;
             for record in &page.operations {
@@ -969,6 +977,8 @@ pub(crate) async fn last_success(
                 runs: None,
                 after,
                 limit: PageSize::new(PAGE),
+                since: None,
+                until: None,
             })
             .await?;
         if let Some(record) = page.operations.iter().find(|record| is_success(record)) {

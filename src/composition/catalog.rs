@@ -307,7 +307,10 @@ impl Catalog for ConfigCatalog {
                     .ok()
             })
             .collect();
-        Ok(api::SnapshotsDto { snapshots })
+        Ok(api::SnapshotsDto {
+            items: snapshots,
+            next: None,
+        })
     }
 
     async fn folder(

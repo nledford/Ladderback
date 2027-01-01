@@ -6,6 +6,26 @@ Feature: Listing a repository's snapshots
   failure a test of it reports, and nothing is listed.
 
   @e2e
+  Scenario: Snapshot pages visit every older snapshot once when a snapshot lands between them
+    Given Ladderback is serving on loopback with the plan "home"
+    And the daemon holds 3 snapshots of the plan "home"
+    When the snapshots are walked over HTTP two at a time with another snapshot taken between pages
+    Then the three original snapshots are each listed once newest first
+
+  @e2e
+  Scenario Outline: A snapshot page refuses a bad limit or cursor
+    Given Ladderback is serving on loopback with the plan "home"
+    When the snapshots are requested over HTTP with query "<query>"
+    Then the refusal has status 400 and the typed code "<code>"
+
+    Examples:
+      | query                | code             |
+      | limit=0              | invalid-arguments |
+      | limit=201            | invalid-arguments |
+      | limit=many           | invalid-arguments |
+      | after=not-a-cursor   | invalid-cursor   |
+
+  @e2e
   Scenario: A repository with three snapshots lists all three, newest first
     Given a repository with three snapshots
     When the agent lists the repository's snapshots

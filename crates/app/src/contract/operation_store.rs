@@ -57,6 +57,7 @@ async fn history_cases(store: &dyn OperationStore, fx: &Fixtures) {
     a_page_ends_at_its_limit_and_says_whether_more_remain(store, fx).await;
     a_page_continues_after_any_cursor(store, fx).await;
     history_can_be_limited_to_one_plan(store, fx).await;
+    history_can_be_limited_to_a_queued_at_window(store).await;
     history_can_be_limited_to_a_repositorys_runs_of_one_kind(store).await;
     a_plan_ever_succeeded_only_if_one_of_its_own_operations_did(store).await;
     a_plans_unfinished_backup_is_found_however_far_back(store).await;
@@ -234,6 +235,8 @@ fn query(plan: Option<&PlanId>, after: Option<OperationId>, limit: usize) -> His
         runs: None,
         after,
         limit: PageSize::new(limit),
+        since: None,
+        until: None,
     }
 }
 
@@ -1174,6 +1177,84 @@ async fn a_page_continues_after_any_cursor(store: &dyn OperationStore, fx: &Fixt
     );
 }
 
+async fn history_can_be_limited_to_a_queued_at_window(store: &dyn OperationStore) {
+    let Ok(window_plan) = PlanId::parse("demo-window") else {
+        return;
+    };
+    let op = |n: u128, seconds: i64| {
+        Operation::queue(
+            id(n),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(window_plan.clone()),
+                repository: None,
+            },
+            at(seconds),
+        )
+    };
+    for (n, seconds) in [(0x301, 10), (0x302, 20), (0x303, 30), (0x304, 40)] {
+        save(store, &op(n, seconds), None).await;
+    }
+    let query = |after, limit| HistoryQuery {
+        plan: Some(window_plan.clone()),
+        runs: None,
+        after,
+        limit: PageSize::new(limit),
+        since: Some(at(20)),
+        until: Some(at(40)),
+    };
+    let first = page(store, &query(None, 1)).await;
+    assert_eq!(ids(&first.operations), [id(0x303)]);
+    assert_eq!(first.next, Some(id(0x303)));
+
+    // An operation inserted between pages is newer than the cursor and
+    // doesn't duplicate or displace the older rows.
+    save(store, &op(0x305, 50), None).await;
+    save(store, &op(0x306, 35), None).await;
+    let second = page(store, &query(first.next, 1)).await;
+    assert_eq!(ids(&second.operations), [id(0x302)]);
+    assert_eq!(second.next, None);
+    let all = page(store, &query(None, 10)).await;
+    assert_eq!(ids(&all.operations), [id(0x306), id(0x303), id(0x302)]);
+
+    // Times are kept to the millisecond, cut; a bound with a fraction of a
+    // millisecond rounds up, so both stores keep the same edges.
+    let sub_millisecond =
+        |seconds: i64, nanos: i32| Timestamp::constant(1_800_000_000 + seconds, nanos);
+    // A row at the bound is stored at 20.000 ms, so the bound's rounding up
+    // leaves it out, as in the SQLite store.
+    save(
+        store,
+        &Operation::queue(
+            id(0x307),
+            OperationKind::Backup,
+            Trigger::Manual,
+            Target {
+                plan: Some(window_plan.clone()),
+                repository: None,
+            },
+            sub_millisecond(20, 500_000),
+        ),
+        None,
+    )
+    .await;
+    let bounded = page(
+        store,
+        &HistoryQuery {
+            plan: Some(window_plan),
+            runs: None,
+            after: None,
+            limit: PageSize::new(10),
+            since: Some(sub_millisecond(20, 500_000)),
+            until: Some(sub_millisecond(30, 500_000)),
+        },
+    )
+    .await;
+    assert_eq!(ids(&bounded.operations), [id(0x303)]);
+    assert_eq!(bounded.next, None);
+}
+
 async fn history_can_be_limited_to_one_plan(store: &dyn OperationStore, fx: &Fixtures) {
     save(store, &queued(0x101, Some(&fx.photos)), None).await;
     save(store, &queued(0x102, Some(&fx.music)), None).await;
@@ -1232,6 +1313,8 @@ async fn history_can_be_limited_to_a_repositorys_runs_of_one_kind(store: &dyn Op
         }),
         after,
         limit: PageSize::new(limit),
+        since: None,
+        until: None,
     };
 
     let first = page(store, &of(&nas, OperationKind::Check, None, None, 2)).await;

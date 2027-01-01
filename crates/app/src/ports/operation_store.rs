@@ -147,6 +147,8 @@ pub trait OperationStore: Send + Sync {
                 runs: None,
                 after,
                 limit: PageSize::DEFAULT,
+                since: None,
+                until: None,
             };
             let page = self.list(&query).await?;
             let found = page.operations.iter().find(|record| {
@@ -341,6 +343,12 @@ pub struct HistoryQuery {
     /// previous page; it needn't name an operation that still exists.
     pub after: Option<OperationId>,
     pub limit: PageSize,
+    /// Only operations queued at or after this instant (`since` is
+    /// inclusive); `None` has no lower bound.
+    pub since: Option<Timestamp>,
+    /// Only operations queued before this instant (`until` is exclusive);
+    /// `None` has no upper bound.
+    pub until: Option<Timestamp>,
 }
 
 /// One repository's operations of one kind, by the alias each recorded:

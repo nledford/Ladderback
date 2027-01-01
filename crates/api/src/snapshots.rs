@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::PageDto;
+
 /// How many paths one listed snapshot may carry. An input-derived size,
 /// capped (§13.5): a snapshot lists at most a handful of roots.
 pub const MAX_SNAPSHOT_PATHS: usize = 64;
@@ -224,12 +226,9 @@ impl SnapshotDto {
     }
 }
 
-/// One repository's snapshots, newest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub struct SnapshotsDto {
-    pub snapshots: Vec<SnapshotDto>,
-}
+/// One page of one repository's snapshots, newest first, in the shared
+/// `{ items, next }` envelope (decision 261).
+pub type SnapshotsDto = PageDto<SnapshotDto>;
 
 /// The most entries one [`FolderDto`] lists: a folder is read in pages
 /// (§16, decision 102), and a page is an input-derived size, capped (§13.5).

@@ -1049,7 +1049,8 @@ mod catalog_dto_tests {
         )
         .unwrap_or_else(|e| panic!("a valid snapshot: {e:?}"));
         let list = SnapshotsDto {
-            snapshots: vec![snapshot],
+            items: vec![snapshot],
+            next: None,
         };
         let wire = to_string(&list).unwrap();
         assert_eq!(from_str::<SnapshotsDto>(&wire).unwrap(), list);

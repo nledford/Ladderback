@@ -429,8 +429,31 @@ impl Backend for Connect {
         let Some(alias) = segment(&repository) else {
             return Err(unknown_repository(repository));
         };
-        self.get("api/v1/repositories", &[alias, "snapshots"], &[])
-            .await
+        let mut items = Vec::new();
+        let mut after: Option<String> = None;
+        let mut read = 0usize;
+        loop {
+            let mut query = vec![("limit", "200")];
+            if let Some(after) = &after {
+                query.push(("after", after.as_str()));
+            }
+            let page: SnapshotsDto = self
+                .get("api/v1/repositories", &[alias, "snapshots"], &query)
+                .await?;
+            // Each page is bounded on its own; the whole walk must be too,
+            // since the items kept grow with the repository's history.
+            let bytes = serde_json::to_vec(&page).map_or(MAX_ANSWER_BYTES, |bytes| bytes.len());
+            read = read.saturating_add(bytes);
+            if read > MAX_ANSWER_BYTES {
+                return Err(too_large());
+            }
+            items.extend(page.items);
+            if page.next.is_none() {
+                break;
+            }
+            after = page.next;
+        }
+        Ok(SnapshotsDto { items, next: None })
     }
 
     async fn folder(
@@ -521,10 +544,13 @@ impl Backend for Connect {
             .as_u128()
             .checked_add(1)
             .map(|past| Uuid::from_u128(past).hyphenated().to_string());
+        let cursor = past
+            .as_deref()
+            .map(|past| api::PageCursor::new("operations", &[], past).token());
         let mut query = vec![("limit", "1")];
-        query.extend(past.as_deref().map(|past| ("after", past)));
+        query.extend(cursor.as_deref().map(|cursor| ("after", cursor)));
         let page: OperationsPageDto = self.get("api/v1/operations", &[], &query).await?;
-        page.operations
+        page.items
             .into_iter()
             .next()
             .filter(|first| first.id.parse::<Uuid>().ok() == Some(wanted))
