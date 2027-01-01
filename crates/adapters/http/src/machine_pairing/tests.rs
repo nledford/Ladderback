@@ -357,7 +357,7 @@ async fn on_loopback_the_hubs_fingerprint_pairs_the_machine() {
 
 /// The person's answer to the pairing question is written to the pin, and
 /// pairing again with a token from the same hub updates it to the new answer
-/// (decision 259; #2221).
+/// (decision 260; #2221).
 #[tokio::test]
 async fn the_persons_answer_to_the_consent_question_writes_and_updates_the_pin() {
     let daemon = Daemon::machine_with_config();

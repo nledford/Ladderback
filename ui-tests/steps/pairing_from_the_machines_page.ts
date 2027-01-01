@@ -98,7 +98,7 @@ Given("that hub made another pairing token for its own address", async function 
   await makeToken(lastHub(this));
 });
 
-// The same hub makes a fresh token, to pair again with it (decision 259).
+// The same hub makes a fresh token, to pair again with it (decision 260).
 Given("the hub makes another pairing token for its own address", async function (this: BrowserWorld) {
   const hub = lastHub(this);
   const made = await ask(hub.base, "/api/v1/hub/pairing-tokens", { address: hub.base, confirmation: hub.fingerprint });
@@ -189,22 +189,13 @@ Given("the machine's config.toml sets {string} to false", function (this: Browse
   writeFileSync(path.join(folder, "config.toml"), `schema = 1\n\n[agent]\n${setting} = false\n`);
 });
 
-// A config.toml the daemon can't read, which offers no consent by default.
-Given("the machine's config.toml is unreadable", function (this: BrowserWorld) {
-  const own = this.ownServer;
-  assert.ok(own, "this scenario's daemon was never started");
-  const folder = path.join(own.scratch, "config");
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(folder, "config.toml"), "schema = 1\n[agent\n");
-});
-
 /** This machine's `hub-pin`, as the daemon wrote it. */
 function machinePin(world: BrowserWorld): string {
   assert.ok(world.ownServer, "no Given started a daemon of the scenario's own");
   return readFileSync(path.join(world.ownServer.scratch, "data", "hub-pin"), "utf8");
 }
 
-/** The `consent` line bound to the pinned hub key's fingerprint (decision 259). */
+/** The `consent` line bound to the pinned hub key's fingerprint (decision 260). */
 function expectedConsentLine(world: BrowserWorld): string {
   const pin = machinePin(world);
   const hubKey = pin

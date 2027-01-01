@@ -75,9 +75,6 @@ const STEP_UP_ID: &str = "pair-with-hub-password";
 /// The `id` of the checkbox asking whether the hub may run commands here.
 const CONSENT_ID: &str = "pair-with-hub-commands";
 
-/// The `id` of the checkbox asking whether the hub may run commands here.
-const CONSENT_ID: &str = "pair-with-hub-commands";
-
 /// How long the tab waits for the daemon to say how the pairing stands.
 const READ_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 

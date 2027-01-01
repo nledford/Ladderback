@@ -189,7 +189,7 @@ Feature: Pairing a machine from its own page
   Scenario: An unreadable configuration offers no consent in the pairing dialog
     Given a daemon with sign-in off
     And a hub on another port that made a pairing token for its own address
-    And the machine's config.toml is unreadable
+    And the machine's config.toml can't be read
     When I open the address "/settings#pair-with-a-hub"
     And I skip to the content
     And I press Tab until focus is on the textbox "Pairing token"

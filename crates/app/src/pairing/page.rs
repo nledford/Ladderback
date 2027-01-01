@@ -11,7 +11,7 @@
 //! pairing tells the machine's reports to its hub, so they ask after its
 //! approval at once rather than at their next look for a pairing. The review
 //! offers the configured `allow-hub-commands` default and writes the person's
-//! answer to the pin as consent to this one hub's commands (decision 259;
+//! answer to the pin as consent to this one hub's commands (decision 260;
 //! #2221).
 
 use std::fmt;
